@@ -72,7 +72,27 @@ Nothing is visibly missing in any screenshot. The Wii game would hit the same lo
   saved the choice stalled or never logged the preview/save (see "Freezes" below). The Options "Race Music" row only
   offers All Default / All Random (it resets every per-track entry); there is no SD choice there.
 
-### Truck select / colour select show no truck (open, port-side)
+### Truck select: FIXED 2026-11-24 (port 43ae081)
+Cause: an x86 calling-convention mismatch from a decomp declaration copy. The menu's ModelWidget calls
+MenuCustomView slot 0x14 as `Update(int x, int y, int w, int h, float dt)` (include/game/menucustomview.h).
+caruimod.cpp's local copy declares `Update(f32 dt, int x, int y, int w, int h)`, and achview.cpp's
+`Update(f32 dt)`. On PPC the float travels in f1 and the ints in r4-r7, so any order works; on x86 they share the
+stack. CarUIScreen got x=-80 and h=<bits of dt>, its camera landed at (-2e8, -4.9e8, 2.5e8), and
+TestPointVisibility culled the truck and the backdrop. Traced with temporary prints: the .car loads,
+model->loaded = 1, CarUIModel::Draw runs, the visibility test rejects it. The port patch
+`patches/menucustomview-update-order.patch.txt` uses the header's order in both files. Verified: trucks on the
+turntable with the sky backdrop (`build/t3/evidence/truck_select_fixed.png`). The decomp fix (same codegen on the Wii)
+was sent to TC; delete the patch once it lands.
+
+### HOME menu black frames (open, diagnosed partly)
+While HOME is open (and as it closes), about 1 in 3 sampled frames is fully black: brightness 0 at retrace
+5090/5105/5110 of a Mexico race with HOME at 5000. XFBLOG shows every presentation picks the same XFB (005f1b00), a
+fresh copy each time, and every copy had ~9,175 draws. So a fully drawn copy comes out black; this is not a
+missing XFB or an empty frame. Next: inspect the copy path (GPU copy vs CPU copy, `NICECRASH_CPUCOPY=1`) and HBM's
+own draws (its background capture / dim layer) on a black frame. Log excerpt:
+`build/t3/evidence/home_black_frames_xfblog.txt`.
+
+### Truck select / colour select show no truck (history; fixed above)
 The truck and colour select screens are black with no truck model. Retail's CarUIScreen clears the screen on
 purpose ("this screen has no background right now"), but it should draw the selected truck (caruimod.cpp). The
 `.car` file loads when the screen opens (`DVDOpen Boulder.car`), yet a draw log of that screen
