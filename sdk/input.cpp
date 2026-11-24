@@ -899,6 +899,13 @@ extern "C" int port_autopilot(void) {  // C name: playcar.cpp declares it inside
     return on;
 }
 
+// NICECRASH_UNLOCKALL=1|2 (testing, patches/unlockall): 1 keeps the game's own unlock-all flag set (every cup and
+// truck); 2 also opens every contest and bracket (challenge levels). Scratch saves only: a race run with it can save.
+extern "C" int port_unlockall(void) {
+    static const int v = getenv("NICECRASH_UNLOCKALL") ? atoi(getenv("NICECRASH_UNLOCKALL")) : 0;
+    return v;
+}
+
 // NICECRASH_TUTLEVEL=<n> (testing, patches/autopilot): the profile's Tutorial progress reads as at least lesson n
 // (1 = Drive ... 6 = Cooling Down), so a scripted run can start at a later lesson without replaying the earlier ones.
 extern "C" int port_tutlevel(int level) {

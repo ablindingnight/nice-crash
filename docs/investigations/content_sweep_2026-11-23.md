@@ -166,14 +166,32 @@ start, musD on the track screen. The identical scripts run alone (hp4, musE) did
 this is likely GPU/driver contention between two GL processes, but not proven. Logs:
 `evidence/freeze_hp1*.txt`.
 
+### Locked content via NICECRASH_UNLOCKALL (2026-11-24)
+New test-only switch (patches/unlockall.patch.txt, sdk/input.cpp port_unlockall): `=1` keeps the game's own debug
+unlock-all flag set (lbl_8055D588: the demo menu's choice 13 sets it, the main menu loop clears it), `=2` also makes
+every contest and bracket read as unlocked (fn_8027CEC4 / fn_8027D0E0). Scratch saves only.
+- With it: Excite Race offers Excite / Super Excite / **Mirror**; Challenge offers Normal / **Super**; the Ring and
+  Crush rows take the cursor. The cup screen still prints "Complete the Bronze Cup with a B to unlock" under
+  Silver and up (text only; not yet checked whether they open).
+- Runs (autopilot, hidden), all clean (no crash, panic or unimpl; LumLog paint 0):
+  - **Ring, Super, Finland:** the whole challenge, through to its grade (D).
+  - **Crush, Super, Mexico:** about 1.5 minutes of driving.
+  - **Mirror, Bronze, Mexico "Greenhorn Gulch":** lap 1 with AI trucks, POW and air records.
+  Sheets: build/t3/sweep/{ring,crush,mirror}.
+- Speed: races ran at about 20-25 fps in these runs, menus at about 43 fps. This was measured while the user's
+  local AI model was loading the PC. It is not a port finding; measure again on an idle PC (fps.sh, no LumLog).
+- Stopped on the user's pause, unchecked: Super Excite / Silver-Platinum cups, the locked trucks (Summit, Serpent)
+  in truck select, Gate on Super, other race locations.
+
 ### Not covered yet (next steps)
-- Track "+ Sound Options" / choosing the custom MP3: route = main menu 2, difficulty 2, cup 2, truck 2, then PLUS
-  on the track info screen. Find the exact frame with dense shots first.
-- Super Excite, Silver/Gold/Platinum cups, other locations (Kenya, Finland, China ... as races), Super challenges, Ring
-  and Crush challenges: locked on the available profiles. These need a profile with progress: play the cup through
-  (the autopilot gets grade B in Mexico but misses Fiji's 120 stars), or a save from a real playthrough.
-- Erase Data (scratch save only), HOME menu during a race, pause menu Restart/Exit, long sessions (20+ races in one
-  process, for leaks).
+- Super Excite and the Silver/Gold/Platinum cups, the locked trucks, and the other race locations. Use
+  NICECRASH_UNLOCKALL=2 (above). The input routes are in build/t3/sweep/*.res and the shell history: for
+  difficulty, the default cursor is the last row (Mirror).
+- Erase Data (scratch save only), pause > Exit.
+- The val2 silent exit at retrace 4244 (no `[crash]` report): why the crash handler did not fire. TC asked for
+  this on 11-24; not started before the pause.
+- Covered since this list was written: choosing the custom MP3 (track info > PLUS > SD Card), HOME and pause >
+  Restart during a race, long sessions (40/45-minute runs, no leak). See the sections above.
 
 ### Script notes
 - With working saves, `build/t3/nand_tut` boots to Choose a Profile with one profile. The main menu is at ~frame
