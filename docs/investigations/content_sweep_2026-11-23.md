@@ -42,11 +42,103 @@ running.
   and failed creates/opens (aa91e8b). Runs with the right path write and reload the save.
 - Scripted remote 2 for Versus (aa91e8b).
 
-### Noted, not chased (game's own debug prints, every race)
-`gArtGet(blinker*.img / bar*.art): resource not found`, `texture: missing texture LTube*.tex`,
-`artanim: unmapped string`, `betarace: can't open opt*_kenya.val`, `res: kenya.trk: never referenced ...`.
-These look like retail leftovers (nothing visibly missing on screen). Compare with Dolphin's log if a visual gap
-turns up.
+### "Resource not found" messages: checked, retail behaviour (no port bug)
+The port's debug-log patch shows the game's own debug prints, which retail builds don't print. Each name below was
+looked up in the unpacked archives (`extracted/`) and searched for as raw bytes in every file on the disc
+(`Excite Truck Entire Disc/DATA`):
+
+| Message (per race) | What the disc has | Verdict |
+|---|---|---|
+| `gArtGet(blinkerup/dn/lt/rt.img)` | only `blinkerlt2/rt2.art` in common.res; the `.img` names appear only in main.dol | code asks for art that never shipped |
+| `gArtGet(bar2.art)`, `gArtGet(extruck.art)` | only `ach_bar2.art` (uiaction.res); `extruck.art` only in main.dol | same |
+| `texture: missing texture LTube5/6.tex, Xray.tex, hlparrow.tex, fencepol.tex` | the names are in race.res *model material lists* (e.g. `hlparrow.mod` names `hlparrow.tex`); no such texture files anywhere | models reference textures that weren't shipped |
+| `betarace: can't open opt1_kenya.val` | nowhere on the disc (Kenya_Opt1.trk has `opt1a.val`/`opt1b.val`) | the code's name pattern has no data |
+| `res: kenya.trk: never referenced ...` | files present but unused | informational |
+| `artanim: unmapped integer player_bar` + `unmapped string 1..5` (race start) | artanim.cpp:403: the in-race HUD animation's `#1`..`#5` text slots (the multi-player position bar) get no strings in a one-player race | caller/data behaviour, byte-matched code |
+
+Nothing is visibly missing in any screenshot. The Wii game would hit the same lookups.
+
+## Follow-up (same night, part 2)
+
+### Custom soundtrack in the menus
+- Route: main menu 2 -> difficulty 2 -> cup 2 -> truck 2 -> colour 2 -> track info screen -> PLUS opens Sound Options
+  (Music volume, SFX volume, SD Card). SD Card appears because the music folder has a song.
+- SD Card -> "Select Music for This Track": Default / Random tabs and the list ("1. track1.mp3"). Highlighting a song
+  is a live preview; only 1 (Back) saves the choice (decomp unk_8020F3B4.c fn_802111E4: no case for button 2).
+- The player and the port's music folder work: `NICECRASH_MP3TEST=1500:0` -> `+OpenSd(/T0001.MP3)`,
+  `VF: playing ...track1.mp3`, decoding starts.
+- Not yet proven: the menu choice reaching the race. The race lookup runs at load
+  (`DIAG lookup event 'career_mexico_excite_easy' count 0 entry mode 0 -> idx -1`), but the runs that should have
+  saved the choice stalled or never logged the preview/save (see "Freezes" below). The Options "Race Music" row only
+  offers All Default / All Random (it resets every per-track entry); there is no SD choice there.
+
+### Truck select / colour select show no truck (open, port-side)
+The truck and colour select screens are black with no truck model. Retail's CarUIScreen clears the screen on
+purpose ("this screen has no background right now"), but it should draw the selected truck (caruimod.cpp). The
+`.car` file loads when the screen opens (`DVDOpen Boulder.car`), yet a draw log of that screen
+(`NICECRASH_DRAWLOG=2700`) holds only 11 draws, all 2D UI. The env-map (256x256) and shadow-alpha (640x448) copies
+still run every frame. So the model's own draws never reach the renderer. Listed in ui_textures.md as "not
+investigated"; still open.
+
+### Long session 1 (40 min, one process)
+- No crash. 54,600 frames, but only 6 races (the 2-only script kept replaying Mexico).
+- Memory: private bytes 82 MB at 30 s, 137 MB at 10 min, then flat at 138-142 MB until 40 min (working set
+  ~195 MB). No leak trend.
+- The old flat-green detector flagged ~120 jumps; every saved one was a menu, a green ring gate or foliage. A
+  colour-exact detector was added (below).
+
+### Flash detector: colour-exact (sdk/vi.cpp)
+`[lum]` lines now also give `paint` = the share of pixels near RGB (0, 225, 24), the exact colour of the
+2026-11-17 flashes; > 0.1% flags `PAINT`. `NICECRASH_LUMSAVE=<n>` saves up to n frames, only the PAINT ones.
+Validated on the old repro with the fix switched off (`NICECRASH_NORINGLE=1`, Tutorial Tree Run): 8 frames
+flagged, all 8 the real green bars, no false positives.
+
+### Results of part 2 (final)
+
+**Green flashes: none.** Colour-exact detector on every presented frame, fix on (current build):
+
+| Run | Content | Frames checked | Race/challenge starts | PAINT flags |
+|---|---|---|---|---|
+| trk_mexico | Excite Race Mexico "Greenhorn Gulch" (Retry loop) | 13,105 | 3 | 0 |
+| trk_fiji | Fiji "Atoll Hop" | 12,339 | 3 | 0 |
+| trk_canada2 | Canada | 13,507 | 3 | 0 |
+| trk_canada (picked Scotland) | Scotland "Sylvan Glen" (3 laps) | 11,645 | 3 | 0 |
+| trk_scotland (wrapped) | Mexico / Fiji again | 12,140 | 3 | 0 |
+| long3 (45 min, one process) | Challenge Gate Canada, Retry loop | 68,637 | 47 | 8, all false alarms (below) |
+| total | | 131,373 | 62 | 0 real |
+
+- The 8 long3 flags are one spot of the Canada Gate challenge (11/130 stars, 8.5 s, by the watchtower), hit on 6
+  attempts. The green there is the gate's two light beams, which sit near (0, 225, 24); trees and track draw
+  normally. Sheet: `build/t3/evidence/gate_beam_false_alarms_long3.png`.
+- Detector check with the fix off (`NICECRASH_NORINGLE=1`, Tutorial Tree Run): 8 flags, all real green bars:
+  `build/t3/evidence/detector_validation_fix_off.png`.
+- Earlier, the 40-minute Excite Race run (long, Mexico x6) used only the old detector; its saved frames were menus,
+  ring gates and foliage.
+
+**Leaks: none seen.** long (40 min) and long3 (45 min, 47 challenge starts) each in one process. Private bytes
+rise during the first ~10 min (first loads), then stay flat at 138-142 MB; the working set stays ~193-197 MB
+(`evidence/long_mem.csv`, `long3_mem.csv`).
+
+**Custom soundtrack: works end to end.** Track info -> PLUS -> SD Card -> highlight "track1.mp3" -> 1 (Back)
+saves; then OK starts the race. Log (diagnostic build, run alone): `DIAG preview idx 0`, `DIAG save idx 0`,
+`deity: green flag!`, `+OpenSd(/T0001.MP3)`, `VF: playing ...track1.mp3`, `mp3: starting at W64` (playback). It
+also works when 2 is pressed on the song before Back. The preview only starts once the race runs: the music
+updater runs on race ticks.
+`sdk/vfmusic.cpp` now logs `VF: playing <file>` per song. `sdk/ax.cpp` has `NICECRASH_WAV_SECS` for longer WAV
+recordings. A WAV A/B correlation against the MP3 was inconclusive in a race (engine and effect sounds dominate),
+so the proof is the log.
+
+**HOME and pause: work.** In a Mexico race, the HOME menu opened (Wii Menu / Reset / Close) and closed back into the
+race. Pause showed Resume / Restart / Sound / Quit; Restart restarted the race (countdown); Quit asks "Are you
+sure?" (default No). Minor: the frames right after HOME opens and closes are fully black (a brief black flash),
+`evidence/home_pause_restart.png` frames 5200/5400. Not compared with Dolphin yet.
+
+**Freezes seen only with two test games at once (open, low confidence).** Three runs stopped presenting frames
+while a second test game ran (the 40-minute run, which reads back every frame): hp1 just after pause, hp3 at race
+start, musD on the track screen. The identical scripts run alone (hp4, musE) did not freeze. One more run, val2
+(alone), vanished at retrace 4244 without a `[crash]` report; its rerun (val3) was fine. Testers run one game, so
+this is likely GPU/driver contention between two GL processes, but not proven. Logs:
+`evidence/freeze_hp1*.txt`.
 
 ### Not covered yet (next steps)
 - Track "+ Sound Options" / choosing the custom MP3: route = main menu 2, difficulty 2, cup 2, truck 2, then PLUS

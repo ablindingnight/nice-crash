@@ -323,11 +323,24 @@ static void LumLog() {
                 flat++;
         }
     double green = cnt ? (double)flat / cnt : 0;
+    // The 2026-11-17 green flashes had one exact colour, RGB (0, 225, 24): count pixels near it ("paint"). Unlike the
+    // flat-green rule this ignores menus, ring gates and foliage. A frame with more than 0.1% of them is flagged.
+    long paint = 0;
+    for (int y = 0; y < g_h; y += 2)
+        for (int x = 0; x < g_w; x += 2) {
+            const unsigned char* p = px + (y * g_w + x) * 4;
+            if (p[0] <= 14 && abs(p[1] - 225) <= 16 && abs(p[2] - 24) <= 16) paint++;
+        }
+    double paintShare = cnt ? (double)paint / cnt : 0;
+    bool paintFlash = paintShare > 0.001;
     static double lastGreen = -1;
     static int saved;
+    static const int saveCap = getenv("NICECRASH_LUMSAVE") ? atoi(getenv("NICECRASH_LUMSAVE")) : 8;
     bool jump = lastGreen >= 0 && green > lastGreen * 1.5 + 0.005;
-    fprintf(stderr, "[lum] retrace %u mean %ld green %.4f%s\n", g_retrace, n ? sum / n : 0, green, jump ? " JUMP" : "");
-    if (jump && saved < 8) {
+    fprintf(stderr, "[lum] retrace %u mean %ld green %.4f paint %.4f%s%s\n", g_retrace, n ? sum / n : 0, green, paintShare,
+            jump ? " JUMP" : "", paintFlash ? " PAINT" : "");
+    // NICECRASH_LUMSAVE=<n>: save up to n frames, only those with the flash colour (else the first 8 jumps or flashes).
+    if ((getenv("NICECRASH_LUMSAVE") ? paintFlash : (jump || paintFlash)) && saved < saveCap) {
         saved++;
         char path[64];
         snprintf(path, sizeof path, "build/t3/flash_%u.txt", g_retrace);

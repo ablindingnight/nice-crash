@@ -170,6 +170,7 @@ void* VFOpenFile(const char* path, const char* mode) {
     std::wstring p = Resolve(path);
     FILE* f = _wfopen(p.c_str(), L"rb");
     if (!f) sdk_log("VF: can't open %s", Utf8(p).c_str());
+    else sdk_log("VF: playing %s", Utf8(p).c_str());  // one line per song started (custom soundtrack checks)
     return f;
 }
 s32 VFCloseFile(void* fp) { return fp ? fclose((FILE*)fp) : -1; }

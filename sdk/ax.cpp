@@ -4,7 +4,7 @@
 // a voice's current address (VPB+0x1BC) sees it advance. The game's AX frame callback runs once per 96-sample
 // frame (3 ms), paced by the retrace (sdk_ax_tick). Output goes through waveOut (winmm) from a ring buffer.
 // Not emulated yet: the aux (reverb) sends, surround, the low-pass filter and the Wii Remote speaker
-// (AXRmtGetSamples reports no samples). NICECRASH_WAV=<file>: also write the mix to a WAV file (first 60 s).
+// (AXRmtGetSamples reports no samples). NICECRASH_WAV=<file>: also write the mix to a WAV file (first 60 s; NICECRASH_WAV_SECS=<n> for longer).
 // NICECRASH_MUTE: no output device.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -294,7 +294,8 @@ void OpenOutput() {
 void Push(const s32* acc, int n) {
     s16 out[kFrame * 2];
     for (int i = 0; i < n * 2; i++) out[i] = (s16)(acc[i] > 32767 ? 32767 : acc[i] < -32768 ? -32768 : acc[i]);
-    if (g_wav && g_wavFrames < (u32)kRate * 60) {
+    static const u32 wavSecs = getenv("NICECRASH_WAV_SECS") ? (u32)atoi(getenv("NICECRASH_WAV_SECS")) : 60;
+    if (g_wav && g_wavFrames < (u32)kRate * wavSecs) {
         fwrite(out, 4, n, g_wav);
         g_wavFrames += n;
         if (g_wavFrames % (kRate / 2) < (u32)n) {  // keep the header current (runs are often killed)
