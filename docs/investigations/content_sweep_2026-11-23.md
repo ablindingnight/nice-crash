@@ -182,3 +182,18 @@ this is likely GPU/driver contention between two GL processes, but not proven. L
 - Challenge: difficulty (Normal/Super), truck colour, Select Challenge list (Gate Canada/China, Ring Finland/Fiji,
   Crush Mexico/Scotland).
 - Run at most 3 test games at once: 4 drop each to ~35 fps.
+
+## Regression pass on the final build (2026-11-24, port 2e32ad8, decomp pin 1e13413fb4)
+Test exe built from 2e32ad8. Every run had the colour-exact flash detector on, and every run ended by the time
+limit with the game still running: no crash, panic or unimpl exit.
+
+| Check | Result |
+|---|---|
+| Excite Race Mexico | full race, 1st, grade B, achievement screen, next race's colour select. 5,919 frames, 0 flash flags |
+| Fiji | full race to the finish bonus, next race started. 7,630 frames, 0 flags (`evidence/regression_fiji.png`) |
+| Canada | raced to lap 2/2 within the time limit. 5,266 frames, 0 flags (plus 4,974 in a second Canada run) |
+| Scotland | raced to lap 3/3. 5,225 frames, 0 flags |
+| Save and reload | the Mexico run's save, booted again: profile loads, Bronze shows 1/4 (`evidence/regression_reload.png`) |
+| Custom soundtrack | track info > PLUS > SD Card > song > Back: after the green flag `+OpenSd(/T0001.MP3)`, `VF: playing ...track1.mp3` |
+| HOME / pause | HOME opened and closed in a race with 0 black frames in 45 samples; pause > Restart restarted the race (its one dark frame is the normal fade) (`evidence/regression_home_pause.png`) |
+| Truck select | trucks and backdrop shown without the old patch (decomp 1e13413fb4) |
