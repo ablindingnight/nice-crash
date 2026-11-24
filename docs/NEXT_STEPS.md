@@ -66,6 +66,9 @@
 - Debug switches: NICECRASH_LUMLOG (green-flash detector), NICECRASH_SKIPINVIS, NICECRASH_NORINGLE,
   NICECRASH_PAUSETEST / NICECRASH_NOPAUSECLOCK, NICECRASH_ENHANCE_PLAYTEST (launcher --enhance),
   NICECRASH_VIDEODUMP_MOVIE, NICECRASH_AUTOPILOT=1|2.
+- NICECRASH_UNLOCKALL=1|2 (testing only, patches/unlockall): sets the game's debug unlock-all flag (=2 also opens
+  every contest). Off unless the variable is set, so normal play is retail. Use with scratch saves (NC_NAND) only:
+  a race run with it can write the save. The launcher never sets it.
 
 ## Drop the build-on-the-tester's-PC step (no zig/Python in the package), started 2026-11-23
 Why: the package ships source + zig + Python because NiceCrashGame.exe compiled in tables made from the player's
