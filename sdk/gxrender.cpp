@@ -1328,14 +1328,16 @@ bool GpuCopy(EfbCopy& c, u32 dst, int real, bool inten, int px0, int py0, int pw
           vBot = 1.0f - (float)(py0 + ph) / wh;
     QuadFromEfb(u0, u1, vTop, vBot);
     if (ram) {
-        static GLuint small;
-        static int sw, sh;
-        if (!small) glGenTextures(1, &small);
-        if (sw != tw || sh != th) {
+        // The readback target at the copy's RAM size: one texture per size, created once. A single shared texture
+        // re-specified whenever the size changed (twice a frame in the HOME menu: 640x448 shadow alpha and the
+        // 512x512 ground layer) while asynchronous PBO reads from it were still in flight gave ~9% fully black
+        // frames there (2026-11-24, content_sweep_2026-11-23.md).
+        static std::unordered_map<u32, GLuint> smalls;
+        GLuint& small = smalls[(u32)tw << 16 | (u32)th];
+        if (!small) {
+            glGenTextures(1, &small);
             glBindTexture(GL_TEXTURE_2D, small);
             glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, tw, th, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-            sw = tw;
-            sh = th;
         }
         if (xfb_target_tex(small, tw, th)) {
             glBindTexture(GL_TEXTURE_2D, xfb_efb_color());

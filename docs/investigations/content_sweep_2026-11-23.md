@@ -84,13 +84,19 @@ model->loaded = 1, CarUIModel::Draw runs, the visibility test rejects it. The po
 turntable with the sky backdrop (`build/t3/evidence/truck_select_fixed.png`). The decomp fix (same codegen on the Wii)
 was sent to TC; delete the patch once it lands.
 
-### HOME menu black frames (open, diagnosed partly)
-While HOME is open (and as it closes), about 1 in 3 sampled frames is fully black: brightness 0 at retrace
-5090/5105/5110 of a Mexico race with HOME at 5000. XFBLOG shows every presentation picks the same XFB (005f1b00), a
-fresh copy each time, and every copy had ~9,175 draws. So a fully drawn copy comes out black; this is not a
-missing XFB or an empty frame. Next: inspect the copy path (GPU copy vs CPU copy, `NICECRASH_CPUCOPY=1`) and HBM's
-own draws (its background capture / dim layer) on a black frame. Log excerpt:
-`build/t3/evidence/home_black_frames_xfblog.txt`.
+### HOME menu black frames: FIXED 2026-11-24
+While HOME is open (and as it closes), ~9% of presented frames were fully black: 17 of 189 and 18 of 198 sampled
+frames, Mexico race, HOME at retrace 5000. A/B tests, each with HOME held open for ~2,000 frames:
+- `NICECRASH_CPUCOPY=1` or `NICECRASH_NOCOPYRAM=1` (GPU copies without their RAM image): 0 black;
+- skipping the RAM image of either big copy alone (640x448 shadow alpha `009dba00`, 512x512 ground layer
+  `1289fc00`): 0 black;
+- GpuCopy rendered every RAM readback through one shared static texture, re-specified with glTexImage2D whenever
+  the size changed. In the HOME loop that happens twice a frame (640x448, then 512x512) while asynchronous PBO
+  reads from it are still in flight. One readback texture per size: 0 of 197; the same build with the shared
+  texture: 18 of 198.
+Fix: `sdk/gxrender.cpp` keeps one readback texture per copy size, created once. Final check: 0 of 263 frames
+over a race and ~2,000 frames of HOME (`build/t3/evidence/home_menu_fixed.png`). It was likely a driver-level
+hazard (NVIDIA); a race against in-flight reads could also hit other screens with mixed copy sizes.
 
 ### Truck select / colour select show no truck (history; fixed above)
 The truck and colour select screens are black with no truck model. Retail's CarUIScreen clears the screen on
