@@ -59,3 +59,6 @@ static inline int __mulhw(int a, int b) { return (int)(((long long)a * b) >> 32)
 static inline double __frsqrte(double x) { return 1.0 / __builtin_sqrt(x); }
 static inline float __fres(float x) { return 1.0f / x; }
 
+// MWCC's memcpy intrinsic (an inline word copy on the Wii), called by name in game code (carbody fn_80182DF4).
+#define __memcpy __builtin_memcpy
+
