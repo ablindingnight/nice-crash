@@ -128,12 +128,15 @@ def rewrite(text, where=''):
         out = re.sub(r'(?m)^[ \t]*extern\b[^;{}()=#]*\b%s\s*\[[^;=]*;[ \t]*\n?' % re.escape(leaf), '', out)
     if top_macros:
         incs = list(re.finditer(r'(?m)^[ \t]*#[ \t]*include\b[^\n]*\n', out))
-        if not incs:
-            raise SystemExit('dumptables: %s: no #include to put the early macros after' % where)
         uses = [re.search(r'(?<![\w.>])%s\b' % re.escape(lf), out) for _, lf in top_macros]
         first_use = min(u.start() for u in uses if u) if any(uses) else len(out)
-        incs = [i for i in incs if i.end() <= first_use] or incs[:1]
-        at = incs[-1].end()
+        if incs:
+            incs = [i for i in incs if i.end() <= first_use] or incs[:1]
+            at = incs[-1].end()
+        else:
+            # A self-contained unit with no #include (collisionsound, 2026-12-02): the #defines go on their own
+            # lines just before the line of the first use (preprocessor lines are fine even inside a function).
+            at = out.rfind('\n', 0, first_use) + 1
         out = out[:at] + '\n'.join(m for m, _ in top_macros) + '\n' + out[at:]
     if 'dumpdata/' in out:
         raise SystemExit('dumptables: %s: a dumpdata include is left after the rewrite' % where)
