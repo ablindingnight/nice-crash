@@ -1,5 +1,10 @@
 # Next steps (written 2026-11-17, end of night)
 
+## Update 2026-12-08
+- Pinned to decomp cb107e2e81 (100% matched). Regression sweep clean; custom MP3 and audio by ear not retested.
+- Race speed is right (it follows the clock), but races draw about 20 ms per frame. Next: vertex transform, lighting
+  and texgen in the vertex shader. Measure with NICECRASH_FRAMETIME=1 and NICECRASH_SPEEDLOG=1.
+
 ## Where things stand
 - Port master is at `3c8b68f` (nothing pushed); decomp pin `cf6990eea`.
 - Live tester zip: `NiceCrash-2026-11-17-9e9d7ae.zip` on mossywilliams.com behind the hidden "byte" link

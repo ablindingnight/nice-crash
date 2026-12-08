@@ -78,7 +78,7 @@ bool NextSample(u8* v, s16* out) {
                 static unsigned hdrs, bad;
                 hdrs++;
                 if ((*h >> 4) > 7 || (*h & 15) > 12) bad++;
-                if (getenv("NICECRASH_AXLOG") && (hdrs & 0xFFFF) == 0)
+                if ((hdrs & 0xFFFF) == 0 && getenv("NICECRASH_AXLOG"))  // getenv per header was 5% of a race frame
                     fprintf(stderr, "[ax] adpcm headers %u, out of range %u\n", hdrs, bad);
             }
             cur += 2;
