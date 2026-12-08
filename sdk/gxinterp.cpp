@@ -59,7 +59,7 @@ static void LoadBP(u32 v) {
         return;
     }
     u32 nv = (g_gx.bp[reg] & ~mask) | (v & mask);
-    if (nv != g_gx.bp[reg]) gxr_state_dirty();
+    if (nv != g_gx.bp[reg]) gxr_regs_dirty();
     g_gx.bp[reg] = nv;
     mask = 0xFFFFFF;
     if (reg >= 0xE0 && reg <= 0xE7) ((v >> 23) & 1 ? g_gx.tevKonst : g_gx.tevReg)[reg - 0xE0] = v & 0xFFFFFF;

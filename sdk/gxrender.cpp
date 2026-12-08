@@ -443,16 +443,8 @@ bool BindTexMap(int m) {
 }
 
 // ---- render state ----
-void ApplyState() {
-    int ww, wh;
-    sdk_vi_window_size(&ww, &wh);
-    xfb_bind_efb(ww, wh);  // draw into the off-screen EFB (sdk/xfb.cpp)
-    glViewport(0, 0, ww, wh);
-    glMatrixMode(GL_PROJECTION);
-    glLoadIdentity();
-    glOrtho(0, 640, 480, 0, 0, -16777215.0);  // EFB pixels; depth = GX z / 2^24
-    glMatrixMode(GL_MODELVIEW);
-    glLoadIdentity();
+const GLenum kCompare[8] = {GL_NEVER, GL_LESS, GL_EQUAL, GL_LEQUAL, GL_GREATER, GL_NOTEQUAL, GL_GEQUAL, GL_ALWAYS};
+void ApplyScissor(int ww, int wh) {
     // Scissor (BP 0x20/0x21, +342 offset).
     u32 tl = g_gx.bp[0x20], br = g_gx.bp[0x21];
     int x0 = (int)((tl >> 12) & 0x7FF) - 342, y0 = (int)(tl & 0x7FF) - 342;
@@ -463,28 +455,66 @@ void ApplyState() {
     } else {
         glDisable(GL_SCISSOR_TEST);
     }
-    // Blend (BP 0x41 PE_CMODE0, 0x42 PE_CMODE1, 0x43 pixel format).
-    gxt_blend(g_gx.bp[0x41], g_gx.bp[0x42], g_gx.bp[0x43]);
+}
+void ApplyDepth() {
     // Depth (BP 0x40 PE_ZMODE).
     u32 zm = g_gx.bp[0x40];
-    static const GLenum zf[8] = {GL_NEVER, GL_LESS, GL_EQUAL, GL_LEQUAL, GL_GREATER, GL_NOTEQUAL, GL_GEQUAL, GL_ALWAYS};
     if (zm & 1) {
         glEnable(GL_DEPTH_TEST);
-        glDepthFunc(zf[(zm >> 1) & 7]);
+        glDepthFunc(kCompare[(zm >> 1) & 7]);
     } else {
         glDisable(GL_DEPTH_TEST);
     }
     glDepthMask((zm >> 4) & 1);
+}
+void ApplyAlpha() {
     // Alpha compare (BP 0xF3), first comparison only.
     u32 ac = g_gx.bp[0xF3];
     int comp0 = (ac >> 16) & 7;
     if (comp0 != 7) {
         glEnable(GL_ALPHA_TEST);
-        glAlphaFunc(zf[comp0], (ac & 0xFF) / 255.0f);
+        glAlphaFunc(kCompare[comp0], (ac & 0xFF) / 255.0f);
     } else {
         glDisable(GL_ALPHA_TEST);
     }
+}
+// What ApplyState last set, for ApplyChanged.
+u32 g_applied[6];
+int g_appliedW, g_appliedH;
+void NoteApplied(int ww, int wh) {
+    static const u8 reg[6] = {0x20, 0x21, 0x40, 0x41, 0x42, 0x43};
+    for (int i = 0; i < 6; i++) g_applied[i] = g_gx.bp[reg[i]];
+    g_appliedW = ww;
+    g_appliedH = wh;
+}
+void ApplyState() {
+    int ww, wh;
+    sdk_vi_window_size(&ww, &wh);
+    xfb_bind_efb(ww, wh);  // draw into the off-screen EFB (sdk/xfb.cpp)
+    glViewport(0, 0, ww, wh);
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(0, 640, 480, 0, 0, -16777215.0);  // EFB pixels; depth = GX z / 2^24
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    ApplyScissor(ww, wh);
+    gxt_blend(g_gx.bp[0x41], g_gx.bp[0x42], g_gx.bp[0x43]);
+    ApplyDepth();
+    ApplyAlpha();
     glDisable(GL_CULL_FACE);
+    NoteApplied(ww, wh);
+}
+// The same when only GX registers changed since (the target, viewport and matrices do not depend on them).
+void ApplyChanged() {
+    int ww, wh;
+    sdk_vi_window_size(&ww, &wh);
+    if (ww != g_appliedW || wh != g_appliedH) return ApplyState();
+    const u32* a = g_applied;
+    const u32* bp = g_gx.bp;
+    if (a[0] != bp[0x20] || a[1] != bp[0x21]) ApplyScissor(ww, wh);
+    if (a[3] != bp[0x41] || a[4] != bp[0x42] || a[5] != bp[0x43]) gxt_blend(bp[0x41], bp[0x42], bp[0x43]);
+    if (a[2] != bp[0x40]) ApplyDepth();
+    NoteApplied(ww, wh);
 }
 
 // Transform one position by the XF matrix at row `pn`, the projection and the viewport -> EFB x, y, z, w.
@@ -786,9 +816,102 @@ static Buf<unsigned> g_batchIdx;  // triangles as indices into g_batch
 static unsigned g_nFlush, g_nApply, g_nDraw, g_nVtx, g_nVtxNew;  // per display frame (NICECRASH_FRAMETIME)
 static bool g_stateDirty = true, g_batchValid, g_bTev, g_bTexOn;
 static int g_bNTex;
+static bool g_glUnknown = true;  // GL state not (only) what ApplyState left
 static inline int BvStride(int nTex) { return 24 + 8 * (nTex > 0 ? nTex : 0); }
 
-void gxr_state_dirty() { g_stateDirty = true; }
+void gxr_state_dirty() { g_stateDirty = g_glUnknown = true; }
+void gxr_regs_dirty() { g_stateDirty = true; }
+
+// What a batch's GL state depends on: the BP registers the draw code reads and the TEV colours, as they were when it was
+// set up. Registers often change and change back between draws, and others (copy setup, tokens, texture scales) do not
+// matter to drawing: the batch then goes on. NICECRASH_FULLSTATE=1: all the state at every register change, as before.
+// NICECRASH_STATECHECK=1: each time only part of the GL state is set, or none, it is compared with setting all of it.
+static const bool g_stateCheck = getenv("NICECRASH_STATECHECK") != nullptr;
+static bool g_checkNow;
+struct GLState {
+    GLint v[64];
+};
+static GLState g_stateBefore;
+static GLState ReadGLState() {
+    GLState s{};
+    int n = 0;
+    auto num = [&](GLenum e, int k = 1) {
+        glGetIntegerv(e, s.v + n);
+        n += k;
+    };
+    num(GL_VIEWPORT, 4);
+    num(0x8CA6);  // framebuffer
+    num(0x8B8D);  // program
+    num(0x84E0);  // active texture
+    const bool sc = glIsEnabled(GL_SCISSOR_TEST), bl = glIsEnabled(GL_BLEND), z = glIsEnabled(GL_DEPTH_TEST),
+               at = glIsEnabled(GL_ALPHA_TEST), lo = glIsEnabled(GL_COLOR_LOGIC_OP);
+    s.v[n++] = sc | bl << 1 | z << 2 | at << 3 | lo << 4 | glIsEnabled(GL_CULL_FACE) << 5 | glIsEnabled(GL_TEXTURE_2D) << 6;
+    // Settings of something that is off do not count.
+    if (sc) num(GL_SCISSOR_BOX, 4); else n += 4;
+    if (bl) { num(0x80C9); num(0x80C8); num(0x80CB); num(0x80CA); num(0x8009); num(0x883D); num(0x8005, 4); } else n += 10;
+    if (z) num(GL_DEPTH_FUNC); else n++;
+    if (at) { num(GL_ALPHA_TEST_FUNC); num(GL_ALPHA_TEST_REF); } else n += 2;
+    if (lo) num(GL_LOGIC_OP_MODE); else n++;
+    num(GL_DEPTH_WRITEMASK);
+    num(GL_COLOR_WRITEMASK, 4);
+    GLint act = s.v[6];
+    for (int st = 0, done = 0; st < (int)((g_gx.bp[0x00] >> 10) & 15) + 1; st++) {
+        u32 o = g_gx.bp[0x28 + st / 2] >> ((st & 1) * 12);
+        int m = o & 7;
+        if (!((o >> 6) & 1) || (done >> m) & 1) continue;
+        done |= 1 << m;
+        gxt_active_texture(m);
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &s.v[40 + m]);
+    }
+    for (int i = 0, nInd = (g_gx.bp[0x00] >> 16) & 7; i < nInd && i < 4; i++) {
+        int m = (g_gx.bp[0x27] >> (6 * i)) & 7;
+        gxt_active_texture(m);
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &s.v[40 + m]);
+    }
+    gxt_active_texture(act - 0x84C0);
+    return s;
+}
+static void CheckGLState() {
+    GLState now = ReadGLState();
+    static unsigned ok, bad;
+    if (!memcmp(&now, &g_stateBefore, sizeof now)) ok++;
+    else if (bad++ < 20) {
+        fprintf(stderr, "[statecheck] frame %d:", g_frameNo);
+        for (int i = 0; i < 64; i++)
+            if (now.v[i] != g_stateBefore.v[i]) fprintf(stderr, " [%d] %x|%x", i, g_stateBefore.v[i], now.v[i]);
+        fprintf(stderr, "\n");
+    }
+    static int at;
+    if (g_frameNo / 300 != at) {
+        at = g_frameNo / 300;
+        fprintf(stderr, "[statecheck] frame %d: %u the same, %u different\n", g_frameNo, ok, bad);
+    }
+}
+struct DrawRegs {
+    u32 bp[128], tev[16];
+};
+static DrawRegs g_drawRegs;
+static void ReadDrawRegs(DrawRegs& d) {
+    static u8 list[128];
+    static int n;
+    if (!n) {
+        auto add = [](int a, int b) { for (int r = a; r <= b; r++) list[n++] = (u8)r; };
+        add(0x00, 0x00); add(0x06, 0x0E); add(0x10, 0x1F); add(0x20, 0x21); add(0x25, 0x2F); add(0x40, 0x43);
+        add(0x80, 0x83); add(0x88, 0x8B); add(0x94, 0x9B); add(0xA0, 0xA3); add(0xA8, 0xAB); add(0xB4, 0xBB);
+        add(0xC0, 0xDF); add(0xF3, 0xF3); add(0xF6, 0xFD);
+    }
+    for (int i = 0; i < n; i++) d.bp[i] = g_gx.bp[list[i]];
+    for (int i = n; i < 128; i++) d.bp[i] = 0;
+    memcpy(d.tev, g_gx.tevReg, 32);
+    memcpy(d.tev + 8, g_gx.tevKonst, 32);
+}
+static bool SameDrawRegs() {
+    DrawRegs now;
+    ReadDrawRegs(now);
+    if (!memcmp(&now, &g_drawRegs, sizeof now)) return true;
+    g_drawRegs = now;
+    return false;
+}
 
 void gxr_flush_batch() {
     g_reuse++;
@@ -806,8 +929,9 @@ void gxr_flush_batch() {
 void gxr_end_batch() {
     gxr_flush_batch();
     if (g_batchValid && g_bTev) gxt_end();
+    gxt_arrays_reset();
     g_batchValid = false;
-    g_stateDirty = true;
+    gxr_state_dirty();
 }
 
 static u32 g_drawsSinceCopy;  // draws since the last display copy (an empty copy is not shown, see gxr_copy)
@@ -995,33 +1119,65 @@ void gxr_draw(int prim, int vat, int count, const u8* data) {
     int texMap = order & 7, texCoord = (order >> 3) & 7;
     int nStages = ((g_gx.bp[0x00] >> 10) & 15) + 1, nTexGens = g_gx.bp[0x00] & 15;
     g_nDraw++;
+    static const bool fullState = NC_ENV("NICECRASH_FULLSTATE") != nullptr;
+    struct Bound { u32 r[4]; bool known, ok; };
+    static Bound bound[8];
+    if (g_stateDirty && g_batchValid && !g_glUnknown && !fullState && SameDrawRegs()) {
+        g_stateDirty = false;
+        if (g_stateCheck) {  // checked: set up in full, which must change nothing
+            gxr_flush_batch();
+            g_stateBefore = ReadGLState();
+            g_stateDirty = g_glUnknown = true;
+            g_checkNow = true;
+        }
+    }
+  setUp:
     if (g_stateDirty || !g_batchValid) {
         g_nApply++;
         gxr_flush_batch();
         bool texOk[8] = {};
         bool tried[8] = {};
+        // Texture maps whose registers are as they were when they were bound stay bound (unit m = map m).
+        if (g_glUnknown || fullState) memset(bound, 0, sizeof bound);
+        auto bind = [&](int m) {
+            int k = (m < 4 ? 0x80 : 0xA0) + (m & 3);
+            u32 r[4] = {g_gx.bp[k], g_gx.bp[k + 8], g_gx.bp[k + 0x14], g_gx.bp[k + 0x18]};
+            Bound& b = bound[m];
+            if (!b.known || memcmp(b.r, r, sizeof r)) {
+                gxt_active_texture(m);
+                memcpy(b.r, r, sizeof r);
+                b.ok = BindTexMap(m);
+                b.known = b.ok;
+            }
+            texOk[m] = b.ok;
+        };
         for (int st = 0; st < nStages; st++) {
             u32 o = g_gx.bp[0x28 + st / 2] >> ((st & 1) * 12);
             int m = o & 7;
             if (!((o >> 6) & 1) || tried[m]) continue;
             tried[m] = true;
-            gxt_active_texture(m);
-            texOk[m] = BindTexMap(m);
+            bind(m);
         }
         for (int i = 0, nInd = (g_gx.bp[0x00] >> 16) & 7; i < nInd && i < 4; i++) {  // indirect stages' maps
             int m = (g_gx.bp[0x27] >> (6 * i)) & 7;
             if (tried[m]) continue;
             tried[m] = true;
-            gxt_active_texture(m);
-            texOk[m] = BindTexMap(m);
+            bind(m);
         }
         gxt_active_texture(0);
-        ApplyState();
+        const bool full = g_glUnknown || fullState, wasTev = g_bTev;
+        if (full) ApplyState();
+        else ApplyChanged();
         g_bTev = gxt_begin(texOk);
+        // The fixed-function texture and alpha test: off with a TEV program, and still off if the last batch had one.
+        if (!g_bTev && !full) ApplyAlpha();
+        const bool fixedOff = g_bTev && wasTev && !full;
         if (!g_bTev) gxt_end();
-        if (g_bTev) glDisable(GL_ALPHA_TEST);
+        if (g_bTev && !fixedOff) glDisable(GL_ALPHA_TEST);
         g_bTexOn = !g_bTev && ((order >> 6) & 1) && BindTexMap(texMap);
-        if (g_bTev) {
+        if (!g_bTev) memset(bound, 0, sizeof bound);  // unit 0 now holds texMap
+        if (fixedOff) {
+        } else if (g_bTev) {
             glDisable(GL_TEXTURE_2D);
         } else if (g_bTexOn) {
             glEnable(GL_TEXTURE_2D);
@@ -1030,8 +1186,19 @@ void gxr_draw(int prim, int vat, int count, const u8* data) {
             glDisable(GL_TEXTURE_2D);
         }
         g_bNTex = g_bTev ? (nTexGens < 8 ? nTexGens : 8) : g_bTexOn ? 1 : 0;
-        g_stateDirty = false;
+        g_stateDirty = g_glUnknown = false;
         g_batchValid = true;
+        ReadDrawRegs(g_drawRegs);
+        if (g_stateCheck) {
+            if (g_checkNow) {
+                g_checkNow = false;
+                CheckGLState();
+            } else if (!full) {
+                g_stateBefore = ReadGLState();
+                g_stateDirty = g_glUnknown = g_checkNow = true;
+                goto setUp;
+            }
+        }
     }
     bool tev = g_bTev, texOn = g_bTexOn;
 
@@ -1370,7 +1537,7 @@ void gxr_host_quad(unsigned tex, float x0, float y0, float x1, float y1) {
     if (cubic) gxt_copy_end();
     glDisable(GL_TEXTURE_2D);
     g_drawsSinceCopy++;
-    g_stateDirty = true;
+    gxr_state_dirty();
 }
 
 void gxr_resolve_copies() {
@@ -1463,7 +1630,7 @@ bool GpuCopy(EfbCopy& c, u32 dst, int real, bool inten, int px0, int py0, int pw
     xfb_bind_efb(ww, wh);
     c.bytes = (size_t)((tw + 7) & ~7) * ((th + 7) & ~7) * kCopyBpp[real] / 8;
     if (!c.pending) c.ramSum = Checksum(Phys(dst), c.bytes);
-    g_stateDirty = true;
+    gxr_state_dirty();
     return true;
 }
 
@@ -1661,6 +1828,6 @@ void gxr_copy(u32 bp52) {
         glClearDepth(z / 16777215.0);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         glDisable(GL_SCISSOR_TEST);
-        g_stateDirty = true;  // masks and scissor changed under the batch state
+        gxr_state_dirty();  // masks and scissor changed under the batch state
     }
 }

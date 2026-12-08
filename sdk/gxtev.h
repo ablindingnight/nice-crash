@@ -14,6 +14,7 @@ void gxt_color1(const u8 c[4]);
 // idx: draw nIdx indexed vertices (the batch keeps strip/fan vertices once) instead of the first n.
 void gxt_draw_arrays(unsigned mode, const void* base, int stride, int n, int nTex, const unsigned* idx = nullptr,
                      int nIdx = 0);
+void gxt_arrays_reset();  // leaves the vertex arrays off (other code draws next)
 // PE blend state (BP 0x41/0x42/0x43) as GL blend/logic-op/colour-mask state.
 void gxt_blend(u32 cmode0, u32 cmode1, u32 pe_ctrl);
 // EFB -> texture copy on the GPU: binds a program that converts the EFB colour sampled from texture unit 0 into what

@@ -564,7 +564,149 @@ void gxt_color1(const u8 c[4]) { p_glVertexAttrib4f(6, c[0] / 255.0f, c[1] / 255
 
 // One draw of batched vertices (sdk/gxrender.cpp): per vertex, float4 clip position at 0, colour 0 (u8x4) at 16,
 // colour 1 (u8x4, the TEV programs' col1in) at 20 and nTex float2 texture coordinates from 24.
+//
+// Drawn from a buffer the driver keeps mapped (ARB_buffer_storage), written round and round: client arrays made the
+// driver copy them at every draw and set the arrays up each time. A fence per quarter keeps the CPU from overwriting
+// what the GPU has yet to read. Without the extension, or with NICECRASH_NOVBO=1: client arrays.
+namespace {
+#define GL_ARRAY_BUFFER_ 0x8892
+#define GL_ELEMENT_ARRAY_BUFFER_ 0x8893
+typedef void(APIENTRY* GenBuf_t)(GLsizei, GLuint*);
+typedef void(APIENTRY* BindBuf_t)(GLenum, GLuint);
+typedef void(APIENTRY* BufStorage_t)(GLenum, INT_PTR, const void*, GLbitfield);
+typedef void*(APIENTRY* MapRange_t)(GLenum, INT_PTR, INT_PTR, GLbitfield);
+typedef void*(APIENTRY* Fence_t)(GLenum, GLbitfield);
+typedef GLenum(APIENTRY* WaitSync_t)(void*, GLbitfield, unsigned long long);
+typedef void(APIENTRY* DelSync_t)(void*);
+typedef void(APIENTRY* DrawBase_t)(GLenum, GLuint, GLuint, GLsizei, GLenum, const void*, GLint);
+BindBuf_t s_bind;
+Fence_t s_fence;
+WaitSync_t s_wait;
+DelSync_t s_del;
+DrawBase_t s_draw;
+struct Ring {  // vertices or indices
+    GLuint id;
+    unsigned char* p;
+    size_t size, at;
+    void* fence[4];
+    // Room for n bytes at a multiple of `align`; returns its offset, or -1 when n is too big for the ring.
+    INT_PTR Take(size_t n, size_t align) {
+        const size_t q = size / 4;
+        if (n + align > q) return -1;
+        size_t start = (at + align - 1) / align * align, cur = at / q;
+        if (start / q != (start + n - 1) / q) start = ((start / q + 1) * q + align - 1) / align * align;  // in one quarter
+        if (start + n > size) start = 0;
+        for (size_t to = start / q; cur != to;) {
+            Leave(cur);
+            cur = (cur + 1) % 4;
+            Enter(cur);
+        }
+        at = start + n;
+        if (at >= size) at = size - 1;
+        return (INT_PTR)start;
+    }
+    void Leave(size_t i) {
+        if (fence[i]) s_del(fence[i]);
+        fence[i] = s_fence(0x9117 /* SYNC_GPU_COMMANDS_COMPLETE */, 0);
+    }
+    void Enter(size_t i) {
+        if (!fence[i]) return;
+        s_wait(fence[i], 1 /* flush */, 1000000000ull);
+        s_del(fence[i]);
+        fence[i] = nullptr;
+    }
+};
+Ring s_vtx, s_idx;
+bool Stream() {
+    static int ok = -1;
+    if (ok >= 0) return ok;
+    ok = 0;
+    if (NC_ENV("NICECRASH_NOVBO") || !Load()) return false;
+    auto gen = (GenBuf_t)(void*)wglGetProcAddress("glGenBuffers");
+    s_bind = (BindBuf_t)(void*)wglGetProcAddress("glBindBuffer");
+    auto storage = (BufStorage_t)(void*)wglGetProcAddress("glBufferStorage");
+    auto map = (MapRange_t)(void*)wglGetProcAddress("glMapBufferRange");
+    s_fence = (Fence_t)(void*)wglGetProcAddress("glFenceSync");
+    s_wait = (WaitSync_t)(void*)wglGetProcAddress("glClientWaitSync");
+    s_del = (DelSync_t)(void*)wglGetProcAddress("glDeleteSync");
+    s_draw = (DrawBase_t)(void*)wglGetProcAddress("glDrawRangeElementsBaseVertex");
+    if (!gen || !s_bind || !storage || !map || !s_fence || !s_wait || !s_del || !s_draw) return false;
+    const GLbitfield flags = 0x02 | 0x40 | 0x80;  // write, persistent, coherent
+    auto make = [&](Ring& r, GLenum target, size_t size) {
+        gen(1, &r.id);
+        s_bind(target, r.id);
+        storage(target, (INT_PTR)size, nullptr, flags);
+        r.p = (unsigned char*)map(target, 0, (INT_PTR)size, flags);
+        r.size = size;
+        s_bind(target, 0);
+        return r.p != nullptr;
+    };
+    ok = make(s_vtx, GL_ARRAY_BUFFER_, 32u << 20) && make(s_idx, GL_ELEMENT_ARRAY_BUFFER_, 16u << 20);
+    fprintf(stderr, "[gl] vertex streaming %s\n", ok ? "on" : "failed: client arrays");
+    return ok;
+}
+// The vertex arrays as the last streamed draw left them (kept set up until other code runs: gxt_arrays_reset).
+int s_stride, s_nTex;
+void ArraysOff() {
+    if (!s_stride) return;
+    for (int i = 0; i < s_nTex; i++) {
+        p_glClientActiveTexture(GL_TEXTURE0_ + i);
+        glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+    }
+    p_glClientActiveTexture(GL_TEXTURE0_);
+    p_glDisableVertexAttribArray(6);
+    glDisableClientState(GL_COLOR_ARRAY);
+    glDisableClientState(GL_VERTEX_ARRAY);
+    s_bind(GL_ARRAY_BUFFER_, 0);
+    s_bind(GL_ELEMENT_ARRAY_BUFFER_, 0);
+    s_stride = s_nTex = 0;
+}
+bool DrawStreamed(unsigned mode, const void* base, int stride, int n, int nTex, const unsigned* idx, int nIdx) {
+    if (!Stream()) return false;
+    INT_PTR vAt = s_vtx.Take((size_t)n * stride, stride);
+    if (vAt < 0) return false;
+    INT_PTR iAt = idx ? s_idx.Take((size_t)nIdx * 4, 4) : 0;
+    if (iAt < 0) return false;
+    memcpy(s_vtx.p + vAt, base, (size_t)n * stride);
+    if (idx) memcpy(s_idx.p + iAt, idx, (size_t)nIdx * 4);
+    if (stride != s_stride) {
+        bool fresh = !s_stride;
+        if (fresh) {
+            s_bind(GL_ARRAY_BUFFER_, s_vtx.id);
+            s_bind(GL_ELEMENT_ARRAY_BUFFER_, s_idx.id);
+            glEnableClientState(GL_VERTEX_ARRAY);
+            glEnableClientState(GL_COLOR_ARRAY);
+            p_glEnableVertexAttribArray(6);
+        }
+        const char* z = nullptr;
+        glVertexPointer(4, GL_FLOAT, stride, z);
+        glColorPointer(4, GL_UNSIGNED_BYTE, stride, z + 16);
+        p_glVertexAttribPointer(6, 4, GL_UNSIGNED_BYTE, GL_TRUE, stride, z + 20);
+        for (int i = 0; i < nTex || i < s_nTex; i++) {
+            p_glClientActiveTexture(GL_TEXTURE0_ + i);
+            if (i >= nTex) {
+                glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+                continue;
+            }
+            if (i >= s_nTex) glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+            glTexCoordPointer(2, GL_FLOAT, stride, z + 24 + i * 8);
+        }
+        s_stride = stride;
+        s_nTex = nTex;
+    }
+    GLint first = (GLint)(vAt / stride);
+    if (idx) s_draw(mode, 0, (GLuint)(n - 1), nIdx, GL_UNSIGNED_INT, (const void*)iAt, first);
+    else glDrawArrays(mode, first, n);
+    return true;
+}
+}  // namespace
+
+void gxt_arrays_reset() { ArraysOff(); }
+
 void gxt_draw_arrays(unsigned mode, const void* base, int stride, int n, int nTex, const unsigned* idx, int nIdx) {
+    if (nTex < 0) nTex = 0;
+    if (DrawStreamed(mode, base, stride, n, nTex, idx, nIdx)) return;
+    ArraysOff();
     const unsigned char* b = (const unsigned char*)base;
     bool ext = Load();
     glEnableClientState(GL_VERTEX_ARRAY);
