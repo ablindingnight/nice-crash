@@ -1,21 +1,13 @@
 // MWCC runtime entry points that some decomp units call by their MWCC-mangled names (written that way so the
-// matching build links them like retail): tagged new/new[]/delete, array construction/destruction, and the
-// float conversion helpers. Forwarded to the game's own operators (mem.cpp) and to plain C.
+// matching build links them like retail): array construction/destruction and the
+// float conversion helpers. Forwarded to plain C.
 #include <cstddef>
 #include <cstdint>
-
-void* operator new(size_t size, const char* tag);    // game mem.cpp
-void* operator new[](size_t size, const char* tag);  // game mem.cpp
 
 typedef void (*CtorFn)(void* obj);
 typedef void (*DtorFn)(void* obj, int destroy);
 
 extern "C" {
-
-void* __nw__FUlPCc(unsigned int size, const char* tag) { return operator new(size, tag); }
-void* __nwa__FUlPCc(unsigned int size, const char* tag) { return operator new[](size, tag); }
-void __dl__FPv(void* p) { operator delete(p); }
-void __dla__FPv(void* p) { operator delete[](p); }
 
 // MWCC: construct `n` objects of `size` bytes at `block` with `ctor` (dtor is for unwinding, unused here).
 void __construct_array(void* block, CtorFn ctor, DtorFn dtor, unsigned int size, unsigned int n) {

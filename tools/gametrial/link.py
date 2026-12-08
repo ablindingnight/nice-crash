@@ -115,6 +115,9 @@ def _param_sizes(s, i):
     return sizes
 
 
+# Unresolved names outside the SDK that nothing reaches today.
+KNOWN_GAME_STUBS = {'IPC_PPC_HW_REGS', 'PI_HW_REGS', 'MEMFreeByStateToFrmHeap', 'MEMRecordStateForFrmHeap', 'WinMain@16', '__abs'}
+game_stubs = []
 THISCALL = False  # game methods are cdecl on the host (port_prefix.h); stubs then need no callee pops
 
 
@@ -559,6 +562,8 @@ def main():
         else:
             lab = 'Lname%d' % nf
             rodata += ['%s: .asciz "%s (%s, %s)"' % (lab, name.replace('"', ''), unit, addr or '?')]
+            if unit.startswith('game/') or unit == '?':
+                game_stubs.append(name)
             pop = thiscall_pop(sym)
             asm += ['\t.globl %s' % gas_name(sym), '%s:' % gas_name(sym),
                     '\tpushl $%s' % lab, '\tcall _port_unimpl', '\taddl $4, %esp',
@@ -588,6 +593,11 @@ def main():
         print(r.stderr[:3000])
         sys.exit(1)
     print('stubs: %d functions, %d data; %d MWCC-name bridges' % (nf, nd, nb))
+    # Stubs that are not plain SDK calls: pccheck cannot see them, and reaching one ends the game (Vec3Storage's
+    # constructor stopped the first 100% build at boot, 2026-12-07).
+    new = sorted(n for n in set(game_stubs) if n not in KNOWN_GAME_STUBS and not n.startswith('nw4hbm::'))
+    if new:
+        print('WARNING: game functions without a host body (calling one exits 99): ' + ', '.join(new))
     with open(os.path.join(B, 'bridges.tsv'), 'w') as f:  # docs/BRIDGES.md is generated from this
         for row in sorted(bridges):
             f.write('\t'.join(str(x) for x in row) + '\n')

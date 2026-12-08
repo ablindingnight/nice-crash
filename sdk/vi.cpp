@@ -509,6 +509,10 @@ void sdk_vi_apply_display() {
         si(getenv("NICECRASH_NOVSYNC") || !host_cfg().vsync ? 0 : 1);
 }
 
+extern "C" s32 lbl_8055E3C4;  // game physics.cpp: the race's tick count
+extern "C++" double sdk_ax_seconds();  // sdk/ax.cpp
+static u32 g_speedCopies;
+
 // The VI retrace interrupt: every 1/59.94 s. Called from OSGetTime (polled by every wait in the game) and
 // VIWaitForRetrace, on the thread that holds the Wii CPU, like an interrupt arriving between instructions.
 void sdk_vi_poll() {
@@ -589,6 +593,15 @@ void sdk_vi_poll() {
         }
     }
     g_retrace++;
+    // NICECRASH_SPEEDLOG=1: every 600 retraces, real time against retraces, the game's physics ticks (16.683 ms each),
+    // display copies and the audio mixed, to measure game speed.
+    static const bool speedLog = getenv("NICECRASH_SPEEDLOG") != nullptr;
+    if (speedLog && g_retrace % 600 == 0) {
+        LARGE_INTEGER t;
+        QueryPerformanceCounter(&t);
+        fprintf(stderr, "[speed] real %.4f retrace %u tick %d copies %u audio %.4f\n",
+                (double)t.QuadPart / (double)g_freq.QuadPart, g_retrace, lbl_8055E3C4, g_speedCopies, sdk_ax_seconds());
+    }
     // NICECRASH_QUIT_AT=<retrace>: exit cleanly there (the launcher's scripted texture dump, "Enhance my game").
     static const int quitAt = getenv("NICECRASH_QUIT_AT") ? atoi(getenv("NICECRASH_QUIT_AT")) : 0;
     if (quitAt > 0 && (int)g_retrace >= quitAt) {
@@ -655,6 +668,9 @@ void GXCopyDisp(void* dest, u8 clear) {
     static const bool pace = getenv("NICECRASH_NOPACE") == nullptr && getenv("NICECRASH_FLUSHPACE") == nullptr;
     if (pace && g_copyCallsSinceRetrace > 0) VIWaitForRetrace();
     g_copyCallsSinceRetrace++;
+    g_speedCopies++;
+    static const int slowMs = getenv("NICECRASH_SLOWMS") ? atoi(getenv("NICECRASH_SLOWMS")) : 0;  // testing: a slow PC
+    if (slowMs > 0) Sleep(slowMs);
     __sdk_unused_GXCopyDisp(dest, clear);
 }
 

@@ -322,6 +322,8 @@ u32 g_ticks;
 
 }  // namespace
 
+double sdk_ax_seconds() { return g_produced / kRate; }  // audio mixed so far (NICECRASH_SPEEDLOG)
+
 // Called on every emulated retrace (59.94 Hz): run AX frames until the mix has caught up with that much time.
 void sdk_ax_tick() {
     OpenOutput();
