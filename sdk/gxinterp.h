@@ -13,6 +13,8 @@ struct GXRegs {
     u32 tevReg[8], tevKonst[8];
 };
 extern GXRegs g_gx;
+// Bumped when a CP / XF register changes value: what a draw prepares from them is kept until then (never 0).
+extern u32 g_cpVer, g_xfVer;
 
 // Renderer hooks (sdk/gxrender.cpp), called by the interpreter.
 int gxr_vertex_size(int vat);

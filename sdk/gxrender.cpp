@@ -714,7 +714,11 @@ static bool PlausibleF32(u32 bits) {
     return e >= 127 - 20 && e <= 127 + 20;  // |v| in ~[1e-6, 1e6]
 }
 
-static bool ArraysHostOrder(u32 lo, const VtxFmt& f, int count, const u8* data, int vat) {
+static bool ArraysHostOrder(u32 lo, const VtxFmt& f, int count, const u8* data, int vat,
+                            bool* settled = nullptr) {
+    bool dummy;
+    if (!settled) settled = &dummy;
+    *settled = true;  // the answer holds for the rest of the frame
     static const int force = NC_ENV("NICECRASH_ARRAYBE") ? 1 : NC_ENV("NICECRASH_ARRAYLE") ? 2 : 0;
     if (force) return force == 2;
     // array base -> host order, and the display frame it was last judged in: judged again once per frame (the
@@ -727,6 +731,7 @@ static bool ArraysHostOrder(u32 lo, const VtxFmt& f, int count, const u8* data, 
     u32 base = g_gx.cp[0xA0], stride = g_gx.cp[0xB0] & 0xFF;
     auto it = known.find(base);
     if (it != known.end() && it->second.frame == g_frameNo) return it->second.host;
+    *settled = false;
     if (f.posFmt != 4) return it != known.end() && it->second.host;
     int off = (lo & 1);
     for (int i = 0; i < 8; i++) off += (lo >> (1 + i)) & 1;
@@ -745,6 +750,7 @@ static bool ArraysHostOrder(u32 lo, const VtxFmt& f, int count, const u8* data, 
     if (scoreBE == scoreLE) return it != known.end() && it->second.host;
     bool hostOrder = scoreLE > scoreBE;
     known[base] = {hostOrder, g_frameNo};
+    *settled = true;
     return hostOrder;
 }
 
@@ -756,9 +762,21 @@ struct BV {
 };
 // Each draw's vertices once, packed with only the batch's texture coordinates (stride = BvStride(g_bNTex)): BV's
 // first 24 + 8 * nTex bytes. A full BV is 88 bytes; most batches use one or two coordinate sets.
-static std::vector<u8> g_batch;
+template <class T> struct Buf {  // grows without clearing (a vector's resize wrote zeros over every new vertex first)
+    T* p = nullptr;
+    size_t n = 0, cap = 0;
+    T* Add(size_t k) {
+        if (n + k > cap) {
+            cap = (n + k) * 2;
+            p = (T*)realloc(p, cap * sizeof(T));
+        }
+        n += k;
+        return p + n - k;
+    }
+};
+static Buf<u8> g_batch;
 static size_t g_batchN;  // vertices in g_batch
-static std::vector<unsigned> g_batchIdx;  // triangles as indices into g_batch
+static Buf<unsigned> g_batchIdx;  // triangles as indices into g_batch
 static unsigned g_nFlush, g_nApply, g_nDraw;  // per display frame (NICECRASH_FRAMETIME)
 static bool g_stateDirty = true, g_batchValid, g_bTev, g_bTexOn;
 static int g_bNTex;
@@ -768,14 +786,13 @@ void gxr_state_dirty() { g_stateDirty = true; }
 
 void gxr_flush_batch() {
     if (!g_batchN) return;
-    port_trace("draw", (unsigned)g_batchN, (unsigned)g_batchIdx.size());
+    port_trace("draw", (unsigned)g_batchN, (unsigned)g_batchIdx.n);
     g_nFlush++;
-    if (!g_batchIdx.empty())
-        gxt_draw_arrays(GL_TRIANGLES, g_batch.data(), BvStride(g_bNTex), (int)g_batchN, g_bNTex, g_batchIdx.data(),
-                        (int)g_batchIdx.size());
-    g_batch.clear();
+    if (g_batchIdx.n)
+        gxt_draw_arrays(GL_TRIANGLES, g_batch.p, BvStride(g_bNTex), (int)g_batchN, g_bNTex, g_batchIdx.p, (int)g_batchIdx.n);
+    g_batch.n = 0;
     g_batchN = 0;
-    g_batchIdx.clear();
+    g_batchIdx.n = 0;
 }
 
 // Draws what is batched and releases the GL state (other code draws next: copies, presentation, the HOME menu).
@@ -810,6 +827,8 @@ void gxr_drawlog_dump(const char* path) {
     }
 }
 
+#include "gxvertex.inc"
+
 void gxr_draw(int prim, int vat, int count, const u8* data) {
     if (!count) return;
     // NICECRASH_SKIPINVIS (debugging the green flashes): 1 = skip draws with colour writes off (PE_CMODE0 bit 3:
@@ -841,7 +860,16 @@ void gxr_draw(int prim, int vat, int count, const u8* data) {
     }
     g_drawsSinceCopy++;
     u32 lo = g_gx.cp[0x50], hi = g_gx.cp[0x60];
-    VtxFmt f = Fmt(vat);
+    // The reference path (the plain per-vertex code below) runs for the debugging logs, which print its vertices, and to
+    // check the fast one (sdk/gxvertex.inc) against it: NICECRASH_VTXCHECK=1.
+    static const bool check = NC_ENV("NICECRASH_VTXCHECK") != nullptr;
+    static const bool refPath = check || NC_ENV("NICECRASH_DRAWLOG") || NC_ENV("NICECRASH_FLASHDRAWS") ||
+                                NC_ENV("NICECRASH_BIGLOG") || NC_ENV("NICECRASH_NOLIGHT") || NC_ENV("NICECRASH_REFVTX");
+    VtxFmt f{};
+    static std::vector<Vtx> vs;
+    bool arraysLE = false;
+    if (refPath) {
+    f = Fmt(vat);
     float posScale = f.posFmt == 4 ? 1.0f : 1.0f / (float)(1 << f.posFrac);
     float nrmScale = f.nrmFmt == 1 ? 1.0f / 64 : f.nrmFmt == 3 ? 1.0f / 16384 : 1.0f;
     float texScale[8];
@@ -851,10 +879,9 @@ void gxr_draw(int prim, int vat, int count, const u8* data) {
                      (int)(mib & 63), (int)((mib >> 6) & 63), (int)((mib >> 12) & 63), (int)((mib >> 18) & 63)};
 
     // Decode all vertices.
-    static std::vector<Vtx> vs;
     if ((int)vs.size() < count) vs.resize(count);
     const u8* p = data;
-    bool arraysLE = ArraysHostOrder(lo, f, count, data, vat);
+    arraysLE = ArraysHostOrder(lo, f, count, data, vat);
     bool le = false;  // set by attrPtr: the attribute came from a host-order array
     // NICECRASH_NORINGLE=1: judge ring arrays by the positions too (the old behaviour: green flashes at trees).
     static const bool ringLE = !NC_ENV("NICECRASH_NORINGLE") && !NC_ENV("NICECRASH_ARRAYBE") && !NC_ENV("NICECRASH_ARRAYLE");
@@ -925,6 +952,7 @@ void gxr_draw(int prim, int vat, int count, const u8* data) {
             if (a)
                 for (int c = 0; c < cnt; c++) v.tex[i][c] = ReadComp(a + c * kCompSize[f.texFmt[i]], f.texFmt[i], texScale[i], le);
         }
+    }
     }
 
     // NICECRASH_FLASHDRAWS (with NICECRASH_LUMLOG): one line per draw of the last two finished frames (sdk/vi.cpp dumps them when a
@@ -1069,12 +1097,19 @@ void gxr_draw(int prim, int vat, int count, const u8* data) {
     size_t base = g_batchN;
     u8* bvBytes;
     if (tri) {
-        g_batch.resize((g_batchN + count) * stride);
-        bvBytes = &g_batch[g_batchN * stride];
+        bvBytes = g_batch.Add((size_t)count * stride);
         g_batchN += count;
     } else {
         if (lineV.size() < (size_t)count * stride) lineV.resize((size_t)count * stride);
         bvBytes = lineV.data();
+    }
+    if (!refPath || check) fastv::Vertices(vat, count, data, bvBytes, stride, tev, texOn, texCoord, g_bNTex);
+    if (refPath) {
+    u8* fastOut = bvBytes;
+    static std::vector<u8> refOut;
+    if (check) {
+        refOut.resize((size_t)count * stride + sizeof(BV));
+        bvBytes = refOut.data();
     }
     auto bvAt = [&](int n) -> BV& { return *(BV*)(bvBytes + (size_t)n * stride); };  // only the first `stride` bytes
     bool cv1 = g_gx.xf[0x100F] & 1, av1 = g_gx.xf[0x1011] & 1;
@@ -1135,24 +1170,64 @@ void gxr_draw(int prim, int vat, int count, const u8* data) {
             }
         }
     }
+    if (check) {  // colours: equal bytes; positions and coordinates: equal floats
+        static unsigned long long nOk, nBad;
+        for (int n = 0; n < count; n++) {
+            const u8 *a = fastOut + (size_t)n * stride, *b = bvBytes + (size_t)n * stride;
+            bool same = memcmp(a + 16, b + 16, 8) == 0;
+            for (int k = 0; k < stride; k += 4) {
+                if (k == 16 || k == 20) continue;
+                float x = f32of(le32(a + k)), y = f32of(le32(b + k));
+                if (!(x == y || (x != x && y != y))) same = false;
+            }
+            if (same) { nOk++; continue; }
+            if (nBad++ < 20) {
+                fprintf(stderr, "[vtxcheck] prim %02x vat %d v%d/%d vcd %08x/%08x lit %d:", prim, vat, n, count, lo, hi, (int)lights.any);
+                for (int k = 0; k < stride; k += 4)
+                    if (k == 16 || k == 20) fprintf(stderr, " %08x|%08x", le32(a + k), le32(b + k));
+                    else fprintf(stderr, " %.9g|%.9g", f32of(le32(a + k)), f32of(le32(b + k)));
+                fprintf(stderr, "\n");
+            }
+        }
+        static int at;
+        if (g_frameNo / 600 != at) {
+            at = g_frameNo / 600;
+            fprintf(stderr, "[vtxcheck] frame %d: %llu vertices equal, %llu different\n", g_frameNo, nOk, nBad);
+        }
+        bvBytes = fastOut;
+    }
+    }
     // Triangles join the batch; lines and points are drawn on their own.
-    auto add = [&](int i) { g_batchIdx.push_back((unsigned)(base + i)); };
+    const unsigned b0 = (unsigned)base;
     switch (kind) {
-    case 0: case 1:  // quads
-        for (int i = 0; i + 3 < count; i += 4) { add(i); add(i + 1); add(i + 2); add(i); add(i + 2); add(i + 3); }
-        break;
-    case 2:  // triangles
-        for (int i = 0; i + 2 < count; i += 3) { add(i); add(i + 1); add(i + 2); }
-        break;
-    case 3:  // strip (alternate winding; culling is off)
-        for (int i = 0; i + 2 < count; i++) {
-            if (i & 1) { add(i + 1); add(i); add(i + 2); }
-            else { add(i); add(i + 1); add(i + 2); }
+    case 0: case 1: {  // quads
+        unsigned* q = g_batchIdx.Add(count / 4 * 6);
+        for (int i = 0; i + 3 < count; i += 4) {
+            unsigned v = b0 + i;
+            *q++ = v; *q++ = v + 1; *q++ = v + 2; *q++ = v; *q++ = v + 2; *q++ = v + 3;
         }
         break;
-    case 4:  // fan
-        for (int i = 1; i + 1 < count; i++) { add(0); add(i); add(i + 1); }
+    }
+    case 2: {  // triangles
+        unsigned* q = g_batchIdx.Add(count / 3 * 3);
+        for (int i = 0; i < count / 3 * 3; i++) *q++ = b0 + i;
         break;
+    }
+    case 3: {  // strip (alternate winding; culling is off)
+        if (count < 3) break;
+        unsigned* q = g_batchIdx.Add((count - 2) * 3);
+        for (int i = 0; i + 2 < count; i++) {
+            unsigned v = b0 + i, odd = i & 1;
+            *q++ = v + odd; *q++ = v + 1 - odd; *q++ = v + 2;
+        }
+        break;
+    }
+    case 4: {  // fan
+        if (count < 3) break;
+        unsigned* q = g_batchIdx.Add((count - 2) * 3);
+        for (int i = 1; i + 1 < count; i++) { *q++ = b0; *q++ = b0 + i; *q++ = b0 + i + 1; }
+        break;
+    }
     default: {
         gxr_flush_batch();
         static const GLenum kLine[3] = {GL_LINES, GL_LINE_STRIP, GL_POINTS};
@@ -1504,6 +1579,8 @@ void gxr_copy(u32 bp52) {
             static double last = sdk_cpu_busy_ms(), sum;
             static int n, under16, under33, over;
             static unsigned fl, ap, dr;
+            extern unsigned long long g_gxCycles;
+            static unsigned long long gxc;
             fl += g_nFlush; ap += g_nApply; dr += g_nDraw;
             g_nFlush = g_nApply = g_nDraw = 0;
             double now = sdk_cpu_busy_ms(), d = now - last;
@@ -1514,6 +1591,8 @@ void gxr_copy(u32 bp52) {
             if (each) fprintf(stderr, "[ft1] retrace %u work %.1f\n", sdk_vi_retrace_count(), d);
             if (++n == 120) {
                 fprintf(stderr, "[ft] per frame: %u draws, %u state applies, %u GL batches\n", dr / n, ap / n, fl / n);
+                fprintf(stderr, "[ft] rendering %.2f million CPU cycles per frame\n", (g_gxCycles - gxc) / 1e6 / n);
+                gxc = g_gxCycles;
                 fl = ap = dr = 0;
                 fprintf(stderr, "[ft] retrace %u: work %.1f ms/frame; <16.7 ms %d, <33.3 ms %d, more %d\n",
                         sdk_vi_retrace_count(), sum / n, under16, under33, over);

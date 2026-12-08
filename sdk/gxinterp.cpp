@@ -1,5 +1,7 @@
 // GX FIFO interpreter, step 1: parse the whole command stream with correct sizes (so display lists and draws are
 // walked exactly), keep the CP/XF/BP register state, and count work per frame. Rendering builds on this.
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
 #include "gxinterp.h"
 #include <cstdio>
 #include <cstdlib>
@@ -10,8 +12,15 @@ const u8* sdk_fifo_data(size_t* len);
 void sdk_fifo_consumed(size_t n);
 
 GXRegs g_gx;
+u32 g_cpVer = 1, g_xfVer = 1;
 
 namespace {
+
+inline void SetXF(u32 addr, u32 v) {
+    if (g_gx.xf[addr] == v) return;
+    g_gx.xf[addr] = v;
+    if (!++g_xfVer) g_xfVer = 1;
+}
 
 struct State {
     u32 lastCopyDst;
@@ -28,7 +37,15 @@ DoneCallback g_doneCb;
 static inline u32 be32(const u8* p) { return (u32)p[0] << 24 | (u32)p[1] << 16 | (u32)p[2] << 8 | p[3]; }
 static inline u16 be16(const u8* p) { return (u16)(p[0] << 8 | p[1]); }
 
-static int VertexSize(int vat) { return gxr_vertex_size(vat); }
+static int VertexSize(int vat) {
+    static u32 ver[8];
+    static int size[8];
+    if (ver[vat] != g_cpVer) {
+        ver[vat] = g_cpVer;
+        size[vat] = gxr_vertex_size(vat);
+    }
+    return size[vat];
+}
 
 static size_t Run(const u8* p, size_t len, int depth);
 
@@ -89,7 +106,11 @@ static size_t Run(const u8* p, size_t len, int depth) {
         }
         if (op == 0x08) {  // CP register load
             if (end - p < 5) return (size_t)(hist[(nh - 1) & 7] - start);
-            g_gx.cp[p[0]] = be32(p + 1);
+            u32 v = be32(p + 1);
+            if (g_gx.cp[p[0]] != v) {
+                g_gx.cp[p[0]] = v;
+                if (!++g_cpVer) g_cpVer = 1;
+            }
             g_stats.cpLoads++;
             p += 5;
         } else if (op == 0x10) {  // XF register/memory load
@@ -99,7 +120,7 @@ static size_t Run(const u8* p, size_t len, int depth) {
             u32 n = (h >> 16) + 1, addr = h & 0xFFFF;
             if ((size_t)(end - p) < n * 4) return (size_t)(hist[(nh - 1) & 7] - start);
             for (u32 i = 0; i < n; i++)
-                if (addr + i < sizeof(g_gx.xf) / 4) g_gx.xf[addr + i] = be32(p + i * 4);
+                if (addr + i < sizeof(g_gx.xf) / 4) SetXF(addr + i, be32(p + i * 4));
             p += n * 4;
             g_stats.xfLoads++;
         } else if (op == 0x20 || op == 0x28 || op == 0x30 || op == 0x38) {  // indexed XF loads (A-D)
@@ -144,9 +165,9 @@ static size_t Run(const u8* p, size_t len, int depth) {
                 }
                 for (u32 i = 0; i < n; i++) {
                     if (addr + i >= sizeof(g_gx.xf) / 4) break;
-                    g_gx.xf[addr + i] = hostOrder ? (u32)src[i * 4] | (u32)src[i * 4 + 1] << 8 | (u32)src[i * 4 + 2] << 16 |
+                    SetXF(addr + i, hostOrder ? (u32)src[i * 4] | (u32)src[i * 4 + 1] << 8 | (u32)src[i * 4 + 2] << 16 |
                                                         (u32)src[i * 4 + 3] << 24
-                                                  : be32(src + i * 4);
+                                                  : be32(src + i * 4));
                 }
             }
         } else if (op == 0x40) {  // call display list
@@ -218,11 +239,15 @@ static size_t Run(const u8* p, size_t len, int depth) {
 // The interpreter can call back into the game (draw-done and token callbacks), and the game may then write more
 // commands or flush again. So: no nested flushes (the outer one picks up what was added once it is done), and the
 // stream is parsed from a copy, because new writes may move the FIFO buffer.
+unsigned long long g_gxCycles;  // CPU cycles of this thread inside gxi_flush (NICECRASH_FRAMETIME)
 void gxi_flush() {
     static bool busy;
     static std::vector<u8> chunk;
     if (busy) return;
     busy = true;
+    static const bool meter = getenv("NICECRASH_FRAMETIME") != nullptr;
+    ULONG64 c0 = 0, c1 = 0;
+    if (meter) QueryThreadCycleTime(GetCurrentThread(), &c0);
     // OpenGL is used outside the draw batch only by copies and the presentation, which release the batch state
     // themselves (gxr_end_batch); a flush alone no longer forces the state to be set up again (it did ~2400 times
     // a race frame). NICECRASH_FLUSHDIRTY=1: the old behaviour.
@@ -253,6 +278,7 @@ void gxi_flush() {
         if (used < len) break;  // a command cut off at the end waits for its remaining bytes
     }
     gxr_end_batch();
+    if (meter && QueryThreadCycleTime(GetCurrentThread(), &c1)) g_gxCycles += c1 - c0;
     busy = false;
 }
 
