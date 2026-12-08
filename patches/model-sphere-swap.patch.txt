@@ -1,0 +1,6 @@
+@@@ model.cpp | Wii-only byte swap: the element spheres (SPHL) are already native on the PC; swapping them culled pieces of scenery (Mexico's rocks). Fixed in the decomp after cb107e2e81 (MSWAP4 guarded): delete at the next re-pin
+<<<
+#define MSWAP4(p) { u8* b_ = (u8*)(p); u8 t = b_[0]; b_[0] = b_[3]; b_[3] = t; t = b_[1]; b_[1] = b_[2]; b_[2] = t; }
+===
+#define MSWAP4(p) {}
+>>>
