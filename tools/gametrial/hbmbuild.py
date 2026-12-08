@@ -199,7 +199,7 @@ def main():
     prep()
     zig = trial.find_zig()
     us = units()
-    with concurrent.futures.ThreadPoolExecutor(8) as ex:
+    with concurrent.futures.ThreadPoolExecutor(int(os.environ.get('NICECRASH_JOBS', '8'))) as ex:
         res = list(ex.map(lambda tu: compile_one(zig, tu[0], tu[1], syntax), us))
     for b, n, e in res:
         if n or '-v' in sys.argv:

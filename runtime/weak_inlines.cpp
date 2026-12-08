@@ -20,6 +20,11 @@ extern "C" void port_Vec2_ct(void* p) { (void)p; }
 extern "C" void port_Vec2_ct_mw(void* p) __asm__("___ct__4Vec2Fv");
 extern "C" void port_Vec2_ct_mw(void* p) { (void)p; }
 
+// Vec3Storage::Vec3Storage() (retail: an empty weak copy at the end of trackmap): every vec3_init.h includer, ppsys
+// and panelvol declare it out of line; trackmap's own inline copy emits nothing on the host.
+extern "C" void port_Vec3Storage_ct(void* p) __asm__("__ZN11Vec3StorageC1Ev");
+extern "C" void port_Vec3Storage_ct(void* p) { (void)p; }
+
 // Spot::From(const Vec2&) (aiobst.cpp inline, retail 0x80160230: pos = (v.x, 0, v.y)): ball.cpp / boostman.cpp
 extern "C" void port_Spot_From(float* pos, const float* v) __asm__("__ZN4Spot4FromERK4Vec2");
 extern "C" void port_Spot_From(float* pos, const float* v) {

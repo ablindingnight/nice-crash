@@ -164,7 +164,7 @@ def main():
     print('sdk prep: %d files rewritten' % prep())
     zig = trial.find_zig()
     srcs = sorted(p for lib in LIBS for p in glob.glob(os.path.join(OUT, 'src', 'RVL_SDK', lib, '*.c')))
-    with concurrent.futures.ThreadPoolExecutor(8) as ex:
+    with concurrent.futures.ThreadPoolExecutor(int(os.environ.get('NICECRASH_JOBS', '8'))) as ex:
         res = list(ex.map(lambda s: compile_one(zig, s), srcs))
     for b, n, e in res:
         print('%-18s %3d %s' % (b, n, e[:100]))

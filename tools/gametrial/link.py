@@ -248,7 +248,7 @@ def gas_name(s):
 
 def main():
     if '--nocompile' not in sys.argv:
-        subprocess.run([sys.executable, '-I', os.path.join(HERE, 'trial.py'), '--jobs', '12', '--obj'], check=True)
+        subprocess.run([sys.executable, '-I', os.path.join(HERE, 'trial.py'), '--jobs', os.environ.get('NICECRASH_JOBS', '12'), '--obj'], check=True)
         # A unit that fails to compile would silently become stubs (a broken patch did, 2026-11-16): stop instead,
         # unless PORT_ALLOW_BROKEN=1.
         with open(os.path.join(HERE, 'out', 'summary.tsv'), encoding='utf-8') as f:
