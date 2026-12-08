@@ -147,6 +147,7 @@ void rt_present() {
     ReleaseSRWLockExclusive(&g_lock);
     WakeConditionVariable(&g_work);
 }
+void rt_present_again() { InterlockedExchange(&g_presentDue, 1); }
 bool rt_present_due() { return g_presentDue != 0; }
 void rt_present_now() {
     InterlockedExchange(&g_presentDue, 0);

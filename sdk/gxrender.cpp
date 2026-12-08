@@ -898,7 +898,7 @@ static void ReadDrawRegs(DrawRegs& d) {
         auto add = [](int a, int b) { for (int r = a; r <= b; r++) list[n++] = (u8)r; };
         add(0x00, 0x00); add(0x06, 0x0E); add(0x10, 0x1F); add(0x20, 0x21); add(0x25, 0x2F); add(0x40, 0x43);
         add(0x80, 0x83); add(0x88, 0x8B); add(0x94, 0x9B); add(0xA0, 0xA3); add(0xA8, 0xAB); add(0xB4, 0xBB);
-        add(0xC0, 0xDF); add(0xF3, 0xF3); add(0xF6, 0xFD);
+        add(0xC0, 0xDF); add(0xEE, 0xF3); add(0xF6, 0xFD);
     }
     for (int i = 0; i < n; i++) d.bp[i] = g_gx.bp[list[i]];
     for (int i = n; i < 128; i++) d.bp[i] = 0;
@@ -1632,6 +1632,48 @@ bool GpuCopy(EfbCopy& c, u32 dst, int real, bool inten, int px0, int py0, int pw
     if (!c.pending) c.ramSum = Checksum(Phys(dst), c.bytes);
     gxr_state_dirty();
     return true;
+}
+
+// GXPeekZ for the sun's visibility test (the game's only caller, one point per frame, in the draw-sync 2 callback):
+// the answer is the depth at the point asked for a frame or two before, read without stalling.
+static volatile LONG g_peekAt;                // bit 31 = asked, y << 16 | x
+static volatile LONG g_peekZ = 0x00FFFFFF;
+u32 gxr_peek_z(u16 x, u16 y) {
+    InterlockedExchange(&g_peekAt, (LONG)(0x80000000u | (u32)(y & 0x7FFF) << 16 | x));
+    return (u32)g_peekZ;
+}
+void gxr_peek_sync() {  // draw sync 2: the frame's 3D is drawn and not yet cleared
+    static GLuint pbo;
+    static bool pending;
+    u32 at = (u32)InterlockedExchange(&g_peekAt, 0);
+    if ((!at && !pending) || !xfb_active() || !LoadPbo()) return;
+    gxr_end_batch();
+    if (!pbo) {
+        p_genBuffers(1, &pbo);
+        p_bindBuffer(GL_PIXEL_PACK_BUFFER_, pbo);
+        p_bufferData(GL_PIXEL_PACK_BUFFER_, 4, nullptr, GL_STREAM_READ_);
+    } else {
+        p_bindBuffer(GL_PIXEL_PACK_BUFFER_, pbo);
+    }
+    if (pending) {
+        if (const u32* m = (const u32*)p_mapBuffer(GL_PIXEL_PACK_BUFFER_, GL_READ_ONLY_)) {
+            InterlockedExchange(&g_peekZ, (LONG)(*m >> 8));
+            p_unmapBuffer(GL_PIXEL_PACK_BUFFER_);
+        }
+        pending = false;
+    }
+    if (at) {
+        int ww, wh, x = at & 0xFFFF, y = (at >> 16) & 0x7FFF;
+        sdk_vi_window_size(&ww, &wh);
+        xfb_bind_efb(ww, wh);
+        xfb_resolve(true);
+        glReadPixels(x * ww / 640, wh - 1 - y * wh / 480, 1, 1, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
+        pending = true;
+        xfb_bind_efb(ww, wh);
+        static const bool log = NC_ENV("NICECRASH_PEEKLOG") != nullptr;
+        if (log) fprintf(stderr, "[peek] %d,%d last z %06lx\n", x, y, g_peekZ);
+    }
+    p_bindBuffer(GL_PIXEL_PACK_BUFFER_, 0);
 }
 
 void gxr_copy(u32 bp52) {

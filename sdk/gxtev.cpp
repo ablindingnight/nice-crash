@@ -1,7 +1,7 @@
 // GX TEV as GLSL: each distinct TEV configuration (stage count, combiner inputs/ops, orders, konst selections, swap
 // tables, alpha compare) becomes one generated fragment program; register and konst colours are uniforms. Covers
 // the colour/alpha combiners including the compare modes, konst colours, raster/texture swap tables and the alpha
-// compare with its two references and logic op. Indirect texturing and fog are not emulated yet.
+// compare with its two references and logic op. Indirect texturing and fog (not its range adjustment) too.
 // Register layouts follow public GX documentation (YAGCD, Dolphin's VideoCommon); this code is the port's own.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -83,7 +83,8 @@ struct Prog {
     GLint reg, kon, aref, tex, tdim, imtx, ishift;
     // The uniform values last given to this program (programs keep them).
     bool sent = false;
-    float vReg[16], vKon[16], vAref[2], vDims[16], vMtx[18], vShift[3];
+    float vReg[16], vKon[16], vAref[2], vDims[16], vMtx[18], vShift[3], vFog[8];
+    GLint fog = -1;
 };
 std::unordered_map<std::string, Prog> g_progs;
 
@@ -152,6 +153,13 @@ std::string Packed(const std::string& v, int mode) {
     }
 }
 
+// Fog type (BP 0xF1 bits 21-23) and projection (bit 20: orthographic); 0 = no fog. NICECRASH_NOFOG=1 turns fog off.
+u32 FogKey() {
+    static const bool off = getenv("NICECRASH_NOFOG") != nullptr;
+    u32 f = (g_gx.bp[0xF1] >> 20) & 15;
+    return off || (f >> 1) == 0 ? 0 : f;
+}
+
 std::string BuildFS(int nStages, const bool texOk[8]) {
     std::string s =
         "#version 120\n"
@@ -162,6 +170,7 @@ std::string BuildFS(int nStages, const bool texOk[8]) {
         "uniform vec2 tdim[8];\n"
         "uniform vec3 imtx[6];\n"
         "uniform float ishift[3];\n"
+        "uniform vec4 fog[2];\n"
         "varying vec4 col1;\n"
         "float q8(float x) { return floor(clamp(x, 0.0, 1.0) * 255.0 + 0.5); }\n"
         "vec3 q8(vec3 x) { return floor(clamp(x, 0.0, 1.0) * 255.0 + 0.5); }\n"
@@ -353,6 +362,16 @@ std::string BuildFS(int nStages, const bool texOk[8]) {
         s += "  float a8 = q8(outc.a);\n";
         s += std::string("  if (!(") + kCmp[comp0] + kLogic[logic] + c1 + ")) discard;\n";
     }
+    // Fog (BP 0xEE-0xF2, GXSetFog): from the 24-bit depth; fog[0] = A, B magnitude, 2^B shift, C; fog[1] = colour.
+    if (u32 f1 = FogKey()) {
+        s += (f1 & 1) ? "  float fz = fog[0].x * gl_FragCoord.z - fog[0].w;\n"
+                      : "  float fz = fog[0].x * 16777216.0 / max(fog[0].y - floor(gl_FragCoord.z * 16777215.0 / fog[0].z), 1.0) - fog[0].w;\n";
+        s += "  fz = clamp(fz, 0.0, 1.0);\n";
+        static const char* kFog[4] = {"1.0 - exp2(-8.0 * fz)", "1.0 - exp2(-8.0 * fz * fz)", "exp2(-8.0 * (1.0 - fz))",
+                                      "exp2(-8.0 * (1.0 - fz) * (1.0 - fz))"};
+        if ((f1 >> 1) >= 4) s += std::string("  fz = ") + kFog[(f1 >> 1) - 4] + ";\n";
+        s += "  outc.rgb = mix(outc.rgb, fog[1].rgb, fz);\n";
+    }
     s += "  gl_FragColor = outc;\n}\n";
     return s;
 }
@@ -400,6 +419,7 @@ bool gxt_begin(const bool texOk[8]) {
         mix(g_gx.bp[0xC1 + st * 2] & 0xFFFFFF);
         mix(g_gx.bp[0x10 + st] & 0x1FFFFF);
     }
+    mix(FogKey());
     mix(g_gx.bp[0x00] & 0x7FFFFF);
     mix(g_gx.bp[0x25] & 0xFFFFFF);
     mix(g_gx.bp[0x26] & 0xFFFFFF);
@@ -422,7 +442,7 @@ bool gxt_begin(const bool texOk[8]) {
     snprintf(b, sizeof b, "%d|%06x|%d%d%d%d%d%d%d%d|", nStages, g_gx.bp[0xF3] & 0xFF0000 | (g_gx.bp[0xF3] >> 16 & 0xFF) << 0,
              texOk[0], texOk[1], texOk[2], texOk[3], texOk[4], texOk[5], texOk[6], texOk[7]);
     key = b;
-    key += std::to_string((g_gx.bp[0xF3] >> 16) & 0xFF) + "|";
+    key += std::to_string((g_gx.bp[0xF3] >> 16) & 0xFF) + "|f" + std::to_string(FogKey()) + "|";
     for (int st = 0; st < nStages; st++) {
         snprintf(b, sizeof b, "%06x%06x", g_gx.bp[0xC0 + st * 2] & 0xFFFFFF, g_gx.bp[0xC1 + st * 2] & 0xFFFFFF);
         key += b;
@@ -473,6 +493,7 @@ bool gxt_begin(const bool texOk[8]) {
                 pr.tdim = p_glGetUniformLocation(pr.id, "tdim");
                 pr.imtx = p_glGetUniformLocation(pr.id, "imtx");
                 pr.ishift = p_glGetUniformLocation(pr.id, "ishift");
+                pr.fog = p_glGetUniformLocation(pr.id, "fog");
             }
         }
         if (NC_ENV("NICECRASH_TEVLOG")) fprintf(stderr, "[tev] program %zu (%s):\n%s\n", g_progs.size(), key.c_str(), fsrc.c_str());
@@ -546,6 +567,18 @@ bool gxt_begin(const bool texOk[8]) {
     if (changed(g_cur->vDims, dims, sizeof dims)) p_glUniform2fv(g_cur->tdim, 8, dims);
     if (changed(g_cur->vMtx, mtx, sizeof mtx)) p_glUniform3fv(g_cur->imtx, 6, mtx);
     if (changed(g_cur->vShift, shift, sizeof shift)) p_glUniform1fv(g_cur->ishift, 3, shift);
+    if (g_cur->fog >= 0) {
+        auto num = [](u32 v) {  // sign, exponent, 11-bit mantissa
+            u32 bits = ((v >> 19) & 1) << 31 | ((v >> 11) & 0xFF) << 23 | (v & 0x7FF) << 12;
+            float f;
+            memcpy(&f, &bits, 4);
+            return f;
+        };
+        u32 c = g_gx.bp[0xF2];
+        float fog[8] = {num(g_gx.bp[0xEE]), (float)(g_gx.bp[0xEF] & 0xFFFFFF), (float)(1u << (g_gx.bp[0xF0] & 31)), num(g_gx.bp[0xF1]),
+                        ((c >> 16) & 0xFF) / 255.0f, ((c >> 8) & 0xFF) / 255.0f, (c & 0xFF) / 255.0f, 0.0f};
+        if (changed(g_cur->vFog, fog, sizeof fog)) p_glUniform4fv(g_cur->fog, 2, fog);
+    }
     return true;
 }
 

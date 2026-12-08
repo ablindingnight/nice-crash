@@ -449,7 +449,12 @@ void sdk_vi_window_size(int* w, int* h) {
 }
 
 // Shows the latest picture (on the render thread when there is one).
+// A retrace that found no new picture (the frame was drawn just too late) shows the next one as soon as it is copied:
+// otherwise the copy after it could replace it before the next retrace, and the picture would never be seen.
+static bool g_presentOwed;  // render thread only
+extern "C" bool sdk_vi_present_owed() { return rt_on() && g_presentOwed; }
 static void PresentPicture() {
+    u32 before = g_shown;
     // The TV shows the XFB the game selected (VISetNextFrameBuffer), once per retrace, as the VI does.
     if (xfb_active() && g_dc) {
         // The retrace can land in the middle of the game's frame: draw what is batched and release the game's GL
@@ -468,6 +473,7 @@ static void PresentPicture() {
             g_shown++;
         }
         xfb_rebind_efb();
+        g_presentOwed = g_shown == before;
     }
     static int frames;
     if (getenv("NICECRASH_GXSTATS") && ++frames % 60 == 0) {
@@ -723,12 +729,12 @@ bool sdk_vi_has_focus() { return g_hwnd && GetForegroundWindow() == g_hwnd; }
 void* sdk_vi_hwnd() { return g_hwnd; }
 
 // Direct EFB pixel access. The Wii maps the EFB at 0x08000000 (uncached) for these; the host EFB is an OpenGL
-// framebuffer. Peeks answer "far" / black (nothing in front: occlusion tests such as the sun's lens flare see a clear
-// sky); pokes are dropped. TODO: read the GL depth/colour attachment when something needs real values.
+// framebuffer. Depth peeks (the sun's visibility test): sdk/gxrender.cpp. Colour peeks answer black; pokes are dropped.
+u32 gxr_peek_z(u16 x, u16 y);
 extern "C" {
 void GXPeekZ(u16 x, u16 y, u32* z) {
-    (void)x, (void)y;
-    if (z) *z = 0x00FFFFFF;
+    u32 v = gxr_peek_z(x, y);
+    if (z) *z = v;
 }
 void GXPokeZ(u16, u16, u32) {}
 void GXPeekARGB(u16 x, u16 y, u32* color) {

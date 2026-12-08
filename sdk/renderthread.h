@@ -15,6 +15,7 @@ template <class F> void rt_run(F&& f) {
 }
 void rt_submit(const u8* p, size_t n);  // GX commands (copied)
 void rt_present();                      // show the picture as soon as possible, between two commands
+void rt_present_again();                // render thread: the same, for a picture that missed its retrace
 bool rt_present_due();                  // render thread: a picture is to be shown
 void rt_present_now();
 void rt_post_callback(int token);       // render thread: run the draw-sync (token) or draw-done (-1) callback on the game's

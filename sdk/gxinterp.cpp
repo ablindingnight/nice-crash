@@ -15,6 +15,8 @@ const u8* sdk_fifo_data(size_t* len);
 void sdk_fifo_consumed(size_t n);
 
 u32 sdk_vi_retrace_count();  // sdk/vi.cpp
+extern "C" bool sdk_vi_present_owed();  // sdk/vi.cpp
+void gxr_peek_sync();        // sdk/gxrender.cpp
 GXRegs g_gx;
 u32 g_cpVer = 1, g_xfVer = 1, g_reuse = 1;
 
@@ -211,6 +213,7 @@ static void LoadBP(u32 v) {
         u16 token = (u16)(v & 0xFFFF);
         *(volatile u16*)(uintptr_t)(0xCC001000u + 7 * 2) = token;  // PE token register, read by GXReadDrawSync
         if (reg == 0x48) {
+            if (token == 2) gxr_peek_sync();
             if (rt_on()) rt_post_callback(token);
             else if (g_tokenCb) g_tokenCb(token);
             g_reuse++;
@@ -228,6 +231,7 @@ static void LoadBP(u32 v) {
     if (reg == 0x52) {  // PE copy execute: bit 14 = copy to XFB (display copy) vs texture copy
         g_stats.copies++;
         gxr_copy(g_gx.bp[0x52]);
+        if (g_gx.bp[0x52] & (1 << 14) && sdk_vi_present_owed()) rt_present_again();
         if (g_gx.bp[0x52] & (1 << 14)) S.lastCopyDst = g_gx.bp[0x4B] << 5;  // XFB address (BP 0x4B, 32-byte units)
     }
 }

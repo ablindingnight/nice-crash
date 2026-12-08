@@ -6,9 +6,9 @@
 - Pinned to decomp 68bfa90c5a (100% matched, all names in); five tracks raced and their scenery checked 2026-12-08, Canada not yet. Regression sweep clean; custom MP3 and audio by ear not retested.
 - Race speed follows the clock. Speed steps 1 (cheaper GL batches, be6ceae) and 2 (render thread, sdk/renderthread.*) are in;
   NICECRASH_RENDERTHREAD=0 is the old path. Measure with NICECRASH_SPEEDLOG=1 (copies drawn, pictures shown).
-- Open: with the render thread some pictures are skipped (Mexico: 559-597 shown per 600 retraces; thread off 591-597, one run,
-  busy PC). Likely retraces merging in rt_present's single flag while a v-sync swap blocks the thread; not proven.
-- Found: GX fog is not drawn and GXPeekZ always answers far (sun glare never blocked).
+- Skipped pictures fixed: one that misses its retrace is shown as soon as it is copied (shown = copies in every run).
+- GX fog drawn (NICECRASH_NOFOG=1 off; not its range adjustment). GXPeekZ reads the real depth a frame or two late, one
+  point per frame, for the sun's visibility test (NICECRASH_PEEKLOG=1). Neither compared with Dolphin yet.
 
 ## Where things stand
 - Port master is at `3c8b68f` (nothing pushed); decomp pin `cf6990eea`.
