@@ -1,5 +1,7 @@
 # Next steps (written 2026-11-17, end of night)
 
+**Resume here: handoff/PORT_RESUME_2026-12-08.md (matching workspace).**
+
 ## Update 2026-12-08
 - Pinned to decomp cb107e2e81 (100% matched). Regression sweep clean; custom MP3 and audio by ear not retested.
 - Race speed is right (it follows the clock), but races draw about 20 ms per frame. Next: vertex transform, lighting
