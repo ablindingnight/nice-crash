@@ -71,7 +71,7 @@ HOST_TRIPLE = ['-Xclang', '-triple', '-Xclang', 'i686-pc-windows-cygnus', '-U__C
                '-D_LIBCPP_HAS_THREAD_API_WIN32', '-Wno-macro-redefined']
 
 # C files the decomp compiles with `#pragma cplusplus on` sections: build them as C++.
-CXX_C_FILES = {'unk_8020F3B4.c'}
+CXX_C_FILES = set()
 
 
 def flags_for(src):

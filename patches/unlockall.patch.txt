@@ -23,26 +23,26 @@ ModuleTag lbl_8055D580;
 >>>
 @@@ eventpath.cpp | (same, testing): NICECRASH_UNLOCKALL=2 also opens every contest (challenge levels, cup races), which the flag above does not cover
 <<<
-int fn_8027CEC4(const char* name) {
+int IsContestPassed(const char* name) {
     ContestRef* r = GetContestByString(lbl_8055F654, name);
 ===
-int fn_8027CEC4(const char* name) {
+int IsContestPassed(const char* name) {
     if (port_unlockall() >= 2) return 1;
     ContestRef* r = GetContestByString(lbl_8055F654, name);
 >>>
 @@@ eventpath.cpp | (same): and every bracket (cups, challenge sets)
 <<<
-int fn_8027D0E0(const char* name) {
-    BracketRef* b = fn_8027C26C(lbl_8055F654, name);
+int IsBracketPassed(const char* name) {
+    BracketRef* b = FindBracketRefByName(lbl_8055F654, name);
 ===
-int fn_8027D0E0(const char* name) {
+int IsBracketPassed(const char* name) {
     if (port_unlockall() >= 2) return 1;
-    BracketRef* b = fn_8027C26C(lbl_8055F654, name);
+    BracketRef* b = FindBracketRefByName(lbl_8055F654, name);
 >>>
 @@@ eventpath.cpp | (same): the declaration (file-scope, C linkage, next to the lookups')
 <<<
-int fn_8027D0E0(const char* name);
+int IsBracketPassed(const char* name);
 ===
-int fn_8027D0E0(const char* name);
+int IsBracketPassed(const char* name);
 int port_unlockall(void);  // sdk/input.cpp (patches/unlockall)
 >>>

@@ -327,7 +327,7 @@ def main():
     # The port's own code names some game symbols (lbl_8055FDA0, ...). When the decomp renames one, the name would
     # silently become a raw Wii address or a stub below: stop instead.
     gone = sorted(n for o in rt for n in allsyms[os.path.basename(o)]['undef']
-                  if n in linker_undef and re.search(r'(lbl|fn)_80[0-9A-F]{6}', n))
+                  if n in linker_undef and re.search(r'(lbl|fn)_80[0-9A-F]{6}|_(gPhysicsFrame|gDynData|IsHomeButtonActive)$|RequestMp3Track', n))
     if gone:
         sys.exit('link.py: the port uses game names the decomp no longer has (renamed?): ' + ', '.join(gone))
     json.dump({'objs': allsyms, 'unresolved': unresolved}, open(os.path.join(B, 'syms.json'), 'w'))

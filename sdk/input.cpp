@@ -52,7 +52,7 @@ u32 sdk_vi_retrace_count();
 bool sdk_vi_has_focus();
 bool sdk_vi_pointer(float* x, float* y);
 bool sdk_vi_mouse_button();
-extern "C" u8 fn_802ECC10(void);  // game/homebtn.cpp: the HOME menu is up
+extern "C" u8 IsHomeButtonActive(void);  // game/homebtn.cpp: the HOME menu is up
 
 static WPADConnectCallback g_connectCb[4];
 static u32 g_prevHold;
@@ -128,7 +128,7 @@ void sdk_input_key_down(unsigned vk) {
         sdk_menu_key(vk);
         return;
     }
-    if ((vk == VK_ESCAPE || (vk == VK_TAB && host_cfg().menuOnTab)) && !fn_802ECC10()) {
+    if ((vk == VK_ESCAPE || (vk == VK_TAB && host_cfg().menuOnTab)) && !IsHomeButtonActive()) {
         g_menuRequest = true;
         return;
     }
@@ -492,7 +492,7 @@ static u32 PadHold(int chan, f32* steer, f32* lean) {  // lean: +1 = back (remot
     static u32 plusUntil[4];
     if (s.buttons & XSTART) {
         if (!startDown[chan]) startDown[chan] = GetTickCount();
-        else if (!startOpened[chan] && GetTickCount() - startDown[chan] >= 500 && !fn_802ECC10()) {
+        else if (!startOpened[chan] && GetTickCount() - startDown[chan] >= 500 && !IsHomeButtonActive()) {
             startOpened[chan] = true;
             g_menuRequest = true;
         }
@@ -802,7 +802,7 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
     if (havePad) {
         // The right stick is the pointer in the HOME menu only (elsewhere it leans the truck, PadHold).
         f32 rx = 0, ry = 0;
-        if (fn_802ECC10()) {  // in the HOME menu the right stick, the left stick and the D-pad move the pointer
+        if (IsHomeButtonActive()) {  // in the HOME menu the right stick, the left stick and the D-pad move the pointer
             rx = Axis(pad.rx, 8689);
             ry = Axis(pad.ry, 8689);
             if (rx == 0 && ry == 0) {
@@ -821,7 +821,7 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
             padPointing[chan] = true;
             if (chan == 0) mouseLast = false;
         }
-        if (fn_802ECC10() && (pad.buttons & 0x1000)) hold |= BTN_A;  // XINPUT_GAMEPAD_A
+        if (IsHomeButtonActive() && (pad.buttons & 0x1000)) hold |= BTN_A;  // XINPUT_GAMEPAD_A
     }
     if (chan == 0) {
         f32 mx, my;

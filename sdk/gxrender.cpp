@@ -711,8 +711,8 @@ void gxr_tlut_load(u32 bp64, u32 bp65) {
 // FlushBatch) and fogged surfaces (drsurf.cpp fn_802D5B8C) take positions from the model but colours and texture
 // coordinates the CPU just built. Those come from the "gc:dyndata" frame ring (gx.cpp fn_802CFF64), which only ever
 // holds CPU-built arrays, so an array in the ring is host order whatever the positions say (InDynRing).
-extern "C" u8* lbl_8055FDA0;  // game/gx.cpp: the dyndata ring (0x177000 bytes)
-static inline bool InDynRing(const u8* p) { return lbl_8055FDA0 && p >= lbl_8055FDA0 && p < lbl_8055FDA0 + 0x177000; }
+extern "C" u8* gDynData;  // game/gx.cpp: the dyndata ring (0x177000 bytes)
+static inline bool InDynRing(const u8* p) { return gDynData && p >= gDynData && p < gDynData + 0x177000; }
 static bool PlausibleF32(u32 bits) {
     u32 e = (bits >> 23) & 0xFF;
     if (e == 0) return (bits & 0x7FFFFFFF) == 0;  // zero ok, denormals not

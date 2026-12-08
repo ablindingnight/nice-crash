@@ -7,8 +7,8 @@ void RenderBinkMovie(BinkMovie* r, f32 x, f32 y, f32 w, f32 h) {
 >>>
 @@@ tevbink.cpp | (same)
 <<<
-    fn_802E1DA4(m->tex, m->bink[0], m->bink[1], x, y, sx, sy, 1.0f);
+    DrawVideoFrame(m->tex, m->bink[0], m->bink[1], x, y, sx, sy, 1.0f);
 ===
     if (!port_movie_frame(m->name, m->bink, m->tex, x, y, sx * m->bink[0], sy * m->bink[1]))  // port
-        fn_802E1DA4(m->tex, m->bink[0], m->bink[1], x, y, sx, sy, 1.0f);
+        DrawVideoFrame(m->tex, m->bink[0], m->bink[1], x, y, sx, sy, 1.0f);
 >>>

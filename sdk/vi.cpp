@@ -509,7 +509,7 @@ void sdk_vi_apply_display() {
         si(getenv("NICECRASH_NOVSYNC") || !host_cfg().vsync ? 0 : 1);
 }
 
-extern "C" s32 lbl_8055E3C4;           // game physics.cpp: the race's tick count
+extern "C" s32 gPhysicsFrame;           // game physics.cpp: the race's tick count
 extern "C" volatile s32 lbl_8055A2F0;  // its speed mode (2 = slow motion)
 extern "C++" double sdk_ax_seconds();  // sdk/ax.cpp
 static u32 g_speedCopies;
@@ -567,9 +567,9 @@ void sdk_vi_poll() {
         if (!at) sscanf(mt, "%u:%u", &at, &track);
         if (!done && g_retrace >= at) {
             done = true;
-            extern void fn_802EC11C(s32 i);  // game/sdmp3.cpp: request track i
+            extern void RequestMp3Track(s32 i);  // game/sdmp3.cpp: request track i
             extern void fn_802EC138(void);   // enable playback
-            fn_802EC11C((s32)track);
+            RequestMp3Track((s32)track);
             fn_802EC138();
             fprintf(stderr, "[mp3test] retrace %u: requested track %u\n", g_retrace, track);
         }
@@ -608,7 +608,7 @@ void sdk_vi_poll() {
         LARGE_INTEGER t;
         QueryPerformanceCounter(&t);
         fprintf(stderr, "[speed] real %.4f retrace %u tick %d copies %u audio %.4f\n",
-                (double)t.QuadPart / (double)g_freq.QuadPart, g_retrace, lbl_8055E3C4, g_speedCopies, sdk_ax_seconds(), slowMotion);
+                (double)t.QuadPart / (double)g_freq.QuadPart, g_retrace, gPhysicsFrame, g_speedCopies, sdk_ax_seconds(), slowMotion);
     }
     // NICECRASH_QUIT_AT=<retrace>: exit cleanly there (the launcher's scripted texture dump, "Enhance my game").
     static const int quitAt = getenv("NICECRASH_QUIT_AT") ? atoi(getenv("NICECRASH_QUIT_AT")) : 0;

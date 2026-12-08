@@ -1,10 +1,10 @@
 @@@ playcar.cpp | PORT-ONLY (testing, not for the decomp): NICECRASH_AUTOPILOT=1 drives the player's truck with the game's own AI driver, as the title screen's attract mode does (profile flag 0x100: an AI controller in the Hybrid and lbl_8055E522 set), so scripted runs can get through the Tutorial and races
 <<<
-    if (U32(prof, 0x4) == 0x180304) {
+    if (prof->type == 0x180304) {
         lbl_8055E522 = 0;
     }
 ===
-    if (U32(prof, 0x4) == 0x180304) {
+    if (prof->type == 0x180304) {
         lbl_8055E522 = 0;
     }
     extern int port_autopilot(void);  // sdk/input.cpp
@@ -27,30 +27,29 @@
         // airtime and wheel contacts for turbo by heat and the lessons' stunts (G7's notes).
         // Airborne = no wheel on the ground (car 0x2620); the Hybrid's byte 0x24 used before is not that flag.
         extern int port_autopilot_air(const u8* car);  // sdk/input.cpp
-        u8* hy = (u8*)this;  // the Hybrid driver (was `p` before the decomp's real classes, cf6990eea)
-        SwitchActiveView(hy, port_autopilot_air(PTR(hy, 0x20)) ? U32(hy, 0xC) : U32(hy, 0x8));
+        SwitchActiveView(this, port_autopilot_air((const u8*)body) ? (IDriver*)player : ai);
     } else if (!lbl_8055E529) {
 >>>
 @@@ tutorial.cpp | (same, testing): NICECRASH_TUTLEVEL=<n> starts the profile's Tutorial at lesson n (1 = Drive, 6 = Cooling Down; the profile's "tutorial_level", 1 + lessons passed), as read for the set menu's locks
 <<<
     v = 1;
-    fn_801332D0(slot + 0xC, lbl_8055A0B0, &v);
+    SyncOptionInt(slot + 0xC, gTutorialLevelKey, &v);
     return v;
 ===
     v = 1;
-    fn_801332D0(slot + 0xC, lbl_8055A0B0, &v);
+    SyncOptionInt(slot + 0xC, gTutorialLevelKey, &v);
     extern int port_tutlevel(int level);  // sdk/input.cpp
     return port_tutlevel(v);
 >>>
 @@@ tutorial.cpp | (same): and as read when a lesson set opens
 <<<
-    lbl_8055A0B8 = 1;
-    fn_801332D0(slot + 0xC, lbl_8055A0B0, &lbl_8055A0B8);
+    gTutorialLevel = 1;
+    SyncOptionInt(slot + 0xC, gTutorialLevelKey, &gTutorialLevel);
 ===
-    lbl_8055A0B8 = 1;
-    fn_801332D0(slot + 0xC, lbl_8055A0B0, &lbl_8055A0B8);
+    gTutorialLevel = 1;
+    SyncOptionInt(slot + 0xC, gTutorialLevelKey, &gTutorialLevel);
     extern int port_tutlevel(int level);  // sdk/input.cpp
-    lbl_8055A0B8 = port_tutlevel(lbl_8055A0B8);
+    gTutorialLevel = port_tutlevel(gTutorialLevel);
 >>>
 @@@ tutorial.cpp | (same): with NICECRASH_TUTLEVEL set, the lesson list opens on the current lesson instead of Drive, so a script's 2 press plays it
 <<<
@@ -60,14 +59,14 @@
 ===
     virtual void Init(void) {
         sel = 1;
-        if (::port_tutlevel(0) > 0 && fn_80160CE4() >= 1 && fn_80160CE4() <= lbl_8042FDEC.count) sel = fn_80160CE4();
+        if (::port_tutlevel(0) > 0 && GetTutorialLevelInEvent() >= 1 && GetTutorialLevelInEvent() <= gTutorialChallenges.count) sel = GetTutorialLevelInEvent();
         pick = 0;
 >>>
 @@@ tutorial.cpp | (same): the declaration ChalList::Init needs (in the file's extern "C" block; the class sits in an anonymous namespace)
 <<<
-int fn_80160CE4(void);
+int GetTutorialLevelInEvent(void);
 ===
-int fn_80160CE4(void);
+int GetTutorialLevelInEvent(void);
 int port_tutlevel(int level);  // sdk/input.cpp (patches/autopilot)
 >>>
 @@@ aicar.cpp | (same, testing): NICECRASH_AUTOPILOT=3 lets the AI drive the player's truck on the ground but sets its turbo by engine heat (sdk/input.cpp port_ai_turbo); the AI's own turbo waits 4 s at 55% heat, too slow for the timed lessons (Power Item)
@@ -79,7 +78,7 @@ int port_ai_turbo(const u8* car, int aiTurbo);  // sdk/input.cpp (patches/autopi
 >>>
 @@@ aicar.cpp | (same)
 <<<
-    fn_8018AE24(CAR(d), (S32(d, 0x2D0) >> 10) & 1);
+    fn_8018AE24(d->body, (d->flags >> 10) & 1);
 ===
-    fn_8018AE24(CAR(d), ::port_ai_turbo(CAR(d), (S32(d, 0x2D0) >> 10) & 1));
+    fn_8018AE24(d->body, ::port_ai_turbo((const u8*)d->body, (d->flags >> 10) & 1));
 >>>
