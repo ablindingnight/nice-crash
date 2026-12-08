@@ -15,6 +15,7 @@ struct GXRegs {
 extern GXRegs g_gx;
 // Bumped when a CP / XF register changes value: what a draw prepares from them is kept until then (never 0).
 extern u32 g_cpVer, g_xfVer;
+extern u32 g_reuse;  // bumped when vertices already in the batch may no longer stand for the same input
 
 // Renderer hooks (sdk/gxrender.cpp), called by the interpreter.
 int gxr_vertex_size(int vat);

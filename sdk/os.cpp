@@ -67,6 +67,7 @@ void OSFatal(u32 fg, u32 bg, const char* msg) {
 
 // Time base: the Wii's runs at bus clock / 4 = 60.75 MHz. Derived from the host's performance counter.
 void sdk_vi_poll();  // sdk/vi.cpp: the retrace "interrupt"
+bool sdk_vi_due(long long now);
 
 // Time spent paused (the Nice Crash menu, game.pause_unfocused) in performance-counter ticks: the Wii clock stands
 // still while the game is held, or the game's own watchdogs see the pause as a hang (PhysicsGetStatePacked panics
@@ -78,7 +79,6 @@ void sdk_time_add_pause(long long qpc) {
 }
 
 s64 OSGetTime(void) {
-    sdk_vi_poll();
     static LARGE_INTEGER f, t0;
     if (!f.QuadPart) {
         QueryPerformanceFrequency(&f);
@@ -86,6 +86,10 @@ s64 OSGetTime(void) {
     }
     LARGE_INTEGER t;
     QueryPerformanceCounter(&t);
+    if (sdk_vi_due(t.QuadPart)) {
+        sdk_vi_poll();
+        QueryPerformanceCounter(&t);
+    }
     long double ticks = (long double)(t.QuadPart - t0.QuadPart - InterlockedAdd64(&g_pausedQpc, 0)) * 60750000.0L / (long double)f.QuadPart;
     return (s64)ticks;
 }

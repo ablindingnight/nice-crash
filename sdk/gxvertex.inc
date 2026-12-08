@@ -180,8 +180,22 @@ inline void ReadN(float* d, const u8* p, const Attr& a) {
     }
 }
 
-// Decode, transform, light and texture-map `count` vertices into the batch (BV's first `stride` bytes each).
-void Vertices(int vat, int count, const u8* data, u8* out, int stride, bool tev, bool texOn, int texCoord, int nTex) {
+// Vertex reuse: neighbouring strips of a mesh repeat each other's vertices (the same indices in the FIFO), which under
+// the same registers give the same result: the triangles then point at the vertex already in the batch. g_reuse (the
+// epoch of a table entry) moves on whenever a result could differ: register changes, a new batch, or the game's code
+// having run (it may rewrite arrays).
+struct Seen {
+    u32 key[4];
+    u32 epoch, index;
+};
+Seen g_seen[512];
+
+// Decode, transform, light and texture-map `count` vertices into the batch (BV's first `stride` bytes each). With
+// `remap`, vertices are reused: remap[n] = vertex n's place in the batch, starting at `first` for new ones. Returns how
+// many were written.
+int Vertices(int vat, int count, const u8* data, u8* out, int stride, bool tev, bool texOn, int texCoord, int nTex,
+             unsigned* remap, unsigned first) {
+    int written = 0;
     Layout& L = g_layout[vat];
     if (L.ver != g_cpVer || L.frame != g_frameNo) BuildLayout(L, vat, count, data);
     Setup& S = g_setup;
@@ -201,6 +215,18 @@ void Vertices(int vat, int count, const u8* data, u8* out, int stride, bool tev,
         if (tm[i] >= 0) perVtxTm = true;
         else tmc[i] = &Matrix(L.defTex[g]);
     }
+    static u32 lastCp, lastXf;
+    static int lastVat, lastKey;
+    if (lastCp != g_cpVer || lastXf != g_xfVer || lastVat != vat || lastKey != key) {
+        lastCp = g_cpVer, lastXf = g_xfVer, lastVat = vat, lastKey = key;
+        g_reuse++;
+    }
+    const bool reuse = remap && L.size <= 16;
+    u32 keyMask[4];
+    for (int i = 0; i < 4; i++) {
+        int left = L.size - i * 4;
+        keyMask[i] = left <= 0 ? 0 : left >= 4 ? ~0u : (1u << (left * 8)) - 1;
+    }
     Vtx v;
     v.pnmtx = L.defPn;
     v.pos[0] = v.pos[1] = v.pos[2] = 0.0f;
@@ -208,7 +234,29 @@ void Vertices(int vat, int count, const u8* data, u8* out, int stride, bool tev,
     v.nrm[2] = 1.0f;
     memset(v.col, 255, sizeof v.col);
     memset(v.tex, 0, sizeof v.tex);
-    for (int n = 0; n < count; n++, data += L.size, out += stride) {
+    for (int n = 0; n < count; n++, data += L.size) {
+        if (reuse) {
+            // Whole words, masked to the vertex's size (gxi_flush pads its buffer, so the last one may read past the
+            // end). Copying the odd bytes instead stalled every vertex on its own partial store.
+            u32 k[4];
+            for (int i = 0; i < 4; i++) {
+                u32 w = 0;
+                if (keyMask[i]) memcpy(&w, data + i * 4, 4);
+                k[i] = w & keyMask[i];
+            }
+            u32 h = ((k[0] * 0x9E3779B1u) ^ (k[1] * 0x85EBCA77u) ^ (k[2] * 0xC2B2AE3Du) ^ (k[3] * 0x27D4EB2Fu));
+            Seen& e = g_seen[(h ^ h >> 15) >> 6 & 511];
+            if (e.epoch == g_reuse && e.key[0] == k[0] && e.key[1] == k[1] && e.key[2] == k[2] && e.key[3] == k[3]) {
+                remap[n] = e.index;
+                continue;
+            }
+            memcpy(e.key, k, 16);
+            e.epoch = g_reuse;
+            e.index = first + written;
+        }
+        if (remap) remap[n] = first + written;
+        u8* dst = out + (size_t)written * stride;
+        written++;
         if (L.pnDirect) {
             v.pnmtx = data[0] & 63;
             pos = &Matrix(v.pnmtx);
@@ -244,7 +292,7 @@ void Vertices(int vat, int count, const u8* data, u8* out, int stride, bool tev,
             }
             }
         }
-        BV& o = *(BV*)out;
+        BV& o = *(BV*)dst;
         __m128 px = Splat(v.pos[0]), py = Splat(v.pos[1]), pz = Splat(v.pos[2]);
         __m128 eye = _mm_add_ps(_mm_add_ps(_mm_add_ps(_mm_mul_ps(pos->c[0], px), _mm_mul_ps(pos->c[1], py)),
                                            _mm_mul_ps(pos->c[2], pz)), pos->c[3]);
@@ -301,6 +349,7 @@ void Vertices(int vat, int count, const u8* data, u8* out, int stride, bool tev,
             o.tc[i][1] = q[1];
         }
     }
+    return written;
 }
 
 }  // namespace fastv

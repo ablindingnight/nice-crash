@@ -12,7 +12,7 @@ const u8* sdk_fifo_data(size_t* len);
 void sdk_fifo_consumed(size_t n);
 
 GXRegs g_gx;
-u32 g_cpVer = 1, g_xfVer = 1;
+u32 g_cpVer = 1, g_xfVer = 1, g_reuse = 1;
 
 namespace {
 
@@ -66,13 +66,14 @@ static void LoadBP(u32 v) {
     if (reg == 0x47 || reg == 0x48) {  // PE token (0x48 also raises the token interrupt)
         u16 token = (u16)(v & 0xFFFF);
         *(volatile u16*)(uintptr_t)(0xCC001000u + 7 * 2) = token;  // PE token register, read by GXReadDrawSync
-        if (reg == 0x48 && g_tokenCb) g_tokenCb(token);
+        if (reg == 0x48 && g_tokenCb) g_tokenCb(token), g_reuse++;
     }
     // PE "draw done" (finish interrupt): every copy's RAM image is in place by then, as on the Wii (the game may
     // read a copy with the CPU once it sees draw done).
     if (reg == 0x45 && (v & 2)) {
         gxr_resolve_copies();
         if (g_doneCb) g_doneCb();
+        g_reuse++;
     }
     if (reg == 0x65) gxr_tlut_load(g_gx.bp[0x64], g_gx.bp[0x65]);  // load TLUT from memory into TMEM
     if (reg == 0x52) {  // PE copy execute: bit 14 = copy to XFB (display copy) vs texture copy
@@ -257,7 +258,8 @@ void gxi_flush() {
         size_t len;
         const u8* src = sdk_fifo_data(&len);
         if (!len) break;
-        chunk.assign(src, src + len);
+        if (chunk.size() < len + 16) chunk.resize((len + 16) * 2);
+        memcpy(chunk.data(), src, len);
         const u8* d = chunk.data();
         size_t used = len;
         if (true) {

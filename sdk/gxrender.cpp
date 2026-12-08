@@ -164,6 +164,7 @@ struct GLTex {
     int w, h;
     int frame = -1;  // display frame of the last checksum (memory is checked once per frame)
     bool replaced = false;  // uploaded from a texture pack (bigger than w x h, with mip levels)
+    u32 params = ~0u;       // wrap and filter settings last given to GL
     int changes = 0;        // content changes at this address: > 3 = a moving picture (movie planes), not packed
 };
 std::unordered_map<unsigned long long, GLTex> g_texCache;
@@ -366,6 +367,7 @@ bool BindTexMap(int m) {
         packName = texpack_name(fmt, w, h, ((mode0 >> 5) & 3) != 0, src, bytes, ci ? g_tmem + tlutOff : nullptr);
         if (!t.id) glGenTextures(1, &t.id);
         glBindTexture(GL_TEXTURE_2D, t.id);
+        t.params = ~0u;
         if (texpack_replace(packName, fmt)) {
             t.sum = sum;
             t.w = w;
@@ -402,6 +404,7 @@ bool BindTexMap(int m) {
             }
         }
         if (!t.id) glGenTextures(1, &t.id);
+        t.params = ~0u;
         port_trace("tex-upload", addr, (unsigned)(fmt << 24 | w << 12 | h));
         glBindTexture(GL_TEXTURE_2D, t.id);
         // graphics.ui_filter (sdk/uiscale.cpp): 2D art uploaded bigger and smoothed, with mip levels.
@@ -420,6 +423,9 @@ bool BindTexMap(int m) {
         if (!packName.empty()) texpack_dump(packName, rgba, w, h);
     }
     glBindTexture(GL_TEXTURE_2D, t.id);
+    u32 params = (mode0 & 0x1F) | (u32)host_cfg().texFilter << 8 | (u32)t.replaced << 16;
+    if (params == t.params) return true;
+    t.params = params;
     static const GLint wrap[4] = {GL_CLAMP_TO_EDGE, GL_REPEAT, GL_MIRRORED_REPEAT, GL_REPEAT};
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap[mode0 & 3]);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap[(mode0 >> 2) & 3]);
@@ -777,7 +783,7 @@ template <class T> struct Buf {  // grows without clearing (a vector's resize wr
 static Buf<u8> g_batch;
 static size_t g_batchN;  // vertices in g_batch
 static Buf<unsigned> g_batchIdx;  // triangles as indices into g_batch
-static unsigned g_nFlush, g_nApply, g_nDraw;  // per display frame (NICECRASH_FRAMETIME)
+static unsigned g_nFlush, g_nApply, g_nDraw, g_nVtx, g_nVtxNew;  // per display frame (NICECRASH_FRAMETIME)
 static bool g_stateDirty = true, g_batchValid, g_bTev, g_bTexOn;
 static int g_bNTex;
 static inline int BvStride(int nTex) { return 24 + 8 * (nTex > 0 ? nTex : 0); }
@@ -785,6 +791,7 @@ static inline int BvStride(int nTex) { return 24 + 8 * (nTex > 0 ? nTex : 0); }
 void gxr_state_dirty() { g_stateDirty = true; }
 
 void gxr_flush_batch() {
+    g_reuse++;
     if (!g_batchN) return;
     port_trace("draw", (unsigned)g_batchN, (unsigned)g_batchIdx.n);
     g_nFlush++;
@@ -991,7 +998,6 @@ void gxr_draw(int prim, int vat, int count, const u8* data) {
     if (g_stateDirty || !g_batchValid) {
         g_nApply++;
         gxr_flush_batch();
-        if (g_bTev) gxt_end();
         bool texOk[8] = {};
         bool tried[8] = {};
         for (int st = 0; st < nStages; st++) {
@@ -1012,6 +1018,7 @@ void gxr_draw(int prim, int vat, int count, const u8* data) {
         gxt_active_texture(0);
         ApplyState();
         g_bTev = gxt_begin(texOk);
+        if (!g_bTev) gxt_end();
         if (g_bTev) glDisable(GL_ALPHA_TEST);
         g_bTexOn = !g_bTev && ((order >> 6) & 1) && BindTexMap(texMap);
         if (g_bTev) {
@@ -1098,12 +1105,26 @@ void gxr_draw(int prim, int vat, int count, const u8* data) {
     u8* bvBytes;
     if (tri) {
         bvBytes = g_batch.Add((size_t)count * stride);
-        g_batchN += count;
     } else {
         if (lineV.size() < (size_t)count * stride) lineV.resize((size_t)count * stride);
         bvBytes = lineV.data();
     }
-    if (!refPath || check) fastv::Vertices(vat, count, data, bvBytes, stride, tev, texOn, texCoord, g_bNTex);
+    static std::vector<unsigned> remapBuf;  // each vertex's place in the batch
+    if ((int)remapBuf.size() < count) remapBuf.resize(count);
+    unsigned* remap = remapBuf.data();
+    int written = count;
+    if (!refPath || check) {
+        written = fastv::Vertices(vat, count, data, bvBytes, stride, tev, texOn, texCoord, g_bNTex, tri ? remap : nullptr,
+                                  (unsigned)base);
+    } else {
+        for (int n = 0; n < count; n++) remap[n] = (unsigned)base + n;
+    }
+    g_nVtx += count;
+    g_nVtxNew += written;
+    if (tri) {
+        g_batchN += written;
+        g_batch.n = g_batchN * stride;
+    }
     if (refPath) {
     u8* fastOut = bvBytes;
     static std::vector<u8> refOut;
@@ -1173,7 +1194,7 @@ void gxr_draw(int prim, int vat, int count, const u8* data) {
     if (check) {  // colours: equal bytes; positions and coordinates: equal floats
         static unsigned long long nOk, nBad;
         for (int n = 0; n < count; n++) {
-            const u8 *a = fastOut + (size_t)n * stride, *b = bvBytes + (size_t)n * stride;
+            const u8 *a = tri ? g_batch.p + (size_t)remap[n] * stride : fastOut + (size_t)n * stride, *b = bvBytes + (size_t)n * stride;
             bool same = memcmp(a + 16, b + 16, 8) == 0;
             for (int k = 0; k < stride; k += 4) {
                 if (k == 16 || k == 20) continue;
@@ -1198,34 +1219,33 @@ void gxr_draw(int prim, int vat, int count, const u8* data) {
     }
     }
     // Triangles join the batch; lines and points are drawn on their own.
-    const unsigned b0 = (unsigned)base;
+    const unsigned* r = remap;
     switch (kind) {
     case 0: case 1: {  // quads
         unsigned* q = g_batchIdx.Add(count / 4 * 6);
         for (int i = 0; i + 3 < count; i += 4) {
-            unsigned v = b0 + i;
-            *q++ = v; *q++ = v + 1; *q++ = v + 2; *q++ = v; *q++ = v + 2; *q++ = v + 3;
+            *q++ = r[i]; *q++ = r[i + 1]; *q++ = r[i + 2]; *q++ = r[i]; *q++ = r[i + 2]; *q++ = r[i + 3];
         }
         break;
     }
     case 2: {  // triangles
         unsigned* q = g_batchIdx.Add(count / 3 * 3);
-        for (int i = 0; i < count / 3 * 3; i++) *q++ = b0 + i;
+        for (int i = 0; i < count / 3 * 3; i++) *q++ = r[i];
         break;
     }
     case 3: {  // strip (alternate winding; culling is off)
         if (count < 3) break;
         unsigned* q = g_batchIdx.Add((count - 2) * 3);
         for (int i = 0; i + 2 < count; i++) {
-            unsigned v = b0 + i, odd = i & 1;
-            *q++ = v + odd; *q++ = v + 1 - odd; *q++ = v + 2;
+            int odd = i & 1;
+            *q++ = r[i + odd]; *q++ = r[i + 1 - odd]; *q++ = r[i + 2];
         }
         break;
     }
     case 4: {  // fan
         if (count < 3) break;
         unsigned* q = g_batchIdx.Add((count - 2) * 3);
-        for (int i = 1; i + 1 < count; i++) { *q++ = b0; *q++ = b0 + i; *q++ = b0 + i + 1; }
+        for (int i = 1; i + 1 < count; i++) { *q++ = r[0]; *q++ = r[i]; *q++ = r[i + 1]; }
         break;
     }
     default: {
@@ -1581,6 +1601,9 @@ void gxr_copy(u32 bp52) {
             static unsigned fl, ap, dr;
             extern unsigned long long g_gxCycles;
             static unsigned long long gxc;
+            static unsigned vx, vn;
+            vx += g_nVtx; vn += g_nVtxNew;
+            g_nVtx = g_nVtxNew = 0;
             fl += g_nFlush; ap += g_nApply; dr += g_nDraw;
             g_nFlush = g_nApply = g_nDraw = 0;
             double now = sdk_cpu_busy_ms(), d = now - last;
@@ -1591,7 +1614,8 @@ void gxr_copy(u32 bp52) {
             if (each) fprintf(stderr, "[ft1] retrace %u work %.1f\n", sdk_vi_retrace_count(), d);
             if (++n == 120) {
                 fprintf(stderr, "[ft] per frame: %u draws, %u state applies, %u GL batches\n", dr / n, ap / n, fl / n);
-                fprintf(stderr, "[ft] rendering %.2f million CPU cycles per frame\n", (g_gxCycles - gxc) / 1e6 / n);
+                fprintf(stderr, "[ft] rendering %.2f million CPU cycles per frame, %u vertices, %u computed\n", (g_gxCycles - gxc) / 1e6 / n, vx / n, vn / n);
+                vx = vn = 0;
                 gxc = g_gxCycles;
                 fl = ap = dr = 0;
                 fprintf(stderr, "[ft] retrace %u: work %.1f ms/frame; <16.7 ms %d, <33.3 ms %d, more %d\n",

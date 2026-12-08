@@ -514,6 +514,11 @@ extern "C" volatile s32 lbl_8055A2F0;  // its speed mode (2 = slow motion)
 extern "C++" double sdk_ax_seconds();  // sdk/ax.cpp
 static u32 g_speedCopies;
 
+// Is a retrace due at `now`? (OSGetTime asks with the time it has already read, instead of reading the clock twice.)
+bool sdk_vi_due(long long now) {
+    return g_hwnd && (double)(now - g_last.QuadPart) >= (double)g_freq.QuadPart * (host_cfg().frame60 ? 1000.0 : 1001.0) / 60000.0;
+}
+
 // The VI retrace interrupt: every 1/59.94 s. Called from OSGetTime (polled by every wait in the game) and
 // VIWaitForRetrace, on the thread that holds the Wii CPU, like an interrupt arriving between instructions.
 void sdk_vi_poll() {

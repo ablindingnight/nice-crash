@@ -81,6 +81,9 @@ bool Load() {
 struct Prog {
     GLuint id;
     GLint reg, kon, aref, tex, tdim, imtx, ishift;
+    // The uniform values last given to this program (programs keep them).
+    bool sent = false;
+    float vReg[16], vKon[16], vAref[2], vDims[16], vMtx[18], vShift[3];
 };
 std::unordered_map<std::string, Prog> g_progs;
 
@@ -372,6 +375,7 @@ GLuint Compile(GLenum type, const std::string& src) {
 
 GLuint g_vs;
 Prog* g_cur;
+Prog* g_bound;  // the program in use in GL, when it is one of ours
 
 float S11(u32 v) {  // 11-bit signed TEV register component -> float (255 = 1.0)
     int x = (int)(v & 0x7FF);
@@ -492,7 +496,8 @@ bool gxt_begin(const bool texOk[8]) {
         fprintf(stderr, "[tev] use %.40s gen %06x F3 %06x reg %06x %06x konst %06x %06x map0 %06x/%06x map1 %06x/%06x tlut %06x %06x\n", it->first.c_str(), g_gx.bp[0] & 0xFFFFFF,
                 g_gx.bp[0xF3] & 0xFFFFFF, g_gx.tevReg[2], g_gx.tevReg[3], g_gx.tevKonst[0], g_gx.tevKonst[1], g_gx.bp[0x88] & 0xFFFFFF, g_gx.bp[0x94] & 0xFFFFFF, g_gx.bp[0x89] & 0xFFFFFF, g_gx.bp[0x95] & 0xFFFFFF, g_gx.bp[0x98] & 0xFFFFFF, g_gx.bp[0x99] & 0xFFFFFF);
     }
-    p_glUseProgram(g_cur->id);
+    if (g_bound != g_cur) p_glUseProgram(g_cur->id);
+    g_bound = g_cur;
     float reg[16], kon[16];
     for (int i = 0; i < 4; i++) {
         u32 ra = g_gx.tevReg[i * 2], bg = g_gx.tevReg[i * 2 + 1];
@@ -507,11 +512,19 @@ bool gxt_begin(const bool texOk[8]) {
         kon[i * 4 + 2] = (bg & 0xFF) / 255.0f;
         kon[i * 4 + 3] = ((ra >> 12) & 0xFF) / 255.0f;
     }
-    p_glUniform4fv(g_cur->reg, 4, reg);
-    p_glUniform4fv(g_cur->kon, 4, kon);
-    p_glUniform2f(g_cur->aref, (float)(g_gx.bp[0xF3] & 0xFF), (float)((g_gx.bp[0xF3] >> 8) & 0xFF));
+    const bool first = !g_cur->sent;
+    g_cur->sent = true;
+    auto changed = [first](float* kept, const float* v, size_t bytes) {
+        if (!first && !memcmp(kept, v, bytes)) return false;
+        memcpy(kept, v, bytes);
+        return true;
+    };
+    if (changed(g_cur->vReg, reg, sizeof reg)) p_glUniform4fv(g_cur->reg, 4, reg);
+    if (changed(g_cur->vKon, kon, sizeof kon)) p_glUniform4fv(g_cur->kon, 4, kon);
+    float ar[2] = {(float)(g_gx.bp[0xF3] & 0xFF), (float)((g_gx.bp[0xF3] >> 8) & 0xFF)};
+    if (changed(g_cur->vAref, ar, sizeof ar)) p_glUniform2f(g_cur->aref, ar[0], ar[1]);
     static const GLint units[8] = {0, 1, 2, 3, 4, 5, 6, 7};
-    p_glUniform1iv(g_cur->tex, 8, units);
+    if (first) p_glUniform1iv(g_cur->tex, 8, units);
     // Texture sizes (BP image registers) and the indirect matrices (BP 0x06-0x0E: raw s11 elements, scale exponent).
     float dims[16], mtx[18], shift[3];
     for (int m = 0; m < 8; m++) {
@@ -530,15 +543,15 @@ bool gxt_begin(const bool texOk[8]) {
         int scale = (int)((A >> 22) & 3 | ((B >> 22) & 3) << 2 | ((C >> 22) & 3) << 4);
         shift[m] = (float)(17 - scale);
     }
-    p_glUniform2fv(g_cur->tdim, 8, dims);
-    p_glUniform3fv(g_cur->imtx, 6, mtx);
-    p_glUniform1fv(g_cur->ishift, 3, shift);
+    if (changed(g_cur->vDims, dims, sizeof dims)) p_glUniform2fv(g_cur->tdim, 8, dims);
+    if (changed(g_cur->vMtx, mtx, sizeof mtx)) p_glUniform3fv(g_cur->imtx, 6, mtx);
+    if (changed(g_cur->vShift, shift, sizeof shift)) p_glUniform1fv(g_cur->ishift, 3, shift);
     return true;
 }
 
 void gxt_end() {
-    if (g_cur) p_glUseProgram(0);
-    g_cur = nullptr;
+    if (g_bound) p_glUseProgram(0);
+    g_cur = g_bound = nullptr;
 }
 
 void gxt_active_texture(int unit) {
