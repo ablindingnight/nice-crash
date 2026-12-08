@@ -12,6 +12,8 @@
 - Button remapping: launcher Settings > Controls (lib/bindings.h; controls.key_* / pad_*, read at game start). Checked with
   scripted KEY_/PAD_ input and --ui-shot; a real pad in the launcher, and clicking through it, are not tested yet. The
   launcher's capture sees XInput pad 1 only. Its "Device" and "Steer with" rows did nothing in the game and are gone.
+- Graphics presets Low / Medium (the defaults) / High / Custom: launcher Graphics page and in-game menu (lib/presets.h).
+  High raced in Mexico with 4x MSAA; the sun's depth test reads real depths with MSAA on.
 
 ## Where things stand
 - Port master is at `3c8b68f` (nothing pushed); decomp pin `cf6990eea`.

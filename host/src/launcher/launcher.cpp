@@ -19,6 +19,7 @@
 #include "tasks.h"
 #include "truckrun.h"
 #include "bindings.h"
+#include "presets.h"
 #include "ui.h"
 
 using namespace ui;
@@ -1211,6 +1212,14 @@ void PageDisplay() {
 }
 
 void PageGraphics() {
+    {
+        float cy;
+        int cur = preset::Current(), sel = cur;
+        int idx = Row(L"Preset", L"Sets the five rows below together. Medium is the default.", nullptr, 34, &cy);
+        std::vector<std::wstring> labels = {L"Low", L"Medium", L"High"};
+        if (cur == preset::CUSTOM) labels.push_back(L"Custom");
+        if (Seg(labels, &sel, kCtlX, cy, idx)) preset::Apply(sel);
+    }
     SegRow(L"Internal resolution", "graphics.internal_scale",
            {{"1", L"1\u00D7"}, {"2", L"2\u00D7"}, {"3", L"3\u00D7"}, {"4", L"4\u00D7"}, {"window", L"Window"}},
            L"How sharp the 3D is drawn. 1× is the Wii's own 640×480.");

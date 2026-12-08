@@ -19,6 +19,7 @@
 #include "renderthread.h"
 #include "hostcfg.h"
 #include "project.h"
+#include "presets.h"
 #include "sdk.h"
 #include "settings.h"
 
@@ -269,6 +270,8 @@ struct Choice {
     const char* label;
     const char* effect;  // what this value does (the description panel)
 };
+// Not a setting: the row for lib/presets.h.
+const char* const kPresetKey = "graphics.preset";
 struct Row {
     const char* label;
     const char* key;
@@ -321,6 +324,11 @@ void BuildRows() {
         display.rows.push_back(m);
     }
     Tab graphics{"Graphics", {}};
+    graphics.rows.push_back({"Preset", kPresetKey, kChoice, "Sets several of the rows below together.",
+                             {{"low", "Low", "The Wii's own resolution and art: for slower PCs."},
+                              {"medium", "Medium", "Drawn at your window's size."},
+                              {"high", "High", "Medium with 4x anti-aliasing and the sharpest ground."},
+                              {"custom", "Custom", "Your own mix of the rows below."}}});
     graphics.rows.push_back({"Render resolution", "graphics.internal_scale", kChoice, "How sharp the 3D picture is drawn.",
                              {{"window", "Match the window", "Drawn at your window's full size: the sharpest."},
                               {"1", "1x (480p)", "The Wii's own resolution."},
@@ -387,7 +395,9 @@ const struct {
     int w, h;
 } kSizes[] = {{1280, 720}, {1600, 900}, {1920, 1080}, {2560, 1440}, {3840, 2160}};
 
+bool IsPreset(const Row& r) { return r.key && !strcmp(r.key, kPresetKey); }
 int ChoiceIndex(const Row& r) {
+    if (IsPreset(r)) return preset::Current();
     std::string v = settings::Get(r.key);
     for (size_t i = 0; i < r.choices.size(); i++)
         if (v == r.choices[i].value) return (int)i;
@@ -406,7 +416,20 @@ void Applied(const char* key) {
     if (!key || !strncmp(key, "display.", 8)) sdk_vi_apply_display();
 }
 
+void SetPreset(int p) {
+    std::string was[preset::KEYS];
+    for (int i = 0; i < preset::KEYS; i++) was[i] = settings::Get(preset::Of(i).key);
+    preset::Apply(p);
+    for (int i = 0; i < preset::KEYS; i++)
+        if (was[i] != settings::Get(preset::Of(i).key)) Applied(preset::Of(i).key);
+}
+
 void Change(Row& r, int dir) {
+    if (IsPreset(r)) {
+        int c = preset::Current(), n = preset::COUNT;
+        SetPreset(c == preset::CUSTOM ? (dir > 0 ? preset::LOW : preset::HIGH) : (c + dir + n) % n);
+        return;
+    }
     switch (r.kind) {
     case kChoice: {
         int n = (int)r.choices.size(), i = (ChoiceIndex(r) + dir + n) % n;
@@ -443,6 +466,8 @@ void ResetRow(Row& r) {
         Settings_Reset("display.window_width");
         Settings_Reset("display.window_height");
         Applied("display.window_width");
+    } else if (IsPreset(r)) {
+        SetPreset(preset::MEDIUM);
     } else if (r.key && r.key[0]) {
         Settings_Reset(r.key);
         Applied(r.key);
@@ -795,10 +820,11 @@ void Draw() {
         if (r.kind == kChoice)
             for (auto& c : r.choices)
                 if (def == c.value) def = c.label;
+        if (IsPreset(r)) def = "Medium";
         Text(fSmall, ("Default: " + def).c_str(), px + 22, yy, kDim);
         yy += 24;
         bool restart = Settings_NeedsRestart(r.key);
-        Text(fSmall, restart ? "Takes effect next start" : "Applies now", px + 22, yy, restart ? kAmber : kDim);
+        Text(fSmall, IsPreset(r) ? "Some of it takes effect next start" : restart ? "Takes effect next start" : "Applies now", px + 22, yy, restart ? kAmber : kDim);
         yy += 24;
         if (const char* env = Settings_OverriddenBy(r.key)) {
             yy += TextWrap(fSmall, std::string("Overridden for this run by ") + env, px + 22, yy, pw - 44, kRed);
