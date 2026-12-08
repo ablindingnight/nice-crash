@@ -9,6 +9,9 @@
 - Skipped pictures fixed: one that misses its retrace is shown as soon as it is copied (shown = copies in every run).
 - GX fog drawn (NICECRASH_NOFOG=1 off; not its range adjustment). GXPeekZ reads the real depth a frame or two late, one
   point per frame, for the sun's visibility test (NICECRASH_PEEKLOG=1). Neither compared with Dolphin yet.
+- Button remapping: launcher Settings > Controls (lib/bindings.h; controls.key_* / pad_*, read at game start). Checked with
+  scripted KEY_/PAD_ input and --ui-shot; a real pad in the launcher, and clicking through it, are not tested yet. The
+  launcher's capture sees XInput pad 1 only. Its "Device" and "Steer with" rows did nothing in the game and are gone.
 
 ## Where things stand
 - Port master is at `3c8b68f` (nothing pushed); decomp pin `cf6990eea`.

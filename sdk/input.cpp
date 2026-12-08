@@ -1,12 +1,13 @@
 // Host SDK: Wii Remote (WPAD/KPAD) and GameCube pad (PAD). Remote 1 (chan 0) is always connected and driven by
 // the keyboard and pad 1; remotes 2-4 appear when pads 2-4 are plugged in (XInput or DirectInput: see Slot).
-// Keyboard (Dolphin-like):
+// Keyboard (the defaults; the launcher remaps keys and pad buttons, lib/bindings.h):
 //   2 = 2 (confirm / accelerate: the remote is held sideways), 1 = 1 (back / brake), A = A, B = B,
 //   = / + = Plus, - = Minus, Enter or Home = HOME (as in Dolphin's default keyboard mapping),
 //   arrow keys = D-pad (the remote is held sideways, so the pad is rotated: screen-up is the pad's Right).
 //   Shift + Up/Down (or W/S) leans the truck (the remote tilted forward/back); Left/Right (A/D) steer.
 // NICECRASH_INPUT="<frame>:<button>[,...]" presses buttons on given retrace frames (held for 6 frames), for
-// scripted bring-up runs. Buttons: A B 1 2 PLUS MINUS HOME UP DOWN LEFT RIGHT (screen directions).
+// scripted bring-up runs. Buttons: A B 1 2 PLUS MINUS HOME UP DOWN LEFT RIGHT (screen directions), or KEY_<name> /
+// PAD_<name> (lib/bindings.h names) for a key or pad 1 button that goes through the mappings.
 #define WIN32_LEAN_AND_MEAN
 #define DIRECTINPUT_VERSION 0x0800
 #include <windows.h>
@@ -17,6 +18,8 @@
 #include <cstring>
 #include "sdk.h"
 #include "hostcfg.h"
+#include "bindings.h"
+#include "settings.h"
 
 typedef void (*WPADConnectCallback)(s32 chan, s32 result);
 typedef void (*WPADInfoCallback)(s32 chan, s32 result);
@@ -61,6 +64,7 @@ struct Scripted {
     u32 frame;
     u32 bits;
     u32 len = 6;  // frames held ("frame+len:buttons")
+    u32 key = 0, pad = 0;  // KEY_ / PAD_ entries: a virtual key / lib/bindings.h pad bits
 };
 static Scripted g_script[1024];
 static int g_nscript = -1;
@@ -97,6 +101,8 @@ static int ParseScript(const char* s, Scripted* out, int cap) {
         const char* plus = strchr(tok, '+');  // "4000+1500:2" holds 2 for 1500 retraces
         out[n].len = plus ? (u32)atoi(plus + 1) : 6;
         out[n].bits = ButtonBits(c + 1);
+        out[n].key = !_strnicmp(c + 1, "KEY_", 4) ? bind::Code(false, c + 5) : 0;
+        out[n].pad = !_strnicmp(c + 1, "PAD_", 4) ? bind::Code(true, c + 5) : 0;
         n++;
     }
     return n;
@@ -137,13 +143,40 @@ void sdk_input_key_down(unsigned vk) {
 // Release latch: keys and pad buttons still held when the menu closes don't reach the game until let go.
 static bool g_swallowKey[256];
 static WORD g_swallowPad[4];
+static bool g_scriptKey[256];  // NICECRASH_INPUT KEY_<name>: held now
+static u32 g_scriptPad;        // NICECRASH_INPUT PAD_<name>: held now (pad 1)
 static bool Key(int vk) {
+    if (vk < 256 && g_scriptKey[vk]) return true;
+    // The real keyboard only with focus (a script's KEY_ entries get here without it).
+    if (!sdk_vi_has_focus()) return false;
     bool down = (GetAsyncKeyState(vk) & 0x8000) != 0;
     if (vk < 256 && g_swallowKey[vk]) {
         if (down) return false;
         g_swallowKey[vk] = false;
     }
     return down || (vk < 256 && g_keyTapped[vk]);
+}
+// The mappings (controls.key_* / controls.pad_*), read once at start.
+struct Binds {
+    std::vector<unsigned> key[bind::COUNT];
+    u32 pad[bind::COUNT];
+};
+static const Binds& TheBinds() {
+    static const Binds b = [] {
+        Binds r{};
+        for (int a = 0; a < bind::COUNT; a++) {
+            r.key[a] = bind::Parse(false, Settings_Get(bind::SettingKey(false, a).c_str()));
+            if (!bind::Of(a).fixedPad)
+                for (unsigned c : bind::Parse(true, Settings_Get(bind::SettingKey(true, a).c_str()))) r.pad[a] |= c;
+        }
+        return r;
+    }();
+    return b;
+}
+static bool KeyFor(int action) {
+    bool on = false;
+    for (unsigned vk : TheBinds().key[action]) on |= Key((int)vk);  // every one: Key also lets go of swallowed keys
+    return on;
 }
 
 // ---- Pads: XInput and DirectInput (both part of Windows, loaded at run time; nothing to install) ----
@@ -477,7 +510,7 @@ static f32 Axis(SHORT v, int dead) {
 static u32 PadHold(int chan, f32* steer, f32* lean) {  // lean: +1 = back (remote nose up), -1 = forward
     XState s;
     *steer = *lean = 0;
-    if (!PadState(chan, &s, true)) return 0;
+    if (!PadState(chan, &s, true) && !(chan == 0 && g_scriptPad)) return 0;
     // Release latch (after the Nice Crash menu): triggers count as bits 0x400 (LT) and 0x800 (RT) here.
     if (g_swallowPad[chan]) {
         WORD now = s.buttons | (s.lt > 64 ? 0x400 : 0) | (s.rt > 64 ? 0x800 : 0);
@@ -503,21 +536,24 @@ static u32 PadHold(int chan, f32* steer, f32* lean) {  // lean: +1 = back (remot
         startOpened[chan] = false;
     }
     if (sdk_vi_retrace_count() < plusUntil[chan]) s.buttons |= XSTART;
-    enum { DUP = XDUP, DDOWN = XDDOWN, DLEFT = XDLEFT, DRIGHT = XDRIGHT, START = XSTART, BACK = XBACK, LB = XLB,
-           RB = XRB };
+    enum { DUP = XDUP, DDOWN = XDDOWN, DLEFT = XDLEFT, DRIGHT = XDRIGHT };
     u32 hold = 0;
-    WORD b = s.buttons;
-    if (b & XA) hold |= BTN_2;  // gas / OK
-    if ((b & XB) || s.lt > 64) hold |= BTN_1;
-    if (b & START) hold |= BTN_PLUS;
-    if (b & LB) hold |= BTN_MINUS;
-    if (b & BACK) hold |= BTN_HOME;
+    u32 b = (s.buttons & ~(bind::PAD_LT | bind::PAD_RT)) | (s.lt > 64 ? bind::PAD_LT : 0) | (s.rt > 64 ? bind::PAD_RT : 0);
+    if (chan == 0) b |= g_scriptPad;
+    const Binds& m = TheBinds();  // the same mapping for every pad
+    if (b & m.pad[bind::GAS]) hold |= BTN_2;  // gas / OK
+    if (b & m.pad[bind::BRAKE]) hold |= BTN_1;
+    if (b & m.pad[bind::UP]) hold |= BTN_RIGHT;  // turbo
+    if (b & m.pad[bind::RA]) hold |= BTN_A;
+    if (b & m.pad[bind::RB]) hold |= BTN_B;
+    if (b & m.pad[bind::PLUS]) hold |= BTN_PLUS;
+    if (b & m.pad[bind::MINUS]) hold |= BTN_MINUS;
+    if (b & m.pad[bind::HOME]) hold |= BTN_HOME;
     // The remote is held sideways: screen-up is the pad's Right (as for the keyboard's arrows).
     if (b & DUP) hold |= BTN_RIGHT;
     if (b & DDOWN) hold |= BTN_LEFT;
     if (b & DLEFT) hold |= BTN_UP;
     if (b & DRIGHT) hold |= BTN_DOWN;
-    if ((b & XX) || (b & RB) || s.rt > 64) hold |= BTN_RIGHT;  // turbo: R2 (user's choice), also X and RB
     *steer = Axis(s.lx, 7849);
     if (host_cfg().steerCurve == 2)  // controls.steer_curve sharp: more turn from small stick movements
         *steer = *steer < 0 ? -powf(-*steer, 0.6f) : powf(*steer, 0.6f);
@@ -664,26 +700,35 @@ static u32 CurrentHold(f32* tilt, f32* keyLean) {
     if (g_nscript < 0) LoadScript();
     u32 hold = 0;
     u32 now = sdk_vi_retrace_count();
-    for (int i = 0; i < g_nscript; i++)
-        if (now >= g_script[i].frame && now < g_script[i].frame + g_script[i].len) hold |= g_script[i].bits;
+    bool scriptKeys = false;
+    memset(g_scriptKey, 0, sizeof g_scriptKey);
+    g_scriptPad = 0;
+    for (int i = 0; i < g_nscript; i++) {
+        const Scripted& e = g_script[i];
+        if (e.key) scriptKeys = true;
+        if (now < e.frame || now >= e.frame + e.len) continue;
+        hold |= e.bits;
+        g_scriptPad |= e.pad;
+        if (e.key) g_scriptKey[e.key] = true;
+    }
     *tilt = 0;
     *keyLean = 0;
-    if (sdk_vi_has_focus()) {
-        bool shift = Key(VK_SHIFT);
+    if (sdk_vi_has_focus() || scriptKeys) {
+        bool shift = KeyFor(bind::LEAN);
         // The remote's 1 and 2: the number keys (Dolphin-like), and . and / for the right hand while WASD steers.
         // Enter brings up the HOME menu; Space is the remote's A, the B key its B.
-        if (Key('2') || Key(VK_NUMPAD2) || Key(VK_OEM_2 /* / */)) hold |= BTN_2;
-        if (Key('1') || Key(VK_NUMPAD1) || Key(VK_OEM_PERIOD)) hold |= BTN_1;
-        if (Key(VK_RETURN)) hold |= BTN_HOME;
-        if (Key(VK_SPACE)) hold |= BTN_A;
-        if (Key('B')) hold |= BTN_B;
-        if (Key(VK_OEM_PLUS) || Key(VK_ADD)) hold |= BTN_PLUS;
-        if (Key(VK_OEM_MINUS) || Key(VK_SUBTRACT)) hold |= BTN_MINUS;
-        if (Key(VK_HOME)) hold |= BTN_HOME;
+        // (All of these are the defaults: lib/bindings.h.)
+        if (KeyFor(bind::GAS)) hold |= BTN_2;
+        if (KeyFor(bind::BRAKE)) hold |= BTN_1;
+        if (KeyFor(bind::RA)) hold |= BTN_A;
+        if (KeyFor(bind::RB)) hold |= BTN_B;
+        if (KeyFor(bind::PLUS)) hold |= BTN_PLUS;
+        if (KeyFor(bind::MINUS)) hold |= BTN_MINUS;
+        if (KeyFor(bind::HOME)) hold |= BTN_HOME;
         // Directions: the arrows or WASD (screen directions; the remote is held sideways, so screen up = pad right).
         // With Shift, Up/W and Down/S lean the truck instead (tilting the remote forward/back, as the sticks'
         // up/down do); without it they are the D-pad (any direction = turbo in a race).
-        bool up = Key(VK_UP) || Key('W'), down = Key(VK_DOWN) || Key('S');
+        bool up = KeyFor(bind::UP), down = KeyFor(bind::DOWN);
         if (shift) {
             *keyLean = (down ? 1.0f : 0.0f) - (up ? 1.0f : 0.0f);  // Up = forward, Down = back
         } else {
@@ -693,7 +738,7 @@ static u32 CurrentHold(f32* tilt, f32* keyLean) {
         // Left/Right steer (the remote's tilt; KPADRead doubles *tilt, so 0.5 = full lock) and are also the D-pad
         // for menus (the races don't use those D-pad directions). The steering ramps in over ~0.15 s and back out,
         // so a tap is a small correction.
-        bool l = Key(VK_LEFT) || Key('A'), r = Key(VK_RIGHT) || Key('D');
+        bool l = KeyFor(bind::LEFT), r = KeyFor(bind::RIGHT);
         if (l) hold |= BTN_UP;
         if (r) hold |= BTN_DOWN;
         static f32 steer;
@@ -770,7 +815,7 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
     }
     if (chan == 1 && Remote2Scripted()) hold |= Script2Hold();
     f32 ps, pl;
-    if (sdk_vi_has_focus() || chan != 0) hold |= PadHold(chan, &ps, &pl);
+    if (sdk_vi_has_focus() || chan != 0 || g_scriptPad) hold |= PadHold(chan, &ps, &pl);
     else ps = pl = 0;
     if (ps != 0) steer = ps;
     // controls.tilt_sensitivity: how far the remote turns for the same stick or key (100% = the original).

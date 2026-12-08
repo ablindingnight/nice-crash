@@ -18,6 +18,7 @@
 #include "settings.h"
 #include "tasks.h"
 #include "truckrun.h"
+#include "bindings.h"
 #include "ui.h"
 
 using namespace ui;
@@ -1291,36 +1292,98 @@ void PageAudio() {
              kTop + 26, kAsideW, col::dim, 1.5f);
 }
 
+// Remapping: while g_cap.on, the next key (WM_KEYDOWN) or pad button (PollPad) goes to the button row that asked.
+struct Capture {
+    bool on = false, pad = false;
+    int action = 0;
+    double until = 0;
+} g_cap;
+int g_bindCol = 0;  // the column the keyboard / pad focus is in: 0 keyboard, 1 pad
+
+void BindButton(unsigned code) {
+    const bool pad = g_cap.pad;
+    const int a = g_cap.action;
+    if (!bind::Fits(pad, a, code)) {
+        Toast(pad ? L"Start can't do that: holding it opens the menu. Press another button."
+                  : L"That key is taken by Windows or Nice Crash. Press another one.");
+        return;  // keep waiting
+    }
+    g_cap.on = false;
+    std::vector<std::vector<unsigned>> all(bind::COUNT);
+    for (int i = 0; i < bind::COUNT; i++)
+        if (!(pad && bind::Of(i).fixedPad)) all[i] = bind::Parse(pad, Settings_Get(bind::SettingKey(pad, i).c_str()));
+    std::vector<std::vector<unsigned>> was = all;
+    bind::Assign(pad, all, a, code);
+    std::wstring others;
+    for (int i = 0; i < bind::COUNT; i++) {
+        if (all[i] == was[i]) continue;
+        Settings_Set(bind::SettingKey(pad, i).c_str(), bind::Join(pad, all[i]).c_str());
+        if (i != a) others += (others.empty() ? L"" : L"; ") + std::wstring(bind::Of(i).label) + L" is now " + bind::Label(pad, all[i]);
+    }
+    if (!others.empty()) Toast(others + L".");
+}
+
+void BindRow(int a) {
+    float cy;
+    const bool fixed = bind::Of(a).fixedPad != nullptr;
+    int idx = Row(bind::Of(a).label, L"", nullptr, 36, &cy);
+    const float w = 184, gap = 16, h = 36;
+    if (Focused(idx) && !g.consumed && !g_cap.on) {
+        if (g.in.left) g_bindCol = 0;
+        if (g.in.right) g_bindCol = 1;
+    }
+    for (int c = 0; c < 2; c++) {
+        const bool pad = c == 1, lock = pad && fixed;
+        float x = kCtlX + c * (w + gap);
+        // The rows scroll under the title and the footer: only their visible part takes clicks.
+        bool inside = g.my >= kTop && g.my < kBottom;
+        bool hov = inside && Hover(x, cy, w, h);
+        bool sel = Focused(idx) && g.focusVisible && g_bindCol == c;
+        bool waiting = g_cap.on && g_cap.action == a && g_cap.pad == pad;
+        std::wstring s = waiting ? (pad ? L"Press a button\u2026" : L"Press a key\u2026")
+                         : lock  ? std::wstring(bind::Of(a).fixedPad)
+                                 : bind::Label(pad, bind::Parse(pad, Settings_Get(bind::SettingKey(pad, a).c_str())));
+        if (!lock) {
+            FillRound(x, cy, w, h, 4, Alpha(col::hill, 0.6f));
+            StrokeRound(x, cy, w, h, 4, waiting ? col::boost : hov ? Alpha(col::gold, 0.6f) : col::faint, waiting ? 2.f : 1.f);
+        }
+        float size = FitSize(s, F_BODY_SEMI, 14, w - 20);
+        Text(s, F_BODY_SEMI, size, x + w / 2, cy + h / 2 - size * 0.6f, waiting ? col::gold : lock ? col::dim : col::fg, CENTER);
+        if (sel) StrokeRound(x - 3, cy - 3, w + 6, h + 6, 6, col::tilt, 2);
+        bool go = !g.consumed && !g_cap.on &&
+                  ((inside && Clicked(x, cy, w, h)) || (Focused(idx) && g.in.accept && g_bindCol == c));
+        if (go) {
+            g.consumed = true;
+            g_bindCol = c;
+            if (!lock) {
+                g_cap.on = true;
+                g_cap.pad = pad;
+                g_cap.action = a;
+                g_cap.until = Now() + 8;
+            }
+        }
+    }
+}
+
 void PageControls() {
-    SegRow(L"Device", "controls.device", {{"auto", L"Auto"}, {"keyboard", L"Keyboard"}, {"gamepad", L"Gamepad"}},
-           L"Auto uses whichever you touched last.");
-    SegRow(L"Steer with", "controls.steer_source", {{"stick", L"Stick"}, {"keys", L"Keys"}},
-           Settings_Get("controls.steer_source") == std::string("keys")
-               ? L"Shift + \u2190 / \u2192 steers at full lock. The plain arrows stay the remote's D-pad."
-               : L"The left stick tilts the remote to steer.");
     SliderRow(L"Tilt sensitivity", "controls.tilt_sensitivity", 0, 200, 10, L"%");
     SliderRow(L"Dead zone", "controls.deadzone", 0, 40, 2, L"%");
     SegRow(L"Steering curve", "controls.steer_curve", {{"linear", L"Linear"}, {"smooth", L"Smooth"}, {"sharp", L"Sharp"}});
     ToggleRow(L"Invert steering", "controls.invert_steer");
     ToggleRow(L"Rumble", "controls.rumble");
+    SubHead(L"Buttons");
+    Text(L"KEYBOARD", F_DISPLAY_CAPS, 12, kCtlX + 92, g_rowY - 22, col::dim, CENTER, 0.24f);
+    Text(L"GAMEPAD", F_DISPLAY_CAPS, 12, kCtlX + 292, g_rowY - 22, col::dim, CENTER, 0.24f);
+    for (int a = 0; a < bind::COUNT; a++) BindRow(a);
     EndRows();
-    AsideTitle(L"Default buttons", kTop);
-    const wchar_t* rows[][3] = {{L"Wii", L"Keyboard", L"Pad"},       {L"2", L"2 or /", L"A"},
-                                {L"1", L"1 or .", L"B"},             {L"D-pad", L"WASD, arrows", L"D-pad"},
-                                {L"Tilt", L"A D, \u2190 \u2192", L"Stick X"}, {L"+", L"+", L"Start"},
-                                {L"\u2212", L"\u2212", L"LB"},       {L"HOME", L"Enter", L"Back"},
-                                {L"Menu", L"Esc, Tab", L"Hold Start"}};
-    float y = kTop + 30;
-    for (int i = 0; i < 9; i++) {
-        Color c = i == 0 ? col::dim : col::fg;
-        Font f = i == 0 ? F_DISPLAY_CAPS : F_BODY;
-        Text(rows[i][0], f, 13, kAsideX, y, c);
-        Text(rows[i][1], f, 13, kAsideX + 90, y, c);
-        Text(rows[i][2], f, 13, kAsideX + 200, y, c);
-        y += 24;
-        if (i == 0) Line(kAsideX, y - 3, kAsideX + kAsideW, y - 3, col::rule, 1);
-    }
-    Note(L"Remapping comes in a later version.", y + 12);
+    AsideTitle(L"Changing buttons", kTop);
+    float y = kTop + 26;
+    y += TextWrap(L"Pick a box under Buttons, then press the key or button you want. Esc cancels. Anything else "
+                  L"that used it lets go of it, or takes your old one if it has no other.",
+                  F_BODY, 13, kAsideX, y, kAsideW, col::dim, 1.5f) + 14;
+    y += TextWrap(L"Always the same: the D-pad and sticks, Esc for the Nice Crash menu, and holding Start for the same menu.",
+                  F_BODY, 13, kAsideX, y, kAsideW, col::dim, 1.5f) + 18;
+    Note(L"New buttons work the next time the game starts. Reset this page brings the originals back.", y);
 }
 
 void PageLanguage() {
@@ -1820,12 +1883,35 @@ float g_stickRepeat = 0;
 int g_stickDir = 0;
 
 void PollPad(float dt) {
+    if (g_cap.on && (Now() > g_cap.until || A.screen != SETTINGS || A.page != P_CONTROLS)) {
+        g_cap.on = false;
+        g_dirty = true;
+    }
     if (!g_xget) return;
     XINPUT_STATE s{};
     if (g_xget(0, &s) != ERROR_SUCCESS) { g_padPrev = 0; return; }
     if (GetForegroundWindow() != A.hwnd) { g_padPrev = s.Gamepad.wButtons; return; }
     WORD b = s.Gamepad.wButtons, edge = b & ~g_padPrev;
     g_padPrev = b;
+    // The triggers, for remapping only.
+    static unsigned trigPrev;
+    unsigned trig = (s.Gamepad.bLeftTrigger > 64 ? bind::PAD_LT : 0) | (s.Gamepad.bRightTrigger > 64 ? bind::PAD_RT : 0);
+    unsigned trigEdge = trig & ~trigPrev;
+    trigPrev = trig;
+    if (g_cap.on) {
+        if (g_cap.pad) {
+            for (auto& n : bind::PadNames())
+                if ((edge | trigEdge) & n.code) {
+                    BindButton(n.code);
+                    g_dirty = true;
+                    break;
+                }
+        } else if (edge & XINPUT_GAMEPAD_B) {  // waiting for a key: B cancels
+            g_cap.on = false;
+            g_dirty = true;
+        }
+        return;
+    }
     if (edge) g_padLast = true;
     if (edge & XINPUT_GAMEPAD_DPAD_UP) PushNav(N_UP);
     if (edge & XINPUT_GAMEPAD_DPAD_DOWN) PushNav(N_DN);
@@ -1953,6 +2039,7 @@ LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_LBUTTONDOWN:
     case WM_LBUTTONDBLCLK:
+        g_cap.on = false;
         g_in.pressed = g_in.down = true;
         g_in.mx = (short)LOWORD(lp);
         g_in.my = (short)HIWORD(lp);
@@ -1979,6 +2066,11 @@ LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
         break;
     case WM_KEYDOWN:
         g_padLast = false;
+        if (g_cap.on) {  // a button row is waiting (a key still held from opening it repeats: ignored)
+            if (wp == VK_ESCAPE) g_cap.on = false;
+            else if (!g_cap.pad && !(lp & (1 << 30))) BindButton((unsigned)wp);
+            return 0;
+        }
         switch (wp) {
         case VK_UP: PushNav(N_UP); break;
         case VK_DOWN: PushNav(N_DN); break;
@@ -2092,6 +2184,18 @@ int LauncherShot(const std::string& which, const std::string& out, int w, int h)
     BB.Ensure(sdc, w, h);
     ReleaseDC(nullptr, sdc);
     Input in;
+    // Testing the Controls page: NICECRASH_UISHOT_SCROLL=<y>, NICECRASH_UISHOT_WAIT=<row> (its key box waits for a
+    // key) and NICECRASH_UISHOT_KEY=<hex virtual key> (pressed after that). Use NICECRASH_SETTINGS_FILE with it.
+    if (const char* e = getenv("NICECRASH_UISHOT_SCROLL")) A.scroll = (float)atof(e);
+    if (const char* e = getenv("NICECRASH_UISHOT_WAIT")) {
+        int a = atoi(e);
+        if (a >= 0 && a < bind::COUNT) {
+            g_cap.on = true;
+            g_cap.action = a;
+            g_cap.until = Now() + 60;
+        }
+    }
+    if (const char* e = getenv("NICECRASH_UISHOT_KEY")) WndProc(nullptr, WM_KEYDOWN, strtoul(e, nullptr, 16), 1);
     for (int i = 0; i < 40; i++) {  // a few frames, so async work (the disc search) can land
         Gdiplus::Graphics gr(BB.dc);
         Frame(&gr, w, h, in);
@@ -2099,6 +2203,7 @@ int LauncherShot(const std::string& which, const std::string& out, int w, int h)
         else if (i > 2) break;
     }
     bool ok = SaveBmp(out);
+    Settings_Flush();
     printf("%s %s (fonts: %ls / %ls / %ls)\n", ok ? "saved" : "could not write", out.c_str(), FontName(F_DISPLAY),
            FontName(F_BODY), FontName(F_MONO));
     printf("dump: configured %d found %d verified %d imported %d (%s) built %d; settings %s\n", A.st.haveDump,
