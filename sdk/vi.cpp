@@ -9,6 +9,7 @@
 #include <climits>
 #include <cstring>
 #include "gxinterp.h"
+#include "renderthread.h"
 #include "xfb.h"
 #include "project.h"
 #include "sdk.h"
@@ -34,6 +35,7 @@ static int g_w = 640, g_h = 480;
 static VIRetraceCallback g_pre, g_post;
 static u32 g_retrace;
 static u32 g_copyCallsSinceRetrace;  // GXCopyDisp calls since the last retrace (frame pacing)
+static volatile u32 g_shown;  // pictures shown (NICECRASH_SPEEDLOG)
 static u32 g_copiesSinceRetrace;  // display copies since the last retrace (frame pacing, GXFlush)
 extern "C" void sdk_vi_note_copy() { g_copiesSinceRetrace++; }  // sdk/gxrender.cpp, at each display copy
 static u32 sdk_vi_copies_since_retrace() { return g_copiesSinceRetrace; }
@@ -165,6 +167,7 @@ static void CreateGameWindow() {
     pfd.cAlphaBits = 8;
     pfd.cDepthBits = 24;
     SetPixelFormat(g_dc, ChoosePixelFormat(g_dc, &pfd), &pfd);
+    rt_run([] {
     g_rc = wglCreateContext(g_dc);
     wglMakeCurrent(g_dc, g_rc);
     // NICECRASH_GLDEBUG=1 (debugging): the driver's messages (errors, warnings) on stderr and in the trace ring, as
@@ -186,6 +189,7 @@ static void CreateGameWindow() {
     // display.vsync (settings.ini; NICECRASH_NOVSYNC=1 also turns it off).
     if (auto si = (SwapIntervalFn)(void*)wglGetProcAddress("wglSwapIntervalEXT"))
         si(getenv("NICECRASH_NOVSYNC") || !host_cfg().vsync ? 0 : 1);
+    });
     QueryPerformanceFrequency(&g_freq);
     QueryPerformanceCounter(&g_last);
 }
@@ -444,8 +448,8 @@ void sdk_vi_window_size(int* w, int* h) {
     *w = (int)(480.0 * s * g_w / (g_h ? g_h : 1) + 0.5);
 }
 
-static void Present() {
-    gxi_flush();  // drain the FIFO: draws land in the EFB, display copies in their XFBs (sdk/xfb.cpp)
+// Shows the latest picture (on the render thread when there is one).
+static void PresentPicture() {
     // The TV shows the XFB the game selected (VISetNextFrameBuffer), once per retrace, as the VI does.
     if (xfb_active() && g_dc) {
         // The retrace can land in the middle of the game's frame: draw what is batched and release the game's GL
@@ -461,6 +465,7 @@ static void Present() {
             MaybeShot();
             if (g_shotWanted) SaveScreenshot(g_w, g_h);
             SwapBuffers(g_dc);
+            g_shown++;
         }
         xfb_rebind_efb();
     }
@@ -472,6 +477,13 @@ static void Present() {
     }
 }
 
+void sdk_vi_present_job() { PresentPicture(); }
+static void Present() {
+    gxi_flush();  // drain the FIFO: draws land in the EFB, display copies in their XFBs (sdk/xfb.cpp)
+    if (rt_on()) rt_present();
+    else PresentPicture();
+}
+
 static void RunMenu() {
     sdk_menu_begin();
     LARGE_INTEGER t;
@@ -479,6 +491,7 @@ static void RunMenu() {
         QueryPerformanceCounter(&t);
         Pump();
         bool shown = false;
+        rt_run([&] {
         if (xfb_active() && g_dc) {
             gxr_end_batch();
             glDisable(GL_COLOR_LOGIC_OP);
@@ -490,6 +503,7 @@ static void RunMenu() {
             if (shown) SwapBuffers(g_dc);
             xfb_rebind_efb();
         }
+        });
         if (!shown) break;
         // ~60 menu frames a second when v-sync doesn't pace the swaps.
         LARGE_INTEGER e;
@@ -504,9 +518,11 @@ static void RunMenu() {
 void sdk_vi_apply_display() {
     if (!g_hwnd) return;
     ApplyWindowMode(host_cfg().windowMode == 0);
-    typedef BOOL(WINAPI * SwapIntervalFn)(int);
-    if (auto si = (SwapIntervalFn)(void*)wglGetProcAddress("wglSwapIntervalEXT"))
-        si(getenv("NICECRASH_NOVSYNC") || !host_cfg().vsync ? 0 : 1);
+    rt_run([] {
+        typedef BOOL(WINAPI * SwapIntervalFn)(int);
+        if (auto si = (SwapIntervalFn)(void*)wglGetProcAddress("wglSwapIntervalEXT"))
+            si(getenv("NICECRASH_NOVSYNC") || !host_cfg().vsync ? 0 : 1);
+    });
 }
 
 extern "C" s32 gPhysicsFrame;           // game physics.cpp: the race's tick count
@@ -607,8 +623,8 @@ void sdk_vi_poll() {
     if (speedLog && g_retrace % 600 == 0) {
         LARGE_INTEGER t;
         QueryPerformanceCounter(&t);
-        fprintf(stderr, "[speed] real %.4f retrace %u tick %d copies %u audio %.4f\n",
-                (double)t.QuadPart / (double)g_freq.QuadPart, g_retrace, gPhysicsFrame, g_speedCopies, sdk_ax_seconds(), slowMotion);
+        fprintf(stderr, "[speed] real %.4f retrace %u tick %d copies %u shown %u audio %.4f\n",
+                (double)t.QuadPart / (double)g_freq.QuadPart, g_retrace, gPhysicsFrame, g_speedCopies, g_shown, sdk_ax_seconds(), slowMotion);
     }
     // NICECRASH_QUIT_AT=<retrace>: exit cleanly there (the launcher's scripted texture dump, "Enhance my game").
     static const int quitAt = getenv("NICECRASH_QUIT_AT") ? atoi(getenv("NICECRASH_QUIT_AT")) : 0;
@@ -642,12 +658,16 @@ void VIWaitForRetrace(void) {
 // "draw done" is true as soon as the FIFO has been interpreted.
 void GXDrawDone(void) {
     gxi_flush();
-    gxr_resolve_copies();
+    rt_run([] { gxr_resolve_copies(); });
+    rt_wait();
 }
 void GXWaitDrawDone(void) {
     gxi_flush();
-    gxr_resolve_copies();
+    rt_run([] { gxr_resolve_copies(); });
+    rt_wait();
 }
+// HandleFrameSync (patches/render-thread): the last frame's drawing is done once this returns.
+void port_gx_frame_wait(void) { rt_wait(); }
 // Frame pacing: the GPU finishes a frame's display copy no sooner than the next retrace (the game keeps it a frame
 // behind with breakpoints, and the VI shows one XFB per retrace). The host interprets the FIFO at once, which let
 // menus render ~10 frames per retrace, some of them empty (black flashes). So the first flush after a display copy

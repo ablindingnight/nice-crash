@@ -25,6 +25,7 @@
 #include "settings.h"
 #include "portconfig.h"
 #include "sdk.h"
+#include "renderthread.h"
 #include "hostcfg.h"
 #include <cmath>
 
@@ -235,6 +236,7 @@ bool Open(Replacement& r, const std::string& path) {
     cur->Release();
     r.w = w;
     r.h = h;
+    rt_run([&] {
     glGenTextures(1, &r.tex);
     glBindTexture(GL_TEXTURE_2D, r.tex);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -242,6 +244,7 @@ bool Open(Replacement& r, const std::string& path) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, 0x812F);  // clamp to edge
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, 0x812F);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, 0x80E1 /* GL_BGRA */, GL_UNSIGNED_BYTE, nullptr);
+    });
     fprintf(stderr, "[movie] replacement %s: %ux%u at %.2f fps\n", path.c_str(), w, h, r.fps);
     return true;
 }
@@ -358,9 +361,11 @@ bool Seek(Replacement& r, long want) {
             r.busy = best;
             long idx = r.slot[best].idx;
             LeaveCriticalSection(&r.cs);
+            rt_run([&] {
             glBindTexture(GL_TEXTURE_2D, r.tex);
             glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
             glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, r.w, r.h, 0x80E1 /* GL_BGRA */, GL_UNSIGNED_BYTE, r.slot[best].px.data());
+            });
             EnterCriticalSection(&r.cs);
             r.busy = -1;
             r.have = idx;
@@ -458,21 +463,26 @@ GLuint LiveFrame(const std::string& base, u32* bink, const VideoH* v) {
     if (!f.y.buf || !f.u.buf || !f.v.buf) return 0;
     Live& L = g_live[base];
     if (!L.tex || L.w != v->width || L.h != v->height) {
-        if (!L.tex) glGenTextures(1, &L.tex);
         L.w = v->width;
         L.h = v->height;
+        rt_run([&] {
+        if (!L.tex) glGenTextures(1, &L.tex);
         glBindTexture(GL_TEXTURE_2D, L.tex);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, 0x812F);  // clamp to edge
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, 0x812F);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, L.w, L.h, 0, 0x80E1 /* GL_BGRA */, GL_UNSIGNED_BYTE, nullptr);
+        });
         L.frame = ~0u;
     }
     if (L.frame != bink[3] || L.cur != v->cur) {
         LiveConvert(L, v);
+        rt_run([&] {
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
         glBindTexture(GL_TEXTURE_2D, L.tex);
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, L.w, L.h, 0x80E1 /* GL_BGRA */, GL_UNSIGNED_BYTE, L.px.data());
+        });
         L.frame = bink[3];
         L.cur = v->cur;
     }

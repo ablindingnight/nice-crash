@@ -3,14 +3,18 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include "gxinterp.h"
+#include "renderthread.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
+#include <map>
 #include <vector>
 
 const u8* sdk_fifo_data(size_t* len);
 void sdk_fifo_consumed(size_t n);
 
+u32 sdk_vi_retrace_count();  // sdk/vi.cpp
 GXRegs g_gx;
 u32 g_cpVer = 1, g_xfVer = 1, g_reuse = 1;
 
@@ -49,6 +53,146 @@ static int VertexSize(int vat) {
 
 static size_t Run(const u8* p, size_t len, int depth);
 
+// ---- NICECRASH_RACECHECK=1 ----
+// A reading of the commands when they are handed to the render thread, which only hashes the memory they draw from
+// (vertex arrays, display lists, indexed matrices); the render thread, held back to the last moment the game allows,
+// hashes again as it draws. A difference = the game changed data still to be drawn.
+const bool g_raceCheck = getenv("NICECRASH_RACECHECK") != nullptr;
+struct Src {
+    u32 hash, addr;
+    int kind;  // vertex array number; 100 = indexed matrix; 101 = display list draw
+};
+static std::deque<Src> g_srcLog;
+static SRWLOCK g_srcLock = SRWLOCK_INIT;
+static u32 Hash(u32 h, const u8* p, size_t n) {
+    for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * 16777619u;
+    return h;
+}
+static const u8* RacePhys(u32 a) { return (const u8*)(uintptr_t)((a & 0x3FFFFFFF) | 0x80000000u); }
+// The arrays of one draw: calls out(kind, address of the lowest element, hash).
+template <class F> static void HashDraw(const GXRegs& g, int vat, int count, const u8* data, int vsize, F out) {
+    static const int comp[8] = {1, 1, 2, 2, 4, 0, 0, 0}, col[8] = {2, 3, 4, 2, 3, 4, 0, 0};
+    u32 lo = g.cp[0x50], hi = g.cp[0x60], a = g.cp[0x70 + vat], b = g.cp[0x80 + vat], c = g.cp[0x90 + vat];
+    u32 t[8] = {a >> 21, b, b >> 9, b >> 18, (b >> 27) & 15, c >> 5, c >> 14, c >> 23};
+    int off = 0;
+    for (int i = 0; i < 9; i++) off += (lo >> i) & 1;
+    for (int k = 0; k < 12; k++) {
+        int type = k < 4 ? (lo >> (9 + 2 * k)) & 3 : (hi >> ((k - 4) * 2)) & 3, size, extra = 0;
+        if (k == 0) size = ((a & 1) ? 3 : 2) * comp[(a >> 1) & 7];
+        else if (k == 1) size = ((a >> 9) & 1 ? 9 : 3) * comp[(a >> 10) & 7], extra = ((a >> 31) & 1) && ((a >> 9) & 1) ? 2 : 0;
+        else if (k < 4) size = col[(a >> (k == 2 ? 14 : 18)) & 7];
+        else size = ((t[k - 4] & 1) ? 2 : 1) * comp[(t[k - 4] >> 1) & 7];
+        if (!type) continue;
+        if (type == 1) {
+            off += size;
+            continue;
+        }
+        u32 base = g.cp[0xA0 + k], stride = g.cp[0xB0 + k] & 0xFF, h = 2166136261u;
+        for (int n = 0; n < count; n++) {
+            const u8* s = data + n * vsize + off;
+            u32 idx = type == 2 ? s[0] : be16(s);
+            if (idx != (type == 2 ? 0xFFu : 0xFFFFu)) h = Hash(h, RacePhys(base + idx * stride), size);
+        }
+        out(k, base, h);
+        off += (type == 2 ? 1 : 2) * (1 + extra);
+    }
+}
+static GXRegs g_dry;
+static int DryVertexSize(int vat) {
+    static const int comp[8] = {1, 1, 2, 2, 4, 0, 0, 0}, col[8] = {2, 3, 4, 2, 3, 4, 0, 0};
+    u32 lo = g_dry.cp[0x50], hi = g_dry.cp[0x60], a = g_dry.cp[0x70 + vat], b = g_dry.cp[0x80 + vat], c = g_dry.cp[0x90 + vat];
+    u32 t[8] = {a >> 21, b, b >> 9, b >> 18, (b >> 27) & 15, c >> 5, c >> 14, c >> 23};
+    auto attr = [](int type, int d) { return type == 0 ? 0 : type == 1 ? d : type - 1; };
+    int s = 0;
+    for (int i = 0; i < 9; i++) s += (lo >> i) & 1;
+    s += attr((lo >> 9) & 3, ((a & 1) ? 3 : 2) * comp[(a >> 1) & 7]);
+    int nt = (lo >> 11) & 3;
+    if (nt >= 2 && ((a >> 31) & 1) && ((a >> 9) & 1)) s += (nt - 1) * 3;
+    else s += attr(nt, ((a >> 9) & 1 ? 9 : 3) * comp[(a >> 10) & 7]);
+    s += attr((lo >> 13) & 3, col[(a >> 14) & 7]) + attr((lo >> 15) & 3, col[(a >> 18) & 7]);
+    for (int i = 0; i < 8; i++) s += attr((hi >> (i * 2)) & 3, ((t[i] & 1) ? 2 : 1) * comp[(t[i] >> 1) & 7]);
+    return s;
+}
+static void LogSrc(u32 hash, u32 addr, int kind) {
+    AcquireSRWLockExclusive(&g_srcLock);
+    g_srcLog.push_back({hash, addr, kind});
+    ReleaseSRWLockExclusive(&g_srcLock);
+}
+static size_t DryRun(const u8* p, size_t len, int depth) {
+    const u8 *end = p + len, *start = p;
+    while (p < end) {
+        const u8* at = p;
+        u8 op = *p++;
+        size_t left = end - p;
+        if (op == 0x08) {
+            if (left < 5) return at - start;
+            g_dry.cp[p[0]] = be32(p + 1);
+            p += 5;
+        } else if (op == 0x10) {
+            if (left < 4) return at - start;
+            size_t n = ((be32(p) >> 16) + 1) * 4 + 4;
+            if (left < n) return at - start;
+            p += n;
+        } else if (op == 0x20 || op == 0x28 || op == 0x30 || op == 0x38) {
+            if (left < 4) return at - start;
+            u32 v = be32(p);
+            int arr = 12 + ((op >> 3) & 3);
+            u32 src = g_dry.cp[0xA0 + arr] + (v >> 16) * (g_dry.cp[0xB0 + arr] & 0xFF);
+            LogSrc(Hash(2166136261u, RacePhys(src), (((v >> 12) & 15) + 1) * 4), src, 100);
+            p += 4;
+        } else if (op == 0x40) {
+            if (left < 8) return at - start;
+            u32 a = be32(p), n = be32(p + 4);
+            p += 8;
+            if (depth < 4 && ((a >= 0x80000000u && a < 0x81800000u) || (a >= 0x90000000u && a < 0x94000000u)))
+                DryRun((const u8*)(uintptr_t)a, n, depth + 1);
+        } else if (op == 0x61) {
+            if (left < 4) return at - start;
+            p += 4;
+        } else if (op == 0xC8) {
+            if (left < 20) return at - start;
+            p += 20;
+        } else if (op >= 0x80 && op < 0xC0) {
+            if (left < 2) return at - start;
+            int vat = op & 7, n = be16(p), vs = DryVertexSize(vat);
+            if (left - 2 < (size_t)vs * n) return at - start;
+            p += 2;
+            if (n) {
+                if (depth) LogSrc(Hash(2166136261u, p, vs * n), (u32)(uintptr_t)p, 101);
+                HashDraw(g_dry, vat, n, p, vs, [](int k, u32 a, u32 h) { LogSrc(h, a, k); });
+            }
+            p += vs * n;
+        }
+    }
+    return len;
+}
+static void RaceSubmit(const u8* p, size_t n) {
+    static std::vector<u8> carry;
+    carry.insert(carry.end(), p, p + n);
+    size_t used = DryRun(carry.data(), carry.size(), 0);
+    carry.erase(carry.begin(), carry.begin() + used);
+}
+static void RaceSee(u32 hash, u32 addr, int kind) {
+    static unsigned long long same, diff;
+    AcquireSRWLockExclusive(&g_srcLock);
+    Src s = g_srcLog.empty() ? Src{0, 0, -1} : g_srcLog.front();
+    if (!g_srcLog.empty()) g_srcLog.pop_front();
+    ReleaseSRWLockExclusive(&g_srcLock);
+    if (s.kind == kind && s.addr == addr && s.hash == hash) {
+        same++;
+    } else {
+        static std::map<u32, int> told;  // per source
+        int& t = told[(addr & ~0xFFFu) + kind % 64];
+        if (t++ < 2) fprintf(stderr, "[race] frame-thread data changed: kind %d addr %08x (was kind %d addr %08x)\n", kind, addr, s.kind, s.addr);
+        diff++;
+    }
+    static u32 at;
+    if (sdk_vi_retrace_count() / 300 != at) {
+        at = sdk_vi_retrace_count() / 300;
+        fprintf(stderr, "[race] retrace %u: %llu the same, %llu changed\n", sdk_vi_retrace_count(), same, diff);
+    }
+}
+
 static void LoadBP(u32 v) {
     g_stats.bpLoads++;
     u32 reg = v >> 24;
@@ -66,13 +210,18 @@ static void LoadBP(u32 v) {
     if (reg == 0x47 || reg == 0x48) {  // PE token (0x48 also raises the token interrupt)
         u16 token = (u16)(v & 0xFFFF);
         *(volatile u16*)(uintptr_t)(0xCC001000u + 7 * 2) = token;  // PE token register, read by GXReadDrawSync
-        if (reg == 0x48 && g_tokenCb) g_tokenCb(token), g_reuse++;
+        if (reg == 0x48) {
+            if (rt_on()) rt_post_callback(token);
+            else if (g_tokenCb) g_tokenCb(token);
+            g_reuse++;
+        }
     }
     // PE "draw done" (finish interrupt): every copy's RAM image is in place by then, as on the Wii (the game may
     // read a copy with the CPU once it sees draw done).
     if (reg == 0x45 && (v & 2)) {
         gxr_resolve_copies();
-        if (g_doneCb) g_doneCb();
+        if (rt_on()) rt_post_callback(-1);
+        else if (g_doneCb) g_doneCb();
         g_reuse++;
     }
     if (reg == 0x65) gxr_tlut_load(g_gx.bp[0x64], g_gx.bp[0x65]);  // load TLUT from memory into TMEM
@@ -91,6 +240,7 @@ static size_t Run(const u8* p, size_t len, int depth) {
     const u8* hist[8] = {};  // recent command starts (desync diagnostics)
     int nh = 0;
     while (p < end) {
+        if (rt_present_due()) rt_present_now();  // the retrace came in the middle of a frame
         hist[nh++ & 7] = p;
         u8 op = *p++;
         if (op == 0x00 || op == 0x48 || op == 0x44) continue;  // NOP, invalidate vertex cache, metrics
@@ -135,6 +285,7 @@ static size_t Run(const u8* p, size_t len, int depth) {
             u32 index = v >> 16, n = ((v >> 12) & 15) + 1, addr = v & 0xFFF;
             u32 base = g_gx.cp[0xA0 + arr] & 0x3FFFFFFF, stride = g_gx.cp[0xB0 + arr] & 0xFF;
             u32 at = base + index * stride;
+            if (g_raceCheck) RaceSee(Hash(2166136261u, RacePhys(at), n * 4), g_gx.cp[0xA0 + arr] + index * stride, 100);
             if (at < 0x01800000u || (at >= 0x10000000u && at < 0x14000000u)) {
                 const u8* src = (const u8*)(uintptr_t)(at | 0x80000000u);
                 // Matrices the CPU writes are in host byte order (the port skips the Wii's swaps); a matrix from a
@@ -210,6 +361,10 @@ static size_t Run(const u8* p, size_t len, int depth) {
             p += 2;
             size_t vs = VertexSize(vat);
             if ((size_t)(end - p) < vs * n) return (size_t)(hist[(nh - 1) & 7] - start);
+            if (g_raceCheck && n) {
+                if (depth) RaceSee(Hash(2166136261u, p, vs * n), (u32)(uintptr_t)p, 101);
+                HashDraw(g_gx, vat, n, p, (int)vs, [](int k, u32 a, u32 h) { RaceSee(h, a, k); });
+            }
             gxr_draw(op & 0xF8, vat, n, p);
             p += vs * n;
             g_stats.draws++;
@@ -241,7 +396,34 @@ static size_t Run(const u8* p, size_t len, int depth) {
 // commands or flush again. So: no nested flushes (the outer one picks up what was added once it is done), and the
 // stream is parsed from a copy, because new writes may move the FIFO buffer.
 unsigned long long g_gxCycles;  // CPU cycles of this thread inside gxi_flush (NICECRASH_FRAMETIME)
+void gxi_callback(int token) {
+    if (token < 0) {
+        if (g_doneCb) g_doneCb();
+    } else if (g_tokenCb) {
+        g_tokenCb((u16)token);
+    }
+}
+size_t gxi_interpret(const u8* p, size_t n) {
+    static const bool meter = getenv("NICECRASH_FRAMETIME") != nullptr;
+    ULONG64 c0 = 0, c1 = 0;
+    if (meter) QueryThreadCycleTime(GetCurrentThread(), &c0);
+    g_stats.bytes += (u32)n;
+    size_t used = Run(p, n, 0);
+    if (meter && QueryThreadCycleTime(GetCurrentThread(), &c1)) g_gxCycles += c1 - c0;
+    return used;
+}
+void gxi_job_done() { gxr_end_batch(); }
+
 void gxi_flush() {
+    if (rt_on()) {
+        size_t len;
+        const u8* src = sdk_fifo_data(&len);
+        if (!len) return;
+        if (g_raceCheck) RaceSubmit(src, len);
+        rt_submit(src, len);
+        sdk_fifo_consumed(len);
+        return;
+    }
     static bool busy;
     static std::vector<u8> chunk;
     if (busy) return;

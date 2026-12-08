@@ -1,0 +1,18 @@
+@@@ gx.cpp | HOOK: the render thread (sdk/renderthread.h) draws the previous frame while this one is built; here the game waits for it, and the draw-sync and draw-done callbacks run
+<<<
+void HandleFrameSync(void) {
+    Setup2DRenderState();
+===
+extern "C" void port_gx_frame_wait(void);  // port
+void HandleFrameSync(void) {
+    Setup2DRenderState();
+>>>
+@@@ gx.cpp | (same)
+<<<
+    lbl_8055FD34 = 1;
+    while (!lbl_8055FD3C) {
+===
+    lbl_8055FD34 = 1;
+    port_gx_frame_wait();  // port
+    while (!lbl_8055FD3C) {
+>>>

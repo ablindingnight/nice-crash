@@ -16,6 +16,7 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include "renderthread.h"
 #include "hostcfg.h"
 #include "project.h"
 #include "sdk.h"
@@ -833,7 +834,7 @@ bool sdk_menu_test_wants_open() {
 }
 
 void sdk_menu_begin() {
-    LoadGL();
+    rt_run([] { LoadGL(); });
     if (g_tabs.empty()) BuildRows();
     g_open = true;
     g_armed = false;
