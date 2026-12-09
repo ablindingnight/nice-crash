@@ -16,10 +16,10 @@ void ClearUnlockAll(void) {
 >>>
 @@@ unlocks.cpp | (same): the declaration (file scope, C linkage)
 <<<
-ModuleTag lbl_8055D580;
+#include "game/moduletag.h"
 ===
+#include "game/moduletag.h"
 extern "C" int port_unlockall(void);  // sdk/input.cpp (patches/unlockall)
-ModuleTag lbl_8055D580;
 >>>
 @@@ eventpath.cpp | (same, testing): NICECRASH_UNLOCKALL=2 also opens every contest (challenge levels, cup races), which the flag above does not cover
 <<<

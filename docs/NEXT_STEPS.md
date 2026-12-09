@@ -23,9 +23,9 @@
   the two shadow passes drew unculled, cancelling out (ApplyCull, colour-off draws only). The dark MSAA ground lines were scraps
   of these; alpha copies also round to 6 bits with MSAA. Truck paint: smooth reflection lookups (gxtev.cpp fine[]). Tested on
   Mexico only. Shadow and paint speed not measured on a quiet PC. All other draws are still unculled.
-- Re-pinned on b161d3cbca (12-08, all 584 function names): 12 patch lines, vi.cpp and weak_inlines.cpp renamed; 360 units
-  clean; race, menus, STATECHECK/VTXCHECK (0 differences) and a 5-minute soak passed. A second re-pin follows the 243
-  variable names (see each dossier LANDING.md). build/t3/patchcheck.py, patchfix.py and oldnames.py find stale names.
+- Re-pinned on b161d3cbca (12-08, all 584 function names), then 83f0e394c3 (243 variable names, moduletag.h; unlockall hunk): 12 patch lines, vi.cpp and weak_inlines.cpp renamed; 360 units
+  clean; race, menus, STATECHECK/VTXCHECK (0 differences) and a 5-minute soak passed. Next re-pin: Fable's matrix merge
+  (see each dossier LANDING.md). build/t3/patchcheck.py, patchfix.py and oldnames.py find stale names.
   drsurf.cpp in the decomp could take the 0x11 case.
 - A race-load crash reading 58273380 = build/dumptables/game.tsv written by another decomp version; link.py now uses
   build/gamesrc/dumptables.tsv (prep.py).
