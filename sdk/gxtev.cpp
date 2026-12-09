@@ -14,6 +14,7 @@
 #include "env.h"
 #include "gxinterp.h"
 #include "gxtev.h"
+#include "hostcfg.h"
 
 namespace {
 
@@ -195,6 +196,15 @@ std::string BuildFS(int nStages, const bool texOk[8]) {
         "  vec4 d = fetch(t, i0 + vec2(0.0, 1.0), n, m), e = fetch(t, i0 + vec2(1.0, 1.0), n, m);\n"
         "  return mix(mix(a, b, f.x), mix(d, e, f.x), f.y);\n"
         "}\n"
+        // The same without the hardware's rounding, for smooth lookups (see fine[] below).
+        "vec4 sampleFine(sampler2D t, vec2 tc, vec2 n, vec2 m) {\n"
+        "  vec2 c = tc / 128.0 - 0.5;\n"
+        "  vec2 i0 = floor(c);\n"
+        "  vec2 f = c - i0;\n"
+        "  vec4 a = fetch(t, i0, n, m), b = fetch(t, i0 + vec2(1.0, 0.0), n, m);\n"
+        "  vec4 d = fetch(t, i0 + vec2(0.0, 1.0), n, m), e = fetch(t, i0 + vec2(1.0, 1.0), n, m);\n"
+        "  return mix(mix(a, b, f.x), mix(d, e, f.x), f.y);\n"
+        "}\n"
         "void main() {\n"
         "  vec4 r0 = reg[0], r1 = reg[1], r2 = reg[2], r3 = reg[3];\n"
         "  vec4 tx = vec4(0.0), ras = vec4(0.0);\n"
@@ -206,6 +216,21 @@ std::string BuildFS(int nStages, const bool texOk[8]) {
     // Indirect stages (BP 0x27 order, 0x25/0x26 coordinate scales): each looks up its texture once; the 8-bit values
     // (alpha, blue, green = s, t, u) feed the TEV stages that reference the stage.
     int nInd = (g_gx.bp[0x00] >> 16) & 7;
+    // fine[i]: a filtered lookup whose whole 8-bit values only move coordinates (the truck paint's reflection). The
+    // hardware rounds its weights to 1/16 and its values to 8 bits: too small to see at 480 lines, blocks at 1080.
+    // Everything else (Bink's ramp lookups need the exact values) keeps the rounding.
+    bool fine[4] = {};
+    for (int i = 0; i < nInd && i < 4; i++) {
+        int imap = (g_gx.bp[0x27] >> (6 * i)) & 7;
+        fine[i] = (g_gx.bp[(imap < 4 ? 0x80 : 0xA0) + (imap & 3)] >> 4) & 1;
+    }
+    for (int st = 0; st < nStages; st++) {
+        u32 ind = g_gx.bp[0x10 + st];
+        int mid = (ind >> 9) & 15;
+        int sw = ind >> 13 & 7, tw = ind >> 16 & 7;  // 0 = no wrap, 6 = the plain coordinate is dropped
+        bool plain = (sw == 0 || sw == 6) && (tw == 0 || tw == 6) && !(ind >> 20 & 1);
+        if (mid && ((ind >> 2 & 3) || mid >= 4 || (ind >> 7 & 3) || !plain)) fine[ind & 3] = false;
+    }
     for (int i = 0; i < nInd && i < 4; i++) {
         u32 iref = g_gx.bp[0x27] >> (6 * i);
         int imap = iref & 7, icoord = (iref >> 3) & 7;
@@ -219,6 +244,12 @@ std::string BuildFS(int nStages, const bool texOk[8]) {
             // were point-sampled, which drew the envmap as stepped blocks.
             u32 imode = g_gx.bp[(imap < 4 ? 0x80 : 0xA0) + (imap & 3)];
             static const int kIWrap[4] = {0, 1, 2, 1};
+            if (fine[i])
+                snprintf(b, sizeof b,
+                         "  vec2 ic%d = gl_TexCoord[%d].st * tdim[%d] * 128.0 / vec2(%d.0, %d.0);\n"
+                         "  vec3 ind%d = sampleFine(tex[%d], ic%d, tdim[%d], vec2(%d.0, %d.0)).abg * 255.0;\n",
+                         i, icoord, imap, 1 << sS, 1 << sT, i, imap, i, imap, kIWrap[imode & 3], kIWrap[(imode >> 2) & 3]);
+            else
             snprintf(b, sizeof b,
                      "  vec2 ic%d = floor(floor(gl_TexCoord[%d].st * tdim[%d] * 128.0) / vec2(%d.0, %d.0));\n"
                      "  vec3 ind%d = floor(sampleGX(tex[%d], ic%d, tdim[%d], vec2(%d.0, %d.0), %d.0).abg * 255.0 + 0.5);\n",
@@ -244,30 +275,37 @@ std::string BuildFS(int nStages, const bool texOk[8]) {
         int bt = ind & 3, ifmt = (ind >> 2) & 3, ibias = (ind >> 4) & 7, mid = (ind >> 9) & 15;
         int sw = (ind >> 13) & 7, tw = (ind >> 16) & 7, addprev = (ind >> 20) & 1;
         bool indOn = nInd > 0 && (mid || sw || tw || addprev);
+        const bool fineSt = indOn && mid && bt < nInd && fine[bt];
         if (indOn) {
             static const int kWrap[8] = {0, 256, 128, 64, 32, 16, 0, 0};
-            snprintf(b, sizeof b, "  tc = floor(gl_TexCoord[%d].st * tdim[%d] * 128.0);\n", coord, map);
+            snprintf(b, sizeof b, fineSt ? "  tc = gl_TexCoord[%d].st * tdim[%d] * 128.0;\n"
+                                         : "  tc = floor(gl_TexCoord[%d].st * tdim[%d] * 128.0);\n", coord, map);
             s += b;
             if (sw) s += sw == 6 ? "  tc.x = 0.0;\n" : "  tc.x = mod(tc.x, " + std::to_string(kWrap[sw] * 128) + ".0);\n";
             if (tw) s += tw == 6 ? "  tc.y = 0.0;\n" : "  tc.y = mod(tc.y, " + std::to_string(kWrap[tw] * 128) + ".0);\n";
             if (mid && bt < nInd) {
                 static const int kBits[4] = {256, 32, 16, 8};
-                snprintf(b, sizeof b, "  ic = mod(ind%d, %d.0);\n", bt, kBits[ifmt]);
+                if (fineSt) snprintf(b, sizeof b, "  ic = ind%d;\n", bt);
+                else snprintf(b, sizeof b, "  ic = mod(ind%d, %d.0);\n", bt, kBits[ifmt]);
                 s += b;
                 const char* comp = "xyz";
                 for (int k = 0; k < 3; k++)
                     if ((ibias >> k) & 1) s += std::string("  ic.") + comp[k] + (ifmt == 0 ? " -= 128.0;\n" : " += 1.0;\n");
                 int m = (mid & 3) - 1;
                 if (m >= 0) {
-                    if (mid < 4) {
+                    if (fineSt) {
+                        snprintf(b, sizeof b, "  itr = vec2(dot(imtx[%d], ic), dot(imtx[%d], ic)) / 8.0 * exp2(-ishift[%d]);\n",
+                                 2 * m, 2 * m + 1, m);
+                    } else if (mid < 4) {
                         snprintf(b, sizeof b, "  itr = floor(vec2(dot(imtx[%d], ic), dot(imtx[%d], ic)) / 8.0);\n", 2 * m, 2 * m + 1);
                     } else {  // dynamic S/T matrices: the coordinate times one indirect component
                         snprintf(b, sizeof b, "  itr = floor(tc * ic.%c / 256.0);\n", mid < 8 ? 'x' : 'y');
                     }
                     s += b;
+                    if (!fineSt)
                     snprintf(b, sizeof b, "  itr = ishift[%d] >= 0.0 ? floor(itr / exp2(ishift[%d])) : itr * exp2(-ishift[%d]);\n", m,
                              m, m);
-                    s += b;
+                    if (!fineSt) s += b;
                     s += "  tc += itr;\n";
                 }
             }
@@ -277,7 +315,12 @@ std::string BuildFS(int nStages, const bool texOk[8]) {
             s += "  prevtc = vec2(0.0);\n";
         }
         if (en && texOk[map]) {
-            if (indOn)
+            if (fineSt && ((g_gx.bp[(map < 4 ? 0x80 : 0xA0) + (map & 3)] >> 4) & 1)) {
+                u32 mode0 = g_gx.bp[(map < 4 ? 0x80 : 0xA0) + (map & 3)];
+                static const int kWrapMode[4] = {0, 1, 2, 1};
+                snprintf(b, sizeof b, "  tx = sampleFine(tex[%d], tc, tdim[%d], vec2(%d.0, %d.0))%s;\n", map, map,
+                         kWrapMode[mode0 & 3], kWrapMode[(mode0 >> 2) & 3], Swizzle(tswap).c_str());
+            } else if (indOn)
             {
                 u32 mode0 = g_gx.bp[(map < 4 ? 0x80 : 0xA0) + (map & 3)];
                 static const int kWrapMode[4] = {0, 1, 2, 1};
@@ -836,7 +879,7 @@ void gxt_blend(u32 cm, u32 cm1, u32 pe) {
 bool gxt_copy_begin(int real, bool intensity, bool srcAlpha) {
     if (!Load()) return false;
     static GLuint prog;
-    static GLint uFmt, uInten, uAlpha, uEfb;
+    static GLint uFmt, uInten, uAlpha, uA6, uEfb;
     static bool tried;
     if (!tried) {
         tried = true;
@@ -847,7 +890,7 @@ bool gxt_copy_begin(int real, bool intensity, bool srcAlpha) {
             "#version 120\n"
             "uniform sampler2D efb;\n"
             "uniform int fmt;\n"
-            "uniform float inten, srcAlpha;\n"
+            "uniform float inten, srcAlpha, a6;\n"
             "void main() {\n"
             "  vec4 s = texture2D(efb, gl_TexCoord[0].st);\n"
             "  float a = srcAlpha > 0.5 ? s.a : 1.0;\n"
@@ -855,7 +898,7 @@ bool gxt_copy_begin(int real, bool intensity, bool srcAlpha) {
             "  vec4 o;\n"
             "  if (fmt == 0 || fmt == 1 || fmt == 8) o = vec4(i);\n"
             "  else if (fmt == 2 || fmt == 3) o = vec4(i, i, i, a);\n"
-            "  else if (fmt == 7) o = vec4(a);\n"
+            "  else if (fmt == 7) o = vec4(a6 > 0.5 ? floor(a * 63.0 + 0.5) / 63.0 : a);\n"
             "  else if (fmt == 9) o = vec4(s.g);\n"
             "  else if (fmt == 10) o = vec4(s.b);\n"
             "  else if (fmt == 11) o = vec4(s.g, s.g, s.g, s.r);\n"
@@ -879,6 +922,7 @@ bool gxt_copy_begin(int real, bool intensity, bool srcAlpha) {
                 uFmt = p_glGetUniformLocation(prog, "fmt");
                 uInten = p_glGetUniformLocation(prog, "inten");
                 uAlpha = p_glGetUniformLocation(prog, "srcAlpha");
+                uA6 = p_glGetUniformLocation(prog, "a6");
                 uEfb = p_glGetUniformLocation(prog, "efb");
             }
         }
@@ -889,6 +933,10 @@ bool gxt_copy_begin(int real, bool intensity, bool srcAlpha) {
     GLfloat fi = intensity ? 1.0f : 0.0f, fa = srcAlpha ? 1.0f : 0.0f;
     p_glUniform1fv(uInten, 1, &fi);
     p_glUniform1fv(uAlpha, 1, &fa);
+    // With MSAA, alpha copies round to the Wii EFB's 6 bits. The shadow volumes count in alpha (one 6-bit step each) and
+    // any count left over is a full shadow: a sliver in one sample of four averaged to a fraction, and drew a dark line.
+    GLfloat f6 = srcAlpha && host_cfg().msaa > 1 ? 1.0f : 0.0f;
+    p_glUniform1fv(uA6, 1, &f6);
     p_glUniform1i(uEfb, 0);
     return true;
 }

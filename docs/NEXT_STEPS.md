@@ -19,8 +19,13 @@
   Game files page restores one, backing up the current save first. Rules tested on scratch saves; Restore not clicked by hand.
 - Smoother scenery: DONE (user 12-08, no AI scenery). World textures use the game's own mip levels in every filter mode; the default
   texture filter is now aniso16. NICECRASH_COMPARE takes matching pictures of graphics modes.
-- OPEN: MSAA (so the High preset) shows thin dark lines along ground tile seams (centroid varyings did not remove them); blocky
-  shading on the truck's tailgate in every mode. TC asked for a re-pin on a4b281e093 (12-08).
+- Truck shadows: DONE (12-08). They never worked: the CPU read format 0x11 models big-endian (patches/shadow-verts.patch.txt) and
+  the two shadow passes drew unculled, cancelling out (ApplyCull, colour-off draws only). The dark MSAA ground lines were scraps
+  of these; alpha copies also round to 6 bits with MSAA. Truck paint: smooth reflection lookups (gxtev.cpp fine[]). Tested on
+  Mexico only. Shadow and paint speed not measured on a quiet PC. All other draws are still unculled.
+- TC asked for a re-pin on a4b281e093 (12-08; HEAD has moved on), not started. drsurf.cpp in the decomp could take the 0x11 case.
+- A race-load crash reading 58273380 = build/dumptables/game.tsv written by another decomp version; link.py now uses
+  build/gamesrc/dumptables.tsv (prep.py).
 
 ## Where things stand
 - Port master is at `3c8b68f` (nothing pushed); decomp pin `cf6990eea`.

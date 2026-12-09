@@ -531,6 +531,19 @@ void NoteApplied(int ww, int wh) {
     g_appliedW = ww;
     g_appliedH = wh;
 }
+// Face culling (BP 0x00 bits 14-15: 1 back, 2 front, 3 all; GX front faces are clockwise), only for draws with colour
+// writes off: the shadow volumes, whose two passes draw the two sets of faces (+1 and -1 in alpha). Drawn unculled both
+// covered the same pixels and cancelled out: no shadows.
+void ApplyCull() {
+    const u32 cull = (g_gx.bp[0x00] >> 14) & 3;
+    if (!cull || ((g_gx.bp[0x41] >> 3) & 1)) {
+        glDisable(GL_CULL_FACE);
+        return;
+    }
+    glEnable(GL_CULL_FACE);
+    glFrontFace(GL_CW);
+    glCullFace(cull == 1 ? GL_BACK : cull == 2 ? GL_FRONT : GL_FRONT_AND_BACK);
+}
 void ApplyState() {
     int ww, wh;
     sdk_vi_window_size(&ww, &wh);
@@ -545,7 +558,7 @@ void ApplyState() {
     gxt_blend(g_gx.bp[0x41], g_gx.bp[0x42], g_gx.bp[0x43]);
     ApplyDepth();
     ApplyAlpha();
-    glDisable(GL_CULL_FACE);
+    ApplyCull();
     NoteApplied(ww, wh);
 }
 // The same when only GX registers changed since (the target, viewport and matrices do not depend on them).
@@ -557,6 +570,7 @@ void ApplyChanged() {
     const u32* bp = g_gx.bp;
     if (a[0] != bp[0x20] || a[1] != bp[0x21]) ApplyScissor(ww, wh);
     if (a[3] != bp[0x41] || a[4] != bp[0x42] || a[5] != bp[0x43]) gxt_blend(bp[0x41], bp[0x42], bp[0x43]);
+    ApplyCull();
     if (a[2] != bp[0x40]) ApplyDepth();
     NoteApplied(ww, wh);
 }
@@ -1444,7 +1458,7 @@ void gxr_draw(int prim, int vat, int count, const u8* data) {
         for (int i = 0; i < count / 3 * 3; i++) *q++ = r[i];
         break;
     }
-    case 3: {  // strip (alternate winding; culling is off)
+    case 3: {  // strip (alternate winding)
         if (count < 3) break;
         unsigned* q = g_batchIdx.Add((count - 2) * 3);
         for (int i = 0; i + 2 < count; i++) {
