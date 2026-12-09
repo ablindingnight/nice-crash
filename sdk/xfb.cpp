@@ -151,6 +151,13 @@ void xfb_bind_efb(int w, int h) {
     p_glBindFramebuffer(GL_FRAMEBUFFER_, g_samples > 1 ? g_msFbo : g_fbo);
 }
 
+// NICECRASH_COMPARE: draw the next frame with or without the MSAA set.
+void xfb_compare(bool ms) {
+    static int full;
+    if (g_samples > full) full = g_samples;
+    g_samples = ms ? full : 0;
+}
+
 void xfb_resolve(bool depth) {
     if (g_samples <= 1 || !g_msDirty) {
         if (g_fbo) p_glBindFramebuffer(GL_FRAMEBUFFER_, g_fbo);

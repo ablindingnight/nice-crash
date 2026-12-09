@@ -165,6 +165,7 @@ struct GLTex {
     int frame = -1;  // display frame of the last checksum (memory is checked once per frame)
     bool replaced = false;  // uploaded from a texture pack (bigger than w x h, with mip levels)
     u32 params = ~0u;       // wrap and filter settings last given to GL
+    bool mips = false;      // with the game's own mip levels (UploadGameMips)
     int changes = 0;        // content changes at this address: > 3 = a moving picture (movie planes), not packed
 };
 std::unordered_map<unsigned long long, GLTex> g_texCache;
@@ -322,6 +323,28 @@ bool BindEfbCopy(u32 addr, const u8* src) {
     return true;
 }
 
+// NICECRASH_COMPARE=<retrace>,<retrace>,...: at each, four pictures from frames in a row, saved as
+// build/cmp_<retrace>_<mode>.bmp: 0 as set, 1 smoother edges (the game's mip levels, anisotropy, the MSAA set), 2 the
+// texture pack, 3 both. Modes 0 and 2 draw without MSAA. A second and a half before, each mode loads its textures.
+int g_cmpMode = -1;
+
+// The game's own smaller versions of a texture (after level 0 in RAM), for `edges`. Returns the levels uploaded.
+int UploadGameMips(int fmt, const u8* src, size_t bytes, int w, int h, u32 mode1) {
+    int want = (int)(((mode1 >> 8) & 0xFF) + 15) / 16, n = 0;
+    const u8* p = src + bytes;
+    for (int l = 1; l <= want && (w >> l || h >> l); l++) {
+        int lw = w >> l ? w >> l : 1, lh = h >> l ? h >> l : 1;
+        size_t sz = tex::GXImageSize(fmt, lw, lh);
+        std::vector<u8> rgba;
+        if (!sz || !tex::DecodeRawGX(fmt, p, lw, lh, rgba)) break;
+        glTexImage2D(GL_TEXTURE_2D, l, GL_RGBA8, lw, lh, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+        p += sz;
+        n = l;
+    }
+    glTexParameteri(GL_TEXTURE_2D, 0x813D /* GL_TEXTURE_MAX_LEVEL */, n);
+    return n;
+}
+
 // Bind texture map `m` (0-7) from the BP registers. Returns false when there is nothing usable.
 bool BindTexMap(int m) {
     u32 img0 = g_gx.bp[(m < 4 ? 0x88 : 0xA8) + (m & 3)];
@@ -354,6 +377,9 @@ bool BindTexMap(int m) {
     u32 tlutOff = (tlut & 0x3FF) << 9, tlutFmt = (tlut >> 10) & 3;
     unsigned long long key = (unsigned long long)addr << 32 ^ (u32)(fmt << 28 | w << 14 | h) ^
                              (ci ? (unsigned long long)tlutOff << 4 : 0);
+    static const bool envMips = NC_ENV("NICECRASH_GAMEMIPS") != nullptr;
+    const bool gameMips = (envMips || (g_cmpMode >= 0 && (g_cmpMode & 1))) && ((mode0 >> 5) & 3) && !ci;
+    key ^= (unsigned long long)(g_cmpMode + 1) << 61;
     GLTex& t = g_texCache[key];
     u32 sum = t.sum;
     if (!t.id || t.frame != g_frameNo) {
@@ -363,7 +389,7 @@ bool BindTexMap(int m) {
     // Texture packs (sdk/texpack.cpp): a replacement found by the texture's content is uploaded instead.
     std::string packName;
     if (t.id && t.sum != sum) t.changes++;
-    if ((!t.id || t.sum != sum) && t.changes <= 3 && texpack_active()) {
+    if ((!t.id || t.sum != sum) && t.changes <= 3 && (g_cmpMode < 0 || (g_cmpMode & 2)) && texpack_active()) {
         packName = texpack_name(fmt, w, h, ((mode0 >> 5) & 3) != 0, src, bytes, ci ? g_tmem + tlutOff : nullptr);
         if (!t.id) glGenTextures(1, &t.id);
         glBindTexture(GL_TEXTURE_2D, t.id);
@@ -411,7 +437,10 @@ bool BindTexMap(int m) {
         bool upscaled = t.changes <= 3 && uiscale_upload(rgba.data(), w, h, mode0, fmt);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
         if (!upscaled) glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
-        if (!upscaled && host_cfg().texFilter >= 2) {  // trilinear / anisotropic: mip levels made on the GPU
+        t.mips = !upscaled && gameMips && UploadGameMips(fmt, src, bytes, w, h, g_gx.bp[(m < 4 ? 0x84 : 0xA4) + (m & 3)]);
+        if (t.mips) {
+            glTexParameterf(GL_TEXTURE_2D, 0x8501 /* GL_TEXTURE_LOD_BIAS */, (float)(signed char)(mode0 >> 9) / 32.0f);
+        } else if (!upscaled && host_cfg().texFilter >= 2) {  // trilinear / anisotropic: mip levels made on the GPU
             typedef void(APIENTRY * GenMip_t)(GLenum);
             static GenMip_t genMip = (GenMip_t)(void*)wglGetProcAddress("glGenerateMipmap");
             if (genMip) genMip(GL_TEXTURE_2D);
@@ -437,6 +466,7 @@ bool BindTexMap(int m) {
     // A pack replacement always uses its mip levels (a 4K image minified without them would shimmer).
     int tf = host_cfg().texFilter;
     if (t.replaced && tf < 2) tf = 2;
+    if (t.mips || (t.replaced && gameMips)) tf = 3;
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, tf == 0 ? mag : tf == 1 ? GL_LINEAR : 0x2703 /* LINEAR_MIPMAP_LINEAR */);
     if (tf == 3) glTexParameterf(GL_TEXTURE_2D, 0x84FE /* MAX_ANISOTROPY */, 16.0f);
     return true;
@@ -1553,6 +1583,47 @@ void QuadFromEfb(float u0, float u1, float vTop, float vBot) {
     glEnd();
 }
 
+// At each display copy, with the picture in the bound framebuffer (NICECRASH_COMPARE).
+void CompareStep(int w, int h) {
+    static const char* next = NC_ENV("NICECRASH_COMPARE");
+    static int at = -1, warm, shot = -1;
+    if (shot >= 0) {
+        char path[64];
+        snprintf(path, sizeof path, "build/cmp_%d_%d.bmp", at, shot);
+        int stride = (w * 3 + 3) & ~3;
+        std::vector<u8> px((size_t)stride * h);
+        glPixelStorei(GL_PACK_ALIGNMENT, 4);
+        glReadPixels(0, 0, w, h, GL_BGR_EXT, GL_UNSIGNED_BYTE, px.data());
+        if (FILE* f = fopen(path, "wb")) {
+            BITMAPFILEHEADER fh{};
+            BITMAPINFOHEADER ih{};
+            ih.biSize = sizeof ih; ih.biWidth = w; ih.biHeight = h; ih.biPlanes = 1; ih.biBitCount = 24;
+            fh.bfType = 0x4D42; fh.bfOffBits = sizeof fh + sizeof ih; fh.bfSize = fh.bfOffBits + (DWORD)px.size();
+            fwrite(&fh, sizeof fh, 1, f);
+            fwrite(&ih, sizeof ih, 1, f);
+            fwrite(px.data(), 1, px.size(), f);
+            fclose(f);
+        }
+        fprintf(stderr, "[compare] saved %s\n", path);
+        if (++shot == 4) shot = -1, at = -1;
+    }
+    if (at < 0 && next && *next) {
+        at = atoi(next);
+        const char* c = strchr(next, ',');
+        next = c ? c + 1 : nullptr;
+        warm = 0;
+    }
+    if (at >= 0 && shot < 0) {
+        int now = (int)sdk_vi_retrace_count();
+        if (now >= at - 90 && warm < 5) warm++;
+        else if (now >= at) shot = 0;
+    }
+    g_cmpMode = shot >= 0 ? shot : warm >= 1 && warm <= 4 ? warm - 1 : 0;
+    if (warm == 4 && shot < 0) warm = 5;
+    xfb_compare((g_cmpMode & 1) != 0);
+    gxr_state_dirty();
+}
+
 // Returns false (nothing changed) when the GPU path is not available; the caller then copies on the CPU.
 bool GpuCopy(EfbCopy& c, u32 dst, int real, bool inten, int px0, int py0, int pw, int ph, int ww, int wh, int tw,
              int th, bool ram) {
@@ -1847,6 +1918,7 @@ void gxr_copy(u32 bp52) {
                 fprintf(stderr, "[xfb] empty copy skipped\n");
             }
             if (gxr_drawlog_on()) DrawLogFrameDone();
+            if (g_drawsSinceCopy && NC_ENV("NICECRASH_COMPARE")) CompareStep(ww, wh);
             g_drawsSinceCopy = 0;
         } else {
             sdk_vi_present_now();

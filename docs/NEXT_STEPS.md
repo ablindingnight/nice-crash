@@ -17,6 +17,10 @@
 - On-screen fps counter: DONE (graphics.show_fps; sdk/menu.cpp sdk_fps_frame). New pictures per second, top left, in the black strip above the picture; not in F12 screenshots. Full screen untested.
 - Save backups: DONE (lib/savebackup.h). The game copies a changed save to nand_backups at start (newest 10); the launcher's
   Game files page restores one, backing up the current save first. Rules tested on scratch saves; Restore not clicked by hand.
+- Graphics trial (12-08, Mexico): NICECRASH_COMPARE takes matching pictures. Texture filtering "Game" draws no mip levels (the Wii
+  does), so far ground sparkles: NICECRASH_GAMEMIPS=1 uses the game's own. 4x AI world textures: plants crisper, ground about the
+  same. MSAA (so the High preset) shows thin dark lines along ground tile seams; centroid varyings did not remove them.
+  Waiting for the user's choice. TC asked for a re-pin on a4b281e093 (12-08), not started.
 
 ## Where things stand
 - Port master is at `3c8b68f` (nothing pushed); decomp pin `cf6990eea`.
