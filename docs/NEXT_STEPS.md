@@ -23,7 +23,7 @@
   the two shadow passes drew unculled, cancelling out (ApplyCull, colour-off draws only). The dark MSAA ground lines were scraps
   of these; alpha copies also round to 6 bits with MSAA. Truck paint: smooth reflection lookups (gxtev.cpp fine[]). Tested on
   Mexico only. Shadow and paint speed not measured on a quiet PC. All other draws are still unculled.
-- Re-pinned on b161d3cbca (12-08, all 584 function names), then 83f0e394c3 (243 variable names, moduletag.h; unlockall hunk), then 5f2f332bd0 (matrix merge, 61 names; no port change): 12 patch lines, vi.cpp and weak_inlines.cpp renamed; 360 units
+- Re-pinned on b161d3cbca (12-08, all 584 function names), then 83f0e394c3 (243 variable names, moduletag.h; unlockall hunk), then 5f2f332bd0 (matrix merge, 61 names), then 5c640b1160 (pushed fork runtime-decomp; ClampByte, collvol; no port change): 12 patch lines, vi.cpp and weak_inlines.cpp renamed; 360 units
   clean; race, menus, STATECHECK/VTXCHECK (0 differences) and a 5-minute soak passed. Next re-pin: the TC's next batch
   (see each dossier LANDING.md). build/t3/patchcheck.py, patchfix.py and oldnames.py find stale names.
   drsurf.cpp in the decomp could take the 0x11 case.
