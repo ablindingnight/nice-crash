@@ -1,18 +1,18 @@
 @@@ unlocks.cpp | PORT-ONLY (testing, not for the decomp): NICECRASH_UNLOCKALL=1 keeps the game's own unlock-all flag (the demo menu's choice 13, UnlockAll) set, so scripted runs reach every cup and truck without a finished profile
 <<<
     LoadChassisUnlocks();
-    lbl_8055D588 = 0;
+    gAllUnlocked = 0;
 ===
     LoadChassisUnlocks();
-    lbl_8055D588 = port_unlockall() ? 1 : 0;
+    gAllUnlocked = port_unlockall() ? 1 : 0;
 >>>
 @@@ unlocks.cpp | (same): the main menu loop clears the flag each time it opens
 <<<
 void ClearUnlockAll(void) {
-    lbl_8055D588 = 0;
+    gAllUnlocked = 0;
 ===
 void ClearUnlockAll(void) {
-    lbl_8055D588 = port_unlockall() ? 1 : 0;
+    gAllUnlocked = port_unlockall() ? 1 : 0;
 >>>
 @@@ unlocks.cpp | (same): the declaration (file scope, C linkage)
 <<<
@@ -24,20 +24,20 @@ ModuleTag lbl_8055D580;
 @@@ eventpath.cpp | (same, testing): NICECRASH_UNLOCKALL=2 also opens every contest (challenge levels, cup races), which the flag above does not cover
 <<<
 int IsContestPassed(const char* name) {
-    ContestRef* r = GetContestByString(lbl_8055F654, name);
+    ContestRef* r = GetContestByString(gEventPathOracle, name);
 ===
 int IsContestPassed(const char* name) {
     if (port_unlockall() >= 2) return 1;
-    ContestRef* r = GetContestByString(lbl_8055F654, name);
+    ContestRef* r = GetContestByString(gEventPathOracle, name);
 >>>
 @@@ eventpath.cpp | (same): and every bracket (cups, challenge sets)
 <<<
 int IsBracketPassed(const char* name) {
-    BracketRef* b = FindBracketRefByName(lbl_8055F654, name);
+    BracketRef* b = FindBracketRefByName(gEventPathOracle, name);
 ===
 int IsBracketPassed(const char* name) {
     if (port_unlockall() >= 2) return 1;
-    BracketRef* b = FindBracketRefByName(lbl_8055F654, name);
+    BracketRef* b = FindBracketRefByName(gEventPathOracle, name);
 >>>
 @@@ eventpath.cpp | (same): the declaration (file-scope, C linkage, next to the lookups')
 <<<

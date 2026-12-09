@@ -27,7 +27,7 @@
         // airtime and wheel contacts for turbo by heat and the lessons' stunts (G7's notes).
         // Airborne = no wheel on the ground (car 0x2620); the Hybrid's byte 0x24 used before is not that flag.
         extern int port_autopilot_air(const u8* car);  // sdk/input.cpp
-        SwitchActiveView(this, port_autopilot_air((const u8*)body) ? (IDriver*)player : ai);
+        SwitchActiveDriver(this, port_autopilot_air((const u8*)body) ? (IDriver*)player : ai);
     } else if (!lbl_8055E529) {
 >>>
 @@@ tutorial.cpp | (same, testing): NICECRASH_TUTLEVEL=<n> starts the profile's Tutorial at lesson n (1 = Drive, 6 = Cooling Down; the profile's "tutorial_level", 1 + lessons passed), as read for the set menu's locks
@@ -71,14 +71,14 @@ int port_tutlevel(int level);  // sdk/input.cpp (patches/autopilot)
 >>>
 @@@ aicar.cpp | (same, testing): NICECRASH_AUTOPILOT=3 lets the AI drive the player's truck on the ground but sets its turbo by engine heat (sdk/input.cpp port_ai_turbo); the AI's own turbo waits 4 s at 55% heat, too slow for the timed lessons (Power Item)
 <<<
-void fn_8018AE24(void* car, int v);
+void SetCarBoostHeld(void* car, int v);
 ===
-void fn_8018AE24(void* car, int v);
+void SetCarBoostHeld(void* car, int v);
 int port_ai_turbo(const u8* car, int aiTurbo);  // sdk/input.cpp (patches/autopilot)
 >>>
 @@@ aicar.cpp | (same)
 <<<
-    fn_8018AE24(d->body, (d->flags >> 10) & 1);
+    SetCarBoostHeld(d->body, (d->flags >> 10) & 1);
 ===
-    fn_8018AE24(d->body, ::port_ai_turbo((const u8*)d->body, (d->flags >> 10) & 1));
+    SetCarBoostHeld(d->body, ::port_ai_turbo((const u8*)d->body, (d->flags >> 10) & 1));
 >>>

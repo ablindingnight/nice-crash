@@ -1,19 +1,19 @@
 @@@ homebtn.cpp | PORT-ONLY (not for the decomp), the real HOME menu can be switched off (NICECRASH_NOHBM=1, sdk/hbmglue.cpp); the HOME button is then ignored
 <<<
     HBMCreate(&gHomeButtonData);
-    lbl_805600EC = 1;
+    gHomeMenuReady = 1;
 ===
     extern int port_hbm_enabled(void);
     if (port_hbm_enabled()) {
         HBMCreate(&gHomeButtonData);
-        lbl_805600EC = 1;
+        gHomeMenuReady = 1;
     }
 >>>
 @@@ homebtn.cpp | (same): only delete what was created
 <<<
-    lbl_805600EC = 0;
+    gHomeMenuReady = 0;
     HBMDelete();
 ===
-    if (lbl_805600EC) HBMDelete();
-    lbl_805600EC = 0;
+    if (gHomeMenuReady) HBMDelete();
+    gHomeMenuReady = 0;
 >>>

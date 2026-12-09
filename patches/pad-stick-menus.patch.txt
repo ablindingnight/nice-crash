@@ -1,6 +1,6 @@
 @@@ joy.cpp | PORT-ONLY (not for the decomp): the Wii remote has no stick, so retail turns stick arrows off for the UI key map (its x/y are remote tilt). On PC the pad's left stick arrives as that tilt: let it move menu cursors like the D-pad
 <<<
-    lbl_804223A0.stickDirs = 0;
+    gMenuKeyMap.stickDirs = 0;
 ===
-    lbl_804223A0.stickDirs = 1;
+    gMenuKeyMap.stickDirs = 1;
 >>>

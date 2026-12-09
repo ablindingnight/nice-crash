@@ -35,20 +35,20 @@ extern "C" void port_Spot_From(float* pos, const float* v) {
 
 // GameUI's in-class virtuals (overlay.cpp / racing.cpp inline; retail weak copies 0x80006244-0x80007974,
 // 0x800151D4): amaster / crushmaster / ringchal / zone declare them out of line.
-extern "C" int port_GameUI_vf58(void* p) __asm__("__ZN6GameUI4vf58Ev");
-extern "C" int port_GameUI_vf58(void* p) { (void)p; return 1; }
-extern "C" int port_GameUI_vf5C(const void* p, int player) __asm__("__ZNK6GameUI4vf5CEi");
-extern "C" int port_GameUI_vf5C(const void* p, int player) { (void)p; (void)player; return 0; }
-extern "C" void port_GameUI_vf60(void* p, int player) __asm__("__ZN6GameUI4vf60Ei");
-extern "C" void port_GameUI_vf60(void* p, int player) { (void)p; (void)player; }
-extern "C" int port_GameUI_vf64(void* p) __asm__("__ZN6GameUI4vf64Ev");
-extern "C" int port_GameUI_vf64(void* p) { (void)p; return 0; }
-extern "C" int port_GameUI_vf68(const void* p) __asm__("__ZNK6GameUI4vf68Ev");
-extern "C" int port_GameUI_vf68(const void* p) { (void)p; return 1; }
-extern "C" void port_GameUI_vfF8(void* p) __asm__("__ZN6GameUI4vfF8Ev");
-extern "C" void port_GameUI_vfF8(void* p) { (void)p; }
-extern "C" void port_GameUI_vfFC(void* p) __asm__("__ZN6GameUI4vfFCEv");
-extern "C" void port_GameUI_vfFC(void* p) { (void)p; }
+extern "C" int port_GameUI_ShowsBoostGauge(void* p) __asm__("__ZN6GameUI15ShowsBoostGaugeEv");
+extern "C" int port_GameUI_ShowsBoostGauge(void* p) { (void)p; return 1; }
+extern "C" int port_GameUI_DrawClosure(const void* p, int player) __asm__("__ZNK6GameUI11DrawClosureEi");
+extern "C" int port_GameUI_DrawClosure(const void* p, int player) { (void)p; (void)player; return 0; }
+extern "C" void port_GameUI_DrawPlayerClosure(void* p, int player) __asm__("__ZN6GameUI17DrawPlayerClosureEi");
+extern "C" void port_GameUI_DrawPlayerClosure(void* p, int player) { (void)p; (void)player; }
+extern "C" int port_GameUI_HasClosure(void* p) __asm__("__ZN6GameUI10HasClosureEv");
+extern "C" int port_GameUI_HasClosure(void* p) { (void)p; return 0; }
+extern "C" int port_GameUI_CanContinue(const void* p) __asm__("__ZNK6GameUI11CanContinueEv");
+extern "C" int port_GameUI_CanContinue(const void* p) { (void)p; return 1; }
+extern "C" void port_GameUI_LoadOverlays(void* p) __asm__("__ZN6GameUI12LoadOverlaysEv");
+extern "C" void port_GameUI_LoadOverlays(void* p) { (void)p; }
+extern "C" void port_GameUI_UnloadOverlays(void* p) __asm__("__ZN6GameUI14UnloadOverlaysEv");
+extern "C" void port_GameUI_UnloadOverlays(void* p) { (void)p; }
 
 // zone.cpp's inline Sound::Active / Sound::Play, called by ringchal.cpp by their MWCC names (retail weak copies
 // 0x80141FA0 / 0x80142B60): active = byte 0x19; Play sets play (0x49) = 1, b4B = b4A = 0.

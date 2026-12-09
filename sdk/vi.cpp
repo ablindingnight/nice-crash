@@ -535,7 +535,7 @@ void sdk_vi_apply_display() {
 }
 
 extern "C" s32 gPhysicsFrame;           // game physics.cpp: the race's tick count
-extern "C" volatile s32 lbl_8055A2F0;  // its speed mode (2 = slow motion)
+extern "C" volatile s32 gPhysicsSpeedMode;  // its speed mode (2 = slow motion)
 extern "C++" double sdk_ax_seconds();  // sdk/ax.cpp
 static u32 g_speedCopies;
 
@@ -594,9 +594,9 @@ void sdk_vi_poll() {
         if (!done && g_retrace >= at) {
             done = true;
             extern void RequestMp3Track(s32 i);  // game/sdmp3.cpp: request track i
-            extern void fn_802EC138(void);   // enable playback
+            extern void EnableMp3(void);   // enable playback
             RequestMp3Track((s32)track);
-            fn_802EC138();
+            EnableMp3();
             fprintf(stderr, "[mp3test] retrace %u: requested track %u\n", g_retrace, track);
         }
     }
@@ -615,7 +615,7 @@ void sdk_vi_poll() {
     // display copies and the audio mixed, to measure game speed.
     static const bool speedLog = getenv("NICECRASH_SPEEDLOG") != nullptr;
     static u32 slowMotion;  // retraces spent in the game's slow motion
-    if (speedLog && lbl_8055A2F0 == 2) slowMotion++;
+    if (speedLog && gPhysicsSpeedMode == 2) slowMotion++;
     if (speedLog && g_retrace % 600 == 0) {
         LARGE_INTEGER t;
         QueryPerformanceCounter(&t);
