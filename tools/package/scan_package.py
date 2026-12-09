@@ -273,6 +273,27 @@ def main():
     else:
         print('scan 3/4 skipped    (no --dol)', flush=True)
 
+    # 5. nothing of the building PC: its user folder or user name in any file (assertion texts built from __FILE__,
+    # debug-info paths), as 8-bit or UTF-16 text. tools/gametrial/trial.py PATH_MAPS keeps them out of the game.
+    home = os.path.expanduser('~')
+    user = os.path.basename(home)
+    needles = set()
+    for s in {home, home.replace('\\', '/'), '\\Users\\' + user + '\\', '/Users/' + user + '/'}:
+        for enc in ('utf-8', 'utf-16-le'):
+            needles.add(s.encode(enc).lower())
+    hits = 0
+    for p in files:
+        try:
+            data = open(p, 'rb').read().lower()
+        except OSError:
+            continue
+        for nd in needles:
+            if nd in data:
+                hits += 1
+                problems.append('this PC: %s holds %r' % (rel(p), nd.decode('utf-8', 'replace')))
+                break
+    print('scan 5 this PC      %d files, %d with a local path' % (len(files), hits), flush=True)
+
     if problems:
         print('\nFOUND %d problem(s):' % len(problems))
         for x in problems[:200]:

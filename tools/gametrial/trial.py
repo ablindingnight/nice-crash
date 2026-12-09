@@ -70,6 +70,20 @@ HOST_TRIPLE = ['-Xclang', '-triple', '-Xclang', 'i686-pc-windows-cygnus', '-U__C
                '-U__unix__', '-U__unix', '-Uunix', '-D_WIN32', '-DWIN32', '-D__MINGW32__',
                '-D_LIBCPP_HAS_THREAD_API_WIN32', '-Wno-macro-redefined']
 
+
+def _path_maps():
+    """No paths of the building PC in the exe (__FILE__ in assertion texts, debug info): the user folder becomes ~ and
+    this checkout becomes port, in both slash styles. Clang applies the last matching map, so the checkout comes last."""
+    out = []
+    for frm, to in ((os.path.expanduser('~'), '~'), (PORT, 'port')):
+        for f in {frm, frm.replace('\\', '/'), frm.replace('/', '\\')}:
+            out.append('-ffile-prefix-map=%s=%s' % (f, to))
+    return out
+
+
+PATH_MAPS = _path_maps()
+HOST_TRIPLE = HOST_TRIPLE + PATH_MAPS  # every compile of the game, SDK, HOME menu and MP3 units passes these
+
 # C files the decomp compiles with `#pragma cplusplus on` sections: build them as C++.
 CXX_C_FILES = set()
 
