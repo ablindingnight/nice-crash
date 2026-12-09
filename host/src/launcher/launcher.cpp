@@ -1582,7 +1582,8 @@ void PageAbout() {
     Para paras[] = {
         {L"Credits", L"Built from the community decompilation of the game on your disc, and its contributors' matching "
                      L"source. The launcher's art (star, tilt ring, truck) is our own."},
-        {L"Licence", L"Unpublished. The licence is chosen before the first release."},
+        {L"Licence", L"Nice Crash's own code is CC0 1.0 (public domain; see LICENSE). The game itself, its pictures, "
+                     L"sounds and music come from your own disc and stay Nintendo's."},
         {L"Fonts", fonts},
         {L"What Nice Crash connects to", L"Nothing, for now. Once an update host exists, the launcher fetches only its "
                                          L"signed manifest and source archives, and nothing is uploaded. Turn the check "
