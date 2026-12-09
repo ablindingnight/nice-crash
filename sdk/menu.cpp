@@ -165,6 +165,7 @@ Font fTab{L"Segoe UI", 21, FW_BOLD, false};
 Font fRow{L"Segoe UI", 21, FW_SEMIBOLD, false};
 Font fSmall{L"Segoe UI", 16, FW_NORMAL, false};
 Font fHelp{L"Segoe UI", 18, FW_NORMAL, false};
+Font fFps{L"Segoe UI", 16, FW_BOLD, false};
 
 std::vector<unsigned> Utf8(const char* s) {
     std::vector<unsigned> out;
@@ -349,7 +350,7 @@ void BuildRows() {
                              {{"game", "As the game draws it", "The Wii's own 480p art, scaled as it is."},
                               {"smooth", "Smooth", "Upscaled smoothly when the game starts."},
                               {"sharp", "Sharp", "Upscaled with crisp text and outlines (the default)."}}});
-    graphics.rows.push_back({"Show frame rate", "graphics.show_fps", kToggle, "Frames per second in the window's title bar (Windowed mode).", {}});
+    graphics.rows.push_back({"Show frame rate", "graphics.show_fps", kToggle, "New pictures per second, in the top left corner of the screen.", {}});
     graphics.rows.push_back({"Enhanced files", "graphics.enhanced_assets", kToggle,
                              "Use the AI-enhanced intro video and your texture packs when they are there.", {}});
     graphics.rows.push_back({"Sharpen videos", "graphics.video_sharpen", kToggle,
@@ -876,11 +877,63 @@ void sdk_menu_begin() {
     fprintf(stderr, "[menu] open\n");
 }
 
+void sdk_fps_restart();
 void sdk_menu_end() {
+    sdk_fps_restart();
     Settings_Flush();
     sdk_input_swallow_held();
     gxr_state_dirty();
     fprintf(stderr, "[menu] closed\n");
+}
+
+// ---- graphics.show_fps: new pictures shown per second, in the top left corner ----
+// The game's picture leaves 16 of 480 lines black above it; the counter fits in that strip, clear of the HUD.
+static LARGE_INTEGER g_fpsT0, g_fpsPrev;
+static int g_fpsCount, g_fpsValue = -1;
+void sdk_fps_restart() { g_fpsT0.QuadPart = 0; }  // after the menu or a pause: that time is not slowness
+
+// sdk/vi.cpp, for each new picture, over it and before the swap (the default framebuffer is bound).
+void sdk_fps_frame(int w, int h) {
+    LARGE_INTEGER now, freq;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&freq);
+    if (!g_fpsT0.QuadPart || now.QuadPart - g_fpsPrev.QuadPart > 2 * freq.QuadPart) {
+        g_fpsT0 = now;
+        g_fpsCount = 0;
+    } else {
+        g_fpsCount++;
+        double s = (double)(now.QuadPart - g_fpsT0.QuadPart) / (double)freq.QuadPart;
+        if (s >= 0.5) {
+            g_fpsValue = (int)(g_fpsCount / s + 0.5);
+            g_fpsT0 = now;
+            g_fpsCount = 0;
+        }
+    }
+    g_fpsPrev = now;
+    if (g_fpsValue < 0) return;
+    char t[32];
+    snprintf(t, sizeof t, "%d fps", g_fpsValue);
+    glPushAttrib(GL_ALL_ATTRIB_BITS);
+    glViewport(0, 0, w, h);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_STENCIL_TEST);
+    glDisable(GL_LIGHTING);
+    glDisable(GL_FOG);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(0, w, h, 0, -1, 1);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+    g_s = fmaxf(fminf(w / 1280.0f, h / 720.0f), 0.8f);  // readable in a small window too
+    g_ox = g_oy = 0;
+    float tw = TextW(fFps, t);
+    Rect(0, 0, tw + 16, fFps.h / g_s + 2, {0, 0, 0}, 0.6f);
+    Text(fFps, t, 8, 1, kFg);
+    glPopAttrib();
+    gxr_state_dirty();
 }
 
 // One menu frame over the presented game picture (the default framebuffer is bound, sdk/vi.cpp swaps after).

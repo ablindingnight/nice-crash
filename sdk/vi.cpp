@@ -54,6 +54,8 @@ extern "C" void sdk_time_add_pause(long long qpc);  // sdk/os.cpp: the Wii clock
 void sdk_menu_begin();
 void sdk_menu_end();
 bool sdk_menu_frame(int w, int h);
+void sdk_fps_frame(int w, int h);  // sdk/menu.cpp: graphics.show_fps
+void sdk_fps_restart();
 u32 gxi_last_copy_dst();
 
 // game.screenshot_key (F12, F11, PrintScreen or none; read at each press, so a change applies at once): the next
@@ -467,8 +469,9 @@ static void PresentPicture() {
         HeapCheck();
         if (xfb_present(addr, g_black && getenv("NICECRASH_HONOR_BLACK"), g_w, g_h)) {
             LumLog();
+            if (g_shotWanted) SaveScreenshot(g_w, g_h);  // the player's: without the counter
+            if (host_cfg().showFps) sdk_fps_frame(g_w, g_h);
             MaybeShot();
-            if (g_shotWanted) SaveScreenshot(g_w, g_h);
             SwapBuffers(g_dc);
             g_shown++;
         }
@@ -563,6 +566,7 @@ void sdk_vi_poll() {
             Sleep(30);
         }
         QueryPerformanceCounter(&g_last);  // no catch-up burst afterwards
+        sdk_fps_restart();
         sdk_time_add_pause(g_last.QuadPart - p0.QuadPart);
     }
     // Test hook, NICECRASH_PAUSETEST=<first retrace>:<every n retraces>:<ms>: the same pause as a background window,
@@ -605,20 +609,6 @@ void sdk_vi_poll() {
         QueryPerformanceCounter(&now);
         g_last = now;
         sdk_time_add_pause(now.QuadPart - p0.QuadPart);
-    }
-    // graphics.show_fps: the frame rate (display copies per second) in the title bar.
-    if (host_cfg().showFps) {
-        static u32 frames, lastFrames;
-        static LARGE_INTEGER t0;
-        frames += g_copiesSinceRetrace ? 1 : 0;
-        if (!t0.QuadPart) t0 = now;
-        if (now.QuadPart - t0.QuadPart >= g_freq.QuadPart) {
-            char t[96];
-            snprintf(t, sizeof t, "%s - %u fps", PROJECT_NAME, frames - lastFrames);
-            SetWindowTextA(g_hwnd, t);
-            lastFrames = frames;
-            t0 = now;
-        }
     }
     g_retrace++;
     // NICECRASH_SPEEDLOG=1: every 600 retraces, real time against retraces, the game's physics ticks (16.683 ms each),

@@ -544,7 +544,7 @@
 - Launcher merged into master (3307a53). PLAY works without NICECRASH_UNIMPL=continue (sdk/oslite.cpp: 25 host
   definitions, f89a845); the game's stderr reaches logs/nicecrash_log.txt.
 - The game reads settings.ini (fef3de0): window mode (windowed / borderless; "fullscreen" = borderless; Alt+Enter),
-  size, monitor, vsync, aspect, show FPS (title bar), master volume, mute/pause when unfocused (launched runs),
+  size, monitor, vsync, aspect, show FPS (now on the picture, top left), master volume, mute/pause when unfocused (launched runs),
   rumble, deadzone, invert steering. Not wired yet: resolution, frame_rate, internal_scale, msaa, texture_filter,
   bloom, music/sfx volumes, remote speaker, audio device, steer source/curve/tilt sensitivity, skip_intro,
   language, screenshot key, menu_on_tab.

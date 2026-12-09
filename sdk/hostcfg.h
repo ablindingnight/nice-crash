@@ -10,7 +10,7 @@ struct HostCfg {
     bool vsync;
     bool frame60;         // display.frame_rate: 60 Hz retraces instead of the Wii's 59.94
     bool widescreen;      // display.aspect: 16:9 / native = true, 4:3 = false
-    bool showFps;         // frame rate in the window title
+    bool showFps;         // graphics.show_fps: the frame rate on the picture
     int master;           // audio.master 0-100
     bool muteUnfocused;   // launched runs only (scripted test runs are often unfocused)
     bool pauseUnfocused;  // launched runs only

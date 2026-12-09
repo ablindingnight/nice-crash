@@ -1232,7 +1232,7 @@ void PageGraphics() {
            L"Menus, HUD and text upscaled live for big windows. Sharp keeps text and outlines crisp.");
     ToggleRow(L"Sharpen videos", "graphics.video_sharpen",
               L"The intro and other videos sharpened and scaled up smoothly, live (no waiting).");
-    ToggleRow(L"Show FPS", "graphics.show_fps");
+    ToggleRow(L"Show FPS", "graphics.show_fps", L"New pictures per second, in the top left corner of the game.");
     // "Enhance my game" (ENHANCE_MY_GAME_2026-11-15.md): the player's own intro video is upscaled on this PC into
     // the cache (tasks::StartEnhance; menus, HUD and truck textures come later), never touching the originals.
     SubHead(L"Enhance my game");
