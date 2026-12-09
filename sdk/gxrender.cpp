@@ -324,11 +324,17 @@ bool BindEfbCopy(u32 addr, const u8* src) {
 }
 
 // NICECRASH_COMPARE=<retrace>,<retrace>,...: at each, four pictures from frames in a row, saved as
-// build/cmp_<retrace>_<mode>.bmp: 0 as set, 1 smoother edges (the game's mip levels, anisotropy, the MSAA set), 2 the
-// texture pack, 3 both. Modes 0 and 2 draw without MSAA. A second and a half before, each mode loads its textures.
+// build/cmp_<retrace>_<mode>.bmp: 0 no mip levels or MSAA, 1 as set, 2 as 0 with the texture pack, 3 as 1
+// with it. A second and a half before, each mode loads its textures.
 int g_cmpMode = -1;
 
-// The game's own smaller versions of a texture (after level 0 in RAM), for `edges`. Returns the levels uploaded.
+// A texture about to be uploaded again: no limits left from its last image.
+void PlainLevels() {
+    glTexParameteri(GL_TEXTURE_2D, 0x813D /* GL_TEXTURE_MAX_LEVEL */, 1000);
+    glTexParameterf(GL_TEXTURE_2D, 0x8501 /* GL_TEXTURE_LOD_BIAS */, 0.0f);
+}
+
+// The game's own smaller versions of a texture (after level 0 in RAM). Returns the levels uploaded.
 int UploadGameMips(int fmt, const u8* src, size_t bytes, int w, int h, u32 mode1) {
     int want = (int)(((mode1 >> 8) & 0xFF) + 15) / 16, n = 0;
     const u8* p = src + bytes;
@@ -341,7 +347,7 @@ int UploadGameMips(int fmt, const u8* src, size_t bytes, int w, int h, u32 mode1
         p += sz;
         n = l;
     }
-    glTexParameteri(GL_TEXTURE_2D, 0x813D /* GL_TEXTURE_MAX_LEVEL */, n);
+    if (n) glTexParameteri(GL_TEXTURE_2D, 0x813D /* GL_TEXTURE_MAX_LEVEL */, n);
     return n;
 }
 
@@ -377,8 +383,7 @@ bool BindTexMap(int m) {
     u32 tlutOff = (tlut & 0x3FF) << 9, tlutFmt = (tlut >> 10) & 3;
     unsigned long long key = (unsigned long long)addr << 32 ^ (u32)(fmt << 28 | w << 14 | h) ^
                              (ci ? (unsigned long long)tlutOff << 4 : 0);
-    static const bool envMips = NC_ENV("NICECRASH_GAMEMIPS") != nullptr;
-    const bool gameMips = (envMips || (g_cmpMode >= 0 && (g_cmpMode & 1))) && ((mode0 >> 5) & 3) && !ci;
+    const bool wantMips = ((mode0 >> 5) & 3) && (g_cmpMode < 0 || (g_cmpMode & 1));
     key ^= (unsigned long long)(g_cmpMode + 1) << 61;
     GLTex& t = g_texCache[key];
     u32 sum = t.sum;
@@ -394,11 +399,13 @@ bool BindTexMap(int m) {
         if (!t.id) glGenTextures(1, &t.id);
         glBindTexture(GL_TEXTURE_2D, t.id);
         t.params = ~0u;
+        PlainLevels();
         if (texpack_replace(packName, fmt)) {
             t.sum = sum;
             t.w = w;
             t.h = h;
             t.replaced = true;
+            t.mips = false;
         }
     }
     if (!t.id || t.sum != sum) {
@@ -433,17 +440,22 @@ bool BindTexMap(int m) {
         t.params = ~0u;
         port_trace("tex-upload", addr, (unsigned)(fmt << 24 | w << 12 | h));
         glBindTexture(GL_TEXTURE_2D, t.id);
+        PlainLevels();
         // graphics.ui_filter (sdk/uiscale.cpp): 2D art uploaded bigger and smoothed, with mip levels.
         bool upscaled = t.changes <= 3 && uiscale_upload(rgba.data(), w, h, mode0, fmt);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
         if (!upscaled) glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
-        t.mips = !upscaled && gameMips && UploadGameMips(fmt, src, bytes, w, h, g_gx.bp[(m < 4 ? 0x84 : 0xA4) + (m & 3)]);
+        // Mip levels where the game uses them (the 3D world): without them the distant ground and plants sparkle.
+        t.mips = false;
+        if (!upscaled && wantMips && !ci)
+            t.mips = UploadGameMips(fmt, src, bytes, w, h, g_gx.bp[(m < 4 ? 0x84 : 0xA4) + (m & 3)]) > 0;
         if (t.mips) {
             glTexParameterf(GL_TEXTURE_2D, 0x8501 /* GL_TEXTURE_LOD_BIAS */, (float)(signed char)(mode0 >> 9) / 32.0f);
-        } else if (!upscaled && host_cfg().texFilter >= 2) {  // trilinear / anisotropic: mip levels made on the GPU
+        } else if (!upscaled && wantMips && ci) {  // palette images: made on the GPU
             typedef void(APIENTRY * GenMip_t)(GLenum);
             static GenMip_t genMip = (GenMip_t)(void*)wglGetProcAddress("glGenerateMipmap");
             if (genMip) genMip(GL_TEXTURE_2D);
+            t.mips = genMip != nullptr;
         }
         t.sum = sum;
         t.w = w;
@@ -452,7 +464,8 @@ bool BindTexMap(int m) {
         if (!packName.empty()) texpack_dump(packName, rgba, w, h);
     }
     glBindTexture(GL_TEXTURE_2D, t.id);
-    u32 params = (mode0 & 0x1F) | (u32)host_cfg().texFilter << 8 | (u32)t.replaced << 16;
+    u32 params = (mode0 & 0x1F) | (u32)host_cfg().texFilter << 8 | (u32)t.replaced << 16 | (u32)t.mips << 17 |
+                 (u32)wantMips << 18;
     if (params == t.params) return true;
     t.params = params;
     static const GLint wrap[4] = {GL_CLAMP_TO_EDGE, GL_REPEAT, GL_MIRRORED_REPEAT, GL_REPEAT};
@@ -460,15 +473,16 @@ bool BindTexMap(int m) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap[(mode0 >> 2) & 3]);
     GLint mag = (mode0 >> 4) & 1 && !NC_ENV("NICECRASH_NEAREST") ? GL_LINEAR : GL_NEAREST;
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, mag);
-    // graphics.texture_filter: game = the game's filter both ways; bilinear smooths minification; trilinear and
-    // aniso16 add mip levels (and 16x anisotropy for the ground at an angle). Magnification stays the game's (pixel
+    // graphics.texture_filter: game = the game's filter, with its mip levels; bilinear takes the nearest mip level,
+    // trilinear blends two, aniso16 adds 16x anisotropy (the ground at an angle). Magnification stays the game's (pixel
     // art in menus keeps its crisp edges).
     // A pack replacement always uses its mip levels (a 4K image minified without them would shimmer).
     int tf = host_cfg().texFilter;
     if (t.replaced && tf < 2) tf = 2;
-    if (t.mips || (t.replaced && gameMips)) tf = 3;
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, tf == 0 ? mag : tf == 1 ? GL_LINEAR : 0x2703 /* LINEAR_MIPMAP_LINEAR */);
-    if (tf == 3) glTexParameterf(GL_TEXTURE_2D, 0x84FE /* MAX_ANISOTROPY */, 16.0f);
+    const bool levels = t.replaced || (t.mips && wantMips);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
+                    !levels ? (tf == 0 ? mag : GL_LINEAR) : tf == 1 ? 0x2701 /* LINEAR_MIPMAP_NEAREST */ : 0x2703 /* LINEAR_MIPMAP_LINEAR */);
+    glTexParameterf(GL_TEXTURE_2D, 0x84FE /* MAX_ANISOTROPY */, tf == 3 && levels ? 16.0f : 1.0f);
     return true;
 }
 

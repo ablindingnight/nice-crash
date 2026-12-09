@@ -34,7 +34,7 @@ const Def kDefs[] = {
     {"display.background_animation", "auto", 0, nullptr},  // launcher Home: auto | on | off
     {"graphics.internal_scale", "window", 0, nullptr},
     {"graphics.msaa", "0", kRestart, nullptr},  // 0 | 2 | 4 | 8; the driver crash at the Tutorial loading is fixed (2026-11-17, sdk/xfb.cpp xfb_resolve)
-    {"graphics.texture_filter", "game", 0, nullptr},
+    {"graphics.texture_filter", "aniso16", 0, nullptr},
     {"graphics.bloom", "1", 0, nullptr},
     {"graphics.show_fps", "0", 0, nullptr},
     {"graphics.renderer", "gl", kRestart, nullptr},

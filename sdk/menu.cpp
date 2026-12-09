@@ -343,9 +343,9 @@ void BuildRows() {
                               {"8", "8x MSAA", "The smoothest edges: needs a strong GPU."}}});
     graphics.rows.push_back({"Texture filtering", "graphics.texture_filter", kChoice, "How textures look at a distance and at an angle.",
                              {{"game", "As the game sets it", "The Wii's own filtering."},
-                              {"bilinear", "Bilinear", "Smooth, no mipmaps."},
-                              {"trilinear", "Trilinear", "Smooth with mipmaps: less shimmer far away."},
-                              {"aniso16", "Anisotropic 16x", "The sharpest roads and ground at an angle."}}});
+                              {"bilinear", "Bilinear", "Smooth, but the detail changes in visible steps far away."},
+                              {"trilinear", "Trilinear", "Smooth, with no steps far away."},
+                              {"aniso16", "Anisotropic 16x", "The sharpest roads and ground at an angle (the default)."}}});
     graphics.rows.push_back({"Menu and HUD art", "graphics.ui_filter", kChoice, "How menus, the HUD and text look in a big window.",
                              {{"game", "As the game draws it", "The Wii's own 480p art, scaled as it is."},
                               {"smooth", "Smooth", "Upscaled smoothly when the game starts."},
