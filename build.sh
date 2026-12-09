@@ -22,6 +22,6 @@ echo "built $B/enhance.exe"
 (cd "$HERE/assets/icon" && MSYS_NO_PATHCONV=1 "$Z" rc /fo "$(cygpath -w "$B/nicecrash.res")" nicecrash.rc)
 H="$HERE/host/src"
 cxx -o "$B/NiceCrash.exe" "$H/main.cpp" "$H/viewer.cpp" "$H/launcher/launcher.cpp" "$H/launcher/ui.cpp" \
-  "$H/launcher/tasks.cpp" "$H/launcher/truckrun.cpp" "$B/nicecrash.res" -lopengl32 -lgdi32 -luser32 -lgdiplus -lole32 -lshell32 -lwinmm \
+  "$H/launcher/tasks.cpp" "$H/launcher/truckrun.cpp" "$H/launcher/update.cpp" "$B/nicecrash.res" -lwinhttp -lopengl32 -lgdi32 -luser32 -lgdiplus -lole32 -lshell32 -lwinmm \
   -Wl,--subsystem,windows
 echo "built $B/NiceCrash.exe"

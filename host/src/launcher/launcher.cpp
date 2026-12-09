@@ -18,6 +18,7 @@
 #include "settings.h"
 #include "tasks.h"
 #include "truckrun.h"
+#include "update.h"
 #include "bindings.h"
 #include "presets.h"
 #include "savebackup.h"
@@ -478,11 +479,49 @@ void HomeScreen() {
         });
         if (Link(L"Details", 734, ry + 18, 15, col::tilt, true, nullptr, RIGHT)) Go(FIRSTRUN);
     } else {
-        HomeRow(ry, rowH, col::dim, L"Newest version", [&](float vx, float vy) {
-            Text(L"Local build", F_BODY, 18, vx, vy, col::fg);
-            Text(L"Update checks are off until Nice Crash has an update host.", F_BODY, 14, vx, vy + 26, col::dim);
+        update::Start();
+        update::Result up = update::Get();
+        bool avail = up.state == update::AVAILABLE;
+        HomeRow(ry, rowH, avail ? col::gold : col::dim, L"Newest version", [&](float vx, float vy) {
+            switch (up.state) {
+            case update::AVAILABLE: {
+                float w = Text(L"Nice Crash " + up.tag, F_BODY, 18, vx, vy, col::fg);
+                Badge(L"New", vx + w + 10, vy + 1, col::gold, false);
+                Text(L"A newer version is out. You have " NICECRASH_VERSION L".", F_BODY, 14, vx, vy + 26, col::dim);
+                break;
+            }
+            case update::UP_TO_DATE: {
+                float w = Text(L"Nice Crash " NICECRASH_VERSION, F_BODY, 18, vx, vy, col::fg);
+                Badge(L"Up to date", vx + w + 10, vy + 1, col::ok, true);
+                Text(L"The newest release on GitHub is " + up.tag + L".", F_BODY, 14, vx, vy + 26, col::dim);
+                break;
+            }
+            case update::CHECKING:
+                Text(L"Checking GitHub…", F_BODY, 18, vx, vy, col::fg);
+                Text(L"Looking for a newer release.", F_BODY, 14, vx, vy + 26, col::dim);
+                break;
+            case update::FAILED:
+                Text(L"Couldn't check", F_BODY, 18, vx, vy, col::fg);
+                Text(L"GitHub didn't answer. The launcher tries again next time.", F_BODY, 14, vx, vy + 26, col::dim);
+                break;
+            default:
+                Text(L"Update check is off", F_BODY, 18, vx, vy, col::fg);
+                Text(L"Turn it on in Settings > Builds.", F_BODY, 14, vx, vy + 26, col::dim);
+                break;
+            }
         });
-        if (Link(L"Builds", 734, ry + 18, 15, col::tilt, true, nullptr, RIGHT)) GoPage(P_BUILDS);
+        if (avail) {
+            if (Link(L"Get it", 734, ry + 18, 15, col::tilt, true, nullptr, RIGHT))
+                ShellExecuteW(nullptr, L"open", up.url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        } else if (Link(L"Builds", 734, ry + 18, 15, col::tilt, true, nullptr, RIGHT)) {
+            GoPage(P_BUILDS);
+        }
+        // Say so once per launcher start.
+        static bool toldNew;
+        if (avail && !toldNew) {
+            toldNew = true;
+            Toast(L"Nice Crash " + up.tag + L" is out. \"Get it\" opens its page on GitHub.");
+        }
     }
     // Finished in the background: say so once.
     static bool wasRunning;
@@ -1474,12 +1513,20 @@ void PageBuilds() {
         Text(n < 0 ? L"Measuring…" : tasks::FormatBytes(n), F_BODY_SEMI, 15, kCtlX, cy + 2, n < 0 ? col::dim : col::fg);
     }
     {
-        Row(L"Updates", L"Nice Crash has no update host yet, so nothing is checked. When it has one, updates "
-                        L"arrive only with your consent and rebuild on this PC.",
+        Row(L"Updates", L"The launcher only tells you about a new version. Download it from GitHub yourself; "
+                        L"nothing is installed for you.",
             nullptr, 22, &cy);
-        Text(L"Local build", F_BODY_SEMI, 15, kCtlX, cy + 2, col::fg);
+        update::Start();
+        update::Result up = update::Get();
+        std::wstring t = up.state == update::AVAILABLE    ? up.tag + L" is out"
+                         : up.state == update::UP_TO_DATE ? L"Up to date (" + up.tag + L")"
+                         : up.state == update::CHECKING   ? L"Checking…"
+                         : up.state == update::FAILED     ? L"Couldn't reach GitHub"
+                                                          : L"Not checked";
+        Text(t, F_BODY_SEMI, 15, kCtlX, cy + 2, up.state == update::AVAILABLE ? col::gold : col::fg);
     }
-    ToggleRow(L"Check for updates", "launcher.check_updates", L"Only once Nice Crash has an update host.");
+    ToggleRow(L"Check for updates", "launcher.check_updates",
+              L"Asks GitHub for the newest release when the launcher opens. Nothing about you or your PC is sent.");
     SegRow(L"Channel", "launcher.channel", {{"stable", L"Stable"}, {"nightly", L"Nightly"}},
            Settings_Get("launcher.channel") == std::string("nightly") ? L"Untested. Back up your saves first." : L"");
     SegRow(L"When the game starts", "launcher.close_on_play", {{"1", L"Close the launcher"}, {"0", L"Minimise it"}},
@@ -1585,9 +1632,10 @@ void PageAbout() {
         {L"Licence", L"Nice Crash's own code is CC0 1.0 (public domain; see LICENSE). The game itself, its pictures, "
                      L"sounds and music come from your own disc and stay Nintendo's."},
         {L"Fonts", fonts},
-        {L"What Nice Crash connects to", L"Nothing, for now. Once an update host exists, the launcher fetches only its "
-                                         L"signed manifest and source archives, and nothing is uploaded. Turn the check "
-                                         L"off with launcher.check_updates = 0."},
+        {L"What Nice Crash connects to", L"Only GitHub, once each time the launcher opens, to read the newest release's "
+                                         L"version number. Nothing about you, your PC or your game is sent, and nothing "
+                                         L"is downloaded. GitHub sees the visit like any web page. Turn it off in "
+                                         L"Settings > Builds (Check for updates)."},
     };
     for (auto& p : paras) {
         Text(Up(p.head), F_DISPLAY_CAPS, 12, kMainX, y, col::dim, LEFT, 0.24f);
@@ -2209,6 +2257,10 @@ int LauncherShot(const std::string& which, const std::string& out, int w, int h)
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     ui::Init(FontDir());
     A.st = tasks::Refresh();
+    // The update notice: NICECRASH_UPDATE_FAKE=<tag> pretends GitHub answered; NICECRASH_UISHOT_UPDATE=1 really asks.
+    if (getenv("NICECRASH_UISHOT_UPDATE")) update::Allow();
+    update::Start();
+    for (int i = 0; i < 80 && update::Get().state == update::CHECKING; i++) Sleep(100);
     // NICECRASH_TRUCKRUN_T=<seconds>: run the Home truck run that far first (e.g. 9.4 is mid-flip over the pines).
     if (const char* t = getenv("NICECRASH_TRUCKRUN_T")) {
         float secs = (float)atof(t);
@@ -2414,6 +2466,7 @@ int LauncherMain() {
                              WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU, x, y, w, h,
                              nullptr, nullptr, wc.hInstance, nullptr);
     tasks::SetGameExitWindow(A.hwnd, WM_GAME_EXIT);
+    update::Allow();
     ShowWindow(A.hwnd, SW_SHOW);
     UpdateWindow(A.hwnd);
 
