@@ -420,7 +420,7 @@ def main():
             t, found = dumptables.rewrite(t, os.path.relpath(dst, OUT))
             outputs[k] = (dst, t)
             tables += found
-    dumptables.write_manifest('game', tables)
+    dumptables.write_manifest('game', tables, also=os.path.join(OUT, 'dumptables.tsv'))
     counts['dumpdata-runtime'] = len(tables)
     for dst, t in outputs:
         os.makedirs(os.path.dirname(dst), exist_ok=True)

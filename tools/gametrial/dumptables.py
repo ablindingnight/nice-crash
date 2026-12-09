@@ -186,17 +186,23 @@ def write_runs(part, tables):
         open(path, 'w', encoding='utf-8', newline='\n').write(t)
 
 
-def write_manifest(part, tables):
+def write_manifest(part, tables, also=None):
     """build/dumptables/<part>.tsv: label, address, size, type, then the swap runs (addr:len:elem)."""
     os.makedirs(MANIFEST_DIR, exist_ok=True)
     lines = []
     for label, addr, size, type_ in sorted(tables, key=lambda t: t[1]):
         runs = ' '.join('%08X:%X:%d' % r for r in swap_runs(type_, addr, size))
         lines.append('%s\t%08X\t%X\t%s\t%s' % (label, addr, size, type_, runs))
-    path = os.path.join(MANIFEST_DIR, part + '.tsv')
     t = '\n'.join(lines) + '\n'
-    if not os.path.exists(path) or open(path, encoding='utf-8').read() != t:
-        open(path, 'w', encoding='utf-8', newline='\n').write(t)
+    for path in [os.path.join(MANIFEST_DIR, part + '.tsv')] + ([also] if also else []):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        if not os.path.exists(path) or open(path, encoding='utf-8').read() != t:
+            open(path, 'w', encoding='utf-8', newline='\n').write(t)
+
+
+# The game's manifest, kept with the sources it describes: a scratch prep run of another decomp version that writes
+# its sources elsewhere but this build/dumptables must not decide what this build byte-swaps.
+GAME_MANIFEST = os.path.join(PORT, 'build', 'gamesrc', 'dumptables.tsv')
 
 
 def read_manifests():
@@ -207,11 +213,14 @@ def read_manifests():
     for f in sorted(os.listdir(MANIFEST_DIR)):
         if not f.endswith('.tsv'):
             continue
-        for line in open(os.path.join(MANIFEST_DIR, f), encoding='utf-8'):
+        path = GAME_MANIFEST if f == 'game.tsv' and os.path.exists(GAME_MANIFEST) else os.path.join(MANIFEST_DIR, f)
+        for line in open(path, encoding='utf-8'):
             p = line.rstrip('\n').split('\t')
             if len(p) < 4:
                 continue
             runs = [tuple(int(x, 16) if i < 2 else int(x) for i, x in enumerate(r.split(':')))
                     for r in (p[4].split() if len(p) > 4 else [])]
-            out.append((int(p[1], 16), int(p[2], 16), runs))
+            row = (int(p[1], 16), int(p[2], 16), runs)
+            if row not in out:  # a table listed twice would be byte-swapped twice (back to big-endian)
+                out.append(row)
     return out
