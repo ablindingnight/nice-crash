@@ -14,7 +14,7 @@
   launcher's capture sees XInput pad 1 only. Its "Device" and "Steer with" rows did nothing in the game and are gone.
 - Graphics presets Low / Medium (the defaults) / High / Custom: launcher Graphics page and in-game menu (lib/presets.h).
   High raced in Mexico with 4x MSAA; the sun's depth test reads real depths with MSAA on.
-- On-screen fps counter: DONE (graphics.show_fps; sdk/menu.cpp sdk_fps_frame). New pictures per second, top left, in the black strip above the picture; not in F12 screenshots. Full screen untested.
+- On-screen fps counter: DONE (graphics.show_fps; sdk/menu.cpp sdk_fps_frame). New pictures per second, top left, in the black strip above the picture; not in F12 screenshots. Full screen untested. Over Remote Desktop, read it with V-sync off: with V-sync on RDP caps it at ~30 (a flat 32 on the Ryzen, 2026-12-09).
 - Save backups: DONE (lib/savebackup.h). The game copies a changed save to nand_backups at start (newest 10); the launcher's
   Game files page restores one, backing up the current save first. Rules tested on scratch saves; Restore not clicked by hand.
 - Smoother scenery: DONE (user 12-08, no AI scenery). World textures use the game's own mip levels in every filter mode; the default
