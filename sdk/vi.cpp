@@ -146,6 +146,11 @@ static void APIENTRY GlDebugMessage(GLenum, GLenum type, GLuint id, GLenum sev, 
 }
 
 static void CreateGameWindow() {
+    // Real pixels at any Windows display scale (125%, 150%...): without this Windows renders the game at a lower size
+    // and stretches it (blurry), and window sizes in settings.ini would not be pixels.
+    typedef BOOL(WINAPI * DpiFn)(HANDLE);
+    if (DpiFn fn = (DpiFn)(void*)GetProcAddress(GetModuleHandleA("user32.dll"), "SetProcessDpiAwarenessContext"))
+        fn((HANDLE)-4);  // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
     WNDCLASSA wc{};
     wc.style = CS_OWNDC;
     wc.lpfnWndProc = WndProc;
