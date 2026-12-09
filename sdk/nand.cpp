@@ -9,6 +9,7 @@
 #include <cstring>
 #include <string>
 #include "portconfig.h"
+#include "savebackup.h"
 #include "sdk.h"
 
 namespace {
@@ -53,6 +54,8 @@ std::string Home() {
             sdk_log("NAND folder [%s] cannot be created (error %lu): saves will fail", home.c_str(), GetLastError());
         else
             sdk_log("NAND folder %s", home.c_str());
+        int b = savebackup::AtGameStart();
+        if (b) sdk_log(b > 0 ? "save backed up to %s" : "the save could not be backed up to %s", savebackup::Dir().c_str());
     }
     return home;
 }

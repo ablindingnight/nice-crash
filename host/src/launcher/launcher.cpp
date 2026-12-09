@@ -20,6 +20,7 @@
 #include "truckrun.h"
 #include "bindings.h"
 #include "presets.h"
+#include "savebackup.h"
 #include "ui.h"
 
 using namespace ui;
@@ -1171,6 +1172,43 @@ void PageFiles() {
     bx += bw + 24;
     if (Button2(L"Index again", bx, g_rowY, &bw, s.dump.verified)) StartChecklist(false);
     g_rowY += 60;
+
+    SubHead(L"Save backups");
+    {
+        static std::string asked;  // the backup whose Restore was pressed once
+        static double askedUntil;
+        double now = GetTickCount64() / 1000.0;
+        if (now > askedUntil) asked.clear();
+        std::vector<std::string> list = savebackup::List();
+        g_rowY += 10;
+        if (list.empty()) {
+            Text(L"None yet. The game makes one when it starts, if your save has changed.", F_BODY, 14, kMainX, g_rowY, col::dim);
+            g_rowY += 30;
+        }
+        for (const std::string& n : list) {
+            // "2026-12-08_17-45-12" -> "2026-12-08  17:45:12"
+            std::string t = n.substr(0, 10) + "  " + n.substr(11, 2) + ":" + n.substr(14, 2) + ":" + n.substr(17);
+            Text(L"Saved " + ui::W(t), F_MONO, 12.5f, kMainX, g_rowY + 2, col::fg);
+            bool sure = asked == n;
+            if (Link(sure ? L"Replace my save with this one?" : L"Restore", kMainX + kMainW, g_rowY - 1, 14,
+                     sure ? col::warn : col::tilt, false, nullptr, RIGHT)) {
+                std::string err;
+                if (tasks::GameRunning()) {
+                    Toast(L"Close the game first.");
+                } else if (!sure) {
+                    asked = n;
+                    askedUntil = now + 6;
+                } else {
+                    asked.clear();
+                    Toast(savebackup::Restore(n, err) ? L"Restored. The save you had is in the list too." : ui::W(err));
+                }
+            }
+            g_rowY += 28;
+        }
+        g_rowY += 12;
+        if (Button2(L"Open backups", kMainX, g_rowY, nullptr, !list.empty())) tasks::OpenPath(savebackup::Dir());
+        g_rowY += 60;
+    }
 
     EndRows();
     float ay = kTop;

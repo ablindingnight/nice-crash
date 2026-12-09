@@ -1,0 +1,187 @@
+// Automatic save backups. The game, before it first touches the save, copies it to <save folder>_backups\<when it was
+// last saved>\ unless an identical copy is there already; the newest KEEP stay. The launcher (Game files page) puts
+// one back, after backing up the save it replaces.
+// Only the player's own save is backed up: not a test run's (NICECRASH_NAND), unless NICECRASH_SAVEBACKUP=1.
+#pragma once
+#include <windows.h>
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <map>
+#include <string>
+#include <vector>
+#include "portconfig.h"
+
+namespace savebackup {
+
+enum { KEEP = 10 };
+typedef std::map<std::string, std::string> Files;  // name -> contents
+
+inline std::string SaveDir() {
+    const char* e = getenv("NICECRASH_NAND");
+    return e && *e ? std::string(e) : portcfg::Dir() + "\\nand";
+}
+inline std::string Dir() { return SaveDir() + "_backups"; }
+
+// The game holds this while it runs (however it was started), so that the launcher never swaps a save in use.
+inline const char* RunningName() { return "NiceCrashSaveInUse"; }
+inline void MarkRunning() { CreateMutexA(nullptr, FALSE, RunningName()); }  // until the process ends
+inline bool GameHasSave() {
+    HANDLE h = OpenMutexA(SYNCHRONIZE, FALSE, RunningName());
+    if (h) CloseHandle(h);
+    return h != nullptr;
+}
+
+// Every file in `dir`; false if any can't be read in full. `when`: the save's own last write, as a folder name.
+inline bool Load(const std::string& dir, Files& out, std::string* when = nullptr) {
+    out.clear();
+    FILETIME newest{};
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA((dir + "\\*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    bool ok = true;
+    do {
+        std::string n = fd.cFileName;
+        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || (n.size() > 4 && n.substr(n.size() - 4) == ".tmp")) continue;
+        FILE* f = fopen((dir + "\\" + n).c_str(), "rb");
+        if (!f || fd.nFileSizeHigh || fd.nFileSizeLow > (16u << 20)) {
+            if (f) fclose(f);
+            ok = false;
+            break;
+        }
+        std::string b(fd.nFileSizeLow, 0);
+        ok = fread(&b[0], 1, b.size(), f) == b.size();
+        fclose(f);
+        if (n != "banner.bin" && CompareFileTime(&fd.ftLastWriteTime, &newest) > 0) newest = fd.ftLastWriteTime;
+        out[n] = b;
+    } while (ok && FindNextFileA(h, &fd));
+    FindClose(h);
+    if (when) {
+        FILETIME lt;
+        SYSTEMTIME t{};
+        FileTimeToLocalFileTime(&newest, &lt);
+        FileTimeToSystemTime(&lt, &t);
+        char s[64];
+        snprintf(s, sizeof s, "%04d-%02d-%02d_%02d-%02d-%02d", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+        *when = s;
+    }
+    return ok;
+}
+// Is there any progress in it (more than the Wii Menu's banner)?
+inline bool HasSave(const Files& f) {
+    for (auto& kv : f)
+        if (kv.first != "banner.bin" && !kv.second.empty()) return true;
+    return false;
+}
+
+// Writes a file whole or not at all.
+inline bool Put(const std::string& path, const std::string& b) {
+    std::string tmp = path + ".tmp";
+    FILE* f = fopen(tmp.c_str(), "wb");
+    if (!f) return false;
+    bool ok = fwrite(b.data(), 1, b.size(), f) == b.size();
+    ok = fclose(f) == 0 && ok;
+    ok = ok && MoveFileExA(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    if (!ok) DeleteFileA(tmp.c_str());
+    return ok;
+}
+
+inline bool IsBackupName(const std::string& n) {
+    const char* pat = "0000-00-00_00-00-00";
+    if (n.size() < 19) return false;
+    for (int i = 0; i < 19; i++)
+        if (pat[i] == '0' ? !(n[i] >= '0' && n[i] <= '9') : n[i] != pat[i]) return false;
+    return n.size() == 19 || n[19] == '+';  // "+2": another save from the same second
+}
+// Newest first.
+inline std::vector<std::string> List() {
+    std::vector<std::string> v;
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA((Dir() + "\\*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return v;
+    do {
+        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && IsBackupName(fd.cFileName)) v.push_back(fd.cFileName);
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+    std::sort(v.rbegin(), v.rend());
+    return v;
+}
+
+inline void RemoveFolder(const std::string& dir) {
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA((dir + "\\*").c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) DeleteFileA((dir + "\\" + fd.cFileName).c_str());
+        } while (FindNextFileA(h, &fd));
+        FindClose(h);
+    }
+    RemoveDirectoryA(dir.c_str());
+}
+
+// 1 = backed up, 0 = nothing to do (no save yet, or already backed up), -1 = failed.
+inline int BackUp() {
+    Files now;
+    std::string when;
+    if (GetFileAttributesA(SaveDir().c_str()) == INVALID_FILE_ATTRIBUTES) return 0;
+    if (!Load(SaveDir(), now, &when)) return -1;
+    if (!HasSave(now)) return 0;
+    for (auto& n : List()) {
+        Files old;
+        if (Load(Dir() + "\\" + n, old) && old == now) return 0;
+    }
+    CreateDirectoryA(Dir().c_str(), nullptr);
+    std::string name = when;
+    for (int i = 2; GetFileAttributesA((Dir() + "\\" + name).c_str()) != INVALID_FILE_ATTRIBUTES; i++) {
+        if (i > 9) return -1;
+        name = when + "+" + std::to_string(i);
+    }
+    // Filled under another name first: a half-written copy never looks like a backup.
+    std::string work = Dir() + "\\working", dst = Dir() + "\\" + name;
+    RemoveFolder(work);
+    bool ok = CreateDirectoryA(work.c_str(), nullptr) != 0;
+    for (auto& kv : now) ok = ok && Put(work + "\\" + kv.first, kv.second);
+    ok = ok && MoveFileA(work.c_str(), dst.c_str());
+    if (!ok) {
+        RemoveFolder(work);
+        return -1;
+    }
+    int kept = 1;
+    for (auto& n : List())
+        if (n != name && ++kept > KEEP) RemoveFolder(Dir() + "\\" + n);
+    return 1;
+}
+
+// Puts a backup back. The save it replaces is backed up first; nothing changes if that fails.
+inline bool Restore(const std::string& name, std::string& err) {
+    Files f;
+    if (!IsBackupName(name) || !Load(Dir() + "\\" + name, f) || !HasSave(f)) {
+        err = "That backup couldn't be read.";
+        return false;
+    }
+    if (GameHasSave()) {
+        err = "Close the game first.";
+        return false;
+    }
+    if (BackUp() < 0) {
+        err = "Your current save couldn't be backed up, so nothing was changed.";
+        return false;
+    }
+    CreateDirectoryA(SaveDir().c_str(), nullptr);
+    for (auto& kv : f)
+        if (!Put(SaveDir() + "\\" + kv.first, kv.second)) {
+            err = "The backup couldn't be put back in full. Try again.";
+            return false;
+        }
+    return true;
+}
+
+// The game, before its first use of the save.
+inline int AtGameStart() {
+    const char* t = getenv("NICECRASH_SAVEBACKUP");
+    if (t ? t[0] != '1' : getenv("NICECRASH_NAND") != nullptr) return 0;
+    MarkRunning();
+    return BackUp();
+}
+
+}  // namespace savebackup

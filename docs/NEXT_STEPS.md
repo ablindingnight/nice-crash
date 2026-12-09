@@ -15,6 +15,8 @@
 - Graphics presets Low / Medium (the defaults) / High / Custom: launcher Graphics page and in-game menu (lib/presets.h).
   High raced in Mexico with 4x MSAA; the sun's depth test reads real depths with MSAA on.
 - On-screen fps counter: DONE (graphics.show_fps; sdk/menu.cpp sdk_fps_frame). New pictures per second, top left, in the black strip above the picture; not in F12 screenshots. Full screen untested.
+- Save backups: DONE (lib/savebackup.h). The game copies a changed save to nand_backups at start (newest 10); the launcher's
+  Game files page restores one, backing up the current save first. Rules tested on scratch saves; Restore not clicked by hand.
 
 ## Where things stand
 - Port master is at `3c8b68f` (nothing pushed); decomp pin `cf6990eea`.
