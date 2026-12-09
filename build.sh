@@ -13,13 +13,13 @@ cxx() {
   "$Z" c++ -target x86_64-windows-gnu -std=c++17 -O2 -g -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing \
     -I "$L" "$@" "$L/crc.cpp" "$L/res.cpp" "$L/texture.cpp" "$L/dumpcheck.cpp" "$L/portconfig.cpp" "$L/settings.cpp" -lbcrypt
 }
-cxx -o "$B/import.exe" "$HERE/tools/import/import.cpp"
+# The program icon and manifest (assets/icon: UTF-8 code page for non-Latin user names): every exe embeds it.
+(cd "$HERE/assets/icon" && MSYS_NO_PATHCONV=1 "$Z" rc /fo "$(cygpath -w "$B/nicecrash.res")" nicecrash.rc)
+cxx -o "$B/import.exe" "$HERE/tools/import/import.cpp" "$B/nicecrash.res"
 echo "built $B/import.exe"
 # "Enhance my game" movie encoder (tools/enhance): Windows components only (WIC, Media Foundation).
-"$Z" c++ -target x86_64-windows-gnu -std=c++17 -O2 -o "$B/enhance.exe" "$HERE/tools/enhance/enhance.cpp"   -lmfplat -lmfreadwrite -lole32 -lwindowscodecs
+"$Z" c++ -target x86_64-windows-gnu -std=c++17 -O2 -o "$B/enhance.exe" "$HERE/tools/enhance/enhance.cpp" "$B/nicecrash.res"   -lmfplat -lmfreadwrite -lole32 -lwindowscodecs
 echo "built $B/enhance.exe"
-# The program icon (assets/icon): a resource object both executables embed.
-(cd "$HERE/assets/icon" && MSYS_NO_PATHCONV=1 "$Z" rc /fo "$(cygpath -w "$B/nicecrash.res")" nicecrash.rc)
 H="$HERE/host/src"
 cxx -o "$B/NiceCrash.exe" "$H/main.cpp" "$H/viewer.cpp" "$H/launcher/launcher.cpp" "$H/launcher/ui.cpp" \
   "$H/launcher/tasks.cpp" "$H/launcher/truckrun.cpp" "$H/launcher/update.cpp" "$B/nicecrash.res" -lwinhttp -lopengl32 -lgdi32 -luser32 -lgdiplus -lole32 -lshell32 -lwinmm \

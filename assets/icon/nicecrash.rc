@@ -1,3 +1,6 @@
 // Nice Crash program icon (assets/icon/nicecrash.ico, built by tools/makeicon.py). Resource id 1: the exe icon
 // in Explorer, and the window and taskbar icon (sdk/vi.cpp, host/src/main.cpp load it with LoadIcon(.., 1)).
 1 ICON "nicecrash.ico"
+// The application manifest (nicecrash.manifest): UTF-8 as the process code page, for user names with accents or
+// non-Latin letters. Type 24 = RT_MANIFEST, id 1 = the exe's own.
+1 24 "nicecrash.manifest"
