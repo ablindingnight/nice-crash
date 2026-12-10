@@ -25,9 +25,10 @@ user name): please use v0.4.
 
 ## Picture and speed
 
-**Black screen, or the game closes at once.**
+**Black screen, the game closes at once, or "Nice Crash needs OpenGL 3.0 graphics".**
 Update your graphics driver from NVIDIA, AMD or Intel's own site (not Windows Update). Nice Crash needs OpenGL 3.0,
-which every graphics card and laptop chip from the last ten years has.
+which every graphics card and laptop chip from the last ten years has. From v0.4 the game says so when the driver is
+missing (a fresh Windows install, "Microsoft Basic Display Adapter", some virtual machines).
 
 **Laptop: the game is slow.**
 Laptops with two graphics chips should pick the faster one by themselves. If yours doesn't, set Nice Crash's two exes
@@ -36,6 +37,13 @@ Laptops with two graphics chips should pick the faster one by themselves. If you
 **Races don't hold 60 fps.**
 Try the **Low** or **Medium** graphics preset and turn MSAA off. To help fix it, run **Measure performance** (Esc in
 the game > System) during a race and attach the report it saves in the logs folder.
+
+**The game runs slowly on a TV or a 50 Hz screen.**
+From v0.4 the game turns V-sync off by itself on a display slower than 60 Hz, which would otherwise hold it back. On
+older versions, turn V-sync off in Settings > Display.
+
+**120 Hz and 144 Hz screens.** The game shows 60 pictures a second, like the Wii. A 120 Hz screen shows each one
+twice, which is smooth. At 144 Hz they can look slightly uneven; G-Sync or FreeSync, if your screen has it, fixes that.
 
 **The frame counter shows about 30 over Remote Desktop.**
 That's Remote Desktop's own limit. Turn V-sync off to see the real number, or play on the PC's own screen.
@@ -81,11 +89,20 @@ right are swapped, turn on **Invert steering**.
 Check the launcher's **Audio** page (the output device and the volume) and that the game isn't muted in Windows'
 volume mixer. With *Mute in the background* on, the game is silent while another window is in front.
 
+**Sound stopped when I switched off my headset.**
+From v0.4 the game picks the sound back up within a few seconds, on the headset when it is back or on Windows'
+default output meanwhile. Older versions need a restart.
+
+**My music shows with odd letters.**
+Custom soundtrack names are shown in the game's own font, which has plain letters only. From v0.4 accents are left off
+("Motörhead" shows as "Motorhead") and other scripts show as "?". The music itself plays either way.
+
 ## Saves
 
 **Where are my saves? Can I get an old one back?**
 Saves live in `%LOCALAPPDATA%\NiceCrash\nand`, outside the download folder, so a new version keeps them. The game
-keeps your last 10 saves: the launcher's **Game files** page can restore one.
+keeps your last 10 saves: the launcher's **Game files** page can restore one. From v0.4 a save is written in full
+before it replaces the old one, so a crash or power cut while saving can't damage it.
 
 **Moving to a new version.**
 Unzip the new version into a new folder and start it. Saves, settings and your unpacked disc carry over; the old
