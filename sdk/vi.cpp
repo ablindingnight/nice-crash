@@ -15,6 +15,7 @@
 #include "sdk.h"
 #include "hostcfg.h"
 #include <shlobj.h>
+#include <mmsystem.h>
 #include <string>
 #include <vector>
 #include "settings.h"
@@ -42,6 +43,8 @@ static u32 sdk_vi_copies_since_retrace() { return g_copiesSinceRetrace; }
 static bool g_black = true;
 static void* g_nextFb;
 static LARGE_INTEGER g_freq, g_last;
+static DWORD g_windowThread;  // the thread that made the window: only it can pump its messages
+void sdk_input_motors_hold(bool hold);  // sdk/input.cpp: rumble off while the game is held
 
 static void ApplyWindowMode(bool windowed);
 static bool g_windowed;
@@ -106,6 +109,7 @@ static void SaveScreenshot(int w, int h) {
     fprintf(stderr, ok ? "[vi] screenshot saved to %s\n" : "[vi] screenshot failed: %s\n", utf8);
 }
 
+static LARGE_INTEGER g_modalSince;  // in Windows' move/size or menu loop since (0 = not)
 static LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_KEYUP:  // Print Screen arrives only as a key-up
@@ -133,7 +137,24 @@ static LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
         g_w = LOWORD(lp) ? LOWORD(lp) : 1;
         g_h = HIWORD(lp) ? HIWORD(lp) : 1;
         return 0;
+    case WM_ENTERSIZEMOVE:  // dragging or resizing the window, or its system menu: Windows holds this thread
+    case WM_ENTERMENULOOP:  // in its own loop, so the game stands still and its clock must too (as for the menu)
+        QueryPerformanceCounter(&g_modalSince);
+        sdk_input_motors_hold(true);
+        break;
+    case WM_EXITSIZEMOVE:
+    case WM_EXITMENULOOP:
+        if (g_modalSince.QuadPart) {
+            LARGE_INTEGER now;
+            QueryPerformanceCounter(&now);
+            sdk_time_add_pause(now.QuadPart - g_modalSince.QuadPart);
+            g_last = now;  // no catch-up burst afterwards
+            g_modalSince.QuadPart = 0;
+            sdk_input_motors_hold(false);
+        }
+        break;
     case WM_CLOSE:
+        sdk_input_motors_hold(true);
         ExitProcess(0);
     }
     return DefWindowProcA(hw, msg, wp, lp);
@@ -147,6 +168,15 @@ static void APIENTRY GlDebugMessage(GLenum, GLenum type, GLuint id, GLenum sev, 
 }
 
 static void CreateGameWindow() {
+    // Every wait in the game is a Sleep(1..4): without this, Windows 10 2004+ and 11 round each one up to the default
+    // 15.6 ms timer tick for this process (another program's request no longer counts), and the retrace is noticed
+    // late. One request for the whole run; Windows drops it when the process ends.
+    timeBeginPeriod(1);
+    g_windowThread = GetCurrentThreadId();
+    // Paths with accents or non-Latin letters rely on the UTF-8 code page from the exe's manifest (Windows 10 1903+).
+    if (GetACP() != 65001)
+        fprintf(stderr, "[vi] warning: code page %u, not UTF-8: folders with non-English letters may not be found\n",
+                GetACP());
     // Real pixels at any Windows display scale (125%, 150%...): without this Windows renders the game at a lower size
     // and stretches it (blurry), and window sizes in settings.ini would not be pixels.
     typedef BOOL(WINAPI * DpiFn)(HANDLE);
@@ -174,10 +204,27 @@ static void CreateGameWindow() {
     pfd.cColorBits = 32;
     pfd.cAlphaBits = 8;
     pfd.cDepthBits = 24;
-    SetPixelFormat(g_dc, ChoosePixelFormat(g_dc, &pfd), &pfd);
-    rt_run([] {
-    g_rc = wglCreateContext(g_dc);
-    wglMakeCurrent(g_dc, g_rc);
+    int pf = ChoosePixelFormat(g_dc, &pfd);
+    bool pfOk = pf && SetPixelFormat(g_dc, pf, &pfd);
+    rt_run([pfOk] {
+    g_rc = pfOk ? wglCreateContext(g_dc) : nullptr;
+    if (g_rc) wglMakeCurrent(g_dc, g_rc);
+    // No real graphics driver (Microsoft Basic Display Adapter, some virtual machines): Windows' own OpenGL 1.1 can't
+    // draw the game. Say so instead of showing a broken picture; the launcher explains exit code 93.
+    {
+        const char* ver = g_rc ? (const char*)glGetString(GL_VERSION) : nullptr;
+        const char* ren = g_rc ? (const char*)glGetString(GL_RENDERER) : nullptr;
+        if (!ver || atoi(ver) < 3 || (ren && strstr(ren, "GDI Generic"))) {
+            fprintf(stderr, "[vi] no OpenGL 3.0 driver (OpenGL %s, %s)\n", ver ? ver : "none", ren ? ren : "none");
+            fflush(stderr);
+            MessageBoxA(nullptr,
+                        "Nice Crash needs OpenGL 3.0 graphics, and this PC's graphics driver doesn't offer it.\n\n"
+                        "Install the newest driver from your graphics card or laptop maker (NVIDIA, AMD or Intel), "
+                        "not the one Windows Update chose, then try again.",
+                        PROJECT_NAME, MB_OK | MB_ICONERROR);
+            ExitProcess(93);
+        }
+    }
     // NICECRASH_GLDEBUG=1 (debugging): the driver's messages (errors, warnings) on stderr and in the trace ring, as
     // they happen (synchronous), to find what a driver abort follows.
     if (getenv("NICECRASH_GLDEBUG")) {
@@ -562,15 +609,27 @@ void sdk_vi_poll() {
     if (since < frame) return;
     inside = true;
     g_last.QuadPart = since > 4 * frame ? now.QuadPart : g_last.QuadPart + (LONGLONG)frame;
-    Pump();
+    // The retrace can land on any game thread (whichever holds the Wii CPU), but only the window's thread receives its
+    // messages: pumping, the focus pause and the menu wait for that thread's next retrace. (A pause entered on another
+    // thread could never end: the window thread, blocked on the CPU, would stop answering and Windows would ghost it.)
+    const bool windowThread = GetCurrentThreadId() == g_windowThread;
+    static bool told;
+    if (!windowThread && !told) {
+        told = true;
+        fprintf(stderr, "[vi] a retrace on another game thread (%lu): window work waits for the window thread\n",
+                GetCurrentThreadId());
+    }
+    if (windowThread) Pump();
     // game.pause_unfocused (launched runs): the game stops while another window has the focus.
-    if (host_cfg().pauseUnfocused && (GetForegroundWindow() != g_hwnd || IsIconic(g_hwnd))) {
+    if (windowThread && host_cfg().pauseUnfocused && (GetForegroundWindow() != g_hwnd || IsIconic(g_hwnd))) {
         LARGE_INTEGER p0;
         QueryPerformanceCounter(&p0);
+        sdk_input_motors_hold(true);
         while (GetForegroundWindow() != g_hwnd || IsIconic(g_hwnd)) {
             Pump();
             Sleep(30);
         }
+        sdk_input_motors_hold(false);
         QueryPerformanceCounter(&g_last);  // no catch-up burst afterwards
         sdk_fps_restart();
         sdk_time_add_pause(g_last.QuadPart - p0.QuadPart);
@@ -608,10 +667,12 @@ void sdk_vi_poll() {
     }
     // The Nice Crash menu (sdk/menu.cpp): the game thread waits here, at its retrace, while the menu runs over the
     // last picture; audio underruns to silence (AX isn't ticked). The clock restarts afterwards (no catch-up).
-    if (sdk_input_take_menu_request() | sdk_menu_test_wants_open()) {
+    if (windowThread && (sdk_input_take_menu_request() | sdk_menu_test_wants_open())) {
         LARGE_INTEGER p0;
         QueryPerformanceCounter(&p0);
+        sdk_input_motors_hold(true);
         RunMenu();
+        sdk_input_motors_hold(false);
         QueryPerformanceCounter(&now);
         g_last = now;
         sdk_time_add_pause(now.QuadPart - p0.QuadPart);
@@ -714,9 +775,15 @@ bool sdk_vi_pointer(float* x, float* y) {
     if (!g_hwnd || GetForegroundWindow() != g_hwnd) return false;
     POINT p;
     if (!GetCursorPos(&p) || !ScreenToClient(g_hwnd, &p)) return false;
-    // The picture: the XFB's 448 of 480 lines, centred (xfb_present), across the whole width.
-    float top = g_h * (480.0f - 448.0f) / 2.0f / 480.0f, height = g_h * 448.0f / 480.0f;
-    *x = 2.0f * p.x / g_w - 1.0f;
+    // The picture as xfb_present draws it: 16:9 (or 4:3) centred with black bars outside, and in it the XFB's 448
+    // of 480 lines, centred.
+    float want = sdk_widescreen() ? 16.0f / 9.0f : 4.0f / 3.0f, have = (float)g_w / (float)(g_h ? g_h : 1);
+    int vw = g_w, vh = g_h;
+    if (have > want * 1.01f) vw = (int)(g_h * want + 0.5f);
+    else if (have < want / 1.01f) vh = (int)(g_w / want + 0.5f);
+    float left = (g_w - vw) / 2.0f, vtop = (g_h - vh) / 2.0f;
+    float top = vtop + vh * (480.0f - 448.0f) / 2.0f / 480.0f, height = vh * 448.0f / 480.0f;
+    *x = 2.0f * (p.x - left) / vw - 1.0f;
     *y = 2.0f * (p.y - top) / height - 1.0f;
     return *x >= -1.0f && *x <= 1.0f && *y >= -1.0f && *y <= 1.0f;
 }

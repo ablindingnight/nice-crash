@@ -75,8 +75,25 @@ static HostThread* FindThread(void* wii) {
 static HostMutex* FindMutex(void* wii, bool create) {
     for (int i = 0; i < g_nmutexes; i++)
         if (g_mutexes[i].wii == wii) return &g_mutexes[i];
-    if (!create || g_nmutexes == 64) return nullptr;
-    HostMutex* m = &g_mutexes[g_nmutexes++];
+    if (!create) return nullptr;
+    HostMutex* m = nullptr;
+    if (g_nmutexes < 64) {
+        m = &g_mutexes[g_nmutexes++];
+    } else {
+        // Full: an unlocked mutex holds no state, so its entry can serve another address (it comes back unlocked).
+        for (int i = 0; i < 64 && !m; i++)
+            if (!g_mutexes[i].owner) m = &g_mutexes[i];
+        static bool told;
+        if (!told) {
+            told = true;
+            fprintf(stderr, "[thread] mutex table full: reusing unlocked entries\n");
+        }
+        if (!m) {
+            fprintf(stderr, "[thread] 64 mutexes locked at once\n");
+            fflush(stderr);
+            ExitProcess(96);
+        }
+    }
     m->wii = wii;
     m->owner = 0;
     m->count = 0;
@@ -98,9 +115,19 @@ static DWORD WINAPI ThreadMain(void* p) {
 extern "C" {
 
 int OSCreateThread(void* thread, void* (*fn)(void*), void* arg, void* stack, u32 stackSize, s32 prio, u16 attr) {
-    if (g_nthreads == 16) return 0;
     HostThread* t = FindThread(thread);
-    if (!t) t = &g_threads[g_nthreads++];
+    if (t && t->started && !t->done) {  // still running: its host thread uses the entry
+        sdk_log("OSCreateThread %p: still running", thread);
+        return 0;
+    }
+    if (!t && g_nthreads < 16) t = &g_threads[g_nthreads++];
+    for (int i = 0; i < g_nthreads && !t; i++)  // full: reuse a thread that has finished
+        if (g_threads[i].done) t = &g_threads[i];
+    if (!t) {
+        fprintf(stderr, "[thread] OSCreateThread %p: 16 threads alive\n", thread);
+        return 0;
+    }
+    if (t->handle) CloseHandle(t->handle);
     *t = HostThread{};
     t->wii = thread;
     t->fn = fn;

@@ -942,19 +942,50 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
 }
 
 void WPADDisconnect(s32) {}
+}  // extern "C"
+
+// What the game last asked each remote's motor to do, and whether the game is held (menu, pause, window drag, exit):
+// held, every motor stops; released, the game's last wish comes back.
+static volatile LONG g_motorWant[4], g_motorsHeld;
+static void SetMotor(s32 chan, bool on);
+static void StopAllMotors() {
+    for (int c = 0; c < 4; c++) SetMotor(c, false);
+}
+void sdk_input_motors_hold(bool hold) {
+    if ((g_motorsHeld != 0) == hold) return;
+    InterlockedExchange(&g_motorsHeld, hold ? 1 : 0);
+    for (int c = 0; c < 4; c++) SetMotor(c, !hold && g_motorWant[c]);
+}
+
+static void SetMotor(s32 chan, bool on) {
+    EnterCriticalSection(&g_padLock);
+    Slot sl = g_slotsPub[chan];
+    LeaveCriticalSection(&g_padLock);
+    if (chan == 0) sdk_motion_rumble(on);  // a PS4 pad (read by sdk/motionhid.cpp), whatever its slot
+    if (sl.kind != 1 || !p_XInputSetState) return;  // other DirectInput pads: no rumble yet
+    XVibration v{on ? (WORD)36000 : (WORD)0, on ? (WORD)36000 : (WORD)0};
+    p_XInputSetState((DWORD)sl.index, &v);
+}
+
+extern "C" {
 // The game's rumble on remote `chan` -> that pad's motors.
 void WPADControlMotor(s32 chan, u32 on) {
     if (chan < 0 || chan > 3) return;
     if (on && !host_cfg().rumble) on = 0;  // controls.rumble
+    static bool atExit;
+    if (!atExit) {
+        atExit = true;
+        atexit(StopAllMotors);  // a pad left rumbling after the game closes
+    }
+    InterlockedExchange(&g_motorWant[chan], on ? 1 : 0);
+    if (g_motorsHeld) on = 0;
     XState unused;
     PadState(chan, &unused);  // starts the pad thread
     EnterCriticalSection(&g_padLock);
     Slot sl = g_slotsPub[chan];
     LeaveCriticalSection(&g_padLock);
-    if (chan == 0) sdk_motion_rumble(on != 0);  // a PS4 pad (read by sdk/motionhid.cpp), whatever its slot
-    if (sl.kind != 1 || !p_XInputSetState) return;  // other DirectInput pads: no rumble yet
-    XVibration v{on ? (WORD)36000 : (WORD)0, on ? (WORD)36000 : (WORD)0};
-    p_XInputSetState((DWORD)sl.index, &v);
+    (void)sl;
+    SetMotor(chan, on != 0);
 }
 u8 WPADGetRadioSensitivity(s32) { return 100; }
 void __WPADShutdown(void) {}

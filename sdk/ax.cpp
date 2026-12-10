@@ -180,7 +180,7 @@ void MixFrame(s32* acc, int n) {
 // ---- output: ring buffer -> waveOut ----
 const int kRing = kRate * 2;  // 2 s of stereo frames
 s16 g_ring[kRing * 2];
-long g_wr, g_rd;              // stereo frames, increasing
+long long g_wr, g_rd;         // stereo frames, increasing (64-bit: 32-bit ones overflow after 18 hours)
 CRITICAL_SECTION g_cs;
 HWAVEOUT g_wo;
 const int kBuf = 1024, kNBuf = 4;
@@ -198,7 +198,7 @@ void Fill(WAVEHDR* h) {
     EnterCriticalSection(&g_cs);
     for (int i = 0; i < kBuf; i++) {
         if (g_rd < g_wr) {
-            long r = g_rd % kRing;
+            long r = (long)(g_rd % kRing);
             d[i * 2] = (s16)(g_ring[r * 2] * gain >> 8);
             d[i * 2 + 1] = (s16)(g_ring[r * 2 + 1] * gain >> 8);
             g_rd++;
@@ -309,7 +309,7 @@ void Push(const s32* acc, int n) {
     EnterCriticalSection(&g_cs);
     if (g_wr - g_rd > kRing - n) g_rd = g_wr - (kRing - n);  // overrun: drop the oldest
     for (int i = 0; i < n; i++) {
-        long w = (g_wr + i) % kRing;
+        long w = (long)((g_wr + i) % kRing);
         g_ring[w * 2] = out[i * 2];
         g_ring[w * 2 + 1] = out[i * 2 + 1];
     }

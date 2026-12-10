@@ -66,7 +66,9 @@ static LONG WINAPI OnCrash(EXCEPTION_POINTERS* ep) {
         const DWORD regs[] = {c->Eax, c->Ebx, c->Ecx, c->Edx, c->Esi, c->Edi};
         const char* rn[] = {"eax", "ebx", "ecx", "edx", "esi", "edi"};
         for (int r = 0; r < 6; r++) {
-            if (regs[r] < 0x80000000u || regs[r] >= 0x94000000u) continue;
+            // MEM1 (24 MB at 0x80000000) and MEM2 (64 MB at 0x90000000) are mapped, the gap between is not.
+            const DWORD a = regs[r];
+            if (!((a >= 0x80000000u && a <= 0x81800000u - 32) || (a >= 0x90000000u && a <= 0x94000000u - 32))) continue;
             const unsigned* w = (const unsigned*)(uintptr_t)regs[r];
             fprintf(stderr, "  [%s] %08lx:", rn[r], regs[r]);
             for (int i = 0; i < 8; i++) fprintf(stderr, " %08x", w[i]);

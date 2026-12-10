@@ -219,7 +219,9 @@ static void RemoveTree(const std::string& dir) {  // only ever our own disc cach
             std::string n = fd.cFileName;
             if (n == "." || n == "..") continue;
             std::string p = dir + "\\" + n;
-            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) RemoveTree(p);
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)  // a link: remove it, never what it points at
+                (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? RemoveDirectoryA(p.c_str()) : DeleteFileA(p.c_str());
+            else if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) RemoveTree(p);
             else DeleteFileA(p.c_str());
         } while (FindNextFileA(h, &fd));
         FindClose(h);
@@ -1569,6 +1571,7 @@ std::wstring DescribeExit(unsigned code) {
     case 0x80000003: return L"Crashed (breakpoint)";
     case 0xC0000409: return L"Crashed (stopped by a check)";
     // The port's own exits (runtime/, sdk/).
+    case 93: return L"Stopped: no OpenGL 3.0 graphics driver (install your graphics card's own driver)";
     case 94: return L"Stopped: couldn't read main.dol";
     case 95: return L"Stopped: no disc configured";
     case 96: return L"Stopped: the game reported a fatal error";
@@ -1622,6 +1625,7 @@ static DWORD WINAPI WaitThread(void* p) {
     WaitForSingleObject(w.proc, INFINITE);
     DWORD code = 0;
     GetExitCodeProcess(w.proc, &code);
+    CloseHandle(w.proc);
     Run r;
     r.when = w.when;
     r.seconds = (int)(Now() - w.t0 + 0.5);

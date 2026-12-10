@@ -21,6 +21,7 @@ struct DVDFileInfo {
 struct DvdFile {
     DVDFileInfo* info;
     HANDLE h;
+    u32 gen;  // bumped on every open, kept in the tag: a closed file's old struct (or copy) no longer matches
 };
 static DvdFile g_files[64];
 
@@ -52,14 +53,17 @@ static DvdFile* Find(DVDFileInfo* info) {
     u32 tag, idx;
     memcpy(&tag, info->block + 0x28, 4);
     memcpy(&idx, info->block + 0x2C, 4);
-    if (tag == kDvdTag && idx < 64 && g_files[idx].info) return &g_files[idx];
+    if (tag == kDvdTag && (idx & 0xFF) < 64) {
+        DvdFile& f = g_files[idx & 0xFF];
+        if (f.info && f.gen == (idx >> 8)) return &f;
+    }
     for (auto& f : g_files)
         if (f.info == info) return &f;
     return nullptr;
 }
 
 static void Tag(DVDFileInfo* info, DvdFile* f) {
-    u32 idx = (u32)(f - g_files);
+    u32 idx = (u32)(f - g_files) | (f->gen << 8);
     memcpy(info->block + 0x28, &kDvdTag, 4);
     memcpy(info->block + 0x2C, &idx, 4);
 }
@@ -75,7 +79,8 @@ int DVDOpen(const char* path, DVDFileInfo* info) {
         sdk_log("DVDOpen %s: not found", path);
         return 0;
     }
-    DvdFile* slot = Find(info);
+    DvdFile* slot = Find(info);  // reopened without a close: reuse its slot (closing the old file)
+    if (slot && slot->h) CloseHandle(slot->h);
     if (!slot) slot = Find(nullptr);
     if (!slot) {
         CloseHandle(h);
@@ -83,6 +88,7 @@ int DVDOpen(const char* path, DVDFileInfo* info) {
     }
     slot->info = info;
     slot->h = h;
+    slot->gen = (slot->gen + 1) & 0xFFFFFF;
     memset(info, 0, sizeof(*info));
     Tag(info, slot);
     info->length = GetFileSize(h, nullptr);
@@ -124,6 +130,7 @@ int DVDClose(DVDFileInfo* info) {
     CloseHandle(f->h);
     f->info = nullptr;
     f->h = nullptr;
+    memset(info->block + 0x28, 0, 8);  // untag
     return 1;
 }
 

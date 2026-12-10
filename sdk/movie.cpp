@@ -278,6 +278,8 @@ DWORD WINAPI Decoder(LPVOID arg) {
             r.ended = false;
             for (int i = 0; i < kSlots; i++)
                 if (i != r.busy) r.slot[i].idx = -1;
+        } else {
+            r.slot[free].idx = -1;  // being written: the player must not show its old frame meanwhile
         }
         LeaveCriticalSection(&r.cs);
         if (rewind) {
