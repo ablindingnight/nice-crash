@@ -291,7 +291,8 @@ static BOOL CALLBACK EnumPad(LPCDIDEVICEINSTANCEA inst, LPVOID) {
         if (IsEqualGUID(g_diPads[i].inst, inst->guidInstance)) return DIENUM_CONTINUE;
     IDirectInputDevice8A* d = nullptr;
     if (FAILED(g_di->CreateDevice(inst->guidInstance, &d, nullptr))) return DIENUM_CONTINUE;
-    if (IsXInputDevice(d) || FAILED(d->SetDataFormat(&g_joyFormat))) {
+    // A Switch 2 Pro Controller (057E:2069) is read by sdk/motionhid.cpp instead (slot kind 3).
+    if (IsXInputDevice(d) || inst->guidProduct.Data1 == 0x2069057E || FAILED(d->SetDataFormat(&g_joyFormat))) {
         d->Release();
         return DIENUM_CONTINUE;
     }
@@ -366,7 +367,7 @@ static bool DiRead(int i, XState* x) {
 // XInputGetState on an absent pad is slow too), so a background thread rebuilds the slot table about once a second
 // and polls the pads every few milliseconds; the game thread only copies the latest states.
 struct Slot {
-    int kind;  // 0 none, 1 XInput, 2 DirectInput
+    int kind;  // 0 none, 1 XInput, 2 DirectInput, 3 Switch 2 Pro Controller (sdk/motionhid.cpp)
     int index;
 };
 static Slot g_slots[4];             // pad thread's table
@@ -390,6 +391,10 @@ static void RefreshSlots() {
             XState s;
             if (p_XInputGetState((DWORD)i, &s) == 0) slots[n++] = {1, i};
         }
+    }
+    {  // a started Switch 2 Pro Controller (sdk/motionhid.cpp)
+        PadReport r;
+        if (n < 4 && sdk_switch2_pad(&r)) slots[n++] = {3, 0};
     }
     if (LoadDInput()) {
         EnterCriticalSection(&g_devLock);
@@ -436,6 +441,7 @@ static DWORD WINAPI ScanThread(LPVOID) {
 
 static DWORD WINAPI PadThread(LPVOID) {
     LoadDiMap();
+    sdk_motion_start();  // finds a PS4 pad's motion sensor and starts a Switch 2 Pro Controller
     InitializeCriticalSection(&g_devLock);
     if (HANDLE h = CreateThread(nullptr, 0, ScanThread, nullptr, 0, nullptr)) CloseHandle(h);
     for (;;) {
@@ -452,6 +458,20 @@ static DWORD WINAPI PadThread(LPVOID) {
             } else if (g_slots[c].kind == 2) {
                 on[c] = DiRead(g_slots[c].index, &st[c]);
                 if (!on[c]) rescan = true;
+            } else if (g_slots[c].kind == 3) {
+                PadReport r;
+                on[c] = sdk_switch2_pad(&r);
+                if (on[c]) {
+                    st[c].buttons = r.buttons;
+                    st[c].lt = r.lt;
+                    st[c].rt = r.rt;
+                    st[c].lx = r.lx;
+                    st[c].ly = r.ly;
+                    st[c].rx = r.rx;
+                    st[c].ry = r.ry;
+                } else {
+                    rescan = true;
+                }
             }
         }
         Slot slotsNow[4];

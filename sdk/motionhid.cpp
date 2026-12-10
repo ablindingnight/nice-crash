@@ -1,5 +1,5 @@
-// Host SDK: the motion sensor of a PlayStation 4 pad (DualShock 4), read straight from its HID reports (USB or
-// Bluetooth) with Windows' own hid.dll and setupapi.dll, loaded at run time. Nothing to install; Steam or DS4Windows
+// Host SDK: the motion sensor of a PlayStation 4 pad (DualShock 4, USB or Bluetooth) or a Switch 2 Pro Controller
+// (USB; started by sdk/motionsw2.cpp), read straight from their HID reports with Windows' own hid.dll and setupapi.dll, loaded at run time. Nothing to install; Steam or DS4Windows
 // may be open at the same time (the device is opened shared). The buttons and sticks still come through XInput or
 // DirectInput (sdk/input.cpp); only the motion is read here. See motion.h for the frame and what it is used for.
 //
@@ -22,6 +22,7 @@
 #include <thread>
 
 #include "motion.h"
+#include "motionsw2.h"
 
 namespace {
 
@@ -73,8 +74,11 @@ bool LoadApis() {
     return ok != 0;
 }
 
-bool IsDs4(USHORT vid, USHORT pid) {
-    return vid == 0x054C && (pid == 0x05C4 || pid == 0x09CC || pid == 0x0BA0);  // v1, v2, the USB wireless adapter
+enum Kind { NONE, DS4, SW2PRO };
+Kind KindOf(USHORT vid, USHORT pid) {
+    if (vid == 0x054C && (pid == 0x05C4 || pid == 0x09CC || pid == 0x0BA0)) return DS4;  // v1, v2, the USB adapter
+    if (vid == 0x057E && pid == 0x2069) return SW2PRO;  // Switch 2 Pro Controller (USB)
+    return NONE;
 }
 
 // The newest reading, written by the reader thread.
@@ -83,11 +87,14 @@ MotionSample g_latest;
 std::atomic<bool> g_have{false};
 std::atomic<DWORD> g_lastTick{0};
 std::atomic<bool> g_running{false};
+PadReport g_pad;                         // the Switch 2 Pro's buttons and sticks
+std::atomic<DWORD> g_padTick{0};
 float g_gravSign = 0;                    // +1 or -1 once learnt
 float g_gyroSign[3] = {0, 0, 0};         // learnt per axis (0 = not yet)
 double g_agree[3];                       // evidence: sum of gyro rate x gravity-angle rate
 
-HANDLE OpenFirstDs4() {
+HANDLE OpenFirstPad(Kind* kind) {
+    *kind = NONE;
     if (!LoadApis()) return INVALID_HANDLE_VALUE;
     GUID g;
     pGetHidGuid(&g);
@@ -109,14 +116,17 @@ HANDLE OpenFirstDs4() {
             if (h != INVALID_HANDLE_VALUE) {
                 HiddAttributes a{};
                 a.Size = sizeof a;
-                if (pGetAttributes(h, &a) && IsDs4(a.VendorID, a.ProductID)) found = h;
+                if (pGetAttributes(h, &a) && KindOf(a.VendorID, a.ProductID) != NONE) {
+                    found = h;
+                    *kind = KindOf(a.VendorID, a.ProductID);
+                }
                 else CloseHandle(h);
             }
         }
         free(det);
     }
     pDestroyList(list);
-    if (found != INVALID_HANDLE_VALUE) {
+    if (found != INVALID_HANDLE_VALUE && *kind == DS4) {
         // Over Bluetooth the pad sends short reports until a feature report is read; this switches it to full ones
         // (harmless over USB).
         unsigned char f[64] = {0x05};
@@ -155,11 +165,19 @@ void Learn(const float grav[3], const float gyro[3]) {
 
 void Reader() {
     HANDLE h = INVALID_HANDLE_VALUE;
+    Kind kind = NONE;
+    void* sw2 = nullptr;  // the Switch 2 Pro's start-up session, kept open while it reports
+    float sw2Bias[3] = {0, 0, 0};
     unsigned char buf[128];
     DWORD lastLog = 0;
+    int stale = 0;  // Switch 2 reports that are not 0x05 (not started yet): start it again after a run of them
     while (g_running) {
         if (h == INVALID_HANDLE_VALUE) {
-            h = OpenFirstDs4();
+            h = OpenFirstPad(&kind);
+            if (h != INVALID_HANDLE_VALUE && kind == SW2PRO) {
+                sw2 = sw2_start(sw2Bias);
+                stale = 0;
+            }
             if (h == INVALID_HANDLE_VALUE) {
                 Sleep(2000);  // plugged in later: look again
                 continue;
@@ -169,19 +187,71 @@ void Reader() {
         if (!ReadFile(h, buf, sizeof buf, &got, nullptr) || got < 25) {
             CloseHandle(h);  // unplugged or switched off
             h = INVALID_HANDLE_VALUE;
+            sw2_stop(sw2);
+            sw2 = nullptr;
             g_have = false;
             continue;
         }
-        int o = buf[0] == 0x01 ? 0 : buf[0] == 0x11 && got >= 27 ? 2 : -1;
-        if (o < 0) continue;  // a Bluetooth short report: the feature read above should end those
-        const unsigned char* r = buf + o;
-        float gyro[3] = {I16(r + 13) / 16.4f, I16(r + 15) / 16.4f, I16(r + 17) / 16.4f};
-        float grav[3] = {I16(r + 19) / 8192.0f, I16(r + 21) / 8192.0f, I16(r + 23) / 8192.0f};
+        float gyro[3], grav[3];
+        bool recentre;
+        if (kind == SW2PRO) {
+            // Report 0x05, 64 bytes: buttons at 5-8 (byte 6: 0x04 R3, 0x08 L3), motion at 0x31-0x3C (int16). Axes as
+            // SDL maps them; accelerometer +-8 g, gyro full scale 34.8 rad/s (2000 degrees/s), bias from flash.
+            if (got < 64 || buf[0] != 0x05) {
+                if (++stale >= 16) {  // plugged in while on Bluetooth, or the start-up was missed: again
+                    sw2_stop(sw2);
+                    sw2 = sw2_start(sw2Bias);
+                    stale = 0;
+                }
+                continue;
+            }
+            stale = 0;
+            {
+                // Buttons (SDL's unified report): byte 5 west/north/south/east, R, ZR; byte 6 -, +, R3, L3;
+                // byte 7 D-pad down/up/right/left, L, ZL. Sticks: 12 bits each, centre ~2048, up = larger.
+                auto bit = [&](int byte, int mask, unsigned short x) { return (buf[byte] & mask) ? x : 0; };
+                PadReport p{};
+                p.buttons = bit(5, 0x04, 0x1000) | bit(5, 0x08, 0x2000) | bit(5, 0x01, 0x4000) | bit(5, 0x02, 0x8000) |
+                            bit(5, 0x40, 0x0200) | bit(7, 0x40, 0x0100) | bit(6, 0x02, 0x0010) | bit(6, 0x01, 0x0020) |
+                            bit(6, 0x08, 0x0040) | bit(6, 0x04, 0x0080) | bit(7, 0x02, 0x0001) | bit(7, 0x01, 0x0002) |
+                            bit(7, 0x08, 0x0004) | bit(7, 0x04, 0x0008);
+                p.lt = (buf[7] & 0x80) ? 255 : 0;
+                p.rt = (buf[5] & 0x80) ? 255 : 0;
+                auto axis = [](int v) {
+                    int a = (v - 2048) * 16;
+                    return (short)(a < -32768 ? -32768 : a > 32767 ? 32767 : a);
+                };
+                p.lx = axis(buf[11] | (buf[12] & 0x0F) << 8);
+                p.ly = axis(buf[12] >> 4 | buf[13] << 4);
+                p.rx = axis(buf[14] | (buf[15] & 0x0F) << 8);
+                p.ry = axis(buf[15] >> 4 | buf[16] << 4);
+                std::lock_guard<std::mutex> l(g_mu);
+                g_pad = p;
+            }
+            g_padTick = GetTickCount();
+            const float kG = 8.0f / 32767.0f, kRadToDeg = 57.29578f, kGyro = 34.8f / 32767.0f;
+            grav[0] = I16(buf + 0x31) * kG;
+            grav[1] = I16(buf + 0x35) * kG;
+            grav[2] = -I16(buf + 0x33) * kG;
+            gyro[0] = (I16(buf + 0x37) * kGyro - sw2Bias[0]) * kRadToDeg;
+            gyro[1] = (I16(buf + 0x3B) * kGyro - sw2Bias[2]) * kRadToDeg;
+            gyro[2] = (-I16(buf + 0x39) * kGyro + sw2Bias[1]) * kRadToDeg;
+            recentre = (buf[6] & 0x0C) == 0x0C;  // L3 + R3
+        } else {
+            int o = buf[0] == 0x01 ? 0 : buf[0] == 0x11 && got >= 27 ? 2 : -1;
+            if (o < 0) continue;  // a Bluetooth short report: the feature read above should end those
+            const unsigned char* r = buf + o;
+            for (int a = 0; a < 3; a++) {
+                gyro[a] = I16(r + 13 + 2 * a) / 16.4f;
+                grav[a] = I16(r + 19 + 2 * a) / 8192.0f;
+            }
+            recentre = (r[6] & 0xC0) == 0xC0;  // L3 + R3
+        }
         Learn(grav, gyro);
         if (getenv("NICECRASH_GYRO_LOG") && GetTickCount() - lastLog > 1000) {
             lastLog = GetTickCount();
-            fprintf(stderr, "[gyro] report %02x acc %.2f %.2f %.2f gyro %.0f %.0f %.0f signs grav %.0f gyro %.0f/%.0f\n",
-                    buf[0], grav[0], grav[1], grav[2], gyro[0], gyro[1], gyro[2], g_gravSign, g_gyroSign[0],
+            fprintf(stderr, "[gyro] %s report %02x acc %.2f %.2f %.2f gyro %.0f %.0f %.0f signs grav %.0f gyro %.0f/%.0f\n",
+                    kind == SW2PRO ? "switch2pro" : "ds4", buf[0], grav[0], grav[1], grav[2], gyro[0], gyro[1], gyro[2], g_gravSign, g_gyroSign[0],
                     g_gyroSign[2]);
         }
         if (g_gravSign == 0) continue;
@@ -190,7 +260,7 @@ void Reader() {
             s.grav[a] = grav[a] * g_gravSign;
             s.gyro[a] = gyro[a] * g_gyroSign[a];  // 0 until learnt: gravity alone until then
         }
-        s.recentre = (r[6] & 0xC0) == 0xC0;  // L3 + R3
+        s.recentre = recentre;
         {
             std::lock_guard<std::mutex> l(g_mu);
             g_latest = s;
@@ -199,17 +269,30 @@ void Reader() {
         g_have = true;
     }
     if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    sw2_stop(sw2);
 }
 
 }  // namespace
 
-bool sdk_motion_poll(int chan, MotionSample* s) {
-    if (chan != 0) return false;  // the first motion pad steers remote 1
+void sdk_motion_start() {
     static std::once_flag started;
     std::call_once(started, [] {
         g_running = true;
         std::thread(Reader).detach();
     });
+}
+
+bool sdk_switch2_pad(PadReport* r) {
+    DWORD t = g_padTick;
+    if (!t || GetTickCount() - t > 500) return false;
+    std::lock_guard<std::mutex> l(g_mu);
+    *r = g_pad;
+    return true;
+}
+
+bool sdk_motion_poll(int chan, MotionSample* s) {
+    if (chan != 0) return false;  // the first motion pad steers remote 1
+    sdk_motion_start();
     if (!g_have || GetTickCount() - g_lastTick > 500) return false;
     std::lock_guard<std::mutex> l(g_mu);
     *s = g_latest;

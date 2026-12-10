@@ -23,3 +23,13 @@ bool sdk_motion_poll(int chan, MotionSample* s);
 // Steering -1..1 (right +) and lean -1..1 (back +) from the pad's tilt. False when controls.steer_source is not "motion" or no pad
 // with a motion sensor is there; the sticks and keys then steer as before.
 bool sdk_motion_tilt(int chan, float* steer, float* lean);
+
+// A Switch 2 Pro Controller as a whole pad (it sends nothing until sdk/motionsw2.cpp starts it, so neither XInput
+// nor DirectInput can use it): buttons as XInput bits (by position: south = A), sticks and triggers as XInput's.
+struct PadReport {
+    unsigned short buttons;
+    unsigned char lt, rt;
+    short lx, ly, rx, ry;
+};
+void sdk_motion_start();                // starts the reader thread (sdk/input.cpp's pad thread calls it)
+bool sdk_switch2_pad(PadReport* r);     // the controller's latest state, if one is connected and started
