@@ -133,6 +133,14 @@ std::vector<Callback> g_cbs;
 std::string g_path;
 HANDLE g_wake = nullptr;
 DWORD g_lastChange = 0;
+// This program's changes since the file was last read: replayed onto a fresh read of the file at every write, so
+// the launcher and the game (both open, each with its own copy) don't undo each other's changes.
+struct Pending {
+    std::string key;
+    bool erase;
+    std::string value;
+};
+std::vector<Pending> g_pending;
 
 struct Lock {
     Lock() { EnterCriticalSection(&g_lock); }
@@ -158,15 +166,24 @@ void Split(const char* key, std::string& sec, std::string& name) {
     name = dot + 1;
 }
 
-void LoadLocked() {
-    g_lines.clear();
+// False (and g_lines kept) when the file is there but can't be read, e.g. a virus scanner holding it for a moment.
+bool LoadLocked() {
     if (g_path.empty()) {
         const char* e = getenv("NICECRASH_SETTINGS_FILE");  // tests and debugging: another file
         g_path = e && *e ? e : portcfg::Dir() + "\\settings.ini";
     }
     g_loaded = true;
-    FILE* f = fopen(g_path.c_str(), "rb");
-    if (!f) return;
+    FILE* f = nullptr;
+    for (int i = 0; i < 5 && !(f = fopen(g_path.c_str(), "rb")); i++) {
+        if (GetFileAttributesA(g_path.c_str()) == INVALID_FILE_ATTRIBUTES) break;  // no file: nothing to read
+        Sleep(20);
+    }
+    if (!f) {
+        if (GetFileAttributesA(g_path.c_str()) != INVALID_FILE_ATTRIBUTES) return false;
+        g_lines.clear();
+        return true;
+    }
+    g_lines.clear();
     std::string sec;
     char buf[4096];
     bool first = true;
@@ -197,6 +214,7 @@ void LoadLocked() {
         g_lines.push_back(l);
     }
     fclose(f);
+    return true;
 }
 
 void EnsureLoaded() {
@@ -224,12 +242,43 @@ std::string TextLocked() {
     return out;
 }
 
+bool SetLocked(const char* key, const std::string& v);
+bool EraseLocked(const std::string& sec, const std::string& name);
+
+// One writer at a time across programs (launcher, game) for this settings file.
+struct FileMutex {
+    HANDLE h = nullptr;
+    explicit FileMutex(const std::string& path) {
+        unsigned hash = 2166136261u;
+        for (char c : path) hash = (hash ^ (unsigned char)tolower((unsigned char)c)) * 16777619u;
+        char name[64];
+        snprintf(name, sizeof name, "Local\\NiceCrashSettings_%08X", hash);
+        h = CreateMutexA(nullptr, FALSE, name);
+        if (h && WaitForSingleObject(h, 2000) == WAIT_TIMEOUT) {  // a stuck writer: go ahead rather than hang
+            CloseHandle(h);
+            h = nullptr;
+        }
+    }
+    ~FileMutex() {
+        if (h) ReleaseMutex(h), CloseHandle(h);
+    }
+};
+
 bool WriteLocked() {
+    FileMutex fm(g_path);
+    // Take in what the other program wrote since we read the file, then put our own changes back on top.
+    if (!g_pending.empty() && LoadLocked())
+        for (auto& p : g_pending) {
+            std::string sec, name;
+            Split(p.key.c_str(), sec, name);
+            if (p.erase) EraseLocked(sec, name);
+            else SetLocked(p.key.c_str(), p.value);
+        }
     std::string text = TextLocked();
     if (text.empty())
         text = std::string("# ") + PROJECT_NAME +
                " settings. Only values you changed are listed; delete a line to go back to its default.\n";
-    std::string tmp = g_path + ".tmp";
+    std::string tmp = g_path + "." + std::to_string(GetCurrentProcessId()) + ".tmp";
     FILE* f = fopen(tmp.c_str(), "wb");
     if (!f) return false;
     bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
@@ -240,6 +289,7 @@ bool WriteLocked() {
         return false;
     }
     g_dirty = false;
+    g_pending.clear();
     return true;
 }
 
@@ -315,6 +365,54 @@ bool EraseLocked(const std::string& sec, const std::string& name) {
     return false;
 }
 
+// Set key (sec.name) to v in g_lines; a default value removes the line. Returns whether anything changed.
+bool SetLocked(const char* key, const std::string& v) {
+    std::string sec, name;
+    Split(key, sec, name);
+    bool changed = false;
+    const Def* d = FindDef(key);
+    Line* l = FindLine(sec, name);
+    if (d && v == DefaultOf(d)) {
+        changed = EraseLocked(sec, name);
+    } else if (l) {
+        changed = l->value != v;
+        l->value = v;
+    } else {
+        // Append to the end of the section, creating it if needed.
+        size_t at = g_lines.size();
+        bool found = false;
+        for (size_t i = 0; i < g_lines.size(); i++) {
+            if (g_lines[i].header && g_lines[i].section == sec) found = true;
+            if (found && g_lines[i].section == sec) {
+                at = i + 1;
+                // keep blank lines and comments after the section's last key with the next section
+                if (!g_lines[i].header && g_lines[i].key.empty() && Trim(g_lines[i].raw).empty()) at = i;
+            }
+            if (found && g_lines[i].section != sec) break;
+        }
+        Line nl;
+        nl.section = sec;
+        nl.key = name;
+        nl.value = v;
+        if (!found) {
+            if (!g_lines.empty() && !Trim(g_lines.back().raw).empty()) {
+                Line blank;
+                blank.section = g_lines.back().section;
+                g_lines.push_back(blank);
+            }
+            Line h;
+            h.header = true;
+            h.section = sec;
+            g_lines.push_back(h);
+            g_lines.push_back(nl);
+        } else {
+            g_lines.insert(g_lines.begin() + at, nl);
+        }
+        changed = true;
+    }
+    return changed;
+}
+
 }  // namespace
 
 std::string Settings_DataDir(void) {
@@ -372,52 +470,15 @@ float Settings_GetFloat(const char* key) { return (float)atof(settings::Get(key)
 
 void Settings_Set(const char* key, const char* value) {
     EnsureLoaded();
-    std::string sec, name, v = Trim(value ? value : "");
-    Split(key, sec, name);
-    bool changed = false;
+    std::string v = Trim(value ? value : "");
+    bool changed;
     {
         Lock lk;
-        const Def* d = FindDef(key);
-        Line* l = FindLine(sec, name);
-        if (d && v == DefaultOf(d)) {
-            changed = EraseLocked(sec, name);
-        } else if (l) {
-            changed = l->value != v;
-            l->value = v;
-        } else {
-            // Append to the end of the section, creating it if needed.
-            size_t at = g_lines.size();
-            bool found = false;
-            for (size_t i = 0; i < g_lines.size(); i++) {
-                if (g_lines[i].header && g_lines[i].section == sec) found = true;
-                if (found && g_lines[i].section == sec) {
-                    at = i + 1;
-                    // keep blank lines and comments after the section's last key with the next section
-                    if (!g_lines[i].header && g_lines[i].key.empty() && Trim(g_lines[i].raw).empty()) at = i;
-                }
-                if (found && g_lines[i].section != sec) break;
-            }
-            Line nl;
-            nl.section = sec;
-            nl.key = name;
-            nl.value = v;
-            if (!found) {
-                if (!g_lines.empty() && !Trim(g_lines.back().raw).empty()) {
-                    Line blank;
-                    blank.section = g_lines.back().section;
-                    g_lines.push_back(blank);
-                }
-                Line h;
-                h.header = true;
-                h.section = sec;
-                g_lines.push_back(h);
-                g_lines.push_back(nl);
-            } else {
-                g_lines.insert(g_lines.begin() + at, nl);
-            }
-            changed = true;
+        changed = SetLocked(key, v);
+        if (changed) {
+            g_pending.push_back({key, false, v});
+            ScheduleWrite();
         }
-        if (changed) ScheduleWrite();
     }
     if (changed) Fire({key});
 }
@@ -432,7 +493,10 @@ void Settings_Reset(const char* key) {
     {
         Lock lk;
         changed = EraseLocked(sec, name);
-        if (changed) ScheduleWrite();
+        if (changed) {
+            g_pending.push_back({key, true, ""});
+            ScheduleWrite();
+        }
     }
     if (changed) Fire({key});
 }
@@ -448,7 +512,10 @@ void Settings_ResetSection(const char* section) {
             std::string sec, name;
             Split(d.key, sec, name);
             if (!strcmp(d.key, "launcher.dump_path")) continue;  // never forget the player's disc
-            if (EraseLocked(sec, name)) keys.push_back(d.key);
+            if (EraseLocked(sec, name)) {
+                keys.push_back(d.key);
+                g_pending.push_back({d.key, true, ""});
+            }
         }
         if (!keys.empty()) ScheduleWrite();
     }
@@ -492,7 +559,7 @@ void Settings_Reload(void) {
     EnsureLoaded();
     Lock lk;
     if (g_dirty) WriteLocked();
-    LoadLocked();
+    if (!g_dirty) LoadLocked();  // a failed write keeps our changes in memory (and pending) for the next try
 }
 
 std::vector<std::string> settings::Keys() {
