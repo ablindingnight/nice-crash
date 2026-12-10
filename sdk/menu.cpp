@@ -360,6 +360,9 @@ void BuildRows() {
     audio.rows.push_back({"Mute in the background", "audio.mute_unfocused", kToggle,
                           "Silence while another window is in front (games started from the launcher).", {}});
     Tab controls{"Controls", {}};
+    controls.rows.push_back({"Steer with", "controls.steer_source", kChoice, "What turns the truck.",
+                             {{"stick", "Stick", "The left stick and the keys steer."},
+                              {"motion", "Tilt the pad", "PS4 pad: tilt it like a wheel to steer, its front up or down to lean. L3 + R3 resets level."}}});
     controls.rows.push_back({"Rumble", "controls.rumble", kToggle, "Controller vibration when the truck hits and lands.", {}});
     controls.rows.push_back({"Stick dead zone", "controls.deadzone", kSlider,
                              "How far the stick moves before the truck steers. Raise it if the truck drifts.", {}, 0, 40, 5});

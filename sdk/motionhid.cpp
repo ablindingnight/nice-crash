@@ -1,0 +1,217 @@
+// Host SDK: the motion sensor of a PlayStation 4 pad (DualShock 4), read straight from its HID reports (USB or
+// Bluetooth) with Windows' own hid.dll and setupapi.dll, loaded at run time. Nothing to install; Steam or DS4Windows
+// may be open at the same time (the device is opened shared). The buttons and sticks still come through XInput or
+// DirectInput (sdk/input.cpp); only the motion is read here. See motion.h for the frame and what it is used for.
+//
+// DualShock 4 report (USB id 0x01; Bluetooth id 0x11 carries the same data 2 bytes later):
+//   byte 6: L1 R1 L2 R2 Share Options L3 R3 (bits 0-7)
+//   bytes 13-18: gyro x, y, z (int16, ~16.4 per degree/s); bytes 19-24: accelerometer x, y, z (int16, ~8192 per g).
+// Signs differ between pads and connection kinds, so they are learnt while the pad is used: gravity's sign from the
+// first steady reading, each gyro axis from how it agrees with the change in gravity (motion.cpp trusts gravity
+// until a sign is known).
+// NICECRASH_GYRO_LOG=1: print the raw readings once a second (to stderr), for bring-up with a new pad.
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
+#include <atomic>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <mutex>
+#include <thread>
+
+#include "motion.h"
+
+namespace {
+
+// hid.dll / setupapi.dll, loaded on first use.
+struct HiddAttributes {
+    ULONG Size;
+    USHORT VendorID, ProductID, VersionNumber;
+};
+struct DevIfData {
+    DWORD cbSize;
+    GUID InterfaceClassGuid;
+    DWORD Flags;
+    ULONG_PTR Reserved;
+};
+struct DevIfDetailW {
+    DWORD cbSize;
+    WCHAR DevicePath[1];
+};
+typedef void(WINAPI* GetHidGuidFn)(GUID*);
+typedef BOOLEAN(WINAPI* GetAttributesFn)(HANDLE, HiddAttributes*);
+typedef BOOLEAN(WINAPI* GetFeatureFn)(HANDLE, PVOID, ULONG);
+typedef HANDLE(WINAPI* GetClassDevsFn)(const GUID*, PCWSTR, HWND, DWORD);
+typedef BOOL(WINAPI* EnumIfFn)(HANDLE, PVOID, const GUID*, DWORD, DevIfData*);
+typedef BOOL(WINAPI* IfDetailFn)(HANDLE, DevIfData*, DevIfDetailW*, DWORD, PDWORD, PVOID);
+typedef BOOL(WINAPI* DestroyListFn)(HANDLE);
+
+GetHidGuidFn pGetHidGuid;
+GetAttributesFn pGetAttributes;
+GetFeatureFn pGetFeature;
+GetClassDevsFn pGetClassDevs;
+EnumIfFn pEnumIf;
+IfDetailFn pIfDetail;
+DestroyListFn pDestroyList;
+
+bool LoadApis() {
+    static int ok = -1;
+    if (ok >= 0) return ok != 0;
+    HMODULE h = LoadLibraryA("hid.dll"), s = LoadLibraryA("setupapi.dll");
+    if (h && s) {
+        pGetHidGuid = (GetHidGuidFn)GetProcAddress(h, "HidD_GetHidGuid");
+        pGetAttributes = (GetAttributesFn)GetProcAddress(h, "HidD_GetAttributes");
+        pGetFeature = (GetFeatureFn)GetProcAddress(h, "HidD_GetFeature");
+        pGetClassDevs = (GetClassDevsFn)GetProcAddress(s, "SetupDiGetClassDevsW");
+        pEnumIf = (EnumIfFn)GetProcAddress(s, "SetupDiEnumDeviceInterfaces");
+        pIfDetail = (IfDetailFn)GetProcAddress(s, "SetupDiGetDeviceInterfaceDetailW");
+        pDestroyList = (DestroyListFn)GetProcAddress(s, "SetupDiDestroyDeviceInfoList");
+    }
+    ok = pGetHidGuid && pGetAttributes && pGetFeature && pGetClassDevs && pEnumIf && pIfDetail && pDestroyList;
+    return ok != 0;
+}
+
+bool IsDs4(USHORT vid, USHORT pid) {
+    return vid == 0x054C && (pid == 0x05C4 || pid == 0x09CC || pid == 0x0BA0);  // v1, v2, the USB wireless adapter
+}
+
+// The newest reading, written by the reader thread.
+std::mutex g_mu;
+MotionSample g_latest;
+std::atomic<bool> g_have{false};
+std::atomic<DWORD> g_lastTick{0};
+std::atomic<bool> g_running{false};
+float g_gravSign = 0;                    // +1 or -1 once learnt
+float g_gyroSign[3] = {0, 0, 0};         // learnt per axis (0 = not yet)
+double g_agree[3];                       // evidence: sum of gyro rate x gravity-angle rate
+
+HANDLE OpenFirstDs4() {
+    if (!LoadApis()) return INVALID_HANDLE_VALUE;
+    GUID g;
+    pGetHidGuid(&g);
+    HANDLE list = pGetClassDevs(&g, nullptr, nullptr, 0x12 /* DIGCF_PRESENT | DIGCF_DEVICEINTERFACE */);
+    if (list == INVALID_HANDLE_VALUE) return INVALID_HANDLE_VALUE;
+    HANDLE found = INVALID_HANDLE_VALUE;
+    for (DWORD i = 0; found == INVALID_HANDLE_VALUE; i++) {
+        DevIfData d{};
+        d.cbSize = sizeof d;
+        if (!pEnumIf(list, nullptr, &g, i, &d)) break;
+        DWORD need = 0;
+        pIfDetail(list, &d, nullptr, 0, &need, nullptr);
+        if (!need) continue;
+        DevIfDetailW* det = (DevIfDetailW*)calloc(1, need);
+        det->cbSize = sizeof(DWORD) + sizeof(WCHAR);  // sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W) on x86 and x64
+        if (pIfDetail(list, &d, det, need, nullptr, nullptr)) {
+            HANDLE h = CreateFileW(det->DevicePath, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                   nullptr, OPEN_EXISTING, 0, nullptr);
+            if (h != INVALID_HANDLE_VALUE) {
+                HiddAttributes a{};
+                a.Size = sizeof a;
+                if (pGetAttributes(h, &a) && IsDs4(a.VendorID, a.ProductID)) found = h;
+                else CloseHandle(h);
+            }
+        }
+        free(det);
+    }
+    pDestroyList(list);
+    if (found != INVALID_HANDLE_VALUE) {
+        // Over Bluetooth the pad sends short reports until a feature report is read; this switches it to full ones
+        // (harmless over USB).
+        unsigned char f[64] = {0x05};
+        pGetFeature(found, f, 41);
+        f[0] = 0x02;
+        pGetFeature(found, f, 37);
+    }
+    return found;
+}
+
+float I16(const unsigned char* p) { return (float)(short)(p[0] | p[1] << 8); }
+
+void Learn(const float grav[3], const float gyro[3]) {
+    // Gravity's sign: a pad held normally reads most of 1 g on y. Some report the pull (-y), some the support (+y).
+    if (g_gravSign == 0 && fabsf(grav[1]) > 0.6f) g_gravSign = grav[1] > 0 ? -1.0f : 1.0f;
+    if (g_gravSign == 0) return;
+    // Gyro signs: compare each axis' rate with how the gravity angles moved since the last report.
+    static float prevRoll, prevPitch;
+    static DWORD prevTick;
+    float gx = grav[0] * g_gravSign, gy = grav[1] * g_gravSign, gz = grav[2] * g_gravSign;
+    float roll = atan2f(gx, sqrtf(gy * gy + gz * gz)) * 57.29578f, pitch = atan2f(gz, -gy) * 57.29578f;
+    DWORD now = GetTickCount();
+    float dt = (now - prevTick) / 1000.0f;
+    if (prevTick && dt > 0.002f && dt < 0.1f) {
+        float dRoll = (roll - prevRoll) / dt, dPitch = (pitch - prevPitch) / dt;
+        // motion.cpp: roll grows with -gyro z, pitch with +gyro x.
+        if (fabsf(dRoll) > 20 && fabsf(dRoll) < 400) g_agree[2] += -gyro[2] * dRoll;
+        if (fabsf(dPitch) > 20 && fabsf(dPitch) < 400) g_agree[0] += gyro[0] * dPitch;
+        for (int a : {0, 2})
+            if (g_gyroSign[a] == 0 && fabs(g_agree[a]) > 2e5) g_gyroSign[a] = g_agree[a] > 0 ? 1.0f : -1.0f;
+    }
+    prevRoll = roll;
+    prevPitch = pitch;
+    prevTick = now;
+}
+
+void Reader() {
+    HANDLE h = INVALID_HANDLE_VALUE;
+    unsigned char buf[128];
+    DWORD lastLog = 0;
+    while (g_running) {
+        if (h == INVALID_HANDLE_VALUE) {
+            h = OpenFirstDs4();
+            if (h == INVALID_HANDLE_VALUE) {
+                Sleep(2000);  // plugged in later: look again
+                continue;
+            }
+        }
+        DWORD got = 0;
+        if (!ReadFile(h, buf, sizeof buf, &got, nullptr) || got < 25) {
+            CloseHandle(h);  // unplugged or switched off
+            h = INVALID_HANDLE_VALUE;
+            g_have = false;
+            continue;
+        }
+        int o = buf[0] == 0x01 ? 0 : buf[0] == 0x11 && got >= 27 ? 2 : -1;
+        if (o < 0) continue;  // a Bluetooth short report: the feature read above should end those
+        const unsigned char* r = buf + o;
+        float gyro[3] = {I16(r + 13) / 16.4f, I16(r + 15) / 16.4f, I16(r + 17) / 16.4f};
+        float grav[3] = {I16(r + 19) / 8192.0f, I16(r + 21) / 8192.0f, I16(r + 23) / 8192.0f};
+        Learn(grav, gyro);
+        if (getenv("NICECRASH_GYRO_LOG") && GetTickCount() - lastLog > 1000) {
+            lastLog = GetTickCount();
+            fprintf(stderr, "[gyro] report %02x acc %.2f %.2f %.2f gyro %.0f %.0f %.0f signs grav %.0f gyro %.0f/%.0f\n",
+                    buf[0], grav[0], grav[1], grav[2], gyro[0], gyro[1], gyro[2], g_gravSign, g_gyroSign[0],
+                    g_gyroSign[2]);
+        }
+        if (g_gravSign == 0) continue;
+        MotionSample s;
+        for (int a = 0; a < 3; a++) {
+            s.grav[a] = grav[a] * g_gravSign;
+            s.gyro[a] = gyro[a] * g_gyroSign[a];  // 0 until learnt: gravity alone until then
+        }
+        s.recentre = (r[6] & 0xC0) == 0xC0;  // L3 + R3
+        {
+            std::lock_guard<std::mutex> l(g_mu);
+            g_latest = s;
+        }
+        g_lastTick = GetTickCount();
+        g_have = true;
+    }
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+}
+
+}  // namespace
+
+bool sdk_motion_poll(int chan, MotionSample* s) {
+    if (chan != 0) return false;  // the first motion pad steers remote 1
+    static std::once_flag started;
+    std::call_once(started, [] {
+        g_running = true;
+        std::thread(Reader).detach();
+    });
+    if (!g_have || GetTickCount() - g_lastTick > 500) return false;
+    std::lock_guard<std::mutex> l(g_mu);
+    *s = g_latest;
+    return true;
+}

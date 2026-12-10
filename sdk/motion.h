@@ -1,0 +1,25 @@
+// Host SDK: tilt steering from a pad's motion sensor (controls.steer_source = motion). The Wii Remote steers by gravity: the game
+// reads how far the remote is rolled (steering) and pitched (leaning the truck in the air). A PlayStation or Switch
+// pad's accelerometer sees the same gravity, so rolling the pad like a steering wheel steers and tilting its front
+// up or down leans, at the Wii's own angles (full lock at 30 degrees of roll, full lean at 67.5 degrees of pitch).
+// The pad's gyro smooths the reading (a complementary filter) so bumps and shakes do not jerk the truck.
+//
+// Pad frame used by the device readers: x = right, y = up out of the face, z = toward the player. Lying flat on a
+// table the pad reads gravity (0, -1, 0).
+//
+// Pressing both sticks (L3 + R3) makes the current pitch the new "level" (players hold a pad tilted toward them).
+// NICECRASH_GYRO_FAKE="<roll>,<pitch>[@<frame>]" (degrees, testing): pretend pad 1 is held at that angle (from that
+// retrace on; the menus read the tilt too).
+#pragma once
+
+struct MotionSample {
+    float grav[3];  // accelerometer, in g (pad frame above)
+    float gyro[3];  // degrees per second around x, y, z (pad frame)
+    bool recentre;  // L3 + R3 held
+};
+
+// The device layer (sdk/motionhid.cpp): a reading from the motion-capable pad behind remote `chan`, if any.
+bool sdk_motion_poll(int chan, MotionSample* s);
+// Steering -1..1 (right +) and lean -1..1 (back +) from the pad's tilt. False when controls.steer_source is not "motion" or no pad
+// with a motion sensor is there; the sticks and keys then steer as before.
+bool sdk_motion_tilt(int chan, float* steer, float* lean);

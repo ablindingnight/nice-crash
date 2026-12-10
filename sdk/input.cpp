@@ -20,6 +20,7 @@
 #include "hostcfg.h"
 #include "bindings.h"
 #include "settings.h"
+#include "motion.h"
 
 typedef void (*WPADConnectCallback)(s32 chan, s32 result);
 typedef void (*WPADInfoCallback)(s32 chan, s32 result);
@@ -818,9 +819,16 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
     if (sdk_vi_has_focus() || chan != 0 || g_scriptPad) hold |= PadHold(chan, &ps, &pl);
     else ps = pl = 0;
     if (ps != 0) steer = ps;
+    // controls.steer_source = motion: the pad's own tilt (sdk/motion.cpp), as the remote's. A deflected stick or a
+    // steering key still wins, so a player can always fall back to them.
+    f32 ms, ml;
+    bool motion = sdk_motion_tilt(chan, &ms, &ml);
+    if (motion && host_cfg().invertSteer) ms = -ms;  // controls.invert_steer: also for a pad read the other way round
+    if (motion && ps == 0 && steer == 0) steer = ms;
     // controls.tilt_sensitivity: how far the remote turns for the same stick or key (100% = the original).
     steer = fmaxf(-1.0f, fminf(1.0f, steer * host_cfg().tiltSens));
     lean = pl;
+    if (motion && pl == 0) lean = ml;
     if (keyLean != 0) lean = keyLean;  // Shift + Up/Down (W/S)
     // Scripted stick (NICECRASH_INPUT STICKUP/STICKDOWN/STICKLEFT/STICKRIGHT): full deflection, for tests.
     if (hold & STICK_UP) lean = -1;
