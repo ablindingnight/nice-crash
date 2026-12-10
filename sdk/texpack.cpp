@@ -147,6 +147,19 @@ std::wstring Wide(const std::string& s) {
     return w;
 }
 
+// The game is a 32-bit program and the Wii's memory takes a fixed part of its 4 GB, so texture packs must not grow
+// without bound (review finding 14): images larger than kMaxSide on a side are halved until they fit (the game never
+// shows a texture that large anyway), and an image is only decoded if the memory for it can be had; otherwise the
+// game's own texture stays.
+const u32 kMaxSide = 4096;
+
+bool HaveRoom(size_t bytes) {
+    void* p = VirtualAlloc(nullptr, bytes, MEM_RESERVE, PAGE_NOACCESS);
+    if (!p) return false;
+    VirtualFree(p, 0, MEM_RELEASE);
+    return true;
+}
+
 bool LoadPng(const std::string& path, std::vector<u8>& rgba, u32* w, u32* h) {
     IWICImagingFactory* f = Wic();
     if (!f) return false;
@@ -155,16 +168,35 @@ bool LoadPng(const std::string& path, std::vector<u8>& rgba, u32* w, u32* h) {
                                             &dec)))
         return false;
     IWICBitmapFrameDecode* fr = nullptr;
+    IWICBitmapScaler* sc = nullptr;
     IWICFormatConverter* cv = nullptr;
-    bool ok = SUCCEEDED(dec->GetFrame(0, &fr)) && SUCCEEDED(fr->GetSize(w, h)) &&
-              SUCCEEDED(f->CreateFormatConverter(&cv)) &&
-              SUCCEEDED(cv->Initialize(fr, GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr, 0,
-                                       WICBitmapPaletteTypeCustom));
+    bool ok = SUCCEEDED(dec->GetFrame(0, &fr)) && SUCCEEDED(fr->GetSize(w, h));
+    IWICBitmapSource* src = fr;
+    if (ok && (*w > kMaxSide || *h > kMaxSide)) {
+        u32 sw = *w, sh = *h;
+        while (sw > kMaxSide || sh > kMaxSide) sw = sw > 1 ? sw / 2 : 1, sh = sh > 1 ? sh / 2 : 1;
+        ok = SUCCEEDED(f->CreateBitmapScaler(&sc)) && SUCCEEDED(sc->Initialize(fr, sw, sh, WICBitmapInterpolationModeFant));
+        static int told;
+        if (ok && told++ < 5) fprintf(stderr, "[texpack] %s is %ux%u: used at %ux%u\n", path.c_str(), *w, *h, sw, sh);
+        *w = sw, *h = sh;
+        src = sc;
+    }
+    ok = ok && SUCCEEDED(f->CreateFormatConverter(&cv)) &&
+         SUCCEEDED(cv->Initialize(src, GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr, 0,
+                                  WICBitmapPaletteTypeCustom));
+    size_t bytes = (size_t)*w * *h * 4;
+    if (ok && !HaveRoom(bytes * 3)) {  // the pixels, the driver's copy and room to spare
+        static int told;
+        if (told++ < 5) fprintf(stderr, "[texpack] out of memory for %s (%ux%u): the game's own texture stays\n",
+                                path.c_str(), *w, *h);
+        ok = false;
+    }
     if (ok) {
-        rgba.resize((size_t)*w * *h * 4);
+        rgba.resize(bytes);
         ok = SUCCEEDED(cv->CopyPixels(nullptr, *w * 4, (UINT)rgba.size(), rgba.data()));
     }
     if (cv) cv->Release();
+    if (sc) sc->Release();
     if (fr) fr->Release();
     dec->Release();
     return ok;
@@ -253,7 +285,14 @@ bool texpack_replace(const std::string& name, int fmt) {
         return false;
     }
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    while (glGetError() != GL_NO_ERROR) {
+    }
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+    if (glGetError() == GL_OUT_OF_MEMORY) {  // the graphics driver is out of room: no more replacements this run
+        fprintf(stderr, "[texpack] the graphics driver is out of memory: texture pack off for this run\n");
+        g_index.clear();
+        return false;
+    }
     typedef void(APIENTRY * GenMip_t)(GLenum);
     static GenMip_t genMip = (GenMip_t)(void*)wglGetProcAddress("glGenerateMipmap");
     if (genMip) genMip(GL_TEXTURE_2D);

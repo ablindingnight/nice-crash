@@ -89,6 +89,36 @@ struct FindData {
 };
 static_assert(sizeof(HANDLE) == 4, "32-bit host");
 
+// A track's name as the game shows it: its font has only plain letters, so accents come off ("Beyoncé" -> "Beyonce",
+// "Motörhead" -> "Motorhead") and other scripts become '?'. (The game opens files by their stand-in short names, so
+// this only changes what is shown.)
+std::string ShownName(const std::wstring& name) {
+    std::wstring d(name.size() * 4 + 8, 0);
+    int n = FoldStringW(MAP_COMPOSITE, name.c_str(), (int)name.size(), &d[0], (int)d.size());
+    d.resize(n > 0 ? n : 0);
+    if (n <= 0) d = name;
+    std::string out;
+    for (wchar_t c : d) {
+        if (c < 0x80) out += (char)c;
+        else if (c >= 0x300 && c <= 0x36F) continue;  // an accent split off its letter
+        else if (c == 0xDF) out += "ss";
+        else if (c == 0xC6) out += "AE";
+        else if (c == 0xE6) out += "ae";
+        else if (c == 0xD8) out += 'O';
+        else if (c == 0xF8) out += 'o';
+        else if (c == 0x2018 || c == 0x2019) out += (char)0x27;
+        else if (c == 0x201C || c == 0x201D) out += '"';
+        else if (c == 0x2013 || c == 0x2014) out += '-';
+        else if (c >= 0xDC00 && c <= 0xDFFF) continue;  // second half of a character outside the BMP ('?' already)
+        else out += '?';
+    }
+    return out;
+}
+
+// FindNext needs the folder being listed: kept here by search handle (the game's struct has room for only 275
+// characters of a wide path, too few for deep music folders).
+std::map<HANDLE, std::wstring> g_findDir;
+
 bool Fill(FindData* fd, const WIN32_FIND_DATAW& w, const std::wstring& dir) {
     bool isDir = (w.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
     std::wstring name = w.cFileName;
@@ -104,8 +134,9 @@ bool Fill(FindData* fd, const WIN32_FIND_DATAW& w, const std::wstring& dir) {
     g_short[sn] = dir + L"\\" + name;
     fd->attr = isDir ? 0x10 : 0x20;
     memcpy(fd->shortName, sn, sizeof sn);
-    std::string ln = Utf8(name);
+    std::string ln = ShownName(name);
     snprintf(fd->longName, sizeof fd->longName, "%s", ln.c_str());
+    sdk_log("VF: %s %s = %s", isDir ? "folder" : "file", sn, ln.c_str());
     return true;
 }
 
@@ -144,11 +175,7 @@ s32 VFFindFirst(const char* pattern, s32, void* fdp) {
     HANDLE h = FindFirstFileW((wdir + L"\\*").c_str(), &w);
     if (h == INVALID_HANDLE_VALUE) return -1;
     fd->h = h;
-    // Remember the folder for FindNext in the padding after the handle (a wide path; the area is 0x228 bytes).
-    size_t room = (sizeof fd->pad / sizeof(wchar_t)) - 1;
-    std::wstring keep = wdir.substr(0, room);
-    memset(fd->pad, 0, sizeof fd->pad);
-    memcpy(fd->pad, keep.c_str(), keep.size() * sizeof(wchar_t));
+    g_findDir[h] = wdir;
     Fill(fd, w, wdir);
     return 0;
 }
@@ -156,12 +183,14 @@ s32 VFFindFirst(const char* pattern, s32, void* fdp) {
 s32 VFFindNext(void* fdp) {
     FindData* fd = (FindData*)fdp;
     WIN32_FIND_DATAW w;
-    if (!fd->h || !FindNextFileW(fd->h, &w)) {
+    auto dir = fd->h ? g_findDir.find(fd->h) : g_findDir.end();
+    if (dir == g_findDir.end() || !FindNextFileW(fd->h, &w)) {
         if (fd->h) FindClose(fd->h);
+        if (dir != g_findDir.end()) g_findDir.erase(dir);
         fd->h = nullptr;
         return -1;
     }
-    Fill(fd, w, std::wstring((const wchar_t*)fd->pad));
+    Fill(fd, w, dir->second);
     return 0;
 }
 
