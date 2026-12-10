@@ -480,6 +480,21 @@ static bool ExtractNKit(const std::string& img, const std::string& data, std::st
 }
 
 // The image's game ID, and (for the USA disc) the extracted folder. False with why when it can't be used.
+// The unpacked disc takes ~560 MB: check before deleting the old copy, so a full drive gets a clear message instead
+// of a failed unpack (an existing DATA is replaced, so its space counts as free).
+static bool RoomToUnpack(const std::string& dir, const std::string& data, std::string& why) {
+    long long need = (long long)700 << 20, have = FreeBytes(dir);
+    if (have < 0) return true;  // can't tell: try
+    if (IsDir(data + "\\files")) have += (long long)560 << 20;
+    if (have >= need) return true;
+    char b[320];
+    snprintf(b, sizeof b, "Not enough free space: unpacking the disc needs about 0.7 GB on %.3s, and %.1f GB is free. "
+             "Free some space, or choose another data folder in Settings > Game files.", dir.c_str(),
+             (double)FreeBytes(dir) / (1 << 30));
+    why = b;
+    return false;
+}
+
 static bool PrepareImage(const std::string& img, std::string& folder, std::string& id, std::string& why) {
     std::string dir = DiscCacheDir(), data = dir + "\\DATA", stampFile = dir + "\\image.txt";
     // The image's identity: path, size and its last write in UTC ticks. (Until v0.4 the date was local time, which
@@ -528,6 +543,7 @@ static bool PrepareImage(const std::string& img, std::string& folder, std::strin
             why = id.substr(0, 3) == "REX" ? "Nice Crash is built from the USA version only." : "This isn't Excite Truck.";
             return false;
         }
+        if (!RoomToUnpack(dir, data, why)) return false;
         DeleteFileA(stampFile.c_str());  // stopped half-way, the old stamp must not make a part-filled DATA count
         RemoveTree(data);
         CreateDirectoryA(data.c_str(), nullptr);
@@ -568,6 +584,7 @@ static bool PrepareImage(const std::string& img, std::string& folder, std::strin
         why = id.substr(0, 3) == "REX" ? "Nice Crash is built from the USA version only." : "This isn't Excite Truck.";
         return false;
     }
+    if (!RoomToUnpack(dir, data, why)) return false;
     DeleteFileA(stampFile.c_str());  // as above: no old stamp while DATA is refilled
     RemoveTree(data);
     CreateDirectoryA(data.c_str(), nullptr);  // dtk creates sys and files itself

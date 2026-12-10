@@ -13,6 +13,7 @@
 #include <cstring>
 #include <functional>
 #include <map>
+#include <atomic>
 #include "portconfig.h"
 #include "project.h"
 #include "settings.h"
@@ -287,9 +288,71 @@ std::string PickImage() {
     return out;
 }
 
+extern bool g_dirty;
+
+// A picked disc image is checked and unpacked (~half a minute to a few minutes) on a worker thread, with a panel
+// over the window meanwhile: on the UI thread the launcher showed "Not responding". 0 idle, 1 running, 2 done.
+struct DiscJob {
+    std::atomic<int> state{0};
+    std::string path;
+    tasks::Candidate result;
+    double since = 0;
+} g_disc;
+
+bool DiscJobRunning() { return g_disc.state.load() == 1; }
+
+void ApplyPicked(const tasks::Candidate& c, const std::string& path);
+
 void AddPickedFolder(const std::string& path) {
-    if (path.empty()) return;
-    tasks::Candidate c = tasks::JudgeDump(path);
+    if (path.empty() || g_disc.state.load() != 0) return;
+    if (tasks::IsDiscImage(path)) {
+        g_disc.path = path;
+        g_disc.since = Now();
+        g_disc.state = 1;
+        HANDLE t = CreateThread(nullptr, 0, [](LPVOID) -> DWORD {
+            g_disc.result = tasks::JudgeDump(g_disc.path);
+            g_disc.state = 2;
+            PostMessageW(A.hwnd, WM_NULL, 0, 0);  // wake the message loop
+            return 0;
+        }, nullptr, 0, nullptr);
+        if (t) CloseHandle(t);
+        else {  // no thread: do it here as before
+            g_disc.result = tasks::JudgeDump(path);
+            g_disc.state = 2;
+        }
+        return;
+    }
+    ApplyPicked(tasks::JudgeDump(path), path);
+}
+
+// The UI thread, once a picked disc image is done.
+void FinishDiscJob() {
+    if (g_disc.state.load() != 2) return;
+    tasks::Candidate c = g_disc.result;
+    g_disc.state = 0;
+    ApplyPicked(c, g_disc.path);
+    g_dirty = true;
+}
+
+void DrawDiscJob() {
+    if (!DiscJobRunning()) return;
+    FillRound(0, 0, 1280, 720, 0, Alpha(col::skyMid, 0.85f));
+    float w = 560, h = 150, x = 640 - w / 2, y = 360 - h / 2;
+    FillRound(x, y, w, h, 8, Alpha(col::panelHi, 0.98f));
+    StrokeRound(x, y, w, h, 8, Alpha(col::gold, 0.6f), 1);
+    Text(L"Reading your disc image…", F_BODY_SEMI, 20, 640, y + 34, col::fg, CENTER);
+    int secs = (int)(Now() - g_disc.since);
+    wchar_t b[160];
+    swprintf(b, 160, L"The first time, the game's files are unpacked: usually under a minute.  %d s", secs);
+    Text(b, F_BODY_SEMI, 14, 640, y + 78, col::dim, CENTER);
+    float dot = fmodf((float)Now() * 1.5f, 1.f);
+    for (int i = 0; i < 5; i++) {
+        float on = fabsf(dot * 5 - i) < 1 ? 1.f : 0.35f;
+        FillRound(640 - 50 + i * 22, y + 112, 12, 12, 6, Alpha(col::gold, on));
+    }
+}
+
+void ApplyPicked(const tasks::Candidate& c, const std::string& path) {
     for (size_t i = 0; i < A.extra.size(); i++)
         if (!_stricmp(A.extra[i].info.path.c_str(), c.info.path.c_str())) A.extra.erase(A.extra.begin() + i);
     A.extra.insert(A.extra.begin(), c);
@@ -1782,7 +1845,8 @@ void SettingsScreen() {
 long long g_tStart, g_tBack, g_tScreen;
 void Frame(Gdiplus::Graphics* gr, int w, int h, const Input& in) {
     LARGE_INTEGER qs; QueryPerformanceCounter(&qs); g_tStart = qs.QuadPart;
-    BeginFrame(gr, w, h, (float)Now(), in);
+    Input none;  // while a disc image is unpacked, the screen underneath takes no input
+    BeginFrame(gr, w, h, (float)Now(), DiscJobRunning() ? none : in);
     gr->ResetTransform();
     {
         Gdiplus::SolidBrush b(col::skyMid);
@@ -1805,6 +1869,7 @@ void Frame(Gdiplus::Graphics* gr, int w, int h, const Input& in) {
     case SETTINGS: SettingsScreen(); break;
     }
     LARGE_INTEGER qb; QueryPerformanceCounter(&qb); g_tScreen = qb.QuadPart;
+    DrawDiscJob();
     DrawToast();
     if (A.wantFocus >= 0) { g.focus = A.wantFocus; A.wantFocus = -1; }
     EndFrame();
@@ -1869,7 +1934,7 @@ double g_nextFull = 0;
 
 // Screens that change on their own every frame (spinners, timers, a fading toast) repaint fully while they do.
 bool ContinuousFull() {
-    if (A.screen == FIRSTRUN) return true;
+    if (A.screen == FIRSTRUN || DiscJobRunning()) return true;
     if (A.screen == HOME) {  // "Enhance my game" progress in the background (and its "ready" toast)
         tasks::Checklist c = tasks::Snapshot();
         if (c.kind == 1 && c.running) return true;
@@ -2503,6 +2568,8 @@ int LauncherMain() {
         ULONGLONG now = GetTickCount64();
         float dt = (now - last) / 1000.f;
         last = now;
+        FinishDiscJob();
+        if (DiscJobRunning()) g_nav.clear();
         if (IsWindowVisible(A.hwnd) && !IsIconic(A.hwnd)) {
             PollPad(dt);
             // Repaint everything only when something changed or a screen shows live progress; while Home animates,
