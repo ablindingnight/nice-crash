@@ -20,6 +20,8 @@
 #include "project.h"
 #include "settings.h"
 
+bool sdk_vi_display_mode(int* w, int* h, int* hz);  // sdk/vi.cpp: the display the game window is on
+
 namespace {
 
 bool g_active = false;
@@ -69,13 +71,14 @@ void Write() {
     FILE* f = fopen(path.c_str(), "w");
     if (!f) return;
     double total = 0, worst = 0;
-    int over20 = 0, over34 = 0, over50 = 0;
+    int over20 = 0, over34 = 0, over50 = 0, even = 0;
     for (float m : g_ms) {
         total += m;
         worst = std::max(worst, (double)m);
         over20 += m > 20.0f;
         over34 += m > 34.0f;
         over50 += m > 50.0f;
+        even += fabsf(m - 1000.0f / 60.0f) <= 2.0f;  // a race picture on time, within 2 ms of 1/60 s
     }
     char when[64];
     strftime(when, sizeof when, "%Y-%m-%d %H:%M", &lt);
@@ -89,6 +92,7 @@ void Write() {
     fprintf(f, "  Worst frame:    %.1f ms\n", worst);
     fprintf(f, "  Frames:         %zu in %.1f s of play\n", g_ms.size(), g_measured);
     fprintf(f, "  Slow frames:    %d over 20 ms, %d over 34 ms, %d over 50 ms\n", over20, over34, over50);
+    fprintf(f, "  Even pacing:    %.1f%% of frames within 2 ms of 1/60 s\n", g_ms.empty() ? 0.0 : 100.0 * even / g_ms.size());
     fprintf(f, "  Left out:       %d pauses or loads (%.1f s)\n", g_gaps, g_gapSeconds);
     fprintf(f, "  (The game runs at 60 pictures a second in races and 30 in some menus, as on the Wii.)\n\n");
     fprintf(f, "PC\n");
@@ -110,6 +114,10 @@ void Write() {
     fprintf(f, "SETTINGS\n");
     fprintf(f, "  Window:         %s, %dx%d\n", c.windowMode == 0 ? "windowed" : c.windowMode == 1 ? "borderless" : "full screen",
             c.windowW, c.windowH);
+    int dw = 0, dh = 0, dhz = 0;
+    if (sdk_vi_display_mode(&dw, &dh, &dhz))
+        fprintf(f, "  Display:        %dx%d at %d Hz%s\n", dw, dh, dhz,
+                dhz >= 100 && dhz % 60 && dhz % 50 ? " (not a multiple of 60: pictures show for uneven times unless G-Sync/FreeSync is on)" : "");
     fprintf(f, "  V-sync:         %s;  frame rate %s\n", c.vsync ? "on" : "off", c.frame60 ? "60 Hz" : "59.94 Hz (the Wii's)");
     fprintf(f, "  MSAA:           %s\n", c.msaa ? (std::to_string(c.msaa) + "x").c_str() : "off");
     fprintf(f, "  Resolution:     %s\n", c.internalScale ? (std::to_string(480 * c.internalScale) + " lines").c_str() : "window size");

@@ -170,16 +170,31 @@ static void APIENTRY GlDebugMessage(GLenum, GLenum type, GLuint id, GLenum sev, 
 // The swap interval: 1 = V-sync (display.vsync), 0 = off (also NICECRASH_NOVSYNC=1). A display slower than the game
 // (a TV or 4K mode at 50 or 30 Hz, a power-saving laptop panel at 48) gets V-sync off: it would hold every picture for
 // the display, and the game, which waits for its pictures, would run slow.
-static int SwapInterval() {
-    if (getenv("NICECRASH_NOVSYNC") || !host_cfg().vsync) return 0;
+// The display the window is on: its mode and refresh rate (0 = unknown). Also in the log and the performance report,
+// since how smooth 60 pictures a second look depends on it (120 Hz: each shown twice; 144 Hz: 2 and 3 in turn).
+bool sdk_vi_display_mode(int* w, int* h, int* hz) {
     MONITORINFOEXA mi{};
     mi.cbSize = sizeof mi;
     DEVMODEA dm{};
     dm.dmSize = sizeof dm;
-    if (GetMonitorInfoA(MonitorFromWindow(g_hwnd, MONITOR_DEFAULTTONEAREST), &mi) &&
-        EnumDisplaySettingsA(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 1 &&
-        dm.dmDisplayFrequency < 59) {
-        fprintf(stderr, "[vi] the display runs at %lu Hz, below the game's 60: V-sync off\n", dm.dmDisplayFrequency);
+    if (!g_hwnd || !GetMonitorInfoA(MonitorFromWindow(g_hwnd, MONITOR_DEFAULTTONEAREST), &mi) ||
+        !EnumDisplaySettingsA(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm))
+        return false;
+    *w = (int)dm.dmPelsWidth, *h = (int)dm.dmPelsHeight, *hz = dm.dmDisplayFrequency > 1 ? (int)dm.dmDisplayFrequency : 0;
+    return true;
+}
+
+static int SwapInterval() {
+    int w = 0, h = 0, hz = 0;
+    bool known = sdk_vi_display_mode(&w, &h, &hz);
+    static int saidHz = -1;
+    if (known && hz != saidHz) {
+        saidHz = hz;
+        fprintf(stderr, "[vi] display %dx%d at %d Hz\n", w, h, hz);
+    }
+    if (getenv("NICECRASH_NOVSYNC") || !host_cfg().vsync) return 0;
+    if (known && hz > 1 && hz < 59) {
+        fprintf(stderr, "[vi] the display runs at %d Hz, below the game's 60: V-sync off\n", hz);
         return 0;
     }
     return 1;
