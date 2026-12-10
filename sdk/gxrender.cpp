@@ -65,6 +65,20 @@ inline const u8* Phys(u32 a) {
     return (const u8*)(uintptr_t)(a | 0x80000000u);
 }
 
+// Is [p, p+n) inside mapped Wii memory (MEM1 24 MB at 0x80000000, MEM2 64 MB at 0x90000000)? A stray address in
+// the GPU's registers only drew garbage on the Wii; here reading the unmapped gap would crash the game, so such a
+// texture, palette, vertex or copy is skipped instead (said in the log, the first few times).
+inline bool HostOk(const void* p, size_t n) {
+    unsigned long long a = (uintptr_t)p, e = a + n;
+    return (a >= 0x80000000ull && e <= 0x81800000ull) || (a >= 0x90000000ull && e <= 0x94000000ull);
+}
+inline bool PhysOk(const char* what, u32 a, size_t n) {
+    if (HostOk(Phys(a), n)) return true;
+    static int told;
+    if (told++ < 10) fprintf(stderr, "[gx] %s at %08x (+%u bytes) is outside Wii memory: skipped\n", what, a, (unsigned)n);
+    return false;
+}
+
 struct VtxFmt {
     int posCnt, posFmt, posFrac;
     int nrmCnt, nrmFmt, nrmIdx3;
@@ -342,7 +356,7 @@ int UploadGameMips(int fmt, const u8* src, size_t bytes, int w, int h, u32 mode1
         int lw = w >> l ? w >> l : 1, lh = h >> l ? h >> l : 1;
         size_t sz = tex::GXImageSize(fmt, lw, lh);
         std::vector<u8> rgba;
-        if (!sz || !tex::DecodeRawGX(fmt, p, lw, lh, rgba)) break;
+        if (!sz || !HostOk(p, sz) || !tex::DecodeRawGX(fmt, p, lw, lh, rgba)) break;
         glTexImage2D(GL_TEXTURE_2D, l, GL_RGBA8, lw, lh, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
         p += sz;
         n = l;
@@ -380,6 +394,7 @@ bool BindTexMap(int m) {
         if (NC_ENV("NICECRASH_TEXFAILLOG")) fprintf(stderr, "[tex] unsized %08x fmt %d %dx%d\n", addr, fmt, w, h);
         return false;
     }
+    if (!PhysOk("texture", addr, bytes)) return false;
     u32 tlutOff = (tlut & 0x3FF) << 9, tlutFmt = (tlut >> 10) & 3;
     unsigned long long key = (unsigned long long)addr << 32 ^ (u32)(fmt << 28 | w << 14 | h) ^
                              (ci ? (unsigned long long)tlutOff << 4 : 0);
@@ -788,7 +803,7 @@ int gxr_vertex_size(int vat) {
 void gxr_tlut_load(u32 bp64, u32 bp65) {
     const u8* src = Phys((bp64 & 0xFFFFFF) << 5);
     u32 dst = (bp65 & 0x3FF) << 9, n = (bp65 & 0x7FFC00) >> 5;
-    if (dst + n <= sizeof(g_tmem)) memcpy(g_tmem + dst, src, n);
+    if (dst + n <= sizeof(g_tmem) && PhysOk("palette", (bp64 & 0xFFFFFF) << 5, n)) memcpy(g_tmem + dst, src, n);
 }
 
 // Byte order of a draw's vertex arrays. Model files (.mod) carry GX-ready big-endian arrays; arrays the game builds
@@ -836,6 +851,7 @@ static bool ArraysHostOrder(u32 lo, const VtxFmt& f, int count, const u8* data, 
         u32 idx = pt == 2 ? v[0] : be16(v);
         if ((pt == 2 && idx == 0xFF) || (pt == 3 && idx == 0xFFFF)) continue;
         const u8* a = Phys(base) + idx * stride;
+        if (!HostOk(a, (size_t)f.posCnt * 4)) continue;
         for (int c = 0; c < f.posCnt; c++) {
             scoreBE += PlausibleF32(be32(a + c * 4));
             scoreLE += PlausibleF32(le32(a + c * 4));
@@ -1093,7 +1109,13 @@ void gxr_draw(int prim, int vat, int count, const u8* data) {
         u32 idx = type == 2 ? *p : be16(p);
         p += type == 2 ? 1 : 2;
         if ((type == 2 && idx == 0xFF) || (type == 3 && idx == 0xFFFF)) return nullptr;
-        return Phys(g_gx.cp[0xA0 + arr]) + idx * (g_gx.cp[0xB0 + arr] & 0xFF);
+        const u8* a = Phys(g_gx.cp[0xA0 + arr]) + idx * (g_gx.cp[0xB0 + arr] & 0xFF);
+        if (!HostOk(a, directSize > 0 ? (size_t)directSize : 4)) {
+            static int told;
+            if (told++ < 10) fprintf(stderr, "[gx] vertex array %d index %u at %p is outside Wii memory: skipped\n", arr, idx, a);
+            return nullptr;
+        }
+        return a;
     };
     for (int n = 0; n < count; n++) {
         Vtx& v = vs[n];
@@ -1539,10 +1561,11 @@ void ResolveCopies(int before) {
         if (const u8* m = it != g_efbCopies.end() ? (const u8*)p_mapBuffer(GL_PIXEL_PACK_BUFFER_, GL_READ_ONLY_) : nullptr) {
             std::vector<u8> small(m, m + (size_t)pc.tw * pc.th * 4);
             p_unmapBuffer(GL_PIXEL_PACK_BUFFER_);
-            EncodeCopy((u8*)Phys(pc.dst), pc.real, small, pc.tw, pc.th, pc.stride);
+            bool okDst = PhysOk("copy", pc.dst, it->second.bytes);
+            if (okDst) EncodeCopy((u8*)Phys(pc.dst), pc.real, small, pc.tw, pc.th, pc.stride);
             if (--it->second.pending <= 0) {
                 it->second.pending = 0;
-                it->second.ramSum = Checksum(Phys(pc.dst), it->second.bytes);
+                if (okDst) it->second.ramSum = Checksum(Phys(pc.dst), it->second.bytes);
             }
         } else if (it != g_efbCopies.end() && --it->second.pending < 0) {
             it->second.pending = 0;
@@ -1728,7 +1751,7 @@ bool GpuCopy(EfbCopy& c, u32 dst, int real, bool inten, int px0, int py0, int pw
     gxt_copy_end();
     xfb_bind_efb(ww, wh);
     c.bytes = (size_t)((tw + 7) & ~7) * ((th + 7) & ~7) * kCopyBpp[real] / 8;
-    if (!c.pending) c.ramSum = Checksum(Phys(dst), c.bytes);
+    if (!c.pending && PhysOk("copy", dst, c.bytes)) c.ramSum = Checksum(Phys(dst), c.bytes);
     gxr_state_dirty();
     return true;
 }
@@ -1886,10 +1909,11 @@ void gxr_copy(u32 bp52) {
                     int sx = (int)((x + 0.5f) * pw / tw), sy = (int)((y + 0.5f) * ph / th);
                     memcpy(&small[((size_t)y * tw + x) * 4], &out[((size_t)sy * pw + sx) * 4], 4);
                 }
-            EncodeCopy((u8*)Phys(dst), real, small, tw, th, g_gx.bp[0x4D] & 0x3FF);
+            if (PhysOk("copy", dst, (size_t)((tw + 7) & ~7) * ((th + 7) & ~7) * kCopyBpp[real] / 8))
+                EncodeCopy((u8*)Phys(dst), real, small, tw, th, g_gx.bp[0x4D] & 0x3FF);
         }
         c.bytes = (size_t)((tw + 7) & ~7) * ((th + 7) & ~7) * kCopyBpp[real] / 8;
-        c.ramSum = Checksum(Phys(dst), c.bytes);
+        if (PhysOk("copy", dst, c.bytes)) c.ramSum = Checksum(Phys(dst), c.bytes);
         if (NC_ENV("NICECRASH_COPYLOG") || g_frameNo == g_logFrame) {
             static int n;
             if (n++ < 40 || g_frameNo == g_logFrame)

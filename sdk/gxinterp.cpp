@@ -290,7 +290,8 @@ static size_t Run(const u8* p, size_t len, int depth) {
             u32 base = g_gx.cp[0xA0 + arr] & 0x3FFFFFFF, stride = g_gx.cp[0xB0 + arr] & 0xFF;
             u32 at = base + index * stride;
             if (g_raceCheck) RaceSee(Hash(2166136261u, RacePhys(at), n * 4), g_gx.cp[0xA0 + arr] + index * stride, 100);
-            if (at < 0x01800000u || (at >= 0x10000000u && at < 0x14000000u)) {
+            // The whole load inside MEM1 or MEM2 (only its start was checked before: a load at the end of MEM1 read past it).
+            if ((at < 0x01800000u && at + n * 4 <= 0x01800000u) || (at >= 0x10000000u && at + n * 4 <= 0x14000000u)) {
                 const u8* src = (const u8*)(uintptr_t)(at | 0x80000000u);
                 // Matrices the CPU writes are in host byte order (the port skips the Wii's swaps); a matrix from a
                 // big-endian file would read as implausible floats, so pick the order whose floats look real.

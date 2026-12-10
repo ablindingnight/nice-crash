@@ -167,6 +167,24 @@ static void APIENTRY GlDebugMessage(GLenum, GLenum type, GLuint id, GLenum sev, 
     port_trace("gl-debug", type, id);
 }
 
+// The swap interval: 1 = V-sync (display.vsync), 0 = off (also NICECRASH_NOVSYNC=1). A display slower than the game
+// (a TV or 4K mode at 50 or 30 Hz, a power-saving laptop panel at 48) gets V-sync off: it would hold every picture for
+// the display, and the game, which waits for its pictures, would run slow.
+static int SwapInterval() {
+    if (getenv("NICECRASH_NOVSYNC") || !host_cfg().vsync) return 0;
+    MONITORINFOEXA mi{};
+    mi.cbSize = sizeof mi;
+    DEVMODEA dm{};
+    dm.dmSize = sizeof dm;
+    if (GetMonitorInfoA(MonitorFromWindow(g_hwnd, MONITOR_DEFAULTTONEAREST), &mi) &&
+        EnumDisplaySettingsA(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 1 &&
+        dm.dmDisplayFrequency < 59) {
+        fprintf(stderr, "[vi] the display runs at %lu Hz, below the game's 60: V-sync off\n", dm.dmDisplayFrequency);
+        return 0;
+    }
+    return 1;
+}
+
 static void CreateGameWindow() {
     // Every wait in the game is a Sleep(1..4): without this, Windows 10 2004+ and 11 round each one up to the default
     // 15.6 ms timer tick for this process (another program's request no longer counts), and the retrace is noticed
@@ -242,8 +260,9 @@ static void CreateGameWindow() {
     // measured 2026-11-16: no frame-rate difference in the race, so the driver default stays).
     typedef BOOL(WINAPI * SwapIntervalFn)(int);
     // display.vsync (settings.ini; NICECRASH_NOVSYNC=1 also turns it off).
-    if (auto si = (SwapIntervalFn)(void*)wglGetProcAddress("wglSwapIntervalEXT"))
-        si(getenv("NICECRASH_NOVSYNC") || !host_cfg().vsync ? 0 : 1);
+    // A display slower than the game (a TV or 4K mode at 50 or 30 Hz, a power-saving laptop panel at 48): V-sync would
+    // hold every picture for the display, and the game, which waits for its pictures, would run slow. V-sync off there.
+    if (auto si = (SwapIntervalFn)(void*)wglGetProcAddress("wglSwapIntervalEXT")) si(SwapInterval());
     });
     QueryPerformanceFrequency(&g_freq);
     QueryPerformanceCounter(&g_last);
@@ -582,8 +601,7 @@ void sdk_vi_apply_display() {
     ApplyWindowMode(host_cfg().windowMode == 0);
     rt_run([] {
         typedef BOOL(WINAPI * SwapIntervalFn)(int);
-        if (auto si = (SwapIntervalFn)(void*)wglGetProcAddress("wglSwapIntervalEXT"))
-            si(getenv("NICECRASH_NOVSYNC") || !host_cfg().vsync ? 0 : 1);
+        if (auto si = (SwapIntervalFn)(void*)wglGetProcAddress("wglSwapIntervalEXT")) si(SwapInterval());
     });
 }
 

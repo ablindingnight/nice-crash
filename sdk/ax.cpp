@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include "sdk.h"
 #include "hostcfg.h"
 #include "settings.h"
@@ -182,21 +183,43 @@ const int kRing = kRate * 2;  // 2 s of stereo frames
 s16 g_ring[kRing * 2];
 long long g_wr, g_rd;         // stereo frames, increasing (64-bit: 32-bit ones overflow after 18 hours)
 CRITICAL_SECTION g_cs;
-HWAVEOUT g_wo;
+HWAVEOUT g_wo;     // the feeder thread's (closed and reopened when the device goes away)
+bool g_outOn;      // sound output started (the ring is filled from then on)
 const int kBuf = 1024, kNBuf = 4;
 WAVEHDR g_hdr[kNBuf];
 s16 g_bufs[kNBuf][kBuf * 2];
 FILE* g_wav;
 u32 g_wavFrames;
 
-void Fill(WAVEHDR* h) {
+// Kept between the two clocks: the mix follows the retraces (the performance counter), the sound card plays by its
+// own crystal. If the card is a little slow, sound would slowly fall behind the picture (up to the ring's 2 s); above
+// kHigh queued, one frame in kSkipEvery is dropped (0.8% faster, not audible) until it is back under kLow.
+const long long kHigh = kRate / 5, kLow = kRate / 10;  // 200 ms, 100 ms
+const int kSkipEvery = 128;
+bool g_trimming;
+int g_trims;
+
+bool Fill(WAVEHDR* h) {  // false: the device no longer takes buffers
     s16* d = (s16*)h->lpData;
     // audio.master (0-100), and silence while another window has the focus (audio.mute_unfocused, launched runs).
     const HostCfg& cfg = host_cfg();
     int gain = cfg.master * 256 / 100;
     if (cfg.muteUnfocused && !sdk_vi_has_focus()) gain = 0;
     EnterCriticalSection(&g_cs);
+    long long queued = g_wr - g_rd;
+    if (queued > kRate / 2) {  // half a second or more behind (the device was gone, a long stall): skip it at once
+        fprintf(stderr, "[ax] %lld ms of sound queued: skipped\n", queued * 1000 / kRate);
+        g_rd = g_wr - kLow;
+        queued = kLow;
+    }
+    if (!g_trimming && queued > kHigh) {
+        g_trimming = true;
+        if (g_trims++ < 5) fprintf(stderr, "[ax] %lld ms of sound queued: catching up\n", queued * 1000 / kRate);
+    } else if (g_trimming && queued < kLow) {
+        g_trimming = false;
+    }
     for (int i = 0; i < kBuf; i++) {
+        if (g_trimming && i % kSkipEvery == kSkipEvery - 1 && g_rd + 1 < g_wr) g_rd++;  // drop one frame
         if (g_rd < g_wr) {
             long r = (long)(g_rd % kRing);
             d[i * 2] = (s16)(g_ring[r * 2] * gain >> 8);
@@ -208,13 +231,59 @@ void Fill(WAVEHDR* h) {
     }
     LeaveCriticalSection(&g_cs);
     h->dwFlags &= ~WHDR_DONE;
-    waveOutWrite(g_wo, h, sizeof *h);
+    return waveOutWrite(g_wo, h, sizeof *h) == MMSYSERR_NOERROR;
 }
 
+bool OpenDevice();
+void CloseDevice() {
+    waveOutReset(g_wo);
+    for (int i = 0; i < kNBuf; i++) waveOutUnprepareHeader(g_wo, &g_hdr[i], sizeof g_hdr[i]);
+    waveOutClose(g_wo);
+    g_wo = nullptr;
+}
+
+// The feeder thread. A device that goes away (a USB or Bluetooth headset switched off, a monitor's speakers on a
+// cable pulled out) stops taking buffers or finishing them: the output is then reopened (the chosen device if it is
+// back, otherwise the system default), every 2 s until it works, instead of staying silent until a restart.
 DWORD WINAPI Feeder(void*) {
+    DWORD start = GetTickCount(), lastDone = start, lastTry = 0;
+    // Test hook, NICECRASH_AXLOSE=<seconds>: act as if the device went away then (once).
+    static DWORD loseAfter = getenv("NICECRASH_AXLOSE") ? (DWORD)(atof(getenv("NICECRASH_AXLOSE")) * 1000) : 0;
+    int sinceReopen = -1;  // buffers played since a reopen (logged once it is clearly working)
     for (;;) {
-        for (int i = 0; i < kNBuf; i++)
-            if (g_hdr[i].dwFlags & WHDR_DONE) Fill(&g_hdr[i]);
+        if (!g_wo) {
+            if (GetTickCount() - lastTry >= 2000) {
+                lastTry = GetTickCount();
+                if (OpenDevice()) {
+                    fprintf(stderr, "[ax] sound output reopened\n");
+                    lastDone = GetTickCount();
+                    sinceReopen = 0;
+                }
+            }
+            Sleep(50);
+            continue;
+        }
+        bool lost = false;
+        for (int i = 0; i < kNBuf && !lost; i++)
+            if (g_hdr[i].dwFlags & WHDR_DONE) {
+                lastDone = GetTickCount();
+                lost = !Fill(&g_hdr[i]);
+                if (sinceReopen >= 0 && ++sinceReopen == 100) {
+                    fprintf(stderr, "[ax] sound playing again\n");
+                    sinceReopen = -1;
+                }
+            }
+        if (!lost && GetTickCount() - lastDone > 1500) lost = true;  // nothing played for 1.5 s: stuck
+        if (loseAfter && GetTickCount() - start > loseAfter) {
+            loseAfter = 0;
+            lost = true;
+        }
+        if (lost) {
+            fprintf(stderr, "[ax] sound output lost: reopening\n");
+            CloseDevice();
+            lastTry = GetTickCount();
+            continue;
+        }
         Sleep(4);
     }
 }
@@ -250,6 +319,12 @@ void OpenOutput() {
         if (g_wav) WavHeader(g_wav, 0);
     }
     if (getenv("NICECRASH_MUTE")) return;
+    if (!OpenDevice()) fprintf(stderr, "[ax] no audio output device (trying again every 2 s)\n");
+    g_outOn = true;
+    CreateThread(nullptr, 0, Feeder, nullptr, 0, nullptr);
+}
+
+bool OpenDevice() {
     WAVEFORMATEX wf{};
     wf.wFormatTag = WAVE_FORMAT_PCM;
     wf.nChannels = 2;
@@ -260,7 +335,8 @@ void OpenOutput() {
     // audio.device: the launcher's choice by name (waveOut's device name, UTF-8); "default", an empty value or a
     // device that is no longer there: the system default (WAVE_MAPPER).
     UINT dev = WAVE_MAPPER;
-    if (const char* want = Settings_Get("audio.device")) {
+    static const std::string wantName = Settings_Get("audio.device");  // read once, on the game thread (first open)
+    if (const char* want = wantName.c_str()) {
         if (*want && strcmp(want, "default") != 0) {
             UINT n = waveOutGetNumDevs();
             for (UINT i = 0; i < n; i++) {
@@ -278,17 +354,17 @@ void OpenOutput() {
     }
     if (waveOutOpen(&g_wo, dev, &wf, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR &&
         (dev == WAVE_MAPPER || waveOutOpen(&g_wo, WAVE_MAPPER, &wf, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR)) {
-        sdk_log("ax: no audio output device");
         g_wo = nullptr;
-        return;
+        return false;
     }
     for (int i = 0; i < kNBuf; i++) {
+        g_hdr[i] = WAVEHDR{};
         g_hdr[i].lpData = (LPSTR)g_bufs[i];
         g_hdr[i].dwBufferLength = sizeof g_bufs[i];
         waveOutPrepareHeader(g_wo, &g_hdr[i], sizeof g_hdr[i]);
         g_hdr[i].dwFlags |= WHDR_DONE;
     }
-    CreateThread(nullptr, 0, Feeder, nullptr, 0, nullptr);
+    return true;
 }
 
 void Push(const s32* acc, int n) {
@@ -305,7 +381,7 @@ void Push(const s32* acc, int n) {
             fflush(g_wav);
         }
     }
-    if (!g_wo) return;
+    if (!g_outOn) return;
     EnterCriticalSection(&g_cs);
     if (g_wr - g_rd > kRing - n) g_rd = g_wr - (kRing - n);  // overrun: drop the oldest
     for (int i = 0; i < n; i++) {
