@@ -59,6 +59,7 @@ const Def kDefs[] = {
     {"controls.steer_curve", "smooth", 0, nullptr},
     {"controls.invert_steer", "0", 0, nullptr},
     {"controls.rumble", "1", 0, nullptr},
+    {"controls.nintendo_layout", "0", 0, nullptr},  // Switch 2 Pro: buttons by their letters, not position
     // Button mappings (lib/bindings.h).
     {"controls.key_gas", "2,Num2,Slash", kRestart, nullptr},
     {"controls.key_brake", "1,Num1,Period", kRestart, nullptr},

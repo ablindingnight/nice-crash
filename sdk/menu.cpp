@@ -364,6 +364,8 @@ void BuildRows() {
                              {{"stick", "Stick", "The left stick and the keys steer."},
                               {"motion", "Tilt the pad", "PS4 pad or Switch 2 Pro (USB): tilt it like a wheel to steer, its front up or down to lean. L3 + R3 resets level."}}});
     controls.rows.push_back({"Rumble", "controls.rumble", kToggle, "Controller vibration when the truck hits and lands.", {}});
+    controls.rows.push_back({"Nintendo button layout", "controls.nintendo_layout", kToggle,
+                             "Switch 2 Pro: the button printed A acts as A. Off: by position, like an Xbox pad.", {}});
     controls.rows.push_back({"Stick dead zone", "controls.deadzone", kSlider,
                              "How far the stick moves before the truck steers. Raise it if the truck drifts.", {}, 0, 40, 5});
     controls.rows.push_back({"Invert steering", "controls.invert_steer", kToggle, "Swap left and right on the stick.", {}});

@@ -1461,6 +1461,8 @@ void PageControls() {
     SegRow(L"Steering curve", "controls.steer_curve", {{"linear", L"Linear"}, {"smooth", L"Smooth"}, {"sharp", L"Sharp"}});
     ToggleRow(L"Invert steering", "controls.invert_steer");
     ToggleRow(L"Rumble", "controls.rumble");
+    ToggleRow(L"Nintendo button layout", "controls.nintendo_layout",
+              L"Switch 2 Pro: the button printed A acts as A. Off: by position, like an Xbox pad.");
     SubHead(L"Buttons");
     Text(L"KEYBOARD", F_DISPLAY_CAPS, 12, kCtlX + 92, g_rowY - 22, col::dim, CENTER, 0.24f);
     Text(L"GAMEPAD", F_DISPLAY_CAPS, 12, kCtlX + 292, g_rowY - 22, col::dim, CENTER, 0.24f);

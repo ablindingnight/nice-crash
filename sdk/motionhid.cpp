@@ -23,6 +23,7 @@
 
 #include "motion.h"
 #include "motionsw2.h"
+#include "settings.h"
 
 namespace {
 
@@ -44,6 +45,13 @@ struct DevIfDetailW {
 typedef void(WINAPI* GetHidGuidFn)(GUID*);
 typedef BOOLEAN(WINAPI* GetAttributesFn)(HANDLE, HiddAttributes*);
 typedef BOOLEAN(WINAPI* GetFeatureFn)(HANDLE, PVOID, ULONG);
+typedef BOOLEAN(WINAPI* GetPreparsedFn)(HANDLE, PVOID*);
+typedef BOOLEAN(WINAPI* FreePreparsedFn)(PVOID);
+struct HidpCaps {
+    USHORT Usage, UsagePage, InputReportByteLength, OutputReportByteLength, FeatureReportByteLength, Reserved[17];
+    USHORT NumberCaps[10];
+};
+typedef LONG(WINAPI* GetCapsFn)(PVOID, HidpCaps*);
 typedef HANDLE(WINAPI* GetClassDevsFn)(const GUID*, PCWSTR, HWND, DWORD);
 typedef BOOL(WINAPI* EnumIfFn)(HANDLE, PVOID, const GUID*, DWORD, DevIfData*);
 typedef BOOL(WINAPI* IfDetailFn)(HANDLE, DevIfData*, DevIfDetailW*, DWORD, PDWORD, PVOID);
@@ -52,6 +60,9 @@ typedef BOOL(WINAPI* DestroyListFn)(HANDLE);
 GetHidGuidFn pGetHidGuid;
 GetAttributesFn pGetAttributes;
 GetFeatureFn pGetFeature;
+GetPreparsedFn pGetPreparsed;
+FreePreparsedFn pFreePreparsed;
+GetCapsFn pGetCaps;
 GetClassDevsFn pGetClassDevs;
 EnumIfFn pEnumIf;
 IfDetailFn pIfDetail;
@@ -65,6 +76,9 @@ bool LoadApis() {
         pGetHidGuid = (GetHidGuidFn)GetProcAddress(h, "HidD_GetHidGuid");
         pGetAttributes = (GetAttributesFn)GetProcAddress(h, "HidD_GetAttributes");
         pGetFeature = (GetFeatureFn)GetProcAddress(h, "HidD_GetFeature");
+        pGetPreparsed = (GetPreparsedFn)GetProcAddress(h, "HidD_GetPreparsedData");
+        pFreePreparsed = (FreePreparsedFn)GetProcAddress(h, "HidD_FreePreparsedData");
+        pGetCaps = (GetCapsFn)GetProcAddress(h, "HidP_GetCaps");
         pGetClassDevs = (GetClassDevsFn)GetProcAddress(s, "SetupDiGetClassDevsW");
         pEnumIf = (EnumIfFn)GetProcAddress(s, "SetupDiEnumDeviceInterfaces");
         pIfDetail = (IfDetailFn)GetProcAddress(s, "SetupDiGetDeviceInterfaceDetailW");
@@ -93,6 +107,13 @@ float g_gravSign = 0;                    // +1 or -1 once learnt
 float g_gyroSign[3] = {0, 0, 0};         // learnt per axis (0 = not yet)
 double g_agree[3];                       // evidence: sum of gyro rate x gravity-angle rate
 
+// A second handle on the open pad for output reports (rumble, light bar): the reader's synchronous ReadFile would
+// otherwise hold every write until the next input report.
+HANDLE g_out = INVALID_HANDLE_VALUE;
+USHORT g_outLen = 0;
+bool g_outBt = false;  // the DS4 is on Bluetooth (report 0x11 with a CRC)
+std::atomic<int> g_rumbleWant{0}, g_rumbleSent{-1};
+
 HANDLE OpenFirstPad(Kind* kind) {
     *kind = NONE;
     if (!LoadApis()) return INVALID_HANDLE_VALUE;
@@ -119,6 +140,19 @@ HANDLE OpenFirstPad(Kind* kind) {
                 if (pGetAttributes(h, &a) && KindOf(a.VendorID, a.ProductID) != NONE) {
                     found = h;
                     *kind = KindOf(a.VendorID, a.ProductID);
+                    g_outLen = 0;
+                    PVOID pp = nullptr;
+                    if (pGetPreparsed && pGetCaps && pFreePreparsed && pGetPreparsed(h, &pp)) {
+                        HidpCaps c{};
+                        if (pGetCaps(pp, &c) == 0x110000 /* HIDP_STATUS_SUCCESS */) {
+                            g_outLen = c.OutputReportByteLength;
+                            g_outBt = c.InputReportByteLength > 64;  // a Bluetooth DS4 has 547-byte reports
+                        }
+                        pFreePreparsed(pp);
+                    }
+                    g_out = CreateFileW(det->DevicePath, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                        nullptr, OPEN_EXISTING, 0, nullptr);
+                    g_rumbleSent = -1;  // send the light bar (and the current rumble) to the new pad
                 }
                 else CloseHandle(h);
             }
@@ -135,6 +169,41 @@ HANDLE OpenFirstPad(Kind* kind) {
         pGetFeature(found, f, 37);
     }
     return found;
+}
+
+unsigned Crc32(const unsigned char* p, size_t n, unsigned c = 0xFFFFFFFFu) {
+    for (size_t i = 0; i < n; i++) {
+        c ^= p[i];
+        for (int k = 0; k < 8; k++) c = c >> 1 ^ (0xEDB88320u & (0u - (c & 1)));
+    }
+    return c;
+}
+
+// DualShock 4 output: both motors and the light bar (Nice Crash orange). USB report 0x05; Bluetooth report 0x11 with
+// a CRC-32 over 0xA2 + the report. DS4s only: the Switch 2 Pro's rumble format is not wired up yet.
+void Ds4Output(bool rumble) {
+    if (g_out == INVALID_HANDLE_VALUE || !g_outLen || g_outLen > 128) return;
+    unsigned char b[128] = {};
+    unsigned char strong = rumble ? 150 : 0, weak = rumble ? 150 : 0;
+    if (!g_outBt) {
+        b[0] = 0x05;
+        b[1] = 0x07;  // motors, light bar, flash
+        b[4] = weak;
+        b[5] = strong;
+        b[6] = 255, b[7] = 110, b[8] = 0;
+    } else {
+        b[0] = 0x11;
+        b[1] = 0xC0;  // HID + CRC
+        b[3] = 0x07;
+        b[6] = weak;
+        b[7] = strong;
+        b[8] = 255, b[9] = 110, b[10] = 0;
+        unsigned char a2 = 0xA2;
+        unsigned c = ~Crc32(b, 74, Crc32(&a2, 1));
+        b[74] = c & 0xFF, b[75] = c >> 8 & 0xFF, b[76] = c >> 16 & 0xFF, b[77] = c >> 24 & 0xFF;
+    }
+    DWORD put = 0;
+    WriteFile(g_out, b, g_outLen, &put, nullptr);
 }
 
 float I16(const unsigned char* p) { return (float)(short)(p[0] | p[1] << 8); }
@@ -187,10 +256,17 @@ void Reader() {
         if (!ReadFile(h, buf, sizeof buf, &got, nullptr) || got < 25) {
             CloseHandle(h);  // unplugged or switched off
             h = INVALID_HANDLE_VALUE;
+            if (g_out != INVALID_HANDLE_VALUE) CloseHandle(g_out);
+            g_out = INVALID_HANDLE_VALUE;
             sw2_stop(sw2);
             sw2 = nullptr;
             g_have = false;
             continue;
+        }
+        if (kind == DS4 && g_rumbleWant != g_rumbleSent) {
+            int want = g_rumbleWant;
+            Ds4Output(want != 0);
+            g_rumbleSent = want;
         }
         float gyro[3], grav[3];
         bool recentre;
@@ -211,7 +287,15 @@ void Reader() {
                 // byte 7 D-pad down/up/right/left, L, ZL. Sticks: 12 bits each, centre ~2048, up = larger.
                 auto bit = [&](int byte, int mask, unsigned short x) { return (buf[byte] & mask) ? x : 0; };
                 PadReport p{};
-                p.buttons = bit(5, 0x04, 0x1000) | bit(5, 0x08, 0x2000) | bit(5, 0x01, 0x4000) | bit(5, 0x02, 0x8000) |
+                // controls.nintendo_layout: by the printed letters (A on the right acts as A) instead of by position.
+                static int byLabel = 0;
+                static DWORD readAt = 0;
+                if (!readAt || GetTickCount() - readAt > 2000) {
+                    byLabel = Settings_GetInt("controls.nintendo_layout");
+                    readAt = GetTickCount();
+                }
+                p.buttons = (byLabel ? bit(5, 0x08, 0x1000) | bit(5, 0x04, 0x2000) | bit(5, 0x02, 0x4000) | bit(5, 0x01, 0x8000)
+                                     : bit(5, 0x04, 0x1000) | bit(5, 0x08, 0x2000) | bit(5, 0x01, 0x4000) | bit(5, 0x02, 0x8000)) |
                             bit(5, 0x40, 0x0200) | bit(7, 0x40, 0x0100) | bit(6, 0x02, 0x0010) | bit(6, 0x01, 0x0020) |
                             bit(6, 0x08, 0x0040) | bit(6, 0x04, 0x0080) | bit(7, 0x02, 0x0001) | bit(7, 0x01, 0x0002) |
                             bit(7, 0x08, 0x0004) | bit(7, 0x04, 0x0008);
@@ -279,6 +363,10 @@ void sdk_motion_start() {
     std::call_once(started, [] {
         g_running = true;
         std::thread(Reader).detach();
+        // A DS4 keeps rumbling until told to stop: stop it when the game closes mid-rumble.
+        atexit([] {
+            if (g_rumbleSent > 0) Ds4Output(false);
+        });
     });
 }
 
@@ -298,3 +386,5 @@ bool sdk_motion_poll(int chan, MotionSample* s) {
     *s = g_latest;
     return true;
 }
+
+void sdk_motion_rumble(bool on) { g_rumbleWant = on ? 1 : 0; }

@@ -951,7 +951,8 @@ void WPADControlMotor(s32 chan, u32 on) {
     EnterCriticalSection(&g_padLock);
     Slot sl = g_slotsPub[chan];
     LeaveCriticalSection(&g_padLock);
-    if (sl.kind != 1 || !p_XInputSetState) return;  // DirectInput pads: no rumble yet
+    if (chan == 0) sdk_motion_rumble(on != 0);  // a PS4 pad (read by sdk/motionhid.cpp), whatever its slot
+    if (sl.kind != 1 || !p_XInputSetState) return;  // other DirectInput pads: no rumble yet
     XVibration v{on ? (WORD)36000 : (WORD)0, on ? (WORD)36000 : (WORD)0};
     p_XInputSetState((DWORD)sl.index, &v);
 }
