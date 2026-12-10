@@ -17,7 +17,8 @@ Bring your own disc: **no game files are included**. Everything is read from you
   (right-click the game > Convert File > ISO or RVZ) and pick that file. Other regions don't work yet;
 - Windows 10 or 11 (64-bit) with any graphics card or laptop graphics from the last ten years (OpenGL 3.0);
 - about 1 GB of free disk space;
-- a game controller (Xbox-style) or the keyboard.
+- a game controller (Xbox-style) or the keyboard. From v0.4 also PlayStation 4 pads (USB or Bluetooth) and the
+  Switch 2 Pro Controller (USB).
 
 **First run** (about a minute, once)
 1. Download the latest zip from **[Releases](https://github.com/ablindingnight/nice-crash/releases)** and unzip it
@@ -35,12 +36,18 @@ Bring your own disc: **no game files are included**. Everything is read from you
 **Controls** (keyboard, Wii Remote held sideways): `2` accelerate, `1` brake, Left/Right or A/D steer, Up turbo,
 Shift+Up/Down lean, Space = A, Enter = HOME menu. A gamepad works too, and everything can be changed in Settings.
 
+**Tilt steering** (from v0.4): with a PlayStation 4 pad or a Switch 2 Pro Controller, set Controls > *Steer with* to **Tilt the
+pad** and steer by tilting it like a steering wheel, as with the Wii Remote (its front up or down leans the truck in
+the air; both sticks pressed together reset level). A PS4 pad also rumbles with the game.
+
 | Graphics | Controls |
 | --- | --- |
 | ![Graphics settings](docs/images/launcher-graphics.png) | ![Controls settings](docs/images/launcher-controls.png) |
 
-**If something goes wrong**: the launcher's **Logs** page lists every run, and *Save report* makes a folder with the log
-and your settings (your user name is removed). Nothing is ever sent anywhere.
+**If something goes wrong**: see **[Common problems](docs/COMMON_PROBLEMS.md)**. The launcher's **Logs** page lists
+every run, and *Save report* makes a folder with the log and your settings (your user name is removed). From v0.4, in the
+game, Esc > System > **Measure performance** saves a report of how fast it runs on your PC. Nothing is ever sent anywhere;
+from v0.4 the launcher only asks GitHub whether a newer version is out (Settings > Builds turns that off).
 
 ## What's in the download
 The launcher, the game (`NiceCrashGame.exe`, compiled from the decompilation and the port source here), a disc-image

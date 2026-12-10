@@ -1,0 +1,81 @@
+# Common problems
+
+Quick fixes for things players run into. If yours isn't here, open the launcher's **Logs** page, press **Copy report**
+and paste it into a [bug report](https://github.com/ablindingnight/nice-crash/issues/new?template=bug_report.md). The
+report leaves out your Windows user name, and nothing is ever sent anywhere by Nice Crash itself.
+
+## Getting started
+
+**Windows says "Windows protected your PC".**
+Nice Crash isn't signed by a company, so SmartScreen doesn't know it yet. Click *More info* > *Run anyway*.
+
+**The launcher says my disc isn't the right one.**
+Only the **USA** disc (game ID **REXE01**) works so far. European and Japanese discs have a different game file inside
+and aren't supported yet. Check the ID in Dolphin's game list.
+
+**"This NKit image can't be read".**
+Convert it in Dolphin: right-click the game > *Convert File* > ISO or RVZ, then pick the new file.
+
+**v0.3: setup stops at "Couldn't start import.exe" or "dtk.exe is missing", or the game says "couldn't read
+main.dol".**
+Your Windows user name or the folder you unzipped into has an accent or non-Latin letters (José, Zoë, 名前). Fixed in
+v0.4. With v0.3, unzip into a plain folder like `C:\Games\NiceCrash`. That's enough when only the folder name was the
+problem. If your Windows user name has such letters, v0.3 can't work around it (its settings folder is always under your
+user name): please use v0.4.
+
+## Picture and speed
+
+**Black screen, or the game closes at once.**
+Update your graphics driver from NVIDIA, AMD or Intel's own site (not Windows Update). Nice Crash needs OpenGL 3.0,
+which every graphics card and laptop chip from the last ten years has.
+
+**Laptop: the game is slow.**
+Laptops with two graphics chips should pick the faster one by themselves. If yours doesn't, set Nice Crash's two exes
+(`NiceCrash.exe`, `NiceCrashGame.exe`) to *High performance* in Windows Settings > System > Display > Graphics.
+
+**Races don't hold 60 fps.**
+Try the **Low** or **Medium** graphics preset and turn MSAA off. To help fix it, run **Measure performance** (Esc in
+the game > System) during a race and attach the report it saves in the logs folder.
+
+**The frame counter shows about 30 over Remote Desktop.**
+That's Remote Desktop's own limit. Turn V-sync off to see the real number, or play on the PC's own screen.
+
+**The picture has black bars.**
+The game is drawn at its real 16:9 (or 4:3) shape, so a 21:9 or 16:10 screen shows bars at the sides or top. Nothing
+is cut off or stretched.
+
+**The game window opened off-screen.**
+In the launcher, open Settings > **Display** and press *Reset this page*.
+
+## Controllers
+
+**My controller does nothing.**
+- Xbox pads, and most pads that work in other Windows games, are picked up by themselves. Plug the pad in before
+  starting the game, or wait a second after plugging it in.
+- If Steam is open, its controller settings can hide or change a pad. Try with Steam closed.
+- Every button can be changed in the launcher's **Controls** page.
+
+**PlayStation 4 pad.** Works over USB or Bluetooth (v0.4: also rumble, an orange light bar, and tilt steering).
+
+**Switch 2 Pro Controller (v0.4).** Use the USB cable: Windows can't use it over Bluetooth. Its buttons work by
+position like an Xbox pad; turn on **Nintendo button layout** in Controls to have the button printed A act as A.
+
+**Tilt steering (v0.4).** Controls > **Steer with: Tilt the pad** (a PS4 pad, or a Switch 2 Pro over USB). Hold the
+pad like a steering wheel. Press both sticks at once to make the way you're holding it count as level. If left and
+right are swapped, turn on **Invert steering**.
+
+## Sound
+
+**No sound.**
+Check the launcher's **Audio** page (the output device and the volume) and that the game isn't muted in Windows'
+volume mixer. With *Mute in the background* on, the game is silent while another window is in front.
+
+## Saves
+
+**Where are my saves? Can I get an old one back?**
+Saves live in `%LOCALAPPDATA%\NiceCrash\nand`, outside the download folder, so a new version keeps them. The game
+keeps your last 10 saves: the launcher's **Game files** page can restore one.
+
+**Moving to a new version.**
+Unzip the new version into a new folder and start it. Saves, settings and your unpacked disc carry over; the old
+folder can be deleted.
