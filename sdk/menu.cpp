@@ -368,6 +368,8 @@ void BuildRows() {
     controls.rows.push_back({"Rumble", "controls.rumble", kToggle, "Controller vibration when the truck hits and lands.", {}});
     controls.rows.push_back({"Nintendo button layout", "controls.nintendo_layout", kToggle,
                              "Switch 2 Pro: the button printed A acts as A. Off: by position, like an Xbox pad.", {}});
+    controls.rows.push_back({"Hide doubled pads", "controls.hide_doubles", kToggle,
+                             "One pad drives two players (DS4Windows, Steam)? On: other pads are ignored while an Xbox-type pad is connected.", {}});
     controls.rows.push_back({"Stick dead zone", "controls.deadzone", kSlider,
                              "How far the stick moves before the truck steers. Raise it if the truck drifts.", {}, 0, 40, 5});
     controls.rows.push_back({"Invert steering", "controls.invert_steer", kToggle, "Swap left and right on the stick.", {}});

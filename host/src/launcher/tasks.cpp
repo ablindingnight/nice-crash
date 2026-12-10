@@ -24,6 +24,38 @@ static std::wstring W(const std::string& s) {
     MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), &w[0], n);
     return w;
 }
+// CreateProcessW passing the child only its own standard handles (si's), not every inheritable handle the launcher
+// has open: otherwise a game started while Enhance runs would hold Enhance's output pipe, and the launcher would wait
+// for that pipe to close until the game exits (2026-12-09 review finding 10).
+static BOOL StartProcess(const wchar_t* app, wchar_t* cmd, DWORD flags, void* env, const wchar_t* cwd,
+                         const STARTUPINFOW& si, PROCESS_INFORMATION* pi) {
+    HANDLE list[3];
+    int n = 0;
+    for (HANDLE h : {si.hStdInput, si.hStdOutput, si.hStdError}) {
+        if (!h || h == INVALID_HANDLE_VALUE) continue;
+        bool dup = false;
+        for (int i = 0; i < n; i++) dup = dup || list[i] == h;
+        if (!dup) list[n++] = h;
+    }
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+    std::string mem(size, 0);
+    STARTUPINFOEXW sx{};
+    sx.StartupInfo = si;
+    sx.StartupInfo.cb = sizeof sx;
+    sx.lpAttributeList = (LPPROC_THREAD_ATTRIBUTE_LIST)&mem[0];
+    bool listed = n > 0 && InitializeProcThreadAttributeList(sx.lpAttributeList, 1, 0, &size) &&
+                  UpdateProcThreadAttribute(sx.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, list,
+                                            n * sizeof(HANDLE), nullptr, nullptr);
+    BOOL ok = listed ? CreateProcessW(app, cmd, nullptr, nullptr, TRUE, flags | EXTENDED_STARTUPINFO_PRESENT, env, cwd,
+                                      &sx.StartupInfo, pi)
+                     : CreateProcessW(app, cmd, nullptr, nullptr, TRUE, flags, env, cwd, (STARTUPINFOW*)&si, pi);
+    DWORD e = GetLastError();
+    if (n > 0 && size) DeleteProcThreadAttributeList(sx.lpAttributeList);
+    SetLastError(e);
+    return ok;
+}
+
 static std::string A(const std::wstring& w) {
     if (w.empty()) return "";
     int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
@@ -178,14 +210,14 @@ static int Dtk(const std::string& args, std::string* out = nullptr) {
     GetTempFileNameA(tmp, "dtk", 0, log);
     SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
     HANDLE h = CreateFileA(log, GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY, nullptr);
-    STARTUPINFOA si{};
+    STARTUPINFOW si{};
     si.cb = sizeof si;
     si.dwFlags = STARTF_USESTDHANDLES;
     si.hStdOutput = si.hStdError = h;
     PROCESS_INFORMATION pi{};
-    std::string cmd = "\"" + dtk + "\" " + args;
+    std::wstring cmd = W("\"" + dtk + "\" " + args);
     DWORD code = (DWORD)-1;
-    if (CreateProcessA(nullptr, &cmd[0], nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+    if (StartProcess(nullptr, &cmd[0], CREATE_NO_WINDOW, nullptr, nullptr, si, &pi)) {
         WaitForSingleObject(pi.hProcess, INFINITE);
         GetExitCodeProcess(pi.hProcess, &code);
         CloseHandle(pi.hProcess);
@@ -823,9 +855,8 @@ static int RunCapture(const std::wstring& cmd, const std::string& cwd,
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION li{};
     li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li, sizeof li);
-    BOOL ok = CreateProcessW(nullptr, &c[0], nullptr, nullptr, TRUE,
-                             CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED, (void*)envb.c_str(),
-                             wcwd.empty() ? nullptr : wcwd.c_str(), &si, &pi);
+    BOOL ok = StartProcess(nullptr, &c[0], CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED,
+                           (void*)envb.c_str(), wcwd.empty() ? nullptr : wcwd.c_str(), si, &pi);
     CloseHandle(wr);
     CloseHandle(nul);
     if (!ok) {
@@ -1576,7 +1607,7 @@ std::wstring DescribeExit(unsigned code) {
     case 95: return L"Stopped: no disc configured";
     case 96: return L"Stopped: the game reported a fatal error";
     case 97: return L"Stopped: the game panicked";
-    case 98: return L"Stopped: couldn't set up the Wii memory map";
+    case 98: return L"Stopped: couldn't set up the Wii memory map (another program may be in the way: see the log)";
     case 99: return L"Stopped: reached a part of the port not written yet";
     }
     if (code >= 0xC0000000) swprintf(b, 96, L"Crashed (0x%08X)", code);
@@ -1683,8 +1714,9 @@ bool StartGame(std::string& err) {
     std::wstring cmd = Quote(W(exe)), envb = EnvBlock(env);
     std::string root = RepoRoot();
     std::wstring cwd = W(root.empty() ? ExeDir() : root);  // the game's debug outputs are relative to the checkout
-    BOOL ok = CreateProcessW(W(exe).c_str(), &cmd[0], nullptr, nullptr, TRUE,
-                             CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, (void*)envb.c_str(), cwd.c_str(), &si, &pi);
+    std::wstring wexe = W(exe);
+    BOOL ok = StartProcess(wexe.c_str(), &cmd[0], CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, (void*)envb.c_str(),
+                           cwd.c_str(), si, &pi);
     DWORD e = GetLastError();
     if (out != INVALID_HANDLE_VALUE) CloseHandle(out);
     CloseHandle(nul);

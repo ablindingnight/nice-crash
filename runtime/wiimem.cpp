@@ -8,6 +8,7 @@
 // arena functions hand out these ranges to the game's heaps.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <psapi.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -17,24 +18,43 @@ static void Put32(u32 addr, u32 v) { *(volatile u32*)(uintptr_t)addr = v; }
 
 bool g_wiimemOk;
 
-static void Fail(const char* what, u32 addr) {
+static void Fail(const char* what, u32 addr, u32 size) {
+    DWORD err = GetLastError();
     fprintf(stderr, "[wiimem] could not map %s at 0x%08X (error %lu). The exe must be 32-bit, /LARGEADDRESSAWARE, "
-                    "/DYNAMICBASE:NO, on 64-bit Windows.\n", what, addr, GetLastError());
+                    "/DYNAMICBASE:NO, on 64-bit Windows.\n", what, addr, err);
+    // Usually something else got there first: a DLL another program puts into every process (antivirus, overlays,
+    // screen recorders). Name it, so the player knows what to close or to exclude Nice Crash from.
+    for (u32 a = addr; a - addr < size;) {
+        MEMORY_BASIC_INFORMATION mi;
+        if (!VirtualQuery((void*)(uintptr_t)a, &mi, sizeof mi)) break;
+        if (mi.State != MEM_FREE) {
+            char name[MAX_PATH] = "";
+            if (!GetModuleFileNameA((HMODULE)mi.AllocationBase, name, sizeof name))
+                K32GetMappedFileNameA(GetCurrentProcess(), mi.BaseAddress, name, sizeof name);
+            fprintf(stderr, "[wiimem] 0x%08X is already used by %s\n", a,
+                    name[0] ? name : (mi.Type == MEM_IMAGE ? "a program file" : "memory another program put there"));
+            break;
+        }
+        u32 next = (u32)((uintptr_t)mi.BaseAddress + mi.RegionSize);
+        if (next <= a) break;
+        a = next;
+    }
+    fflush(stderr);
     exit(98);
 }
 
 static void MapTwice(const char* what, u32 cached, u32 uncached, u32 size) {
     HANDLE sec = CreateFileMappingA(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, size, nullptr);
-    if (!sec) Fail(what, cached);
+    if (!sec) Fail(what, cached, size);
     if (MapViewOfFileEx(sec, FILE_MAP_ALL_ACCESS, 0, 0, size, (void*)(uintptr_t)cached) != (void*)(uintptr_t)cached)
-        Fail(what, cached);
+        Fail(what, cached, size);
     if (MapViewOfFileEx(sec, FILE_MAP_ALL_ACCESS, 0, 0, size, (void*)(uintptr_t)uncached) != (void*)(uintptr_t)uncached)
-        Fail(what, uncached);
+        Fail(what, uncached, size);
 }
 
 static void MapPlain(const char* what, u32 addr, u32 size) {
     if (VirtualAlloc((void*)(uintptr_t)addr, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) != (void*)(uintptr_t)addr)
-        Fail(what, addr);
+        Fail(what, addr, size);
 }
 
 __attribute__((constructor(102))) static void MapWiiMemory() {

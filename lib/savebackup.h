@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <string>
 #include <vector>
@@ -42,7 +43,8 @@ inline bool Load(const std::string& dir, Files& out, std::string* when = nullptr
     bool ok = true;
     do {
         std::string n = fd.cFileName;
-        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || (n.size() > 4 && n.substr(n.size() - 4) == ".tmp")) continue;
+        auto endsWith = [&n](const char* e) { size_t k = strlen(e); return n.size() > k && n.compare(n.size() - k, k, e) == 0; };
+        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || endsWith(".tmp") || endsWith(".nctmp")) continue;
         FILE* f = fopen((dir + "\\" + n).c_str(), "rb");
         if (!f || fd.nFileSizeHigh || fd.nFileSizeLow > (16u << 20)) {
             if (f) fclose(f);
@@ -167,12 +169,25 @@ inline bool Restore(const std::string& name, std::string& err) {
         err = "Your current save couldn't be backed up, so nothing was changed.";
         return false;
     }
-    CreateDirectoryA(SaveDir().c_str(), nullptr);
-    for (auto& kv : f)
-        if (!Put(SaveDir() + "\\" + kv.first, kv.second)) {
-            err = "The backup couldn't be put back in full. Try again.";
-            return false;
-        }
+    // All or nothing: the backup is written whole into a new folder, which then takes the save folder's place (two
+    // renames). A failure on the way leaves the save as it was, never a mix of old and restored files.
+    std::string dir = SaveDir(), fresh = dir + "_restoring", old = dir + "_replaced";
+    RemoveFolder(fresh);
+    RemoveFolder(old);
+    bool ok = CreateDirectoryA(fresh.c_str(), nullptr) != 0;
+    for (auto& kv : f) ok = ok && Put(fresh + "\\" + kv.first, kv.second);
+    bool had = GetFileAttributesA(dir.c_str()) != INVALID_FILE_ATTRIBUTES;
+    if (ok && had && !MoveFileA(dir.c_str(), old.c_str())) ok = false;
+    if (ok && !MoveFileA(fresh.c_str(), dir.c_str())) {
+        if (had) MoveFileA(old.c_str(), dir.c_str());
+        ok = false;
+    }
+    if (!ok) {
+        RemoveFolder(fresh);
+        err = "The backup couldn't be put back, so nothing was changed. Try again.";
+        return false;
+    }
+    if (had) RemoveFolder(old);
     return true;
 }
 

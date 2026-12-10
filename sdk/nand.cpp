@@ -4,6 +4,7 @@
 // callback before returning. Result codes follow the SDK (revolution/nand/nand.h).
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <io.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -42,6 +43,10 @@ struct NANDCommandBlock {
 };
 
 FILE* g_fds[16];
+// A file opened for writing is written as a copy, <name>.nctmp, which replaces the save only when the game closes it
+// complete: a crash, power cut or quit in the middle leaves the last whole save, not a torn one (review finding 9).
+std::string g_commitTo[16];
+const char* const kTmp = ".nctmp";
 
 std::string Home() {
     static std::string home;
@@ -54,6 +59,16 @@ std::string Home() {
             sdk_log("NAND folder [%s] cannot be created (error %lu): saves will fail", home.c_str(), GetLastError());
         else
             sdk_log("NAND folder %s", home.c_str());
+        // A copy left by a run that stopped mid-write: the save it was meant to replace is still whole.
+        WIN32_FIND_DATAA fd;
+        HANDLE h = FindFirstFileA((home + "\\*" + kTmp).c_str(), &fd);
+        if (h != INVALID_HANDLE_VALUE) {
+            do {
+                DeleteFileA((home + "\\" + fd.cFileName).c_str());
+                sdk_log("unfinished save write %s discarded", fd.cFileName);
+            } while (FindNextFileA(h, &fd));
+            FindClose(h);
+        }
         int b = savebackup::AtGameStart();
         if (b) sdk_log(b > 0 ? "save backed up to %s" : "the save could not be backed up to %s", savebackup::Dir().c_str());
     }
@@ -115,12 +130,21 @@ s32 NANDOpen(const char* path, NANDFileInfo* info, u8 mode) {
     int fd = 0;
     while (fd < 16 && g_fds[fd]) fd++;
     if (fd == 16) return NAND_RESULT_MAXFD;
-    FILE* f = fopen(p.c_str(), mode == 1 ? "rb" : "r+b");  // 1 = read, 2 = write, 3 = read/write
+    std::string open = p;
+    if (mode != 1) {  // 1 = read, 2 = write, 3 = read/write: writes go to a copy (g_commitTo)
+        open = p + kTmp;
+        if (!CopyFileA(p.c_str(), open.c_str(), FALSE)) {
+            sdk_log("NANDOpen %s (mode %d): cannot copy to %s (error %lu)", path, mode, open.c_str(), GetLastError());
+            return NAND_RESULT_ACCESS;
+        }
+    }
+    FILE* f = fopen(open.c_str(), mode == 1 ? "rb" : "r+b");
     if (!f) {
         sdk_log("NANDOpen %s (mode %d): cannot open %s", path, mode, p.c_str());
         return NAND_RESULT_ACCESS;
     }
     g_fds[fd] = f;
+    g_commitTo[fd] = mode == 1 ? std::string() : p;
     memset(info, 0, sizeof *info);
     info->fd = fd;
     info->access = mode;
@@ -133,9 +157,24 @@ s32 NANDOpenAsync(const char* path, NANDFileInfo* info, u8 mode, NANDAsyncCallba
 
 s32 NANDClose(NANDFileInfo* info) {
     if (!info || info->fd < 0 || info->fd >= 16 || !g_fds[info->fd]) return NAND_RESULT_INVALID;
-    fclose(g_fds[info->fd]);
+    FILE* f = g_fds[info->fd];
+    std::string to;
+    to.swap(g_commitTo[info->fd]);
     g_fds[info->fd] = nullptr;
     info->fd = -1;
+    if (to.empty()) {
+        fclose(f);
+        return NAND_RESULT_OK;
+    }
+    fflush(f);
+    FlushFileBuffers((HANDLE)_get_osfhandle(_fileno(f)));  // on the disk before it replaces the save
+    fclose(f);
+    std::string tmp = to + kTmp;
+    if (!MoveFileExA(tmp.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        sdk_log("NANDClose: cannot replace %s (error %lu)", to.c_str(), GetLastError());
+        DeleteFileA(tmp.c_str());
+        return NAND_RESULT_ACCESS;
+    }
     return NAND_RESULT_OK;
 }
 s32 NANDCloseAsync(NANDFileInfo* info, NANDAsyncCallback cb, NANDCommandBlock* block) {

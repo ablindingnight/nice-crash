@@ -1463,6 +1463,8 @@ void PageControls() {
     ToggleRow(L"Rumble", "controls.rumble");
     ToggleRow(L"Nintendo button layout", "controls.nintendo_layout",
               L"Switch 2 Pro: the button printed A acts as A. Off: by position, like an Xbox pad.");
+    ToggleRow(L"Hide doubled pads", "controls.hide_doubles",
+              L"One pad drives two players? (DS4Windows, Steam.) On: other pads are ignored while an Xbox-type pad is connected.");
     SubHead(L"Buttons");
     Text(L"KEYBOARD", F_DISPLAY_CAPS, 12, kCtlX + 92, g_rowY - 22, col::dim, CENTER, 0.24f);
     Text(L"GAMEPAD", F_DISPLAY_CAPS, 12, kCtlX + 292, g_rowY - 22, col::dim, CENTER, 0.24f);

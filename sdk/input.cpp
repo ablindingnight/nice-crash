@@ -381,20 +381,46 @@ static CRITICAL_SECTION g_padLock;
 // ~300 ms on some PCs) hold no lock, so the polling thread keeps reading the pads meanwhile. (Before 2026-11-17 the
 // scan ran on the polling thread once a second: pads went unread for ~300 ms of every second, so presses arrived
 // late and a held reading triggered the menus' auto-repeat: the cursor jumped and "caught up" on the name screen.)
+// Which device each remote belongs to. A pad keeps its remote while it is briefly gone (a flat battery, a Bluetooth
+// blip, a wobbly cable), so remote 2's pad doesn't take over player 1's truck; after kGoneMs the remote is free and
+// the pads behind it move up, as they did before (2026-12-09 review finding 5).
+struct PadId {
+    int kind;  // as Slot.kind; 0 = no device
+    int xi;    // XInput user index
+    GUID guid; // DirectInput instance
+};
+static PadId g_owner[4];
+static DWORD g_goneSince[4];  // GetTickCount when the owner stopped answering (0 = present)
+static const DWORD kGoneMs = 5000;
+static volatile LONG g_hideDoubles;  // controls.hide_doubles, refreshed from the game thread (PadState)
+
+static bool SameId(const PadId& a, const PadId& b) {
+    if (a.kind != b.kind) return false;
+    if (a.kind == 2) return IsEqualGUID(a.guid, b.guid) != 0;
+    return a.kind == 3 || a.xi == b.xi;
+}
+
 static void RefreshSlots() {
     LARGE_INTEGER t0, t1, fq;
     QueryPerformanceCounter(&t0);
     Slot slots[4];
+    PadId ids[4] = {};
     int n = 0;
     if (LoadXInput()) {
         for (int i = 0; i < 4; i++) {
             XState s;
-            if (p_XInputGetState((DWORD)i, &s) == 0) slots[n++] = {1, i};
+            if (p_XInputGetState((DWORD)i, &s) == 0) {
+                ids[n] = {1, i, GUID{}};
+                slots[n++] = {1, i};
+            }
         }
     }
     {  // a started Switch 2 Pro Controller (sdk/motionhid.cpp)
         PadReport r;
-        if (n < 4 && sdk_switch2_pad(&r)) slots[n++] = {3, 0};
+        if (n < 4 && sdk_switch2_pad(&r)) {
+            ids[n] = {3, 0, GUID{}};
+            slots[n++] = {3, 0};
+        }
     }
     if (LoadDInput()) {
         EnterCriticalSection(&g_devLock);
@@ -413,11 +439,59 @@ static void RefreshSlots() {
             if (g_slots[c].kind == 2 && g_slots[c].index >= g_nDi) g_slots[c] = {0, 0};
         LeaveCriticalSection(&g_devLock);
         g_di->EnumDevices(DI8DEVCLASS_GAMECTRL, EnumPad, nullptr, DIEDFL_ATTACHEDONLY);  // EnumPad locks to add
+        // controls.hide_doubles: with an Xbox-type pad connected, other pads are left out. DS4Windows and Steam show
+        // one PlayStation pad twice (a virtual Xbox pad plus the real one), which would drive two remotes.
+        bool hide = g_hideDoubles && n > 0 && ids[0].kind == 1;
         EnterCriticalSection(&g_devLock);
-        for (int i = 0; i < g_nDi && n < 4; i++) slots[n++] = {2, i};
+        for (int i = 0; i < g_nDi && n < 4 && !hide; i++) {
+            ids[n] = {2, 0, g_diPads[i].inst};
+            slots[n++] = {2, i};
+        }
         LeaveCriticalSection(&g_devLock);
     }
-    while (n < 4) slots[n++] = {0, 0};
+    // Present devices -> remotes: owners keep theirs, newcomers take the lowest free remote.
+    Slot out[4] = {};
+    bool used[4] = {};
+    DWORD now = GetTickCount();
+    for (int c = 0; c < 4; c++) {
+        if (!g_owner[c].kind) continue;
+        int k = 0;
+        while (k < n && (used[k] || !SameId(ids[k], g_owner[c]))) k++;
+        if (k < n) {
+            out[c] = slots[k];
+            used[k] = true;
+            g_goneSince[c] = 0;
+        } else if (!g_goneSince[c]) {
+            g_goneSince[c] = now ? now : 1;
+            sdk_log("pad for remote %d gone: kept for %u s", c + 1, (unsigned)(kGoneMs / 1000));
+        } else if (now - g_goneSince[c] > kGoneMs) {
+            g_owner[c] = PadId{};
+            g_goneSince[c] = 0;
+        }
+    }
+    for (int k = 0; k < n; k++) {
+        if (used[k]) continue;
+        for (int c = 0; c < 4; c++) {
+            if (g_owner[c].kind) continue;
+            g_owner[c] = ids[k];
+            out[c] = slots[k];
+            used[k] = true;
+            break;
+        }
+    }
+    // Free remotes are filled from behind, so a lone pad becomes remote 1 again once the old one has been gone a while.
+    for (int c = 0; c < 4; c++) {
+        if (g_owner[c].kind) continue;
+        for (int d = c + 1; d < 4; d++) {
+            if (!g_owner[d].kind || g_goneSince[d]) continue;
+            g_owner[c] = g_owner[d];
+            out[c] = out[d];
+            g_owner[d] = PadId{};
+            out[d] = Slot{};
+            break;
+        }
+    }
+    memcpy(slots, out, sizeof slots);
     EnterCriticalSection(&g_devLock);
     memcpy(g_slots, slots, sizeof g_slots);
     LeaveCriticalSection(&g_devLock);
@@ -501,6 +575,11 @@ static bool PadState(int chan, XState* s, bool consume = false) {
         started = true;
         InitializeCriticalSection(&g_padLock);
         if (HANDLE h = CreateThread(nullptr, 0, PadThread, nullptr, 0, nullptr)) CloseHandle(h);
+    }
+    static DWORD hideReadAt;  // controls.hide_doubles for the scanner thread; the in-game menu may change it
+    if (!hideReadAt || GetTickCount() - hideReadAt > 2000) {
+        hideReadAt = GetTickCount() | 1;
+        InterlockedExchange(&g_hideDoubles, Settings_Get("controls.hide_doubles")[0] == '1');
     }
     memset(s, 0, sizeof *s);
     if (chan < 0 || chan > 3) return false;

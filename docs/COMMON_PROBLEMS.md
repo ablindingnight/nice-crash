@@ -44,6 +44,10 @@ That's Remote Desktop's own limit. Turn V-sync off to see the real number, or pl
 The game is drawn at its real 16:9 (or 4:3) shape, so a 21:9 or 16:10 screen shows bars at the sides or top. Nothing
 is cut off or stretched.
 
+**"Couldn't set up the Wii memory map".**
+Another program put itself into the game's memory first (some antivirus, overlays or screen recorders do). From v0.4
+the log names it: close that program, or exclude `NiceCrashGame.exe` from it, and try again.
+
 **The game window opened off-screen.**
 In the launcher, open Settings > **Display** and press *Reset this page*.
 
@@ -54,6 +58,13 @@ In the launcher, open Settings > **Display** and press *Reset this page*.
   starting the game, or wait a second after plugging it in.
 - If Steam is open, its controller settings can hide or change a pad. Try with Steam closed.
 - Every button can be changed in the launcher's **Controls** page.
+
+**One pad moves two trucks, or a pad shows up twice.**
+DS4Windows and Steam show a PlayStation pad as an Xbox pad while Windows still sees the real one. Turn on **Hide
+doubled pads** in Controls (v0.4): other pads are then ignored while an Xbox-type pad is connected.
+
+**A pad dropped out for a moment.** From v0.4 it gets its own player back when it reconnects within 5 seconds; after
+that, the pads behind it move up.
 
 **PlayStation 4 pad.** Works over USB or Bluetooth (v0.4: also rumble, an orange light bar, and tilt steering).
 
