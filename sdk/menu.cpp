@@ -23,6 +23,8 @@
 #include "sdk.h"
 #include "settings.h"
 
+void sdk_perf_start(double seconds);  // sdk/perf.cpp: the performance report
+
 extern "C" void sdk_vi_apply_display();  // sdk/vi.cpp: window mode, size and vsync from host_cfg()
 unsigned sdk_input_menu_pad();     // sdk/input.cpp
 void sdk_input_swallow_held();     // sdk/input.cpp
@@ -265,7 +267,7 @@ float TextWrap(Font& f, const std::string& s, float x, float y, float w, Col c) 
 
 // ---- rows ----
 enum Kind { kChoice, kSlider, kToggle, kAction, kWinSize };
-enum Action { aNone, aResume, aResetAll, aOpenFolder, aQuitLauncher, aQuitGame };
+enum Action { aNone, aResume, aResetAll, aOpenFolder, aQuitLauncher, aQuitGame, aMeasure };
 struct Choice {
     const char* value;
     const char* label;
@@ -389,6 +391,9 @@ void BuildRows() {
     sys.rows.push_back({"Resume", "", kAction, "Back to the game.", {}, 0, 0, 0, aResume});
     sys.rows.push_back({"Reset all settings", "", kAction, "Every setting on these pages back to its default.", {}, 0, 0, 0, aResetAll, true});
     sys.rows.push_back({"Open settings folder", "", kAction, "settings.ini, logs and saves.", {}, 0, 0, 0, aOpenFolder});
+    sys.rows.push_back({"Measure performance", "", kAction,
+                        "Back to the game and measure the next 60 s of play. The report goes in the logs folder.", {}, 0, 0, 0,
+                        aMeasure});
     const char* l = getenv("NICECRASH_LAUNCHED");
     if (l && l[0] == '1')
         sys.rows.push_back({"Quit to launcher", "", kAction, "Close the game and go back to the Nice Crash launcher.", {}, 0, 0, 0, aQuitLauncher, true});
@@ -494,6 +499,10 @@ void Activate(Row& r) {
     g_armed = false;
     switch (r.action) {
     case aResume:
+        Close();
+        break;
+    case aMeasure:
+        sdk_perf_start(60);
         Close();
         break;
     case aResetAll:
@@ -895,7 +904,8 @@ void sdk_menu_end() {
 // The game's picture leaves 16 of 480 lines black above it; the counter fits in that strip, clear of the HUD.
 static LARGE_INTEGER g_fpsT0, g_fpsPrev;
 static int g_fpsCount, g_fpsValue = -1;
-void sdk_fps_restart() { g_fpsT0.QuadPart = 0; }  // after the menu or a pause: that time is not slowness
+void sdk_fps_restart() { g_fpsT0.QuadPart = 0; }
+std::string sdk_perf_frame();  // sdk/perf.cpp: the performance report, its on-screen note  // after the menu or a pause: that time is not slowness
 
 // sdk/vi.cpp, for each new picture, over it and before the swap (the default framebuffer is bound).
 void sdk_fps_frame(int w, int h) {
@@ -915,9 +925,12 @@ void sdk_fps_frame(int w, int h) {
         }
     }
     g_fpsPrev = now;
-    if (g_fpsValue < 0) return;
-    char t[32];
-    snprintf(t, sizeof t, "%d fps", g_fpsValue);
+    std::string note = sdk_perf_frame();
+    if (g_fpsValue < 0 && note.empty()) return;
+    char t[160];
+    if (!host_cfg().showFps || g_fpsValue < 0) snprintf(t, sizeof t, "%s", note.c_str());
+    else if (note.empty()) snprintf(t, sizeof t, "%d fps", g_fpsValue);
+    else snprintf(t, sizeof t, "%d fps  Â·  %s", g_fpsValue, note.c_str());
     glPushAttrib(GL_ALL_ATTRIB_BITS);
     glViewport(0, 0, w, h);
     glDisable(GL_CULL_FACE);

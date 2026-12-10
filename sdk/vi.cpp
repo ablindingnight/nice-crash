@@ -54,7 +54,8 @@ extern "C" void sdk_time_add_pause(long long qpc);  // sdk/os.cpp: the Wii clock
 void sdk_menu_begin();
 void sdk_menu_end();
 bool sdk_menu_frame(int w, int h);
-void sdk_fps_frame(int w, int h);  // sdk/menu.cpp: graphics.show_fps
+void sdk_fps_frame(int w, int h);
+bool sdk_perf_active();  // sdk/perf.cpp  // sdk/menu.cpp: graphics.show_fps
 void sdk_fps_restart();
 u32 gxi_last_copy_dst();
 
@@ -475,7 +476,7 @@ static void PresentPicture() {
         if (xfb_present(addr, g_black && getenv("NICECRASH_HONOR_BLACK"), g_w, g_h)) {
             LumLog();
             if (g_shotWanted) SaveScreenshot(g_w, g_h);  // the player's: without the counter
-            if (host_cfg().showFps) sdk_fps_frame(g_w, g_h);
+            if (host_cfg().showFps || sdk_perf_active()) sdk_fps_frame(g_w, g_h);  // + the performance report's note
             MaybeShot();
             SwapBuffers(g_dc);
             g_shown++;
