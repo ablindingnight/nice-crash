@@ -545,9 +545,32 @@ void sdk_vi_window_size(int* w, int* h) {
 // A retrace that found no new picture (the frame was drawn just too late) shows the next one as soon as it is copied:
 // otherwise the copy after it could replace it before the next retrace, and the picture would never be seen.
 static bool g_presentOwed;  // render thread only
+
+// NICECRASH_PACELOG=1: where late pictures come from. Per retrace: how late the clock check noticed it was due (poll),
+// how long the present waited for the render thread (queue), how long it took, and whether a new picture was ready.
+// Every 600 retraces one line of histograms (ms buckets <0.5 / <1 / <2 / <4 / >=4) on stderr.
+static const bool g_paceLog = getenv("NICECRASH_PACELOG") != nullptr;
+static volatile LONGLONG g_paceDue, g_pacePoll;  // the retrace's scheduled time and when it was noticed (QPC)
+struct PaceHist {
+    unsigned b[5];
+    void add(double ms) { b[ms < 0.5 ? 0 : ms < 1 ? 1 : ms < 2 ? 2 : ms < 4 ? 3 : 4]++; }
+    void print(const char* name) {
+        fprintf(stderr, " %s %u/%u/%u/%u/%u", name, b[0], b[1], b[2], b[3], b[4]);
+        memset(b, 0, sizeof b);
+    }
+};
+static PaceHist g_hPoll, g_hQueue, g_hPresent, g_hGap;  // gap: |interval between swaps - one retrace|
+static unsigned g_paceNoNew, g_paceOwedShown;
+static double PaceMs(LONGLONG a, LONGLONG b) { return (double)(b - a) * 1000.0 / (double)g_freq.QuadPart; }
 extern "C" bool sdk_vi_present_owed() { return rt_on() && g_presentOwed; }
 static void PresentPicture() {
     u32 before = g_shown;
+    LARGE_INTEGER pace0;
+    if (g_paceLog) {
+        QueryPerformanceCounter(&pace0);
+        if (g_presentOwed) g_paceOwedShown++;
+        else g_hQueue.add(PaceMs(g_pacePoll, pace0.QuadPart));
+    }
     // The TV shows the XFB the game selected (VISetNextFrameBuffer), once per retrace, as the VI does.
     if (xfb_active() && g_dc) {
         // The retrace can land in the middle of the game's frame: draw what is batched and release the game's GL
@@ -565,7 +588,17 @@ static void PresentPicture() {
             MaybeShot();
             SwapBuffers(g_dc);
             g_shown++;
+            if (g_paceLog) {
+                static LONGLONG prevSwap;
+                LARGE_INTEGER t;
+                QueryPerformanceCounter(&t);
+                g_hPresent.add(PaceMs(pace0.QuadPart, t.QuadPart));
+                double retraceMs = (host_cfg().frame60 ? 1000.0 : 1001.0) / 60.0;
+                if (prevSwap) g_hGap.add(fabs(PaceMs(prevSwap, t.QuadPart) - retraceMs));
+                prevSwap = t.QuadPart;
+            }
         }
+        else if (g_paceLog) g_paceNoNew++;
         xfb_rebind_efb();
         g_presentOwed = g_shown == before;
     }
@@ -645,6 +678,11 @@ void sdk_vi_poll() {
     double since = (double)(now.QuadPart - g_last.QuadPart);
     if (since < frame) return;
     inside = true;
+    if (g_paceLog && since <= 4 * frame) {
+        g_paceDue = g_last.QuadPart + (LONGLONG)frame;
+        g_pacePoll = now.QuadPart;
+        g_hPoll.add(PaceMs(g_paceDue, now.QuadPart));
+    }
     g_last.QuadPart = since > 4 * frame ? now.QuadPart : g_last.QuadPart + (LONGLONG)frame;
     // The retrace can land on any game thread (whichever holds the Wii CPU), but only the window's thread receives its
     // messages: pumping, the focus pause and the menu wait for that thread's next retrace. (A pause entered on another
@@ -737,6 +775,15 @@ void sdk_vi_poll() {
         fflush(stderr);
         ExitProcess(0);
     }
+    if (g_paceLog && g_retrace % 600 == 0) {
+        fprintf(stderr, "[pace] retrace %u:", g_retrace);
+        g_hPoll.print("poll");
+        g_hQueue.print("queue");
+        g_hPresent.print("present");
+        g_hGap.print("gap");
+        fprintf(stderr, " nonew %u owedshown %u\n", g_paceNoNew, g_paceOwedShown);
+        g_paceNoNew = g_paceOwedShown = 0;
+    }
     g_copiesSinceRetrace = 0;
     g_copyCallsSinceRetrace = 0;
     if (g_pre) g_pre(g_retrace);
@@ -746,13 +793,39 @@ void sdk_vi_poll() {
     inside = false;
 }
 
+// Waits until the next retrace is due on a high-resolution timer (Windows 10 1803+): Sleep(1) woke up to 2 ms late,
+// so the retrace was noticed late and the game's next frame started late (NICECRASH_PACELOG, 2026-12-09: 40% of
+// retraces 1-2 ms late). The schedule is unchanged; only the wake-up is on time. NICECRASH_SLEEPWAIT=1: the old way.
+static HANDLE RetraceTimer() {
+    static HANDLE t = [] {
+        if (getenv("NICECRASH_SLEEPWAIT")) return (HANDLE) nullptr;
+        HANDLE h = CreateWaitableTimerExW(nullptr, nullptr, 0x2 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION */,
+                                          TIMER_ALL_ACCESS);
+        return h;  // null on older Windows: Sleep(1) as before
+    }();
+    return t;
+}
+
 void VIWaitForRetrace(void) {
     if (!g_hwnd) CreateGameWindow();
     u32 start = g_retrace;
+    HANDLE timer = RetraceTimer();
     while (g_retrace == start) {
+        LARGE_INTEGER now;
+        QueryPerformanceCounter(&now);
+        double frame = (double)g_freq.QuadPart * (host_cfg().frame60 ? 1000.0 : 1001.0) / 60000.0;
+        double left = (double)(g_last.QuadPart - now.QuadPart) + frame;  // QPC ticks until the retrace is due
         // Give the Wii CPU to other game threads while this one is blocked on the retrace.
         sdk_cpu_release();
-        Sleep(1);
+        if (timer && left > 0) {
+            LARGE_INTEGER due;
+            double hns = (left < frame ? left : frame) * 1e7 / (double)g_freq.QuadPart;  // in 100 ns, relative
+            due.QuadPart = -(LONGLONG)(hns > 1 ? hns : 1);
+            if (SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) WaitForSingleObject(timer, 100);
+            else Sleep(1);
+        }
+        else if (timer) SwitchToThread();  // due now: only let a waiting thread in, then poll
+        else Sleep(1);
         sdk_cpu_acquire();
         sdk_vi_poll();
     }
