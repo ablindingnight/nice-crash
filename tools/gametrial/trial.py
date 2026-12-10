@@ -24,11 +24,14 @@ def bte_dirs():
     game's WPAD/KPAD headers now pull in (bt_target.h -> data_types.h) need the same, searched last."""
     global _BTE
     if _BTE is None:
+        # Built in a local and published whole: compile threads call this concurrently, and a thread that saw a
+        # half-filled global compiled rjoy.cpp without these folders ('data_types.h' not found, 2026-12-09).
         root = os.path.join(PORT, 'build', 'gamesrc', 'include', 'revolution', 'BTE')
-        _BTE = []
+        dirs = []
         for d, _, fs in sorted(os.walk(root)):
             if any(f.endswith('.h') for f in fs):
-                _BTE += ['-idirafter', d]
+                dirs += ['-idirafter', d]
+        _BTE = dirs
     return _BTE
 
 
@@ -41,11 +44,12 @@ def unit_defines(base):
     global _UNITDEF
     if _UNITDEF is None:
         import re
-        _UNITDEF = {}
+        defs = {}  # as bte_dirs: filled locally, then published
         cfg = os.path.join(ET, 'configure.py')
         if os.path.exists(cfg):
             for m in re.finditer(r'"game/([\w.]+)",[^\n]*?extra_cflags=\[([^\]]*)\]', open(cfg, encoding='utf-8').read()):
-                _UNITDEF[m.group(1)] = re.findall(r'"(-D\w+(?:=\w+)?)"', m.group(2))
+                defs[m.group(1)] = re.findall(r'"(-D\w+(?:=\w+)?)"', m.group(2))
+        _UNITDEF = defs
     return _UNITDEF.get(base, [])
 
 
