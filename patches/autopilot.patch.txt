@@ -1,17 +1,13 @@
-@@@ playcar.cpp | PORT-ONLY (testing, not for the decomp): NICECRASH_AUTOPILOT=1 drives the player's truck with the game's own AI driver, as the title screen's attract mode does (profile flag 0x100: an AI controller in the Hybrid and lbl_8055E522 set), so scripted runs can get through the Tutorial and races
+@@@ playcar.cpp | PORT-ONLY (testing, not for the decomp): NICECRASH_AUTOPILOT=1 drives the player's truck with the game's own AI driver, as the title screen's attract mode does (profile flag 0x100: an AI controller in the Hybrid and lbl_8055E522 set), so scripted runs can get through the Tutorial and races. Anchored on the controller test that follows the profile checks (not on the profile constants, so the decomp can turn those into enums)
 <<<
-    if (prof->type == 0x180304) {
-        lbl_8055E522 = 0;
-    }
+    if (!ctl) {
 ===
-    if (prof->type == 0x180304) {
-        lbl_8055E522 = 0;
-    }
     extern int port_autopilot(void);  // sdk/input.cpp
     if (port_autopilot() && !ctl) {
         lbl_8055E522 = 1;
         ctl = CreateAIDriver();
     }
+    if (!ctl) {
 >>>
 @@@ playcar.cpp | (same): with the autopilot on, the Hybrid lets the AI driver (offset 0x8) drive on the ground and the player's driver (0xC) in the air
 <<<
