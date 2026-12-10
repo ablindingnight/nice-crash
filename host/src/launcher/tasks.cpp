@@ -481,16 +481,40 @@ static bool ExtractNKit(const std::string& img, const std::string& data, std::st
 
 // The image's game ID, and (for the USA disc) the extracted folder. False with why when it can't be used.
 static bool PrepareImage(const std::string& img, std::string& folder, std::string& id, std::string& why) {
-    std::string dir = DiscCacheDir(), data = dir + "\\DATA";
+    std::string dir = DiscCacheDir(), data = dir + "\\DATA", stampFile = dir + "\\image.txt";
+    // The image's identity: path, size and its last write in UTC ticks. (Until v0.4 the date was local time, which
+    // moved by an hour at every daylight-saving change and made the launcher unpack the whole disc again.)
+    long long size = FileSize64(img);
+    unsigned long long utc = 0;
+    WIN32_FILE_ATTRIBUTE_DATA fa;
+    if (GetFileAttributesExA(img.c_str(), GetFileExInfoStandard, &fa))
+        utc = (unsigned long long)fa.ftLastWriteTime.dwHighDateTime << 32 | fa.ftLastWriteTime.dwLowDateTime;
     char st[128];
-    snprintf(st, sizeof st, "|%lld|%s", FileSize64(img), FileDate(img).c_str());
+    snprintf(st, sizeof st, "|%lld|utc %llu", size, utc);
     std::string stamp = img + st;
     // Same image as last time: already extracted.
-    if (FILE* f = fopen((dir + "\\image.txt").c_str(), "rb")) {
+    if (FILE* f = fopen(stampFile.c_str(), "rb")) {
         char b[2048] = {};
         size_t n = fread(b, 1, sizeof b - 1, f);
         fclose(f);
-        if (std::string(b, n) == stamp && IsFile(data + "\\sys\\main.dol") && IsDir(data + "\\files")) {
+        std::string old(b, n);
+        bool complete = IsFile(data + "\\sys\\main.dol") && IsDir(data + "\\files");
+        size_t bar = old.find('|');
+        bool samePath = bar != std::string::npos && _stricmp(old.substr(0, bar).c_str(), img.c_str()) == 0;
+        long long oldSize = samePath ? _atoi64(old.c_str() + bar + 1) : -2;
+        // An older stamp (local-time date) of the same file and size counts too: no second unpack after an update.
+        // (Only an old-format stamp: Wii ISOs all have the same size, so a new stamp must match exactly.)
+        bool legacy = old.find("|utc ") == std::string::npos;
+        bool same = old == stamp || (legacy && samePath && size >= 0 && oldSize == size);
+        // The image was deleted or its drive unplugged after unpacking: the unpacked copy is all the game needs.
+        bool gone = samePath && size < 0;
+        if ((same || gone) && complete) {
+            if (gone) LogLine("[launcher] disc image %s is gone: using the copy unpacked from it", img.c_str());
+            else if (old != stamp)
+                if (FILE* w = fopen(stampFile.c_str(), "wb")) {
+                    fwrite(stamp.data(), 1, stamp.size(), w);
+                    fclose(w);
+                }
             folder = data;
             id = DumpGameId(data + "\\files");
             return true;
@@ -504,6 +528,7 @@ static bool PrepareImage(const std::string& img, std::string& folder, std::strin
             why = id.substr(0, 3) == "REX" ? "Nice Crash is built from the USA version only." : "This isn't Excite Truck.";
             return false;
         }
+        DeleteFileA(stampFile.c_str());  // stopped half-way, the old stamp must not make a part-filled DATA count
         RemoveTree(data);
         CreateDirectoryA(data.c_str(), nullptr);
         if (!ExtractNKit(img, data, why)) {
@@ -543,6 +568,7 @@ static bool PrepareImage(const std::string& img, std::string& folder, std::strin
         why = id.substr(0, 3) == "REX" ? "Nice Crash is built from the USA version only." : "This isn't Excite Truck.";
         return false;
     }
+    DeleteFileA(stampFile.c_str());  // as above: no old stamp while DATA is refilled
     RemoveTree(data);
     CreateDirectoryA(data.c_str(), nullptr);  // dtk creates sys and files itself
     if (Dtk("vfs cp --no-decompress -q \"" + img + ":sys\" \"" + data + "\\sys\"", &out) != 0 ||
@@ -591,7 +617,7 @@ DumpInfo InspectDump(const std::string& path, bool measure) {
         }
         DumpInfo e = InspectDump(folder, false);
         e.path = d.path;  // shown and remembered as the image
-        if (measure) e.bytes = FileSize64(d.path);
+        if (measure && FileSize64(d.path) >= 0) e.bytes = FileSize64(d.path);  // (the image may be gone: see above)
         return e;
     }
     DumpInfo d;

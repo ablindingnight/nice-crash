@@ -203,7 +203,10 @@ static int SwapInterval() {
     return 1;
 }
 
+void sdk_claim_save();  // sdk/nand.cpp: a second copy of the game on the same save leaves here
+
 static void CreateGameWindow() {
+    sdk_claim_save();
     // Every wait in the game is a Sleep(1..4): without this, Windows 10 2004+ and 11 round each one up to the default
     // 15.6 ms timer tick for this process (another program's request no longer counts), and the retrace is noticed
     // late. One request for the whole run; Windows drops it when the process ends.

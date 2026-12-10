@@ -135,7 +135,9 @@ bool NewerThanUs(const std::string& tag) {
         int x = i < a.size() ? a[i] : 0, y = i < b.size() ? b[i] : 0;
         if (x != y) return x > y;
     }
-    return false;
+    // Same numbers: the final release (no label after them) is newer than its preview.
+    bool tagLabelled = tag.find('-') != std::string::npos;
+    return !tagLabelled && NICECRASH_VERSION_LABEL[0] != 0;
 }
 
 void Allow() {

@@ -21,6 +21,7 @@ namespace {
 
 std::wstring g_root;               // the music folder (no trailing slash)
 std::map<std::string, std::wstring> g_short;  // stand-in short name -> real path
+std::map<std::wstring, std::string> g_named;  // real path -> its stand-in (the same one on every listing)
 int g_nextFile, g_nextDir;
 
 std::wstring Wide(const std::string& s) {
@@ -119,6 +120,14 @@ std::string ShownName(const std::wstring& name) {
 // characters of a wide path, too few for deep music folders).
 std::map<HANDLE, std::wstring> g_findDir;
 
+// Only folders and .mp3 files are shown to the game: every file is presented as .MP3, so a FLAC or a cover picture
+// would otherwise reach the MP3 decoder.
+bool Wanted(const WIN32_FIND_DATAW& w) {
+    if (w.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) return true;
+    size_t n = wcslen(w.cFileName);
+    return n > 4 && _wcsicmp(w.cFileName + n - 4, L".mp3") == 0;
+}
+
 bool Fill(FindData* fd, const WIN32_FIND_DATAW& w, const std::wstring& dir) {
     bool isDir = (w.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
     std::wstring name = w.cFileName;
@@ -128,10 +137,18 @@ bool Fill(FindData* fd, const WIN32_FIND_DATAW& w, const std::wstring& dir) {
         snprintf(fd->longName, sizeof fd->longName, "%s", Utf8(name).c_str());
         return true;
     }
+    // Stand-ins never repeat (7 digits still fit 8.3): with 4 digits they wrapped at 10,000 in a big library and an
+    // old name could point at another file. A path listed again keeps its stand-in.
     char sn[0xD];
-    if (isDir) snprintf(sn, sizeof sn, "D%04d", ++g_nextDir % 10000);
-    else snprintf(sn, sizeof sn, "T%04d.MP3", ++g_nextFile % 10000);
-    g_short[sn] = dir + L"\\" + name;
+    std::wstring full = dir + L"\\" + name;
+    auto known = g_named.find(full);
+    if (known != g_named.end()) snprintf(sn, sizeof sn, "%s", known->second.c_str());
+    else {
+        if (isDir) snprintf(sn, sizeof sn, "D%07d", ++g_nextDir % 10000000);
+        else snprintf(sn, sizeof sn, "T%07d.MP3", ++g_nextFile % 10000000);
+        g_named[full] = sn;
+    }
+    g_short[sn] = full;
     fd->attr = isDir ? 0x10 : 0x20;
     memcpy(fd->shortName, sn, sizeof sn);
     std::string ln = ShownName(name);
@@ -174,6 +191,11 @@ s32 VFFindFirst(const char* pattern, s32, void* fdp) {
     WIN32_FIND_DATAW w;
     HANDLE h = FindFirstFileW((wdir + L"\\*").c_str(), &w);
     if (h == INVALID_HANDLE_VALUE) return -1;
+    while (!Wanted(w))
+        if (!FindNextFileW(h, &w)) {
+            FindClose(h);
+            return -1;
+        }
     fd->h = h;
     g_findDir[h] = wdir;
     Fill(fd, w, wdir);
@@ -184,7 +206,9 @@ s32 VFFindNext(void* fdp) {
     FindData* fd = (FindData*)fdp;
     WIN32_FIND_DATAW w;
     auto dir = fd->h ? g_findDir.find(fd->h) : g_findDir.end();
-    if (dir == g_findDir.end() || !FindNextFileW(fd->h, &w)) {
+    bool more = dir != g_findDir.end() && FindNextFileW(fd->h, &w);
+    while (more && !Wanted(w)) more = FindNextFileW(fd->h, &w) != 0;
+    if (!more) {
         if (fd->h) FindClose(fd->h);
         if (dir != g_findDir.end()) g_findDir.erase(dir);
         fd->h = nullptr;

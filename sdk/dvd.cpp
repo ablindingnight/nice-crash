@@ -8,6 +8,7 @@
 #include <cstring>
 #include <string>
 #include "portconfig.h"
+#include "project.h"
 #include "sdk.h"
 
 // The game's view of DVDFileInfo (filecd.cpp, SDK dvd.h): command block 0x30, then start offset and length.
@@ -34,6 +35,12 @@ static const std::string& Root() {
         else if (portcfg::Read(portcfg::DumpIniPath(), v)) g_root = v["disc"];
         if (g_root.empty()) {
             fprintf(stderr, "[dvd] no disc configured: run build/import.exe <your extracted disc folder> first\n");
+            // Started by double-clicking the game's exe instead of the launcher: say what to do instead of vanishing.
+            if (!getenv("NICECRASH_LAUNCHED") && !getenv("NICECRASH_HIDEWINDOW"))
+                MessageBoxA(nullptr,
+                            "The game hasn't been set up yet.\n\nStart " PROJECT_NAME " with NiceCrash.exe (or "
+                            "Start Nice Crash.cmd) and give it your Excite Truck disc image first.",
+                            PROJECT_NAME, MB_OK | MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND);
             exit(95);
         }
     }

@@ -26,7 +26,16 @@ inline std::string Dir() { return SaveDir() + "_backups"; }
 
 // The game holds this while it runs (however it was started), so that the launcher never swaps a save in use.
 inline const char* RunningName() { return "NiceCrashSaveInUse"; }
-inline void MarkRunning() { CreateMutexA(nullptr, FALSE, RunningName()); }  // until the process ends
+// Until the process ends. False when another game already holds it: a second copy on the same save.
+inline bool MarkRunning() {
+    HANDLE h = CreateMutexA(nullptr, FALSE, RunningName());
+    return !(h && GetLastError() == ERROR_ALREADY_EXISTS);
+}
+// Saves are guarded (the running marker, backups) unless a test points the game at its own folder.
+inline bool Guarded() {
+    const char* t = getenv("NICECRASH_SAVEBACKUP");
+    return t ? t[0] == '1' : getenv("NICECRASH_NAND") == nullptr;
+}
 inline bool GameHasSave() {
     HANDLE h = OpenMutexA(SYNCHRONIZE, FALSE, RunningName());
     if (h) CloseHandle(h);
@@ -202,10 +211,9 @@ inline bool Restore(const std::string& name, std::string& err) {
 }
 
 // The game, before its first use of the save.
+// (The game has already claimed the save with MarkRunning.)
 inline int AtGameStart() {
-    const char* t = getenv("NICECRASH_SAVEBACKUP");
-    if (t ? t[0] != '1' : getenv("NICECRASH_NAND") != nullptr) return 0;
-    MarkRunning();
+    if (!Guarded()) return 0;
     RecoverInterrupted();
     return BackUp();
 }

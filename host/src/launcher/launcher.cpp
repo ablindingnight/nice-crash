@@ -2436,6 +2436,18 @@ static int FollowChecklist() {
 }
 
 int LauncherMain() {
+    // One launcher at a time: a second one (the shortcut clicked again while the first is hidden behind the game)
+    // would unpack the disc and write the settings at the same time. Bring the game or the first launcher forward.
+    HANDLE one = CreateMutexA(nullptr, FALSE, "NiceCrashLauncherOpen");
+    if (one && GetLastError() == ERROR_ALREADY_EXISTS) {
+        HWND w = FindWindowW(L"NiceCrashGame", nullptr);
+        if (!w) w = FindWindowW(L"NiceCrashLauncher", nullptr);
+        if (w) {
+            ShowWindow(w, IsIconic(w) ? SW_RESTORE : SW_SHOW);
+            SetForegroundWindow(w);
+        }
+        return 0;
+    }
     MakeDpiAware();
     A.t0 = GetTickCount64();
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);

@@ -10,6 +10,7 @@
 #include <cstring>
 #include <string>
 #include "portconfig.h"
+#include "project.h"
 #include "savebackup.h"
 #include "sdk.h"
 
@@ -48,6 +49,35 @@ FILE* g_fds[16];
 std::string g_commitTo[16];
 const char* const kTmp = ".nctmp";
 
+// Another copy of the game holds the save: bring it to the front, tell the player, and end this one before it
+// touches any save file.
+[[noreturn]] void AnotherCopyRunning() {
+    fprintf(stderr, "[nand] another copy of the game is using the save: closing this one\n");
+    if (HWND other = FindWindowA("NiceCrashGame", nullptr)) {
+        if (IsIconic(other)) ShowWindow(other, SW_RESTORE);
+        SetForegroundWindow(other);
+    }
+    if (!getenv("NICECRASH_HIDEWINDOW"))  // hidden test runs: the log line only, no box on the screen
+    MessageBoxA(nullptr,
+                PROJECT_NAME " is already running.\n\nOnly one copy can play at a time, because both would write the "
+                "same save. Switch to the open game window, or close it first.",
+                PROJECT_NAME, MB_OK | MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND);
+    ExitProcess(0);
+}
+
+}  // namespace
+
+// Claims the save for this copy of the game (once; also called before the window opens, so a second copy leaves
+// before showing anything).
+void sdk_claim_save() {
+    static bool claimed;
+    if (claimed) return;
+    claimed = true;
+    if (savebackup::Guarded() && !savebackup::MarkRunning()) AnotherCopyRunning();
+}
+
+namespace {
+
 std::string Home() {
     static std::string home;
     if (home.empty()) {
@@ -59,6 +89,9 @@ std::string Home() {
             sdk_log("NAND folder [%s] cannot be created (error %lu): saves will fail", home.c_str(), GetLastError());
         else
             sdk_log("NAND folder %s", home.c_str());
+        // A second copy of the game on the same save (two launchers, or the exe started by hand) would delete the
+        // first one's save in progress below and then overwrite its saves: say so and leave.
+        sdk_claim_save();
         // A copy left by a run that stopped mid-write: the save it was meant to replace is still whole.
         WIN32_FIND_DATAA fd;
         HANDLE h = FindFirstFileA((home + "\\*" + kTmp).c_str(), &fd);
