@@ -11,10 +11,11 @@ Bring your own disc: **no game files are included**. Everything is read from you
 ## How to play
 
 **You need**
-- your own **Excite Truck disc (USA, game ID REXE01)**, dumped from your Wii to a disc image (`.iso`, `.rvz`, `.wbfs`,
+- your own **Excite Truck disc** (USA REXE01, Europe REXP01 or Japan REXJ01), dumped from your Wii to a disc image (`.iso`, `.rvz`, `.wbfs`,
   `.wia`, `.gcz`, `.ciso`) or extracted with Dolphin (right-click the game > Properties > Filesystem > Extract Entire Disc).
   A plain `.nkit.iso` works too; if the launcher says an NKit image can't be read, convert it with Dolphin
-  (right-click the game > Convert File > ISO or RVZ) and pick that file. Other regions don't work yet;
+  (right-click the game > Convert File > ISO or RVZ) and pick that file. On every disc the game's text is in English
+  for now;
 - Windows 10 or 11 (64-bit) with any graphics card or laptop graphics from the last ten years (OpenGL 3.0);
 - about 1 GB of free disk space;
 - a game controller (Xbox-style) or the keyboard. From v0.4 also PlayStation 4 pads (USB or Bluetooth) and the
@@ -26,7 +27,7 @@ Bring your own disc: **no game files are included**. Everything is read from you
 2. Double-click **Start Nice Crash.cmd**. If Windows SmartScreen warns about an unrecognised app, click
    *More info* > *Run anyway*.
 3. Drag your disc image (or extracted folder) onto the launcher, or pick it.
-4. The launcher checks it's the retail USA disc, unpacks it and indexes its files. The game comes ready-made: nothing
+4. The launcher checks it's a retail disc, unpacks it and indexes its files. The game comes ready-made: nothing
    is compiled on your PC.
 
 ![First run: getting Nice Crash ready](docs/images/launcher-first-run.png)

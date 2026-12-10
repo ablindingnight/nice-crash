@@ -52,12 +52,11 @@ int main(int argc, char** argv) {
     printf("sha1:       %s\n", dc.sha1.c_str());
     if (!dc.verified) {
         fprintf(stderr,
-                "error: this is not the supported disc. Only %s retail is supported (main.dol sha1 %s).\n"
-                "Other regions/revisions are not supported yet; nothing was written.\n",
-                DUMP_REGION_LABEL, DUMP_DOL_SHA1);
+                "error: this is not a supported disc. Nice Crash runs the retail Excite Truck discs from the USA\n"
+                "(REXE01), Europe (REXP01) and Japan (REXJ01); this main.dol is none of them. Nothing was written.\n");
         return 3;
     }
-    printf("verified:   yes (%s)\n", DUMP_REGION_LABEL);
+    printf("verified:   yes (%s)\n", dc.label.c_str());
 
     // 2. Index the RST0 sets through the ported loader (headers, TOCs and every resident CRC checked).
     res::System rs;
@@ -118,7 +117,7 @@ int main(int argc, char** argv) {
     v["dol"] = dc.dolPath;
     v["dol_sha1"] = dc.sha1;
     v["verified"] = "1";
-    v["region"] = DUMP_REGION_LABEL;
+    v["region"] = dc.label;
     v["sets"] = std::to_string(good);
     v["resources"] = std::to_string(resources);
     v["imported"] = now;

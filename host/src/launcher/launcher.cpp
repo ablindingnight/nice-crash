@@ -16,6 +16,7 @@
 #include <atomic>
 #include "portconfig.h"
 #include "project.h"
+#include "dumpcheck.h"
 #include "settings.h"
 #include "tasks.h"
 #include "truckrun.h"
@@ -416,8 +417,8 @@ void HomeScreen() {
         eyebrow = L"Check your disc";
         head1 = L"Let's find your ";
         head2 = L"disc.";
-        lede = s.dump.found ? L"This disc doesn't match the retail USA game (REXE01), so Nice Crash can't run it. "
-                              L"Other regions aren't supported yet."
+        lede = s.dump.found ? L"This disc doesn't match a retail Excite Truck disc (USA, Europe or Japan), so Nice "
+                              L"Crash can't run it. Dump or extract it again."
                             : L"Nice Crash can't find your disc dump where it was. Choose the folder you extracted it to.";
     } else {
         eyebrow = L"Almost ready";
@@ -488,10 +489,11 @@ void HomeScreen() {
                 } else if (!s.dump.verified) {
                     float w = Text(s.dump.gameId.empty() ? L"Wii disc" : L"Wii disc (" + ui::W(s.dump.gameId) + L")", F_BODY, 18, vx, vy, col::fg);
                     Badge(L"Unknown build", vx + w + 10, vy + 1, col::bad, false);
-                    v2 = L"This isn't the retail USA disc. Nice Crash only runs REXE01.";
+                    v2 = L"This isn't a retail Excite Truck disc (USA, Europe or Japan).";
                     c2 = col::bad;
                 } else {
-                    float w = Text(L"Wii disc, USA (REXE01)", F_BODY, 18, vx, vy, col::fg);
+                    std::string rid = s.dump.gameId.empty() ? std::string("REXE01") : s.dump.gameId;
+                    float w = Text(L"Wii disc, " + ui::W(RegionName(rid)) + L" (" + ui::W(rid) + L")", F_BODY, 18, vx, vy, col::fg);
                     if (s.imported) Badge(L"Verified", vx + w + 10, vy + 1, col::ok, true);
                     else Badge(L"Not checked", vx + w + 10, vy + 1, col::warn, false);
                 }
@@ -731,7 +733,7 @@ void DiscScreen() {
         if (!A.showDumpHelp) {
             Text(L"WHAT WE LOOK FOR", F_DISPLAY_CAPS, 12, ax + 24, ay + 22, col::dim, LEFT, 0.24f);
             const wchar_t* items[] = {L"An extracted Wii disc: a folder with sys and files inside.",
-                                      L"The retail USA version. We check main.dol against its known fingerprint.",
+                                      L"A retail disc: USA, Europe or Japan. We check main.dol against their fingerprints.",
                                       L"Your dump is only read, never changed or copied anywhere else."};
             float iy = ay + 50;
             for (auto it : items) {
@@ -1250,7 +1252,8 @@ void PageFiles() {
         if (!s.haveDump) Badge(L"No disc", kCtlX, cy, col::warn, false);
         else if (!s.dump.found) Badge(L"Not found", kCtlX, cy, col::bad, false);
         else if (!s.dump.verified) Badge(L"Unknown build", kCtlX, cy, col::bad, false);
-        else Badge(L"Verified \u00B7 Wii (USA), REXE01", kCtlX, cy, col::ok, true);
+        else Badge(L"Verified \u00B7 Wii (" + ui::W(RegionName(s.dump.gameId.empty() ? std::string("REXE01") : s.dump.gameId)) +
+                       L"), " + ui::W(s.dump.gameId.empty() ? std::string("REXE01") : s.dump.gameId), kCtlX, cy, col::ok, true);
         std::wstring h = s.dump.sha1.empty() ? ui::W(s.dump.why) : L"main.dol SHA-1 " + ui::W(s.dump.sha1);
         float sz = FitSize(h, F_MONO, 12, kMainW - 192);
         Text(h, F_MONO, sz, kCtlX, cy + 28, col::dim);
@@ -1545,7 +1548,8 @@ void PageControls() {
 
 void PageLanguage() {
     PickerRow(L"Language", "game.language", {"en"}, {L"English (from your disc)"},
-              L"The languages your disc has. A USA disc has English.");
+              L"Nice Crash runs the USA version's game code, so text is English on every disc for now (European and "
+              L"Japanese discs carry more languages; those may come later).");
     SubHead(L"Game");
     ToggleRow(L"Pause in background", "game.pause_unfocused", L"Opens the Nice Crash menu when the game loses focus.");
     ToggleRow(L"Open menu with Tab", "game.menu_on_tab", L"Esc always opens it.");

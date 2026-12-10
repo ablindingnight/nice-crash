@@ -42,8 +42,22 @@ DumpCheck CheckDump(const std::string& discFiles, const std::string& dolPath) {
         r.dolPath = p + "\\..\\sys\\main.dol";
     }
     r.sha1 = Sha1File(r.dolPath);
-    r.verified = r.sha1 == DUMP_DOL_SHA1;
+    struct Known {
+        const char *sha1, *id, *label;
+    };
+    static const Known known[] = DUMP_SUPPORTED;
+    for (const Known& k : known)
+        if (r.sha1 == k.sha1) r.verified = true, r.id = k.id, r.label = k.label;
     return r;
+}
+
+bool SupportedGameId(const std::string& id) { return id == "REXE01" || id == "REXP01" || id == "REXJ01"; }
+
+std::string RegionName(const std::string& id) {
+    if (id == "REXE01") return "USA";
+    if (id == "REXP01") return "Europe";
+    if (id == "REXJ01") return "Japan";
+    return "";
 }
 
 static bool IsFile(const std::string& p) {

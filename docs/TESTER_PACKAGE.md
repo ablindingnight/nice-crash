@@ -74,7 +74,7 @@ docs and investigations, `host/` (the launcher ships compiled). `--no-upscaler` 
 
 1. Unzip anywhere with a short path (e.g. `C:\Games\NiceCrash`).
 2. Run `Start Nice Crash.cmd` (SmartScreen: More info → Run anyway; the exes are unsigned).
-3. Drop the disc image on the launcher. The checklist: find → check it's the USA disc → bundled tools → source →
+3. Drop the disc image on the launcher. The checklist: find → check it's a retail disc (USA, Europe or Japan) → bundled tools → source →
    unpack and index → **build** → ready. Then PLAY.
 4. Problems: Logs page → Save report, and send the folder. Error logs are on by default in this phase
    (`NICECRASH_KNOWN_WORKING_RELEASE 0`); with them off, a crash still writes `logs\crash_<time>.txt`, which the Logs

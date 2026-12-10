@@ -599,6 +599,15 @@ def main():
         print(r.stderr[:3000])
         sys.exit(1)
     print('stubs: %d functions, %d data; %d MWCC-name bridges' % (nf, nd, nb))
+    # PAL/Japan discs (runtime/regionmap.inc): every run read from main.dol must be in the map, or those discs would
+    # read zeros there. A new DUMP_DATA table needs `python tools/gametrial/regionmap.py` (all three main.dol).
+    import regionmap
+    uncovered = regionmap.check()
+    if uncovered:
+        print('regionmap: %d runs not in runtime/regionmap.inc (first: %s); run tools/gametrial/regionmap.py'
+              % (len(uncovered), uncovered[0]))
+        if not os.environ.get('NICECRASH_REGION_STALE_OK'):
+            sys.exit(1)
     # Stubs that are not plain SDK calls: pccheck cannot see them, and reaching one ends the game (Vec3Storage's
     # constructor stopped the first 100% build at boot, 2026-12-07).
     new = sorted(n for n in set(game_stubs) if n not in KNOWN_GAME_STUBS and not n.startswith('nw4hbm::'))

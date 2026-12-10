@@ -415,7 +415,7 @@ static bool ExtractNKit(const std::string& img, const std::string& data, std::st
     if (part < 0 || !ReadAt(f, part + 0x2b8, ph, 4)) fail = "no data partition";
     else base = part + (long long)BE32(ph) * 4;
     // A decrypted partition starts with the game ID again.
-    if (fail.empty() && (!ReadAt(f, base, b, sizeof b) || memcmp(b, "REXE01", 6))) fail = "partition is encrypted";
+    if (fail.empty() && (!ReadAt(f, base, b, sizeof b) || !SupportedGameId(std::string((const char*)b, 6)))) fail = "partition is encrypted";
     std::vector<unsigned char> fst;
     long long dolOff = 0, dolSize = 0;
     if (fail.empty()) {
@@ -539,8 +539,8 @@ static bool PrepareImage(const std::string& img, std::string& folder, std::strin
     std::string nkId;
     if (IsNKitImage(img, nkId) == 1) {
         id = nkId;
-        if (id != "REXE01") {
-            why = id.substr(0, 3) == "REX" ? "Nice Crash is built from the USA version only." : "This isn't Excite Truck.";
+        if (!SupportedGameId(id)) {
+            why = id.substr(0, 3) == "REX" ? "This version of Excite Truck isn't supported." : "This isn't Excite Truck.";
             return false;
         }
         if (!RoomToUnpack(dir, data, why)) return false;
@@ -580,8 +580,8 @@ static bool PrepareImage(const std::string& img, std::string& folder, std::strin
     }
     id = b;
     RemoveTree(probe);
-    if (id != "REXE01") {
-        why = id.substr(0, 3) == "REX" ? "Nice Crash is built from the USA version only." : "This isn't Excite Truck.";
+    if (!SupportedGameId(id)) {
+        why = id.substr(0, 3) == "REX" ? "This version of Excite Truck isn't supported." : "This isn't Excite Truck.";
         return false;
     }
     if (!RoomToUnpack(dir, data, why)) return false;
@@ -663,8 +663,8 @@ DumpInfo InspectDump(const std::string& path, bool measure) {
     d.found = true;
     d.verified = c.verified;
     if (!d.verified)
-        d.why = "This disc doesn't match the retail USA game (REXE01), so Nice Crash can't run it. "
-                "Other regions aren't supported yet.";
+        d.why = "This disc doesn't match a retail Excite Truck disc (USA, Europe or Japan), so Nice Crash can't "
+                "run it. A damaged or modified dump looks like this: dump or extract it again.";
     if (measure) {
         std::string root = Full(d.files + "\\..");
         d.bytes = DirSize(root);
@@ -758,19 +758,18 @@ Candidate JudgeDump(const std::string& path) {
     std::string id = c.info.gameId;
     if (c.info.verified) {
         c.kind = 0;
-        c.title = L"Wii disc, USA (REXE01)";
+        c.title = L"Wii disc, " + W(RegionName(id)) + L" (" + W(id) + L")";
     } else if (c.info.found) {
         c.kind = 1;
         c.title = id.empty() ? L"Wii disc (unknown game)"
                              : id.substr(0, 4) == "REXP" ? L"Wii disc, Europe (" + W(id) + L")"
                              : id.substr(0, 4) == "REXJ" ? L"Wii disc, Japan (" + W(id) + L")"
                                                          : L"Wii disc (" + W(id) + L")";
-        c.why = id.substr(0, 3) == "REX" && id != "REXE01"
-                    ? L"Nice Crash is built from the USA version only. Other regions may come later."
-                    : L"This isn't the retail USA disc. Nice Crash only runs REXE01.";
+        c.why = SupportedGameId(id) ? L"This disc's main.dol doesn't match the retail one. Dump or extract it again."
+                                    : L"This isn't a retail Excite Truck disc (USA, Europe or Japan).";
     } else {
         c.kind = 2;
-        c.title = id == "REXE01" ? L"Wii disc, USA (REXE01)" : L"Disc folder";
+        c.title = SupportedGameId(id) ? L"Wii disc, " + W(RegionName(id)) + L" (" + W(id) + L")" : L"Disc folder";
         c.why = W(c.info.why);
     }
     return c;
@@ -1034,14 +1033,15 @@ static DWORD WINAPI CheckThread(void* p) {
                             FormatBytes(d.bytes) + L")");
     if (Cancelled(VERIFY)) goto out;
 
-    // 2. Check it's the retail USA disc.
+    // 2. Check it's a retail disc (USA, Europe or Japan).
     SetStep(VERIFY, ACTIVE);
     AddLog("[launcher] main.dol sha1 " + d.sha1);
     if (!d.verified) {
-        Fail(VERIFY, L"This disc doesn't match the retail USA game, so Nice Crash can't run it.");
+        Fail(VERIFY, L"This disc doesn't match a retail Excite Truck disc, so Nice Crash can't run it.");
         goto out;
     }
-    SetStep(VERIFY, DONE, L"main.dol SHA-1 matches REXE01 " + W(ShortHash(d.sha1)));
+    SetStep(VERIFY, DONE, L"main.dol SHA-1 matches " + W(d.gameId.empty() ? std::string("REXE01") : d.gameId) + L" " +
+                              W(ShortHash(d.sha1)));
     if (Cancelled(TOOLS)) goto out;
 
     // 3. Build tools. A player install will unpack the bundled zig and Python here (handoff Q14); a source
@@ -1167,7 +1167,7 @@ void StartChecklist(const std::string& dumpPath, bool rebuild) {
         s_check.title = rebuild ? (ready ? L"Checking your game again" : L"Rebuilding Nice Crash") : L"Getting Nice Crash ready";
         s_check.sub = ready ? L"We check your disc dump and read its files. This takes a few seconds."
                             : L"We read your disc dump and build the game on this PC. This takes a few minutes.";
-        const wchar_t* titles[] = {L"Find your disc dump", L"Check it's the retail USA disc", L"Unpack the build tools",
+        const wchar_t* titles[] = {L"Find your disc dump", L"Check it's a retail disc", L"Unpack the build tools",
                                    L"Get the Nice Crash source", L"Index the game files", L"Build Nice Crash",
                                    L"Prepare the shaders", L"Ready to play"};
         for (auto t : titles) {
@@ -1799,7 +1799,7 @@ std::string BugReport() {
     r += "version " NICECRASH_VERSION ", launcher " LAUNCHER_VERSION "\n";
     r += "build: " + (st.built ? st.builtWhen : std::string("not built")) +
          (st.decompRef.empty() ? "" : ", decomp " + st.decompRef) + "\n";
-    r += "dump: " + std::string(st.dump.verified ? "verified REXE01" : "not verified") + ", main.dol sha1 " +
+    r += "dump: " + std::string(st.dump.verified ? "verified " + st.dump.gameId : std::string("not verified")) + ", main.dol sha1 " +
          (st.dump.sha1.empty() ? "-" : st.dump.sha1) + "\n";
     std::vector<Run> runs = Runs();
     r += "\n## Last runs\n";

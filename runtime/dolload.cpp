@@ -24,6 +24,27 @@ struct DolPtr {
 };
 extern "C" const DolPtr port_dolptr_table[];  // build/stubs.s, terminated by {0, 0}
 
+// The PAL and Japan discs' revised build: where its main.dol holds the data the USA build has at each USA address
+// (tools/gametrial/regionmap.py writes regionmap.inc; addresses and lengths only).
+struct RegionCopy {
+    u32 dst, src, len;
+};
+struct RegionWord {
+    u32 dst, value;
+};
+struct RegionBytes {
+    u32 dst, len;
+    const char* bytes;
+};
+struct RegionDol {
+    const char* id;
+    u32 sig[11][2];  // data sections D0-D10: address, size
+    const RegionCopy* copies;
+    const RegionWord* words;
+    const RegionBytes* bytes;
+};
+#include "regionmap.inc"
+
 static u32 BE(const unsigned char* p) { return (u32)p[0] << 24 | (u32)p[1] << 16 | (u32)p[2] << 8 | p[3]; }
 
 static void Swap(unsigned char* p, int n) {
@@ -46,7 +67,50 @@ __attribute__((constructor(104))) static void LoadDolData() {
     }
     unsigned char h[0x100];
     if (fread(h, 1, sizeof h, f) != sizeof h) exit(94);
-    for (int i = 7; i < 18; i++) {  // data sections D0-D10
+    const RegionDol* region = nullptr;
+    for (const RegionDol* r = kRegionDols; r->id && !region; r++) {
+        bool same = true;
+        for (int i = 0; i < 11 && same; i++)
+            same = BE(h + 0x48 + (i + 7) * 4) == r->sig[i][0] && BE(h + 0x90 + (i + 7) * 4) == r->sig[i][1];
+        if (same) region = r;
+    }
+    if (region) {
+        // Read the data sections into a scratch buffer, then put each run the port reads at its USA address.
+        struct Sec {
+            u32 addr, size;
+            unsigned char* data;
+        } secs[11] = {};
+        for (int i = 7; i < 18; i++) {
+            u32 off = BE(h + i * 4), addr = BE(h + 0x48 + i * 4), size = BE(h + 0x90 + i * 4);
+            Sec& s = secs[i - 7];
+            if (!size) continue;
+            s.addr = addr, s.size = size, s.data = (unsigned char*)malloc(size);
+            fseek(f, (long)off, SEEK_SET);
+            if (!s.data || fread(s.data, 1, size, f) != size) {
+                fprintf(stderr, "[dol] short read in data section %d\n", i - 7);
+                exit(94);
+            }
+        }
+        for (const RegionCopy* c = region->copies; c->len; c++) {
+            const unsigned char* src = nullptr;
+            for (const Sec& s : secs)
+                if (s.data && c->src >= s.addr && c->src + c->len <= s.addr + s.size) src = s.data + (c->src - s.addr);
+            if (!src) {
+                fprintf(stderr, "[dol] %s: %08X+%X is outside its data\n", region->id, c->src, c->len);
+                exit(94);
+            }
+            memcpy((void*)(uintptr_t)c->dst, src, c->len);
+        }
+        for (const RegionWord* w = region->words; w->dst; w++) {  // big-endian, as in the DOL (swapped below)
+            unsigned char* p = (unsigned char*)(uintptr_t)w->dst;
+            p[0] = (unsigned char)(w->value >> 24), p[1] = (unsigned char)(w->value >> 16);
+            p[2] = (unsigned char)(w->value >> 8), p[3] = (unsigned char)w->value;
+        }
+        for (const RegionBytes* b = region->bytes; b->len; b++) memcpy((void*)(uintptr_t)b->dst, b->bytes, b->len);
+        for (Sec& s : secs) free(s.data);
+        fprintf(stderr, "[dol] %s build: data placed at the USA addresses\n", region->id);
+    }
+    for (int i = 7; i < 18 && !region; i++) {  // data sections D0-D10
         u32 off = BE(h + i * 4), addr = BE(h + 0x48 + i * 4), size = BE(h + 0x90 + i * 4);
         if (!size) continue;
         if (addr < WII_MEM1_BASE || addr + size > WII_MEM1_BASE + WII_MEM1_SIZE) continue;
