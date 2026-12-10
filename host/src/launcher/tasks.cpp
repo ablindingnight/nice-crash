@@ -293,7 +293,9 @@ static void RebaseDumpIni(const std::string& from, const std::string& to) {
     if (changed) portcfg::Write(portcfg::DumpIniPath(), v, "written by the dump importer; paths to the player's own dump");
 }
 
-static bool MoveData(const std::string& from, const std::string& to, std::string& err) {
+// moved: the subfolders that did move (ChangeDataDir moves them back if another one failed).
+static bool MoveData(const std::string& from, const std::string& to, std::string& err,
+                     std::vector<std::string>* moved = nullptr) {
     bool ok = true;
     for (const char* sub : kDataSubdirs) {
         std::string a = from + "\\" + sub, b = to + "\\" + sub;
@@ -309,6 +311,7 @@ static bool MoveData(const std::string& from, const std::string& to, std::string
             continue;
         }
         RebaseDumpIni(a, b);
+        if (moved) moved->push_back(sub);
     }
     return ok;
 }
@@ -316,16 +319,45 @@ static bool MoveData(const std::string& from, const std::string& to, std::string
 bool ChangeDataDir(const std::string& to, std::string& err) {
     std::string from = Settings_DataDir(), dest = Full(to);
     if (!_stricmp(from.c_str(), dest.c_str())) return true;
+    if (GameRunning()) {  // its files are open: a move would stop half-way
+        err = "Close the game first, then move its data.";
+        return false;
+    }
+    // Into one of the folders being moved (e.g. ...\disc\new): the move would have to go inside itself.
+    for (const char* sub : kDataSubdirs) {
+        std::string s = from + "\\" + sub;
+        if (dest.size() >= s.size() && !_strnicmp(dest.c_str(), s.c_str(), s.size()) &&
+            (dest.size() == s.size() || dest[s.size()] == '\\')) {
+            err = "Choose a folder outside the current game data folder's " + std::string(sub) + " folder.";
+            return false;
+        }
+    }
     CreateDirectoryA(dest.c_str(), nullptr);
     if (!IsDir(dest)) {
         err = "That folder can't be created.";
         return false;
     }
-    bool ok = MoveData(from, dest, err);
+    std::vector<std::string> moved;
+    bool ok = MoveData(from, dest, err, &moved);
+    if (!ok) {
+        // Keep everything in one place: put back what already moved and stay on the old folder.
+        std::string back;
+        for (auto& sub : moved)
+            if (MoveTree(dest + "\\" + sub, from + "\\" + sub)) RebaseDumpIni(dest + "\\" + sub, from + "\\" + sub);
+            else back += sub + " ";
+        if (!back.empty()) {  // couldn't put it all back: the new place holds part of it, so use the new place
+            err += "Some of it is in the new place now (" + back + "), so Nice Crash uses that folder. ";
+            Settings_Set("launcher.data_dir", dest.c_str());
+            Settings_Flush();
+        } else
+            err += "Nothing was moved; Nice Crash keeps using the old folder.";
+        LogLine("[launcher] game data folder move %s -> %s failed: %s", from.c_str(), dest.c_str(), err.c_str());
+        return false;
+    }
     Settings_Set("launcher.data_dir", dest.c_str());
     Settings_Flush();
-    LogLine("[launcher] game data folder: %s -> %s%s%s", from.c_str(), dest.c_str(), ok ? "" : ": ", err.c_str());
-    return ok;
+    LogLine("[launcher] game data folder: %s -> %s", from.c_str(), dest.c_str());
+    return true;
 }
 
 // Before launcher.data_dir existed everything lived in the settings folder: move it once into the data folder.

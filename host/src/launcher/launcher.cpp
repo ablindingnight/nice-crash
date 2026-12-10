@@ -293,11 +293,15 @@ extern bool g_dirty;
 
 // A picked disc image is checked and unpacked (~half a minute to a few minutes) on a worker thread, with a panel
 // over the window meanwhile: on the UI thread the launcher showed "Not responding". 0 idle, 1 running, 2 done.
+// Moving the game data folder (Settings > Game files) runs the same way: copying a ~1 GB folder to another drive.
 struct DiscJob {
     std::atomic<int> state{0};
     std::string path;
     tasks::Candidate result;
     double since = 0;
+    bool move = false;  // a data-folder move (path = the new folder) instead of a disc image
+    bool moved = false;
+    std::string err;
 } g_disc;
 
 bool DiscJobRunning() { return g_disc.state.load() == 1; }
@@ -307,6 +311,7 @@ void ApplyPicked(const tasks::Candidate& c, const std::string& path);
 void AddPickedFolder(const std::string& path) {
     if (path.empty() || g_disc.state.load() != 0) return;
     if (tasks::IsDiscImage(path)) {
+        g_disc.move = false;
         g_disc.path = path;
         g_disc.since = Now();
         g_disc.state = 1;
@@ -329,10 +334,37 @@ void AddPickedFolder(const std::string& path) {
 // The UI thread, once a picked disc image is done.
 void FinishDiscJob() {
     if (g_disc.state.load() != 2) return;
+    g_dirty = true;
+    if (g_disc.move) {
+        g_disc.state = 0;
+        A.st = tasks::Refresh();
+        Toast(g_disc.moved ? L"Moved. Nice Crash keeps its game data there now." : ui::W(g_disc.err));
+        return;
+    }
     tasks::Candidate c = g_disc.result;
     g_disc.state = 0;
     ApplyPicked(c, g_disc.path);
-    g_dirty = true;
+}
+
+// Settings > Game files > Change: the move on a worker thread, behind the same panel.
+void StartDataMove(const std::string& to) {
+    if (to.empty() || g_disc.state.load() != 0) return;
+    g_disc.move = true;
+    g_disc.path = to;
+    g_disc.err.clear();
+    g_disc.since = Now();
+    g_disc.state = 1;
+    auto work = [](LPVOID) -> DWORD {
+        std::string err;
+        g_disc.moved = tasks::ChangeDataDir(g_disc.path, err);
+        g_disc.err = err;
+        g_disc.state = 2;
+        PostMessageW(A.hwnd, WM_NULL, 0, 0);
+        return 0;
+    };
+    HANDLE t = CreateThread(nullptr, 0, work, nullptr, 0, nullptr);
+    if (t) CloseHandle(t);
+    else work(nullptr);
 }
 
 void DrawDiscJob() {
@@ -341,10 +373,11 @@ void DrawDiscJob() {
     float w = 560, h = 150, x = 640 - w / 2, y = 360 - h / 2;
     FillRound(x, y, w, h, 8, Alpha(col::panelHi, 0.98f));
     StrokeRound(x, y, w, h, 8, Alpha(col::gold, 0.6f), 1);
-    Text(L"Reading your disc image…", F_BODY_SEMI, 20, 640, y + 34, col::fg, CENTER);
+    Text(g_disc.move ? L"Moving your game data…" : L"Reading your disc image…", F_BODY_SEMI, 20, 640, y + 34, col::fg, CENTER);
     int secs = (int)(Now() - g_disc.since);
     wchar_t b[160];
-    swprintf(b, 160, L"The first time, the game's files are unpacked: usually under a minute.  %d s", secs);
+    if (g_disc.move) swprintf(b, 160, L"To another drive this copies about 1 GB: usually a minute or two.  %d s", secs);
+    else swprintf(b, 160, L"The first time, the game's files are unpacked: usually under a minute.  %d s", secs);
     Text(b, F_BODY_SEMI, 14, 640, y + 78, col::dim, CENTER);
     float dot = fmodf((float)Now() * 1.5f, 1.f);
     for (int i = 0; i < 5; i++) {
@@ -1239,12 +1272,7 @@ void PageFiles() {
         if (Button2(L"Change…", kMainX + kMainW - bw, cy - 4) || (Focused(idx) && g.in.accept && !g.consumed)) {
             g.consumed = true;
             std::string to = PickFolder(L"Choose where Nice Crash keeps its game data");
-            if (!to.empty()) {
-                std::string err;
-                bool ok = tasks::ChangeDataDir(to, err);
-                A.st = tasks::Refresh();
-                Toast(ok ? L"Moved. Nice Crash keeps its game data there now." : ui::W(err));
-            }
+            if (!to.empty()) StartDataMove(to);
         }
     }
     {

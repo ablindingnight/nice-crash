@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <string>
 #include "launcher/launcher.h"
+#include "launcher/tasks.h"
 
 int ViewerMain(int argc, char** argv);
 
@@ -43,6 +44,13 @@ int main(int argc, char** argv) {
         AttachParentConsole();
         int LauncherJudgeTest(const char* path);
         return LauncherJudgeTest(argv[2]);
+    }
+    if (argc >= 3 && std::string(argv[1]) == "--move-data") {  // Settings > Game files > Change, without the window
+        AttachParentConsole();
+        std::string err;
+        bool ok = tasks::ChangeDataDir(argv[2], err);
+        printf("%s%s%s\n", ok ? "moved" : "not moved", err.empty() ? "" : ": ", err.c_str());
+        return ok ? 0 : 1;
     }
     if (argc >= 3 && std::string(argv[1]) == "--setup") {  // the first-run checklist without the window
         AttachParentConsole();
