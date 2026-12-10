@@ -79,7 +79,8 @@ int DVDOpen(const char* path, DVDFileInfo* info) {
         sdk_log("DVDOpen %s: not found", path);
         return 0;
     }
-    DvdFile* slot = Find(info);  // reopened without a close: reuse its slot (closing the old file)
+    DvdFile* slot = Find(info);  // the same struct reopened without a close: reuse its slot (closing the old file)
+    if (slot && slot->info != info) slot = nullptr;  // a copy of another open file's struct: that file stays open
     if (slot && slot->h) CloseHandle(slot->h);
     if (!slot) slot = Find(nullptr);
     if (!slot) {

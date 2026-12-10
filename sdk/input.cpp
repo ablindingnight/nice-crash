@@ -390,6 +390,17 @@ struct PadId {
     GUID guid; // DirectInput instance
 };
 static PadId g_owner[4];
+
+// g_padLock exists from the first use on any thread: the rumble hold (menu, focus pause, window drag, close) can come
+// before the game's first pad read, which used to create it (review 2026-12-09 #2, finding 1).
+static BOOL CALLBACK PadLockCreate(PINIT_ONCE, PVOID, PVOID*) {
+    InitializeCriticalSection(&g_padLock);
+    return TRUE;
+}
+static void PadLockInit() {
+    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
+    InitOnceExecuteOnce(&once, PadLockCreate, nullptr, nullptr);
+}
 static DWORD g_goneSince[4];  // GetTickCount when the owner stopped answering (0 = present)
 static const DWORD kGoneMs = 5000;
 static volatile LONG g_hideDoubles;  // controls.hide_doubles, refreshed from the game thread (PadState)
@@ -573,7 +584,7 @@ static bool PadState(int chan, XState* s, bool consume = false) {
     static bool started;
     if (!started) {
         started = true;
-        InitializeCriticalSection(&g_padLock);
+        PadLockInit();
         if (HANDLE h = CreateThread(nullptr, 0, PadThread, nullptr, 0, nullptr)) CloseHandle(h);
     }
     static DWORD hideReadAt;  // controls.hide_doubles for the scanner thread; the in-game menu may change it
@@ -1033,10 +1044,19 @@ static void StopAllMotors() {
 void sdk_input_motors_hold(bool hold) {
     if ((g_motorsHeld != 0) == hold) return;
     InterlockedExchange(&g_motorsHeld, hold ? 1 : 0);
-    for (int c = 0; c < 4; c++) SetMotor(c, !hold && g_motorWant[c]);
+    // Released: the game's last wish, unless rumble was switched off in the menu meanwhile.
+    for (int c = 0; c < 4; c++) SetMotor(c, !hold && g_motorWant[c] && host_cfg().rumble);
+}
+
+// Before the game ends (ExitProcess skips atexit handlers): every motor off now, the PS4 pad's too.
+void sdk_input_shutdown() {
+    InterlockedExchange(&g_motorsHeld, 1);
+    StopAllMotors();
+    sdk_motion_shutdown();
 }
 
 static void SetMotor(s32 chan, bool on) {
+    PadLockInit();
     EnterCriticalSection(&g_padLock);
     Slot sl = g_slotsPub[chan];
     LeaveCriticalSection(&g_padLock);

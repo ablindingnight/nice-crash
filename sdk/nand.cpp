@@ -133,7 +133,13 @@ s32 NANDOpen(const char* path, NANDFileInfo* info, u8 mode) {
     std::string open = p;
     if (mode != 1) {  // 1 = read, 2 = write, 3 = read/write: writes go to a copy (g_commitTo)
         open = p + kTmp;
-        if (!CopyFileA(p.c_str(), open.c_str(), FALSE)) {
+        bool copied = false;  // the save may be held for a moment (antivirus, OneDrive): try for about a second
+        for (int i = 0; i < 10 && !copied; i++) {
+            copied = CopyFileA(p.c_str(), open.c_str(), FALSE) != 0;
+            if (!copied && GetLastError() != ERROR_SHARING_VIOLATION && GetLastError() != ERROR_LOCK_VIOLATION) break;
+            if (!copied) Sleep(100);
+        }
+        if (!copied) {
             sdk_log("NANDOpen %s (mode %d): cannot copy to %s (error %lu)", path, mode, open.c_str(), GetLastError());
             return NAND_RESULT_ACCESS;
         }
@@ -170,7 +176,13 @@ s32 NANDClose(NANDFileInfo* info) {
     FlushFileBuffers((HANDLE)_get_osfhandle(_fileno(f)));  // on the disk before it replaces the save
     fclose(f);
     std::string tmp = to + kTmp;
-    if (!MoveFileExA(tmp.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    // Antivirus, OneDrive or the search indexer may hold the save for a moment: try for about a second.
+    bool moved = false;
+    for (int i = 0; i < 10 && !moved; i++) {
+        moved = MoveFileExA(tmp.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+        if (!moved) Sleep(100);
+    }
+    if (!moved) {
         sdk_log("NANDClose: cannot replace %s (error %lu)", to.c_str(), GetLastError());
         DeleteFileA(tmp.c_str());
         return NAND_RESULT_ACCESS;

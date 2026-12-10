@@ -110,6 +110,8 @@ static void SaveScreenshot(int w, int h) {
 }
 
 static LARGE_INTEGER g_modalSince;  // in Windows' move/size or menu loop since (0 = not)
+static bool g_holding;              // the menu or the focus pause already holds the game (and counts the time)
+void sdk_input_shutdown();          // sdk/input.cpp: every motor off before the process ends
 static LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_KEYUP:  // Print Screen arrives only as a key-up
@@ -139,6 +141,7 @@ static LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_ENTERSIZEMOVE:  // dragging or resizing the window, or its system menu: Windows holds this thread
     case WM_ENTERMENULOOP:  // in its own loop, so the game stands still and its clock must too (as for the menu)
+        if (g_holding) break;   // already paused and counted by the menu or the focus pause
         QueryPerformanceCounter(&g_modalSince);
         sdk_input_motors_hold(true);
         break;
@@ -154,7 +157,7 @@ static LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
         }
         break;
     case WM_CLOSE:
-        sdk_input_motors_hold(true);
+        sdk_input_shutdown();
         ExitProcess(0);
     }
     return DefWindowProcA(hw, msg, wp, lp);
@@ -250,11 +253,12 @@ static void CreateGameWindow() {
         if (!ver || atoi(ver) < 3 || (ren && strstr(ren, "GDI Generic"))) {
             fprintf(stderr, "[vi] no OpenGL 3.0 driver (OpenGL %s, %s)\n", ver ? ver : "none", ren ? ren : "none");
             fflush(stderr);
+            ShowWindow(g_hwnd, SW_HIDE);  // not behind a full-screen game window
             MessageBoxA(nullptr,
                         "Nice Crash needs OpenGL 3.0 graphics, and this PC's graphics driver doesn't offer it.\n\n"
                         "Install the newest driver from your graphics card or laptop maker (NVIDIA, AMD or Intel), "
                         "not the one Windows Update chose, then try again.",
-                        PROJECT_NAME, MB_OK | MB_ICONERROR);
+                        PROJECT_NAME, MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND);
             ExitProcess(93);
         }
     }
@@ -658,10 +662,12 @@ void sdk_vi_poll() {
         LARGE_INTEGER p0;
         QueryPerformanceCounter(&p0);
         sdk_input_motors_hold(true);
+        g_holding = true;
         while (GetForegroundWindow() != g_hwnd || IsIconic(g_hwnd)) {
             Pump();
             Sleep(30);
         }
+        g_holding = false;
         sdk_input_motors_hold(false);
         QueryPerformanceCounter(&g_last);  // no catch-up burst afterwards
         sdk_fps_restart();
@@ -704,7 +710,9 @@ void sdk_vi_poll() {
         LARGE_INTEGER p0;
         QueryPerformanceCounter(&p0);
         sdk_input_motors_hold(true);
+        g_holding = true;
         RunMenu();
+        g_holding = false;
         sdk_input_motors_hold(false);
         QueryPerformanceCounter(&now);
         g_last = now;

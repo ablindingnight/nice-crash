@@ -24,12 +24,14 @@ struct HostThread {
     DWORD tid;
     bool started, done;
     void* result;
+    int joiners;  // threads in OSJoinThread on it (the entry can't be reused meanwhile)
 };
 
 struct HostMutex {
     void* wii;
     DWORD owner;  // Windows thread id, 0 = free
     int count;
+    int waiters;  // threads blocked in OSLockMutex on it (it can't be given to another address meanwhile)
 };
 
 static HostThread g_threads[16];
@@ -82,7 +84,7 @@ static HostMutex* FindMutex(void* wii, bool create) {
     } else {
         // Full: an unlocked mutex holds no state, so its entry can serve another address (it comes back unlocked).
         for (int i = 0; i < 64 && !m; i++)
-            if (!g_mutexes[i].owner) m = &g_mutexes[i];
+            if (!g_mutexes[i].owner && !g_mutexes[i].waiters) m = &g_mutexes[i];
         static bool told;
         if (!told) {
             told = true;
@@ -122,7 +124,7 @@ int OSCreateThread(void* thread, void* (*fn)(void*), void* arg, void* stack, u32
     }
     if (!t && g_nthreads < 16) t = &g_threads[g_nthreads++];
     for (int i = 0; i < g_nthreads && !t; i++)  // full: reuse a thread that has finished
-        if (g_threads[i].done) t = &g_threads[i];
+        if (g_threads[i].done && !g_threads[i].joiners) t = &g_threads[i];
     if (!t) {
         fprintf(stderr, "[thread] OSCreateThread %p: 16 threads alive\n", thread);
         return 0;
@@ -167,7 +169,9 @@ void OSInitMutex(void* mutex) {
 void OSLockMutex(void* mutex) {
     HostMutex* m = FindMutex(mutex, true);
     DWORD me = GetCurrentThreadId();
+    m->waiters++;
     while (m->owner && m->owner != me) SleepConditionVariableSRW(&g_changed, &g_cpu, INFINITE, 0);
+    m->waiters--;
     m->owner = me;
     m->count++;
 }
@@ -251,7 +255,9 @@ int OSReceiveMessage(OSMessageQueue* q, void** msg, s32 flags) {
 int OSJoinThread(void* thread, void** val) {
     HostThread* t = FindThread(thread);
     if (!t || !t->started) return 0;
+    t->joiners++;
     while (!t->done) SleepConditionVariableSRW(&g_changed, &g_cpu, INFINITE, 0);
+    t->joiners--;
     if (val) *val = t->result;
     return 1;
 }

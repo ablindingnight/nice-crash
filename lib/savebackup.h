@@ -154,6 +154,15 @@ inline int BackUp() {
     return 1;
 }
 
+// A restore stopped between its two renames (power cut, crash) leaves the save in <save>_replaced and no save
+// folder: put it back. Called before a restore and when the game starts.
+inline void RecoverInterrupted() {
+    std::string dir = SaveDir(), old = dir + "_replaced";
+    if (GetFileAttributesA(dir.c_str()) == INVALID_FILE_ATTRIBUTES &&
+        GetFileAttributesA(old.c_str()) != INVALID_FILE_ATTRIBUTES)
+        MoveFileA(old.c_str(), dir.c_str());
+}
+
 // Puts a backup back. The save it replaces is backed up first; nothing changes if that fails.
 inline bool Restore(const std::string& name, std::string& err) {
     Files f;
@@ -172,8 +181,9 @@ inline bool Restore(const std::string& name, std::string& err) {
     // All or nothing: the backup is written whole into a new folder, which then takes the save folder's place (two
     // renames). A failure on the way leaves the save as it was, never a mix of old and restored files.
     std::string dir = SaveDir(), fresh = dir + "_restoring", old = dir + "_replaced";
+    RecoverInterrupted();
     RemoveFolder(fresh);
-    RemoveFolder(old);
+    if (GetFileAttributesA(dir.c_str()) != INVALID_FILE_ATTRIBUTES) RemoveFolder(old);
     bool ok = CreateDirectoryA(fresh.c_str(), nullptr) != 0;
     for (auto& kv : f) ok = ok && Put(fresh + "\\" + kv.first, kv.second);
     bool had = GetFileAttributesA(dir.c_str()) != INVALID_FILE_ATTRIBUTES;
@@ -196,6 +206,7 @@ inline int AtGameStart() {
     const char* t = getenv("NICECRASH_SAVEBACKUP");
     if (t ? t[0] != '1' : getenv("NICECRASH_NAND") != nullptr) return 0;
     MarkRunning();
+    RecoverInterrupted();
     return BackUp();
 }
 

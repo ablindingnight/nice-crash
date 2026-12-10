@@ -87,9 +87,12 @@ int WPADSaveConfig(void (*cb)(s32, s32)) {
     return 1;
 }
 
+void sdk_input_shutdown();  // sdk/input.cpp: every motor off before the process ends
+
 // HOME's "Wii Menu" / "Reset" and power off: end the game normally.
 static void EndGame(const char* why) {
     sdk_log("%s: closing the game", why);
+    sdk_input_shutdown();
     fflush(stdout);
     fflush(stderr);
     ExitProcess(0);

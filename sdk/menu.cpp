@@ -24,6 +24,7 @@
 #include "settings.h"
 
 void sdk_perf_start(double seconds);  // sdk/perf.cpp: the performance report
+void sdk_input_shutdown();            // sdk/input.cpp: every motor off before the process ends
 
 extern "C" void sdk_vi_apply_display();  // sdk/vi.cpp: window mode, size and vsync from host_cfg()
 unsigned sdk_input_menu_pad();     // sdk/input.cpp
@@ -526,10 +527,12 @@ void Activate(Row& r) {
         dir.resize(dir.find_last_of("\\/") + 1);
         std::string launcher = dir + "NiceCrash.exe";
         ShellExecuteA(nullptr, "open", launcher.c_str(), nullptr, dir.c_str(), SW_SHOWNORMAL);
+        sdk_input_shutdown();
         ExitProcess(0);
     }
     case aQuitGame:
         Settings_Flush();
+        sdk_input_shutdown();
         ExitProcess(0);
     default:
         break;
@@ -932,7 +935,7 @@ void sdk_fps_frame(int w, int h) {
     char t[160];
     if (!host_cfg().showFps || g_fpsValue < 0) snprintf(t, sizeof t, "%s", note.c_str());
     else if (note.empty()) snprintf(t, sizeof t, "%d fps", g_fpsValue);
-    else snprintf(t, sizeof t, "%d fps  Â·  %s", g_fpsValue, note.c_str());
+    else snprintf(t, sizeof t, "%d fps - %s", g_fpsValue, note.c_str());
     glPushAttrib(GL_ALL_ATTRIB_BITS);
     glViewport(0, 0, w, h);
     glDisable(GL_CULL_FACE);

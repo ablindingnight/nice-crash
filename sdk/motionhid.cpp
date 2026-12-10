@@ -111,6 +111,7 @@ double g_agree[3];                       // evidence: sum of gyro rate x gravity
 // otherwise hold every write until the next input report.
 HANDLE g_out = INVALID_HANDLE_VALUE;
 USHORT g_outLen = 0;
+SRWLOCK g_outLock = SRWLOCK_INIT;  // g_out/g_outLen/g_outBt: the reader thread and the shutdown call both write
 bool g_outBt = false;  // the DS4 is on Bluetooth (report 0x11 with a CRC)
 std::atomic<int> g_rumbleWant{0}, g_rumbleSent{-1};
 
@@ -140,7 +141,9 @@ HANDLE OpenFirstPad(Kind* kind) {
                 if (pGetAttributes(h, &a) && KindOf(a.VendorID, a.ProductID) != NONE) {
                     found = h;
                     *kind = KindOf(a.VendorID, a.ProductID);
+                    AcquireSRWLockExclusive(&g_outLock);
                     g_outLen = 0;
+                    g_outBt = false;
                     PVOID pp = nullptr;
                     if (pGetPreparsed && pGetCaps && pFreePreparsed && pGetPreparsed(h, &pp)) {
                         HidpCaps c{};
@@ -152,6 +155,7 @@ HANDLE OpenFirstPad(Kind* kind) {
                     }
                     g_out = CreateFileW(det->DevicePath, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
                                         nullptr, OPEN_EXISTING, 0, nullptr);
+                    ReleaseSRWLockExclusive(&g_outLock);
                     g_rumbleSent = -1;  // send the light bar (and the current rumble) to the new pad
                 }
                 else CloseHandle(h);
@@ -181,9 +185,15 @@ unsigned Crc32(const unsigned char* p, size_t n, unsigned c = 0xFFFFFFFFu) {
 
 // DualShock 4 output: both motors and the light bar (Nice Crash orange). USB report 0x05; Bluetooth report 0x11 with
 // a CRC-32 over 0xA2 + the report. DS4s only: the Switch 2 Pro's rumble format is not wired up yet.
+// Over Bluetooth Windows reports the pad's largest output report (547 bytes): report 0x11 fills the first 78 and the
+// rest stays zero, as SDL's hidapi pads it.
 void Ds4Output(bool rumble) {
-    if (g_out == INVALID_HANDLE_VALUE || !g_outLen || g_outLen > 128) return;
-    unsigned char b[128] = {};
+    AcquireSRWLockExclusive(&g_outLock);
+    if (g_out == INVALID_HANDLE_VALUE || !g_outLen || g_outLen > 1024 || (g_outBt && g_outLen < 78)) {
+        ReleaseSRWLockExclusive(&g_outLock);
+        return;
+    }
+    unsigned char b[1024] = {};
     unsigned char strong = rumble ? 150 : 0, weak = rumble ? 150 : 0;
     if (!g_outBt) {
         b[0] = 0x05;
@@ -204,6 +214,7 @@ void Ds4Output(bool rumble) {
     }
     DWORD put = 0;
     WriteFile(g_out, b, g_outLen, &put, nullptr);
+    ReleaseSRWLockExclusive(&g_outLock);
 }
 
 float I16(const unsigned char* p) { return (float)(short)(p[0] | p[1] << 8); }
@@ -237,7 +248,7 @@ void Reader() {
     Kind kind = NONE;
     void* sw2 = nullptr;  // the Switch 2 Pro's start-up session, kept open while it reports
     float sw2Bias[3] = {0, 0, 0};
-    unsigned char buf[128];
+    unsigned char buf[1024];  // a Bluetooth DS4's reports are up to 547 bytes: a smaller buffer makes every read fail
     DWORD lastLog = 0;
     int stale = 0;  // Switch 2 reports that are not 0x05 (not started yet): start it again after a run of them
     while (g_running) {
@@ -256,11 +267,14 @@ void Reader() {
         if (!ReadFile(h, buf, sizeof buf, &got, nullptr) || got < 25) {
             CloseHandle(h);  // unplugged or switched off
             h = INVALID_HANDLE_VALUE;
+            AcquireSRWLockExclusive(&g_outLock);
             if (g_out != INVALID_HANDLE_VALUE) CloseHandle(g_out);
             g_out = INVALID_HANDLE_VALUE;
+            ReleaseSRWLockExclusive(&g_outLock);
             sw2_stop(sw2);
             sw2 = nullptr;
             g_have = false;
+            Sleep(500);  // not straight back to a device scan: a pad that keeps failing would spin
             continue;
         }
         if (kind == DS4 && g_rumbleWant != g_rumbleSent) {
@@ -388,3 +402,9 @@ bool sdk_motion_poll(int chan, MotionSample* s) {
 }
 
 void sdk_motion_rumble(bool on) { g_rumbleWant = on ? 1 : 0; }
+
+// The game is ending: the PS4 pad's motors off now (the reader thread is about to stop mid-report).
+void sdk_motion_shutdown() {
+    g_rumbleWant = 0;
+    Ds4Output(false);
+}
