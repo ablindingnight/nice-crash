@@ -14,6 +14,10 @@ namespace {
 
 const float kFullRoll = 30.0f;   // the game: steer = -2 * accZ, full lock at accZ = 0.5 = sin(30 degrees)
 const float kFullPitch = 67.5f;  // where rjoy.cpp clamps the lean
+// A pad held like a wheel pitches much less than a pointed remote (a wrist turn, not an arm), and 67.5 degrees forward
+// is out of reach when the player sits back: full lean at 35 degrees, about the steering's 30 (user test 2026-12-10:
+// the truck wouldn't nose down after jumps).
+const float kPadFullPitch = 35.0f;
 const float kDeg = 57.2957795f;
 
 struct Track {
@@ -93,7 +97,7 @@ bool sdk_motion_tilt(int chan, float* steer, float* lean) {
     }
     t.recentreHeld = s.recentre;
     float st = sinf(t.roll / kDeg) / sinf(kFullRoll / kDeg);
-    float ln = (t.pitch - t.level) / kFullPitch;
+    float ln = (t.pitch - t.level) / kPadFullPitch;
     *steer = st < -1 ? -1 : st > 1 ? 1 : st;
     *lean = ln < -1 ? -1 : ln > 1 ? 1 : ln;
     return true;
