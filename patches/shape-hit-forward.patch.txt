@@ -1,0 +1,58 @@
+@@@ include/game/collshape.h | issue 1 (POW item never picked up): CollShape slot 0x1C is a hit notice. Its callers (sphcoll VEx::v1C: impulse, contact point, surface kind, other body) pass four arguments, and retail's 0x20-byte body forwards them untouched in r4-r7 to the owner's slot 0x48 (RigidBody::OnHit). The decomp declares it (void), which is the same code on the Wii but drops the arguments on PC: DynamicObstacle::OnHit then saw no car, so pickups (POW item, point tokens) never counted
+<<<
+    virtual int IntersectRay(const RVec3* from, const RVec3* dir, f32* t, RVec3* n) = 0;
+    virtual void vf1C(void) = 0;
+===
+    virtual int IntersectRay(const RVec3* from, const RVec3* dir, f32* t, RVec3* n) = 0;
+    virtual void vf1C(const RVec3* f, const RVec3* at, int kind, void* c) = 0;
+>>>
+@@@ include/game/collshape.h | (same): the CollShape declaration
+<<<
+    virtual int IntersectRay(const RVec3* from, const RVec3* dir, f32* t, RVec3* n);
+    virtual void vf1C(void);
+===
+    virtual int IntersectRay(const RVec3* from, const RVec3* dir, f32* t, RVec3* n);
+    virtual void vf1C(const RVec3* f, const RVec3* at, int kind, void* c);
+>>>
+@@@ include/game/shapes.h | (same): OffsetSphereShape's override
+<<<
+class OffsetSphereShape : public SphereShape {
+public:
+    virtual void vf1C(void);
+===
+class OffsetSphereShape : public SphereShape {
+public:
+    virtual void vf1C(const RVec3* f, const RVec3* at, int kind, void* c);
+>>>
+@@@ sphcoll.cpp | (same): the owner's slot 0x48 is RigidBody::OnHit(force, at, kind, contact)
+<<<
+    virtual void v48(void);
+    virtual void v4C(void);
+===
+    virtual void v48(const RVec3* f, const RVec3* at, int kind, void* c);
+    virtual void v4C(void);
+>>>
+@@@ sphcoll.cpp | (same): forward the four arguments
+<<<
+void CollShape::vf1C(void) {
+    u8* o = (u8*)this->owner;
+    if (o) {
+        VE(o)->v48();
+    }
+}
+===
+void CollShape::vf1C(const RVec3* f, const RVec3* at, int kind, void* c) {
+    u8* o = (u8*)this->owner;
+    if (o) {
+        VE(o)->v48(f, at, kind, c);
+    }
+}
+>>>
+@@@ sphcoll.cpp | (same): OffsetSphereShape passes them on too
+<<<
+void OffsetSphereShape::vf1C(void) {
+    CollShape::vf1C(); }
+===
+void OffsetSphereShape::vf1C(const RVec3* f, const RVec3* at, int kind, void* c) {
+    CollShape::vf1C(f, at, kind, c); }
+>>>
