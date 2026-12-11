@@ -33,5 +33,7 @@ struct PadReport {
 };
 void sdk_motion_start();                // starts the reader thread (sdk/input.cpp's pad thread calls it)
 bool sdk_switch2_pad(PadReport* r);     // the controller's latest state, if one is connected and started
+                                        // (a Switch 2 Pro, or a PS4 pad on Bluetooth)
+bool sdk_hid_reads_ds4();               // a Bluetooth PS4 pad's buttons are read by sdk/motionhid.cpp now
 void sdk_motion_rumble(bool on);        // a PS4 pad's motors and light bar (sdk/motionhid.cpp)
 void sdk_motion_shutdown();             // motors off now, before the process ends

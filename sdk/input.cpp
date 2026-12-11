@@ -249,6 +249,7 @@ struct DiPad {
     IDirectInputDevice8A* dev;
     GUID inst;
     bool lost;
+    DWORD product;  // DIDEVICEINSTANCE guidProduct.Data1: product id << 16 | vendor id
 };
 static DiPad g_diPads[4];
 static int g_nDi;
@@ -306,7 +307,7 @@ static BOOL CALLBACK EnumPad(LPCDIDEVICEINSTANCEA inst, LPVOID) {
     d->SetProperty(DIPROP_RANGE, &r.diph);
     d->Acquire();
     EnterCriticalSection(&g_devLock);
-    g_diPads[g_nDi++] = {d, inst->guidInstance, false};
+    g_diPads[g_nDi++] = {d, inst->guidInstance, false, inst->guidProduct.Data1};
     LeaveCriticalSection(&g_devLock);
     sdk_log("DirectInput pad %d: %s", g_nDi, inst->tszProductName);
     return DIENUM_CONTINUE;
@@ -426,7 +427,7 @@ static void RefreshSlots() {
             }
         }
     }
-    {  // a started Switch 2 Pro Controller (sdk/motionhid.cpp)
+    {  // a started Switch 2 Pro Controller or a Bluetooth PS4 pad (sdk/motionhid.cpp)
         PadReport r;
         if (n < 4 && sdk_switch2_pad(&r)) {
             ids[n] = {3, 0, GUID{}};
@@ -454,7 +455,12 @@ static void RefreshSlots() {
         // one PlayStation pad twice (a virtual Xbox pad plus the real one), which would drive two remotes.
         bool hide = g_hideDoubles && n > 0 && ids[0].kind == 1;
         EnterCriticalSection(&g_devLock);
+        // A PS4 pad on Bluetooth is read by sdk/motionhid.cpp (slot kind 3 above): its DirectInput device stops
+        // moving once the pad sends full reports, so it would only be a dead second remote.
+        bool hidDs4 = sdk_hid_reads_ds4();
         for (int i = 0; i < g_nDi && n < 4 && !hide; i++) {
+            DWORD pr = g_diPads[i].product;
+            if (hidDs4 && (pr == 0x05C4054C || pr == 0x09CC054C || pr == 0x0BA0054C)) continue;
             ids[n] = {2, 0, g_diPads[i].inst};
             slots[n++] = {2, i};
         }

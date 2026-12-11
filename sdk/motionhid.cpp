@@ -1,7 +1,7 @@
 // Host SDK: the motion sensor of a PlayStation 4 pad (DualShock 4, USB or Bluetooth) or a Switch 2 Pro Controller
 // (USB; started by sdk/motionsw2.cpp), read straight from their HID reports with Windows' own hid.dll and setupapi.dll, loaded at run time. Nothing to install; Steam or DS4Windows
-// may be open at the same time (the device is opened shared). The buttons and sticks still come through XInput or
-// DirectInput (sdk/input.cpp); only the motion is read here. See motion.h for the frame and what it is used for.
+// may be open at the same time (the device is opened shared). A PS4 pad's buttons and sticks come through XInput or
+// DirectInput (sdk/input.cpp) on USB, but from here on Bluetooth (see Reader); the Switch 2 Pro's always come from here. See motion.h for the frame and what it is used for.
 //
 // DualShock 4 report (USB id 0x01; Bluetooth id 0x11 carries the same data 2 bytes later):
 //   byte 6: L1 R1 L2 R2 Share Options L3 R3 (bits 0-7)
@@ -101,8 +101,9 @@ MotionSample g_latest;
 std::atomic<bool> g_have{false};
 std::atomic<DWORD> g_lastTick{0};
 std::atomic<bool> g_running{false};
-PadReport g_pad;                         // the Switch 2 Pro's buttons and sticks
+PadReport g_pad;                         // the Switch 2 Pro's (or a Bluetooth PS4 pad's) buttons and sticks
 std::atomic<DWORD> g_padTick{0};
+std::atomic<DWORD> g_ds4BtTick{0};       // last full Bluetooth report from a PS4 pad (its buttons are read here)
 float g_gravSign = 0;                    // +1 or -1 once learnt
 float g_gyroSign[3] = {0, 0, 0};         // learnt per axis (0 = not yet)
 double g_agree[3];                       // evidence: sum of gyro rate x gravity-angle rate
@@ -339,6 +340,36 @@ void Reader() {
             int o = buf[0] == 0x01 ? 0 : buf[0] == 0x11 && got >= 27 ? 2 : -1;
             if (o < 0) continue;  // a Bluetooth short report: the feature read above should end those
             const unsigned char* r = buf + o;
+            if (o == 2) {
+                // Bluetooth: once the feature read has switched the pad to full reports (0x11), Windows' own HID
+                // driver no longer understands them, so DirectInput sees a pad that never moves. Its buttons and
+                // sticks come from here instead (a slot of kind 3, as the Switch 2 Pro; sdk/input.cpp leaves the
+                // DirectInput device out while this reads it). Bytes: 1-4 sticks (0-255, up = smaller), 5 hat
+                // (low nibble) + Square Cross Circle Triangle, 6 L1 R1 L2 R2 Share Options L3 R3, 8-9 triggers.
+                // Xbox positions, as DirectInput's DS4 map: Cross = A, Circle = B, Square = X, Triangle = Y.
+                auto bit = [&](int byte, int mask, unsigned short x) { return (r[byte] & mask) ? x : 0; };
+                static const unsigned short kHat[9] = {0x1, 0x1 | 0x8, 0x8, 0x2 | 0x8, 0x2, 0x2 | 0x4, 0x4, 0x1 | 0x4, 0};
+                PadReport p{};
+                p.buttons = kHat[(r[5] & 0x0F) < 9 ? (r[5] & 0x0F) : 8] | bit(5, 0x20, 0x1000) | bit(5, 0x40, 0x2000) |
+                            bit(5, 0x10, 0x4000) | bit(5, 0x80, 0x8000) | bit(6, 0x01, 0x0100) | bit(6, 0x02, 0x0200) |
+                            bit(6, 0x10, 0x0020) | bit(6, 0x20, 0x0010) | bit(6, 0x40, 0x0040) | bit(6, 0x80, 0x0080);
+                p.lt = r[8];
+                p.rt = r[9];
+                auto axis = [](int v, bool flip) {
+                    int a = (flip ? 128 - v : v - 128) * 256;
+                    return (short)(a < -32768 ? -32768 : a > 32767 ? 32767 : a);
+                };
+                p.lx = axis(r[1], false);
+                p.ly = axis(r[2], true);
+                p.rx = axis(r[3], false);
+                p.ry = axis(r[4], true);
+                {
+                    std::lock_guard<std::mutex> l(g_mu);
+                    g_pad = p;
+                }
+                g_padTick = GetTickCount();
+                g_ds4BtTick = g_padTick.load();
+            }
             for (int a = 0; a < 3; a++) {
                 gyro[a] = I16(r + 13 + 2 * a) / 16.4f;
                 grav[a] = I16(r + 19 + 2 * a) / 8192.0f;
@@ -390,6 +421,11 @@ bool sdk_switch2_pad(PadReport* r) {
     std::lock_guard<std::mutex> l(g_mu);
     *r = g_pad;
     return true;
+}
+
+bool sdk_hid_reads_ds4() {
+    DWORD t = g_ds4BtTick;
+    return t && GetTickCount() - t < 1000;
 }
 
 bool sdk_motion_poll(int chan, MotionSample* s) {
