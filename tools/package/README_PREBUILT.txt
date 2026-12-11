@@ -6,21 +6,24 @@ of the game. This download contains no game data at all: no disc files, no music
 game. The game reads everything it needs from your own disc when it starts.
 
 WHAT YOU NEED
-  - Your own Excite Truck disc (USA, game ID REXE01), dumped from your Wii to a disc image (.iso, .rvz, .wbfs, .wia,
-    .gcz, .ciso or a plain .nkit.iso) or extracted with Dolphin (Right-click > Properties > Filesystem > Extract
-    Entire Disc). Dump it with your Wii and CleanRip or similar; other regions (Europe, Japan) don't work yet.
+  - Your own Excite Truck disc (USA REXE01, Europe REXP01 or Japan REXJ01), dumped from your Wii to a disc
+    image (.iso, .rvz, .wbfs, .wia, .gcz, .ciso or a plain .nkit.iso) or extracted with Dolphin (Right-click >
+    Properties > Filesystem > Extract Entire Disc). Dump it with your Wii and CleanRip or similar. The game's text
+    is English on every disc for now.
   - Windows 10 or 11, 64-bit, with any graphics card or laptop graphics from the last ten years (OpenGL 3.0),
     with its driver installed.
   - About 1 GB of free disk space for the unpacked game files (more for "Enhance my game").
-  - A game controller (Xbox-style) or the keyboard. Keyboard, Wii Remote held sideways: 2 = accelerate,
-    1 = brake, Left/Right (or A/D) steer, Up = turbo, Shift+Up/Down lean, Space = A, Enter = HOME menu.
+  - A game controller (Xbox-style, PlayStation 4, or Switch 2 Pro over USB) or the keyboard. PS4 and Switch 2 Pro
+    pads can steer by tilting, like the Wii Remote (Esc > Controls > Steer with).
+    Keyboard, Wii Remote held sideways: 2 = accelerate, 1 = brake, Left/Right (or A/D) steer, Up = turbo,
+    Shift+Up/Down lean, Space = A, Enter = HOME menu.
 
 FIRST RUN (about a minute)
   1. Unzip this folder somewhere with a short path, for example C:\Games\NiceCrash. Don't run it from inside the zip.
   2. Double-click "Start Nice Crash.cmd" (or build\NiceCrash.exe).
      Windows SmartScreen may warn that the app is unrecognised: click "More info", then "Run anyway".
   3. The launcher asks for your game: drag your disc image (or the extracted folder) onto the window, or pick it.
-  4. It checks that it is the retail USA disc, unpacks it and indexes the files. Nothing is compiled.
+  4. It checks that it is a retail disc, unpacks it and indexes the files. Nothing is compiled.
   5. When it says "Ready to play", press PLAY. The launcher can put a shortcut on your desktop.
 
 IF SOMETHING GOES WRONG
