@@ -365,7 +365,7 @@ void BuildRows() {
     Tab controls{"Controls", {}};
     controls.rows.push_back({"Steer with", "controls.steer_source", kChoice, "What turns the truck.",
                              {{"stick", "Stick", "The left stick and the keys steer."},
-                              {"motion", "Tilt the pad", "PS4 pad or Switch 2 Pro (USB): tilt it like a wheel to steer, its front up or down to lean. L3 + R3 resets level."}}});
+                              {"motion", "Tilt the pad", "Press L3 + R3 (both sticks in) to set how you hold the pad as level. PS4 pad or Switch 2 Pro (USB): tilt it like a wheel to steer, its front down or up to lean."}}});
     controls.rows.push_back({"Rumble", "controls.rumble", kToggle, "Controller vibration when the truck hits and lands.", {}});
     controls.rows.push_back({"Nintendo button layout", "controls.nintendo_layout", kToggle,
                              "Switch 2 Pro: the button printed A acts as A. Off: by position, like an Xbox pad.", {}});
@@ -910,6 +910,7 @@ void sdk_menu_end() {
 static LARGE_INTEGER g_fpsT0, g_fpsPrev;
 static int g_fpsCount, g_fpsValue = -1;
 void sdk_fps_restart() { g_fpsT0.QuadPart = 0; }
+const char* sdk_motion_note();  // sdk/motion.cpp
 std::string sdk_perf_frame();  // sdk/perf.cpp: the performance report, its on-screen note  // after the menu or a pause: that time is not slowness
 
 // sdk/vi.cpp, for each new picture, over it and before the swap (the default framebuffer is bound).
@@ -931,6 +932,8 @@ void sdk_fps_frame(int w, int h) {
     }
     g_fpsPrev = now;
     std::string note = sdk_perf_frame();
+    if (note.empty())
+        if (const char* m = sdk_motion_note()) note = m;  // "Tilt level set" after L3 + R3 (sdk/motion.cpp)
     if (g_fpsValue < 0 && note.empty()) return;
     char t[160];
     if (!host_cfg().showFps || g_fpsValue < 0) snprintf(t, sizeof t, "%s", note.c_str());

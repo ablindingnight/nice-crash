@@ -80,7 +80,8 @@ that, the pads behind it move up.
 position like an Xbox pad; turn on **Nintendo button layout** in Controls to have the button printed A act as A.
 
 **Tilt steering (v0.4).** Controls > **Steer with: Tilt the pad** (a PS4 pad, or a Switch 2 Pro over USB). Hold the
-pad like a steering wheel. Press both sticks at once to make the way you're holding it count as level. If left and
+pad like a steering wheel. Press both sticks in at once (L3 + R3) to make the way you're holding it count as level, for example after
+you sit back; the top-left corner says "Tilt level set". Forward and back lean reach full at about 35 degrees. If left and
 right are swapped, turn on **Invert steering**.
 
 ## Sound

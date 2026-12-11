@@ -57,7 +57,15 @@ bool Fake(int chan, MotionSample* s) {
     return true;
 }
 
+u32 g_levelNoteAt;  // retrace of the last L3 + R3 (sdk_motion_note)
+
 }  // namespace
+
+// A short note for the top-left corner (sdk/menu.cpp sdk_fps_frame) for 2 s after L3 + R3 set the tilt level.
+const char* sdk_motion_note() {
+    u32 at = g_levelNoteAt;
+    return at && sdk_vi_retrace_count() - at < 120 ? "Tilt level set" : nullptr;
+}
 
 bool sdk_motion_tilt(int chan, float* steer, float* lean) {
     if (chan < 0 || chan > 3) return false;
@@ -92,6 +100,7 @@ bool sdk_motion_tilt(int chan, float* steer, float* lean) {
         t.pitch = (1 - trust) * (t.pitch + s.gyro[0] * dt) + trust * accPitch;
     }
     if (!t.levelSet || (s.recentre && !t.recentreHeld)) {
+        if (t.levelSet) g_levelNoteAt = now ? now : 1;  // L3 + R3 pressed (not the first reading): say so on screen
         t.level = fake ? 0 : t.pitch;  // the fake's pitch is already relative to level
         t.levelSet = true;
     }

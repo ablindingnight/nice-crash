@@ -1548,7 +1548,7 @@ void BindRow(int a) {
 void PageControls() {
     SegRow(L"Steer with", "controls.steer_source", {{"stick", L"Stick"}, {"motion", L"Tilt the pad"}},
            Settings_Get("controls.steer_source") == std::string("motion")
-               ? L"PS4 pad or Switch 2 Pro (USB): tilt it like a steering wheel; its front up or down leans the truck. Press both sticks to reset level."
+               ? L"Press L3 + R3 (both sticks in) to set how you hold the pad as level. PS4 pad or Switch 2 Pro (USB): tilt it like a steering wheel; its front down or up leans the truck."
                : L"");
     SliderRow(L"Tilt sensitivity", "controls.tilt_sensitivity", 0, 200, 10, L"%");
     SliderRow(L"Dead zone", "controls.deadzone", 0, 40, 2, L"%");
