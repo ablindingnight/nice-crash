@@ -59,6 +59,7 @@ bool sdk_vi_mouse_button();
 extern "C" u8 IsHomeButtonActive(void);  // game/homebtn.cpp: the HOME menu is up
 
 static WPADConnectCallback g_connectCb[4];
+static bool g_announced[4] = {true, false, false, false};  // remotes the game was told are connected (WPADProbe)
 static u32 g_prevHold;
 
 struct Scripted {
@@ -970,13 +971,25 @@ WPADConnectCallback WPADSetConnectCallback(s32 chan, WPADConnectCallback cb) {
     WPADConnectCallback o = g_connectCb[chan];
     g_connectCb[chan] = cb;
     if (cb && chan == 0) cb(0, WPAD_ERR_NONE);  // remote 0 is connected from the start
-    if (cb && chan == 1 && Remote2Scripted()) cb(1, WPAD_ERR_NONE);
+    if (cb && chan == 1 && Remote2Scripted()) {
+        g_announced[1] = true;
+        cb(1, WPAD_ERR_NONE);
+    }
     return o;
 }
 
 s32 WPADProbe(s32 chan, s32* type) {
     XState s;
-    if (chan == 0 || (chan == 1 && Remote2Scripted()) || (chan > 0 && chan < 4 && PadState(chan, &s))) {  // remote 1 always (keyboard); 2-4 with a pad
+    bool on = chan == 0 || (chan == 1 && Remote2Scripted()) || (chan > 0 && chan < 4 && PadState(chan, &s));
+    // Remotes 2-4 come and go with pads: tell the game, as the Wii's connect callback does (rjoy.cpp marks a remote
+    // present only from that callback, so without it a second pad never counted and Versus stayed greyed out).
+    // rjoy probes every remote each frame on the game thread, so the callback runs where the game expects it.
+    if (chan > 0 && chan < 4 && on != g_announced[chan] && g_connectCb[chan]) {
+        g_announced[chan] = on;
+        sdk_log("remote %d %s", chan + 1, on ? "connected (a pad)" : "disconnected");
+        g_connectCb[chan](chan, on ? WPAD_ERR_NONE : WPAD_ERR_NO_CONTROLLER);
+    }
+    if (on) {  // remote 1 always (keyboard); 2-4 with a pad
         if (type) *type = 0;  // WPAD_DEV_CORE
         return WPAD_ERR_NONE;
     }
