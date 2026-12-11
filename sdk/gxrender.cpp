@@ -577,10 +577,15 @@ void ApplyState() {
     NoteApplied(ww, wh);
 }
 // The same when only GX registers changed since (the target, viewport and matrices do not depend on them).
-void ApplyChanged() {
+// Returns true when the window size changed and it set everything up (ApplyState): the caller must then treat the
+// set-up as full (ApplyState turns the fixed-function alpha test on, which a TEV draw has to turn off again).
+bool ApplyChanged() {
     int ww, wh;
     sdk_vi_window_size(&ww, &wh);
-    if (ww != g_appliedW || wh != g_appliedH) return ApplyState();
+    if (ww != g_appliedW || wh != g_appliedH) {
+        ApplyState();
+        return true;
+    }
     const u32* a = g_applied;
     const u32* bp = g_gx.bp;
     if (a[0] != bp[0x20] || a[1] != bp[0x21]) ApplyScissor(ww, wh);
@@ -588,6 +593,7 @@ void ApplyChanged() {
     ApplyCull();
     if (a[2] != bp[0x40]) ApplyDepth();
     NoteApplied(ww, wh);
+    return false;
 }
 
 // Transform one position by the XF matrix at row `pn`, the projection and the viewport -> EFB x, y, z, w.
@@ -906,6 +912,7 @@ struct GLState {
     GLint v[64];
 };
 static GLState g_stateBefore;
+static int g_stateBeforeW, g_stateBeforeH;  // the window size the snapshot was taken at
 static GLState ReadGLState() {
     GLState s{};
     int n = 0;
@@ -1202,16 +1209,21 @@ void gxr_draw(int prim, int vat, int count, const u8* data) {
     static const bool fullState = NC_ENV("NICECRASH_FULLSTATE") != nullptr;
     struct Bound { u32 r[4]; bool known, ok; };
     static Bound bound[8];
-    if (g_stateDirty && g_batchValid && !g_glUnknown && !fullState && SameDrawRegs()) {
+    int curW, curH;
+    sdk_vi_window_size(&curW, &curH);
+    const bool sameWindow = curW == g_appliedW && curH == g_appliedH;  // a resize needs the viewport and EFB set up
+    if (g_stateDirty && g_batchValid && !g_glUnknown && !fullState && sameWindow && SameDrawRegs()) {
         g_stateDirty = false;
         if (g_stateCheck) {  // checked: set up in full, which must change nothing
             gxr_flush_batch();
             g_stateBefore = ReadGLState();
+            g_stateBeforeW = curW, g_stateBeforeH = curH;  // the size this draw started with
             g_stateDirty = g_glUnknown = true;
             g_checkNow = true;
         }
     }
   setUp:
+    if (!sameWindow) g_stateDirty = true;
     if (g_stateDirty || !g_batchValid) {
         g_nApply++;
         gxr_flush_batch();
@@ -1245,9 +1257,10 @@ void gxr_draw(int prim, int vat, int count, const u8* data) {
             bind(m);
         }
         gxt_active_texture(0);
-        const bool full = g_glUnknown || fullState, wasTev = g_bTev;
+        bool full = g_glUnknown || fullState;
+        const bool wasTev = g_bTev;
         if (full) ApplyState();
-        else ApplyChanged();
+        else full = ApplyChanged();  // a window resize (minimise, full screen) sets everything up
         g_bTev = gxt_begin(texOk);
         // The fixed-function texture and alpha test: off with a TEV program, and still off if the last batch had one.
         if (!g_bTev && !full) ApplyAlpha();
@@ -1272,9 +1285,12 @@ void gxr_draw(int prim, int vat, int count, const u8* data) {
         if (g_stateCheck) {
             if (g_checkNow) {
                 g_checkNow = false;
-                CheckGLState();
+                int cw, ch;
+                sdk_vi_window_size(&cw, &ch);
+                if (cw == g_stateBeforeW && ch == g_stateBeforeH) CheckGLState();  // else resized between the passes
             } else if (!full) {
                 g_stateBefore = ReadGLState();
+                g_stateBeforeW = curW, g_stateBeforeH = curH;  // the size this draw started with
                 g_stateDirty = g_glUnknown = g_checkNow = true;
                 goto setUp;
             }

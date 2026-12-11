@@ -100,10 +100,15 @@ void xfb_bind_efb(int w, int h) {
         }
         g_w = w;
         g_h = h;
+        // The draw code has the game's textures bound already (a resize lands here mid-frame): put back what the
+        // active unit held, or the next draws would sample the EFB itself.
+        GLint keep = 0;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &keep);
         glBindTexture(GL_TEXTURE_2D, g_color);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glBindTexture(GL_TEXTURE_2D, (GLuint)keep);
         p_glBindRenderbuffer(GL_RENDERBUFFER_, g_depth);
         p_glRenderbufferStorage(GL_RENDERBUFFER_, GL_DEPTH24_STENCIL8_, w, h);
         p_glBindFramebuffer(GL_FRAMEBUFFER_, g_fbo);
