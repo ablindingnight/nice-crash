@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <string>
 #include <thread>
 
 #include "motion.h"
@@ -101,11 +102,17 @@ MotionSample g_latest;
 std::atomic<bool> g_have{false};
 std::atomic<DWORD> g_lastTick{0};
 std::atomic<bool> g_running{false};
-PadReport g_pad;                         // the Switch 2 Pro's (or a Bluetooth PS4 pad's) buttons and sticks
-std::atomic<DWORD> g_padTick{0};
-std::atomic<DWORD> g_ds4BtTick{0};
-std::atomic<int> g_readerKind{0};       // the pad the reader has open (Kind), for the Controllers list
-std::atomic<bool> g_readerBt{false};    // ... and whether it is a PS4 pad on Bluetooth       // last full Bluetooth report from a PS4 pad (its buttons are read here)
+// Two readers: 0 opens the first supported pad (its motion steers remote 1, its motors rumble, and it gives
+// buttons when Windows can't: a Switch 2 Pro, a PS4 pad on Bluetooth); 1 opens a second one for its buttons only,
+// so a PS4 pad and a Switch 2 Pro can play together.
+const int kReaders = 2;
+PadReport g_pad[kReaders];                     // buttons and sticks (Switch 2 Pro, Bluetooth PS4 pad)
+std::atomic<DWORD> g_padTick[kReaders];
+std::atomic<DWORD> g_ds4BtTick[kReaders];      // last full Bluetooth report from a PS4 pad (its buttons are read here)
+std::atomic<int> g_readerKind[kReaders];       // the pad each reader has open (Kind), for the Controllers list
+std::atomic<bool> g_readerBt[kReaders];        // ... and whether it is a PS4 pad on Bluetooth
+std::mutex g_pathMu;
+std::wstring g_path[kReaders];                 // device paths in use, so the two readers never share a pad
 float g_gravSign = 0;                    // +1 or -1 once learnt
 float g_gyroSign[3] = {0, 0, 0};         // learnt per axis (0 = not yet)
 double g_agree[3];                       // evidence: sum of gyro rate x gravity-angle rate
@@ -118,8 +125,9 @@ SRWLOCK g_outLock = SRWLOCK_INIT;  // g_out/g_outLen/g_outBt: the reader thread 
 bool g_outBt = false;  // the DS4 is on Bluetooth (report 0x11 with a CRC)
 std::atomic<int> g_rumbleWant{0}, g_rumbleSent{-1};
 
-HANDLE OpenFirstPad(Kind* kind) {
+HANDLE OpenFirstPad(Kind* kind, int slot, bool* bt) {
     *kind = NONE;
+    *bt = false;
     if (!LoadApis()) return INVALID_HANDLE_VALUE;
     GUID g;
     pGetHidGuid(&g);
@@ -135,7 +143,12 @@ HANDLE OpenFirstPad(Kind* kind) {
         if (!need) continue;
         DevIfDetailW* det = (DevIfDetailW*)calloc(1, need);
         det->cbSize = sizeof(DWORD) + sizeof(WCHAR);  // sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W) on x86 and x64
+        bool taken = false;
         if (pIfDetail(list, &d, det, need, nullptr, nullptr)) {
+            std::lock_guard<std::mutex> l(g_pathMu);
+            for (int o = 0; o < kReaders; o++) taken |= o != slot && _wcsicmp(g_path[o].c_str(), det->DevicePath) == 0;
+        }
+        if (!taken && pIfDetail(list, &d, det, need, nullptr, nullptr)) {
             HANDLE h = CreateFileW(det->DevicePath, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
                                    nullptr, OPEN_EXISTING, 0, nullptr);
             if (h != INVALID_HANDLE_VALUE) {
@@ -144,22 +157,29 @@ HANDLE OpenFirstPad(Kind* kind) {
                 if (pGetAttributes(h, &a) && KindOf(a.VendorID, a.ProductID) != NONE) {
                     found = h;
                     *kind = KindOf(a.VendorID, a.ProductID);
-                    AcquireSRWLockExclusive(&g_outLock);
-                    g_outLen = 0;
-                    g_outBt = false;
+                    {
+                        std::lock_guard<std::mutex> l(g_pathMu);
+                        g_path[slot] = det->DevicePath;
+                    }
+                    USHORT outLen = 0;
                     PVOID pp = nullptr;
                     if (pGetPreparsed && pGetCaps && pFreePreparsed && pGetPreparsed(h, &pp)) {
                         HidpCaps c{};
                         if (pGetCaps(pp, &c) == 0x110000 /* HIDP_STATUS_SUCCESS */) {
-                            g_outLen = c.OutputReportByteLength;
-                            g_outBt = c.InputReportByteLength > 64;  // a Bluetooth DS4 has 547-byte reports
+                            outLen = c.OutputReportByteLength;
+                            *bt = c.InputReportByteLength > 64;  // a Bluetooth DS4 has 547-byte reports
                         }
                         pFreePreparsed(pp);
                     }
-                    g_out = CreateFileW(det->DevicePath, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                                        nullptr, OPEN_EXISTING, 0, nullptr);
-                    ReleaseSRWLockExclusive(&g_outLock);
-                    g_rumbleSent = -1;  // send the light bar (and the current rumble) to the new pad
+                    if (slot == 0) {  // the output handle (rumble, light bar) belongs to the first reader
+                        AcquireSRWLockExclusive(&g_outLock);
+                        g_outLen = outLen;
+                        g_outBt = *bt;
+                        g_out = CreateFileW(det->DevicePath, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                            nullptr, OPEN_EXISTING, 0, nullptr);
+                        ReleaseSRWLockExclusive(&g_outLock);
+                        g_rumbleSent = -1;  // send the light bar (and the current rumble) to the new pad
+                    }
                 }
                 else CloseHandle(h);
             }
@@ -246,7 +266,7 @@ void Learn(const float grav[3], const float gyro[3]) {
     prevTick = now;
 }
 
-void Reader() {
+void Reader(int slot) {
     HANDLE h = INVALID_HANDLE_VALUE;
     Kind kind = NONE;
     void* sw2 = nullptr;  // the Switch 2 Pro's start-up session, kept open while it reports
@@ -256,9 +276,14 @@ void Reader() {
     int stale = 0;  // Switch 2 reports that are not 0x05 (not started yet): start it again after a run of them
     while (g_running) {
         if (h == INVALID_HANDLE_VALUE) {
-            h = OpenFirstPad(&kind);
-            g_readerKind = h != INVALID_HANDLE_VALUE ? (int)kind : (int)NONE;
-            g_readerBt = kind == DS4 && g_outBt;
+            if (slot != 0 && g_readerKind[0] == NONE) {  // the second reader only after the first has a pad
+                Sleep(2000);
+                continue;
+            }
+            bool bt = false;
+            h = OpenFirstPad(&kind, slot, &bt);
+            g_readerKind[slot] = h != INVALID_HANDLE_VALUE ? (int)kind : (int)NONE;
+            g_readerBt[slot] = kind == DS4 && bt;
             if (h != INVALID_HANDLE_VALUE && kind == SW2PRO) {
                 sw2 = sw2_start(sw2Bias);
                 stale = 0;
@@ -271,19 +296,25 @@ void Reader() {
         DWORD got = 0;
         if (!ReadFile(h, buf, sizeof buf, &got, nullptr) || got < 25) {
             CloseHandle(h);  // unplugged or switched off
-            g_readerKind = NONE;
+            g_readerKind[slot] = NONE;
+            {
+                std::lock_guard<std::mutex> l(g_pathMu);
+                g_path[slot].clear();
+            }
             h = INVALID_HANDLE_VALUE;
-            AcquireSRWLockExclusive(&g_outLock);
-            if (g_out != INVALID_HANDLE_VALUE) CloseHandle(g_out);
-            g_out = INVALID_HANDLE_VALUE;
-            ReleaseSRWLockExclusive(&g_outLock);
+            if (slot == 0) {
+                AcquireSRWLockExclusive(&g_outLock);
+                if (g_out != INVALID_HANDLE_VALUE) CloseHandle(g_out);
+                g_out = INVALID_HANDLE_VALUE;
+                ReleaseSRWLockExclusive(&g_outLock);
+            }
             sw2_stop(sw2);
             sw2 = nullptr;
-            g_have = false;
+            if (slot == 0) g_have = false;
             Sleep(500);  // not straight back to a device scan: a pad that keeps failing would spin
             continue;
         }
-        if (kind == DS4 && g_rumbleWant != g_rumbleSent) {
+        if (slot == 0 && kind == DS4 && g_rumbleWant != g_rumbleSent) {
             int want = g_rumbleWant;
             Ds4Output(want != 0);
             g_rumbleSent = want;
@@ -330,9 +361,9 @@ void Reader() {
                 p.rx = axis(buf[14] | (buf[15] & 0x0F) << 8);
                 p.ry = axis(buf[15] >> 4 | buf[16] << 4);
                 std::lock_guard<std::mutex> l(g_mu);
-                g_pad = p;
+                g_pad[slot] = p;
             }
-            g_padTick = GetTickCount();
+            g_padTick[slot] = GetTickCount();
             const float kG = 8.0f / 32767.0f, kRadToDeg = 57.29578f, kGyro = 34.8f / 32767.0f;
             grav[0] = I16(buf + 0x31) * kG;
             grav[1] = I16(buf + 0x35) * kG;
@@ -370,10 +401,10 @@ void Reader() {
                 p.ry = axis(r[4], true);
                 {
                     std::lock_guard<std::mutex> l(g_mu);
-                    g_pad = p;
+                    g_pad[slot] = p;
                 }
-                g_padTick = GetTickCount();
-                g_ds4BtTick = g_padTick.load();
+                g_padTick[slot] = GetTickCount();
+                g_ds4BtTick[slot] = g_padTick[slot].load();
             }
             for (int a = 0; a < 3; a++) {
                 gyro[a] = I16(r + 13 + 2 * a) / 16.4f;
@@ -381,6 +412,7 @@ void Reader() {
             }
             recentre = (r[6] & 0xC0) == 0xC0;  // L3 + R3
         }
+        if (slot != 0) continue;  // the second reader: buttons only
         Learn(grav, gyro);
         if (getenv("NICECRASH_GYRO_LOG") && GetTickCount() - lastLog > 1000) {
             lastLog = GetTickCount();
@@ -412,7 +444,7 @@ void sdk_motion_start() {
     static std::once_flag started;
     std::call_once(started, [] {
         g_running = true;
-        std::thread(Reader).detach();
+        for (int i = 0; i < kReaders; i++) std::thread(Reader, i).detach();
         // A DS4 keeps rumbling until told to stop: stop it when the game closes mid-rumble.
         atexit([] {
             if (g_rumbleSent > 0) Ds4Output(false);
@@ -420,25 +452,30 @@ void sdk_motion_start() {
     });
 }
 
-bool sdk_switch2_pad(PadReport* r) {
-    DWORD t = g_padTick;
+bool sdk_hid_pad(int i, PadReport* r) {
+    if (i < 0 || i >= kReaders) return false;
+    DWORD t = g_padTick[i];
     if (!t || GetTickCount() - t > 500) return false;
     std::lock_guard<std::mutex> l(g_mu);
-    *r = g_pad;
+    *r = g_pad[i];
     return true;
 }
 
 // The pad the motion reader has open, for the menu's Controllers list (nullptr: none).
-const char* sdk_hid_pad_name() {
-    int k = g_readerKind;
+const char* sdk_hid_pad_name(int i) {
+    if (i < 0 || i >= kReaders) return nullptr;
+    int k = g_readerKind[i];
     if (k == SW2PRO) return "Switch 2 Pro Controller (USB)";
-    if (k == DS4) return g_readerBt ? "PS4 pad (Bluetooth)" : "PS4 pad (USB)";
+    if (k == DS4) return g_readerBt[i] ? "PS4 pad (Bluetooth)" : "PS4 pad (USB)";
     return nullptr;
 }
 
 bool sdk_hid_reads_ds4() {
-    DWORD t = g_ds4BtTick;
-    return t && GetTickCount() - t < 1000;
+    for (int i = 0; i < kReaders; i++) {
+        DWORD t = g_ds4BtTick[i];
+        if (t && GetTickCount() - t < 1000) return true;
+    }
+    return false;
 }
 
 bool sdk_motion_poll(int chan, MotionSample* s) {

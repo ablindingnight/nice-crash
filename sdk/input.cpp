@@ -412,7 +412,7 @@ static volatile LONG g_hideDoubles;  // controls.hide_doubles, refreshed from th
 static bool SameId(const PadId& a, const PadId& b) {
     if (a.kind != b.kind) return false;
     if (a.kind == 2) return IsEqualGUID(a.guid, b.guid) != 0;
-    return a.kind == 3 || a.xi == b.xi;
+    return a.xi == b.xi;  // XInput user index, or the motionhid reader (kind 3)
 }
 
 static void RefreshSlots() {
@@ -432,10 +432,11 @@ static void RefreshSlots() {
     }
     {  // a started Switch 2 Pro Controller or a Bluetooth PS4 pad (sdk/motionhid.cpp)
         PadReport r;
-        if (n < 4 && sdk_switch2_pad(&r)) {
-            ids[n] = {3, 0, GUID{}};
-            slots[n++] = {3, 0};
-        }
+        for (int i = 0; i < 2; i++)
+            if (n < 4 && sdk_hid_pad(i, &r)) {
+                ids[n] = {3, i, GUID{}};
+                slots[n++] = {3, i};
+            }
     }
     if (LoadDInput()) {
         EnterCriticalSection(&g_devLock);
@@ -538,7 +539,7 @@ static bool IsDs4Product(DWORD pr) { return pr == 0x05C4054C || pr == 0x09CC054C
 static std::string SlotName(Slot sl) {
     if (sl.kind == 1) return "Xbox-style pad";
     if (sl.kind == 3) {
-        const char* n = sdk_hid_pad_name();
+        const char* n = sdk_hid_pad_name(sl.index);
         return n ? n : "Controller";
     }
     if (sl.kind == 2) {
@@ -615,7 +616,7 @@ static DWORD WINAPI PadThread(LPVOID) {
                 if (!on[c]) rescan = true;
             } else if (g_slots[c].kind == 3) {
                 PadReport r;
-                on[c] = sdk_switch2_pad(&r);
+                on[c] = sdk_hid_pad(g_slots[c].index, &r);
                 if (on[c]) {
                     st[c].buttons = r.buttons;
                     st[c].lt = r.lt;

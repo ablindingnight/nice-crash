@@ -36,7 +36,7 @@ u32 sdk_vi_retrace_count();
 // The Controllers row (sdk/input.cpp, sdk/motionhid.cpp).
 std::string sdk_input_note();   // sdk/input.cpp
 std::string sdk_pad_name(int chan);  // sdk/input.cpp
-const char* sdk_hid_pad_name();  // sdk/motionhid.cpp
+const char* sdk_hid_pad_name(int i);  // sdk/motionhid.cpp
 
 namespace {
 
@@ -851,7 +851,7 @@ void Draw() {
             else if (n.empty()) n = "-";
             yy += TextWrap(fHelp, "Player " + std::to_string(c + 1) + ": " + n, px + 22, yy, pw - 44, c == 0 || n != "-" ? kTilt : kDim) + 4;
         }
-        const char* m = sdk_hid_pad_name();
+        const char* m = sdk_hid_pad_name(0);
         yy += 6;
         yy += TextWrap(fSmall, m ? std::string("Tilt steering reads: ") + m : std::string("Tilt steering: no PS4 pad or Switch 2 Pro found"),
                        px + 22, yy, pw - 44, kDim) + 6;

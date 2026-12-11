@@ -32,9 +32,8 @@ struct PadReport {
     short lx, ly, rx, ry;
 };
 void sdk_motion_start();                // starts the reader thread (sdk/input.cpp's pad thread calls it)
-bool sdk_switch2_pad(PadReport* r);     // the controller's latest state, if one is connected and started
-                                        // (a Switch 2 Pro, or a PS4 pad on Bluetooth)
-bool sdk_hid_reads_ds4();
-const char* sdk_hid_pad_name();        // the pad sdk/motionhid.cpp reads (tilt, and buttons for kind 3), or nullptr               // a Bluetooth PS4 pad's buttons are read by sdk/motionhid.cpp now
+bool sdk_hid_pad(int i, PadReport* r);  // reader i's pad (0 or 1): a Switch 2 Pro or a Bluetooth PS4 pad, if it reports
+bool sdk_hid_reads_ds4();               // a Bluetooth PS4 pad's buttons are read by sdk/motionhid.cpp now
+const char* sdk_hid_pad_name(int i);   // reader i's pad, or nullptr (0: the one tilt steering reads)
 void sdk_motion_rumble(bool on);        // a PS4 pad's motors and light bar (sdk/motionhid.cpp)
 void sdk_motion_shutdown();             // motors off now, before the process ends
