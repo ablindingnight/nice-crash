@@ -103,7 +103,9 @@ std::atomic<DWORD> g_lastTick{0};
 std::atomic<bool> g_running{false};
 PadReport g_pad;                         // the Switch 2 Pro's (or a Bluetooth PS4 pad's) buttons and sticks
 std::atomic<DWORD> g_padTick{0};
-std::atomic<DWORD> g_ds4BtTick{0};       // last full Bluetooth report from a PS4 pad (its buttons are read here)
+std::atomic<DWORD> g_ds4BtTick{0};
+std::atomic<int> g_readerKind{0};       // the pad the reader has open (Kind), for the Controllers list
+std::atomic<bool> g_readerBt{false};    // ... and whether it is a PS4 pad on Bluetooth       // last full Bluetooth report from a PS4 pad (its buttons are read here)
 float g_gravSign = 0;                    // +1 or -1 once learnt
 float g_gyroSign[3] = {0, 0, 0};         // learnt per axis (0 = not yet)
 double g_agree[3];                       // evidence: sum of gyro rate x gravity-angle rate
@@ -255,6 +257,8 @@ void Reader() {
     while (g_running) {
         if (h == INVALID_HANDLE_VALUE) {
             h = OpenFirstPad(&kind);
+            g_readerKind = h != INVALID_HANDLE_VALUE ? (int)kind : (int)NONE;
+            g_readerBt = kind == DS4 && g_outBt;
             if (h != INVALID_HANDLE_VALUE && kind == SW2PRO) {
                 sw2 = sw2_start(sw2Bias);
                 stale = 0;
@@ -267,6 +271,7 @@ void Reader() {
         DWORD got = 0;
         if (!ReadFile(h, buf, sizeof buf, &got, nullptr) || got < 25) {
             CloseHandle(h);  // unplugged or switched off
+            g_readerKind = NONE;
             h = INVALID_HANDLE_VALUE;
             AcquireSRWLockExclusive(&g_outLock);
             if (g_out != INVALID_HANDLE_VALUE) CloseHandle(g_out);
@@ -421,6 +426,14 @@ bool sdk_switch2_pad(PadReport* r) {
     std::lock_guard<std::mutex> l(g_mu);
     *r = g_pad;
     return true;
+}
+
+// The pad the motion reader has open, for the menu's Controllers list (nullptr: none).
+const char* sdk_hid_pad_name() {
+    int k = g_readerKind;
+    if (k == SW2PRO) return "Switch 2 Pro Controller (USB)";
+    if (k == DS4) return g_readerBt ? "PS4 pad (Bluetooth)" : "PS4 pad (USB)";
+    return nullptr;
 }
 
 bool sdk_hid_reads_ds4() {

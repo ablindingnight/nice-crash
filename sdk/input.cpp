@@ -250,6 +250,7 @@ struct DiPad {
     GUID inst;
     bool lost;
     DWORD product;  // DIDEVICEINSTANCE guidProduct.Data1: product id << 16 | vendor id
+    char name[64];  // the product name Windows gives it (the Controllers list)
 };
 static DiPad g_diPads[4];
 static int g_nDi;
@@ -307,7 +308,9 @@ static BOOL CALLBACK EnumPad(LPCDIDEVICEINSTANCEA inst, LPVOID) {
     d->SetProperty(DIPROP_RANGE, &r.diph);
     d->Acquire();
     EnterCriticalSection(&g_devLock);
-    g_diPads[g_nDi++] = {d, inst->guidInstance, false, inst->guidProduct.Data1};
+    g_diPads[g_nDi] = {d, inst->guidInstance, false, inst->guidProduct.Data1, {}};
+    snprintf(g_diPads[g_nDi].name, sizeof g_diPads[g_nDi].name, "%s", inst->tszProductName);
+    g_nDi++;
     LeaveCriticalSection(&g_devLock);
     sdk_log("DirectInput pad %d: %s", g_nDi, inst->tszProductName);
     return DIENUM_CONTINUE;
@@ -530,6 +533,67 @@ static DWORD WINAPI ScanThread(LPVOID) {
     return 0;
 }
 
+// ---- Which controller is which player (the Nice Crash menu's Controllers row, and a corner note on changes) ----
+static bool IsDs4Product(DWORD pr) { return pr == 0x05C4054C || pr == 0x09CC054C || pr == 0x0BA0054C; }
+static std::string SlotName(Slot sl) {
+    if (sl.kind == 1) return "Xbox-style pad";
+    if (sl.kind == 3) {
+        const char* n = sdk_hid_pad_name();
+        return n ? n : "Controller";
+    }
+    if (sl.kind == 2) {
+        std::string n;
+        DWORD pr = 0;
+        EnterCriticalSection(&g_devLock);
+        if (sl.index >= 0 && sl.index < g_nDi) {
+            n = g_diPads[sl.index].name;
+            pr = g_diPads[sl.index].product;
+        }
+        LeaveCriticalSection(&g_devLock);
+        if (IsDs4Product(pr)) return "PS4 pad (USB)";  // Windows calls every DS4 "Wireless Controller"
+        return n.empty() ? "Controller" : n;
+    }
+    return "";
+}
+static SRWLOCK g_noteLock = SRWLOCK_INIT;
+static std::string g_note;
+static DWORD g_noteAt;
+static void NoteSlotChanges(const Slot* now) {
+    static Slot prev[4];
+    static bool first = true;
+    std::string msg;
+    for (int c = 0; c < 4; c++) {
+        if (!first && now[c].kind == prev[c].kind && now[c].index == prev[c].index) continue;
+        if (now[c].kind) msg += (msg.empty() ? "" : ", ") + std::string("Player ") + char('1' + c) + ": " + SlotName(now[c]);
+        else if (!first && prev[c].kind) msg += (msg.empty() ? "" : ", ") + std::string("Player ") + char('1' + c) + ": controller gone";
+    }
+    memcpy(prev, now, sizeof prev);
+    first = false;
+    if (msg.empty()) return;
+    sdk_log("controllers: %s", msg.c_str());
+    AcquireSRWLockExclusive(&g_noteLock);
+    g_note = msg;
+    g_noteAt = GetTickCount();
+    ReleaseSRWLockExclusive(&g_noteLock);
+}
+// For the corner (sdk/menu.cpp): the last change, for 4 s.
+std::string sdk_input_note() {
+    AcquireSRWLockShared(&g_noteLock);
+    std::string r = g_noteAt && GetTickCount() - g_noteAt < 4000 ? g_note : std::string();
+    ReleaseSRWLockShared(&g_noteLock);
+    return r;
+}
+// The Controllers row: what drives player `chan` ("" = nothing; player 1 always has the keyboard too).
+std::string sdk_pad_name(int chan) {
+    if (chan < 0 || chan > 3) return "";
+    PadLockInit();
+    EnterCriticalSection(&g_padLock);
+    Slot sl = g_slotsPub[chan];
+    bool on = g_padOn[chan];
+    LeaveCriticalSection(&g_padLock);
+    return on ? SlotName(sl) : "";
+}
+
 static DWORD WINAPI PadThread(LPVOID) {
     LoadDiMap();
     sdk_motion_start();  // finds a PS4 pad's motion sensor and starts a Switch 2 Pro Controller
@@ -580,6 +644,7 @@ static DWORD WINAPI PadThread(LPVOID) {
         memcpy(g_padOn, on, sizeof on);
         memcpy(g_slotsPub, slotsNow, sizeof slotsNow);
         LeaveCriticalSection(&g_padLock);
+        NoteSlotChanges(slotsNow);
         if (rescan) InterlockedExchange(&g_rescanNow, 1);
         Sleep(2);
     }

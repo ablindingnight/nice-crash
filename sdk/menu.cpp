@@ -33,6 +33,11 @@ void* sdk_vi_hwnd();
 void gxr_state_dirty();
 u32 sdk_vi_retrace_count();
 
+// The Controllers row (sdk/input.cpp, sdk/motionhid.cpp).
+std::string sdk_input_note();   // sdk/input.cpp
+std::string sdk_pad_name(int chan);  // sdk/input.cpp
+const char* sdk_hid_pad_name();  // sdk/motionhid.cpp
+
 namespace {
 
 // ---- palette (design section 1) ----
@@ -267,7 +272,7 @@ float TextWrap(Font& f, const std::string& s, float x, float y, float w, Col c) 
 }
 
 // ---- rows ----
-enum Kind { kChoice, kSlider, kToggle, kAction, kWinSize };
+enum Kind { kChoice, kSlider, kToggle, kAction, kWinSize, kInfo };  // kInfo: read-only (the Controllers list)
 enum Action { aNone, aResume, aResetAll, aOpenFolder, aQuitLauncher, aQuitGame, aMeasure };
 struct Choice {
     const char* value;
@@ -363,6 +368,8 @@ void BuildRows() {
     audio.rows.push_back({"Mute in the background", "audio.mute_unfocused", kToggle,
                           "Silence while another window is in front (games started from the launcher).", {}});
     Tab controls{"Controls", {}};
+    controls.rows.push_back({"Controllers", "", kInfo, "What the game sees, live. Player 1 also has the keyboard. "
+                             "Plug in or switch on a pad and it shows here within a second.", {}});
     controls.rows.push_back({"Steer with", "controls.steer_source", kChoice, "What turns the truck.",
                              {{"stick", "Stick", "The left stick and the keys steer."},
                               {"motion", "Tilt the pad", "Press L3 + R3 (both sticks in) to set how you hold the pad as level. PS4 pad or Switch 2 Pro (USB): tilt it like a wheel to steer, its front down or up to lean."}}});
@@ -732,6 +739,13 @@ void DrawValue(Row& r, float x, float y, float w, float h, bool sel) {
         Text(fRow, "\xE2\x96\xB6", x + w - 18, cy + 2, arrow, sel ? 1 : 0.5f);
         float tw = TextW(fRow, label);
         Text(fRow, label, x + (w - tw) / 2, cy, kFg);
+    } else if (r.kind == kInfo) {
+        std::string n = sdk_pad_name(0);
+        if (n.empty()) n = "Keyboard";
+        if (n.find(" (") != std::string::npos) n = n.substr(0, n.find(" ("));  // "(USB)" etc. in the panel
+        if (n.size() > 28) n = n.substr(0, 27) + "...";
+        float tw = TextW(fRow, n.c_str());
+        Text(fRow, n.c_str(), x + w - tw, cy, kFg);
     } else if (r.kind == kToggle) {
         bool on = Settings_GetInt(r.key) != 0;
         float pw = 92, px = x + w - pw;
@@ -830,6 +844,18 @@ void Draw() {
     Text(fRow, r.label, px + 22, py + 18, kGold);
     float yy = py + 56;
     yy += TextWrap(fHelp, r.help, px + 22, yy, pw - 44, kFg) + 10;
+    if (r.kind == kInfo) {  // the Controllers list
+        for (int c = 0; c < 4; c++) {
+            std::string n = sdk_pad_name(c);
+            if (c == 0) n = n.empty() ? "Keyboard" : n + " + keyboard";
+            else if (n.empty()) n = "-";
+            yy += TextWrap(fHelp, "Player " + std::to_string(c + 1) + ": " + n, px + 22, yy, pw - 44, c == 0 || n != "-" ? kTilt : kDim) + 4;
+        }
+        const char* m = sdk_hid_pad_name();
+        yy += 6;
+        yy += TextWrap(fSmall, m ? std::string("Tilt steering reads: ") + m : std::string("Tilt steering: no PS4 pad or Switch 2 Pro found"),
+                       px + 22, yy, pw - 44, kDim) + 6;
+    }
     if (r.kind == kChoice) {
         const Choice& c = r.choices[ChoiceIndex(r)];
         if (c.effect && c.effect[0]) yy += TextWrap(fHelp, std::string(c.label) + ": " + c.effect, px + 22, yy, pw - 44, kTilt) + 10;
@@ -932,6 +958,7 @@ void sdk_fps_frame(int w, int h) {
     }
     g_fpsPrev = now;
     std::string note = sdk_perf_frame();
+    if (note.empty()) note = sdk_input_note();  // "Player 1: PS4 pad (Bluetooth)" when controllers change
     if (note.empty())
         if (const char* m = sdk_motion_note()) note = m;  // "Tilt level set" after L3 + R3 (sdk/motion.cpp)
     if (g_fpsValue < 0 && note.empty()) return;
