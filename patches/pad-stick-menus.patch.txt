@@ -4,3 +4,18 @@
 ===
     gMenuKeyMap.stickDirs = 1;
 >>>
+@@@ joy.cpp | PORT-ONLY (same): but not when that tilt came from the pad's motion sensor (tilt steering, controls.steer_source = motion; sdk/input.cpp port_tilt_is_motion): holding the pad tilted would scroll every menu
+<<<
+        if (dir == 0 && m->stickDirs && gStickArrowsEnabled) {
+===
+        if (dir == 0 && m->stickDirs && gStickArrowsEnabled && !port_tilt_is_motion(chan)) {
+>>>
+@@@ joy.cpp | PORT-ONLY (same): its declaration (sdk/input.cpp)
+<<<
+void RemoveBackgroundFunction(void (*fn)(void));
+}
+===
+void RemoveBackgroundFunction(void (*fn)(void));
+int port_tilt_is_motion(int chan);
+}
+>>>

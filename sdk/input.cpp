@@ -733,6 +733,11 @@ static volatile float g_apHeat, g_apOverheat;  // car 0x25A0 (0..1) and its over
 static volatile float g_apPitch;  // see port_autopilot_air
 static volatile float g_apSpeed;  // car 0x25D4
 static inline float CarF(const u8* car, int o) { float v; memcpy(&v, car + o, 4); return v; }
+
+// The remote's tilt this frame came from the pad's motion sensor (controls.steer_source = motion), not a stick or
+// key: menus then ignore it (patches/pad-stick-menus), so holding the pad tilted doesn't scroll them.
+static volatile bool g_tiltIsMotion[4];
+extern "C" int port_tilt_is_motion(int chan) { return chan >= 0 && chan < 4 && g_tiltIsMotion[chan]; }
 extern "C" int port_autopilot_air(const u8* car) {
     // The CarBody (include/game/carbody.h): 0x25F0 steering, 0x25A0 heat, 0x2588 overheat timer, 0x260D turbo
     // held, 0x259C turbo active, 0x2618 airtime, 0x2620 wheels down, 0x25D4 speed. NICECRASH_APLOG=1 logs them.
@@ -940,12 +945,17 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
     f32 ms, ml;
     bool motion = sdk_motion_tilt(chan, &ms, &ml);
     if (motion && host_cfg().invertSteer) ms = -ms;  // controls.invert_steer: also for a pad read the other way round
-    if (motion && ps == 0 && steer == 0) steer = ms;
+    bool motionSteer = motion && ps == 0 && steer == 0;
+    if (motionSteer) steer = ms;
     // controls.tilt_sensitivity: how far the remote turns for the same stick or key (100% = the original).
     steer = fmaxf(-1.0f, fminf(1.0f, steer * host_cfg().tiltSens));
     lean = pl;
+    bool motionLean = motion && pl == 0 && keyLean == 0;
     if (motion && pl == 0) lean = ml;
     if (keyLean != 0) lean = keyLean;  // Shift + Up/Down (W/S)
+    // Menus read the remote's tilt as arrows (patches/pad-stick-menus, for the pad's stick); a tilt that came from
+    // the pad's motion sensor must not scroll them (port_tilt_is_motion, read by joy.cpp).
+    if (chan >= 0 && chan < 4) g_tiltIsMotion[chan] = motionSteer || motionLean;
     // Scripted stick (NICECRASH_INPUT STICKUP/STICKDOWN/STICKLEFT/STICKRIGHT): full deflection, for tests.
     if (hold & STICK_UP) lean = -1;
     if (hold & STICK_DOWN) lean = 1;
