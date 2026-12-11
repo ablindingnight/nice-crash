@@ -251,8 +251,10 @@ struct DiPad {
     bool lost;
     DWORD product;  // DIDEVICEINSTANCE guidProduct.Data1: product id << 16 | vendor id
     char name[64];  // the product name Windows gives it (the Controllers list)
+    bool bt;        // connected over Bluetooth (its device path names the Bluetooth HID service)
 };
 static DiPad g_diPads[4];
+static bool IsDs4Product(DWORD pr) { return pr == 0x05C4054C || pr == 0x09CC054C || pr == 0x0BA0054C; }
 static int g_nDi;
 // g_diPads/g_nDi and the slot table change on the scanner thread and are read on the polling thread: g_devLock is
 // held only for those short changes and for one polling pass, never across the slow scan itself.
@@ -308,7 +310,18 @@ static BOOL CALLBACK EnumPad(LPCDIDEVICEINSTANCEA inst, LPVOID) {
     d->SetProperty(DIPROP_RANGE, &r.diph);
     d->Acquire();
     EnterCriticalSection(&g_devLock);
-    g_diPads[g_nDi] = {d, inst->guidInstance, false, inst->guidProduct.Data1, {}};
+    bool bt = false;
+    {
+        DIPROPGUIDANDPATH gp{};
+        gp.diph.dwSize = sizeof gp;
+        gp.diph.dwHeaderSize = sizeof(DIPROPHEADER);
+        gp.diph.dwHow = DIPH_DEVICE;
+        if (SUCCEEDED(d->GetProperty(DIPROP_GUIDANDPATH, &gp.diph))) {
+            _wcslwr(gp.wszPath);
+            bt = wcsstr(gp.wszPath, L"00001124-0000-1000-8000-00805f9b34fb") || wcsstr(gp.wszPath, L"bth");
+        }
+    }
+    g_diPads[g_nDi] = {d, inst->guidInstance, false, inst->guidProduct.Data1, {}, bt};
     snprintf(g_diPads[g_nDi].name, sizeof g_diPads[g_nDi].name, "%s", inst->tszProductName);
     g_nDi++;
     LeaveCriticalSection(&g_devLock);
@@ -462,9 +475,14 @@ static void RefreshSlots() {
         // A PS4 pad on Bluetooth is read by sdk/motionhid.cpp (slot kind 3 above): its DirectInput device stops
         // moving once the pad sends full reports, so it would only be a dead second remote.
         bool hidDs4 = sdk_hid_reads_ds4();
+        // A PS4 pad plugged in by cable while still paired: Windows lists it twice (USB and a Bluetooth copy that
+        // never moves). With a PS4 pad on USB, Bluetooth PS4 pads are left out (two real PS4 pads, one on each, would
+        // lose the Bluetooth one).
+        bool usbDs4 = false;
+        for (int i = 0; i < g_nDi; i++) usbDs4 |= IsDs4Product(g_diPads[i].product) && !g_diPads[i].bt;
         for (int i = 0; i < g_nDi && n < 4 && !hide; i++) {
             DWORD pr = g_diPads[i].product;
-            if (hidDs4 && (pr == 0x05C4054C || pr == 0x09CC054C || pr == 0x0BA0054C)) continue;
+            if (IsDs4Product(pr) && (hidDs4 || (usbDs4 && g_diPads[i].bt))) continue;
             ids[n] = {2, 0, g_diPads[i].inst};
             slots[n++] = {2, i};
         }
@@ -535,7 +553,6 @@ static DWORD WINAPI ScanThread(LPVOID) {
 }
 
 // ---- Which controller is which player (the Nice Crash menu's Controllers row, and a corner note on changes) ----
-static bool IsDs4Product(DWORD pr) { return pr == 0x05C4054C || pr == 0x09CC054C || pr == 0x0BA0054C; }
 static std::string SlotName(Slot sl) {
     if (sl.kind == 1) return "Xbox-style pad";
     if (sl.kind == 3) {
