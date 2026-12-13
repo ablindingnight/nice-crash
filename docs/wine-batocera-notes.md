@@ -40,6 +40,36 @@ Nothing here was run under Wine: there is no Wine on the dev PC (see "Testing un
 - Note for the audio bug: with `audio.mute_unfocused=1` (default) an unfocused window under Wine is silent too, so
   "no audio" reports from Linux could be this as well as the device-name bug.
 
+### 1b. Every host-side delete leaked under Wine (HIGH; found by running under Wine 9.0)
+- **Evidence:** `runtime/crash.cpp` `port_host_free` (called by the game's `operator delete` for every pointer outside
+  the game heaps, `patches/host-allocator.patch.txt`) freed a block only if `HeapValidate(GetProcessHeap(), …)`
+  accepted it. Windows' C runtime allocates from the process heap; Wine's msvcrt/ucrtbase allocates from a private
+  heap of its own, so under Wine every check failed and the block was skipped.
+- **What the player would see:** memory growing all session (every `std::string`, vector and map freed by host code
+  in sdk/ and runtime/), in a 32-bit process: an out-of-memory crash after a long session, plus
+  `[delete] … is not a heap block (not from malloc); not freed` lines in the log from the first second.
+- **Fix:** validate against `_get_heap_handle()`, the heap malloc really uses (the process heap on Windows: no change
+  there; Wine's private heap under Wine).
+
+  Also: the `[delete]` logger was meant to log once per caller, 32 callers at most, but past 32 it logged (and
+  loaded symbols) on every call: v0.4.1 under Wine wrote 7399 `[delete]` lines in 67 s. Now silent past 32.
+
+### 1c. The launcher crashes at start under plain Wine (HIGH; found by running under Wine 9.0)
+- **Evidence:** `host/src/launcher/ui.cpp` Init/TryFamily. The launcher looks its fonts up by name:
+  `FontFamily(name, &privateCollection)` for the bundled Barlow / JetBrains Mono, then Windows fonts (Bahnschrift,
+  Segoe UI, Arial). Wine 9.0's GDI+ lists all 7 bundled families (`GetFamilies`) but finds most of them by name only
+  sometimes (Barlow Medium and SemiBold yes; Barlow, Barlow Condensed, JetBrains Mono no), and a Wine prefix has none
+  of the Windows fonts, so those font slots stayed null and `TopPad` read through a null pointer.
+- **What the player would see:** v0.4.1's own `NiceCrash.exe` (C:\Games\NiceCrash, untouched) shows its window and
+  then dies: `wine: Unhandled page fault on read access to 0000000000000000 at address 00000001400338E1`. Proton
+  ships Arial look-alikes, so under Proton the fallback to Arial may have saved it; plain Wine (or a Batocera Wine
+  without those fonts) crashes.
+- **Fix:** when the name lookup fails, take the family from the collection's own list (same name). Further
+  fallbacks: GDI+'s generic sans serif, then any installed family, and with no font at all `Init` fails with a
+  message instead of crashing later. Any fallback is logged (`[ui] font N: <name> (…)`). `NICECRASH_FONTLOG=1`
+  now writes to stderr. Checked: under Wine every font resolves to its first choice and `--ui-shot home` renders
+  correctly; on Windows the same fonts (Barlow Condensed Black / Barlow Medium / JetBrains Mono), no fallback lines.
+
 ### 2. The graphics driver was not in the log (LOW, diagnostics)
 - **Evidence:** `GL_RENDERER` was only read for the performance report (`sdk/perf.cpp:168`) and for the "no OpenGL 3"
   error (`sdk/vi.cpp`).
@@ -109,6 +139,9 @@ Nothing here was run under Wine: there is no Wine on the dev PC (see "Testing un
   prefix too). Fine, but the reporter needs that path to send a log.
 
 ## What to ask the reporter to test (v0.4.2 test build)
+0. Did v0.4.1's launcher open at all, or did they start NiceCrashGame.exe directly? (Under plain Wine 9.0 it crashes
+   after its window appears, finding 1c; Proton may have been saved by its Arial look-alikes.) Which Wine/Proton
+   build does Batocera use?
 1. Start the game from the launcher with a pad: do the launcher menus react to the pad? Does the race start, does pad
    1 drive, is there sound (with the audio fix)?
 2. Send the game log (Last run > Save report, or `AppData/Local/NiceCrash` in the Wine prefix) and look for:
@@ -119,9 +152,32 @@ Nothing here was run under Wine: there is no Wine on the dev PC (see "Testing un
 4. Graphics: try the Low preset; report the fps (Esc > System > Measure performance).
 5. Two pads (if they have them): does player 2 appear only once in Controls > Controllers?
 
-## Testing under Wine locally (not done: needs Theo's OK)
-The dev PC has WSL2 with Ubuntu 24.04 and WSLg (Weston compositor, PulseAudio). Wine is not installed. Running the
-game there would need `sudo apt install wine64` (or WineHQ's packages), i.e. a download. Caveats: WSLg's Mesa uses
-the d3d12 driver (the PC's GPU through Direct3D), not Intel iris; WSLg has a compositor that manages windows, so the
-"no window manager" case would need a bare Xvfb/Xephyr session without a WM (more downloads). It would still show
-Wine-specific failures (focus, Media Foundation, pads through winebus, the UTF-8 manifest).
+## Testing under Wine locally (done 2026-12-13, with Theo's OK)
+Setup: WSL2 Ubuntu 24.04, Ubuntu's Wine 9.0 (`wine wine64 wine32:i386`, plus `libgl1:i386 libglx-mesa0:i386
+libgl1-mesa-dri:i386` for the 32-bit game), Xvfb `:99` with **no window manager** (the Batocera case; nothing shows
+on the Windows desktop), a fresh prefix `~/nc-wine` with drive `K:` -> `/mnt/c`. Mesa there is **llvmpipe**
+(software), not Intel iris, so speed says nothing about the N100. Scripts (scratch, not in the repo): the game is
+run with `EXCITE_TRUCK_DISC`, `NICECRASH_DOL`, `NICECRASH_SETTINGS_FILE`, `NICECRASH_NAND` (scratch copies),
+`NICECRASH_MUTE=1`, `NICECRASH_LAUNCHED=1` (focus pause and mute active), `NICECRASH_INPUT`/`AUTOPILOT` (Mexico race),
+`NICECRASH_SHOT`.
+
+Results:
+- **This branch's game:** races to frame 5400-6600 in about 100 s on llvmpipe; `[vi] running under Wine 9.0`,
+  `asked Wine for the focus: granted`, `focus on (… "NiceCrashGame", this process)`, `OpenGL 4.5 (Compatibility
+  Profile) Mesa … llvmpipe`, vertex streaming on, XInput and DirectInput available, 0 `[delete]` lines. Pictures right.
+- **v0.4.1's game (before these fixes):** also races. With bare Xvfb, Wine made our window foreground by itself, so
+  **the focus freeze did not reproduce here**; the focus fallback stays as a safeguard for setups where Wine follows
+  a window manager or compositor that never activates us (Batocera's own session may differ; the reporter's log
+  will tell). It wrote 7399 `[delete]` lines in 67 s (finding 1b).
+- **v0.4.1's launcher:** crashes after its window appears (finding 1c). This branch's launcher: runs, renders right.
+- **No 32-bit GL installed:** the game logs `[vi] no OpenGL 3.0 driver (OpenGL none, none)` and shows its message box
+  (exit 93 once dismissed): graceful.
+- **Audio** (fix/audio-device-2's build, for the audio session, master volume 0): WSLg's PulseAudio works through
+  Wine (`PulseAudio Output`, `RDP Sink`); details in that session's notes, not on this branch.
+- One Windows check run of the `wine3` build ended early (exit 0xFFFFFFFF at the menu movie, about frame 900, no crash
+  line); its rerun passed the whole race with all checkers at 0. The only change in that build (the `[delete]` cap)
+  runs only when a delete is refused, which never happens on Windows (0 `[delete]` lines), so this looks like an
+  unrelated one-off; noted in case it shows again.
+
+Not covered locally: Intel iris speed, Proton (vs plain Wine), real pads through winebus/SDL, HDMI audio, a TV's
+refresh rate, Batocera's own window/compositor setup.
