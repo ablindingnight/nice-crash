@@ -86,6 +86,7 @@ const Def kDefs[] = {
     {"game.skip_intro", "0", kRestart, nullptr},
     {"game.language", "en", kRestart, nullptr},
     {"game.pause_unfocused", "1", 0, nullptr},
+    {"game.ignore_focus", "0", 0, nullptr},  // 1: act as focused always (Wine with no window manager; sdk/vi.cpp)
     {"game.screenshot_key", "F12", 0, nullptr},
     {"game.menu_on_tab", "1", 0, nullptr},
     {"launcher.dump_path", "", 0, nullptr},

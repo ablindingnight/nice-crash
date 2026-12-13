@@ -206,9 +206,17 @@ std::wstring Wide(const std::string& s) {
 
 bool Open(Replacement& r, const std::string& path) {
     static bool started;
+    // Each failure says why in the log (Wine/Proton may have no Media Foundation H.264 decoder): the original movie
+    // plays instead, as it does when there is no enhanced file.
+    auto fail = [&](const char* what, HRESULT h) {
+        fprintf(stderr, "[movie] enhanced %s not used: %s failed (0x%08lx); the original movie plays\n", path.c_str(), what,
+                (unsigned long)h);
+        return false;
+    };
     if (!started) {
         CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-        if (FAILED(MFStartup(MF_VERSION, MFSTARTUP_LITE))) return false;
+        HRESULT h = MFStartup(MF_VERSION, MFSTARTUP_LITE);
+        if (FAILED(h)) return fail("Media Foundation start (MFStartup)", h);
         started = true;
     }
     IMFAttributes* at = nullptr;
@@ -216,7 +224,7 @@ bool Open(Replacement& r, const std::string& path) {
     at->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE);
     HRESULT hr = MFCreateSourceReaderFromURL(Wide(path).c_str(), at, &r.reader);
     at->Release();
-    if (FAILED(hr)) return false;
+    if (FAILED(hr)) return fail("opening it (MFCreateSourceReaderFromURL)", hr);
     r.reader->SetStreamSelection((DWORD)MF_SOURCE_READER_ALL_STREAMS, FALSE);
     r.reader->SetStreamSelection((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, TRUE);
     IMFMediaType* mt = nullptr;
@@ -225,9 +233,10 @@ bool Open(Replacement& r, const std::string& path) {
     mt->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32);
     hr = r.reader->SetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, nullptr, mt);
     mt->Release();
-    if (FAILED(hr)) return false;
+    if (FAILED(hr)) return fail("decoding it to RGB32 (SetCurrentMediaType)", hr);
     IMFMediaType* cur = nullptr;
-    if (FAILED(r.reader->GetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, &cur))) return false;
+    hr = r.reader->GetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, &cur);
+    if (FAILED(hr)) return fail("reading its format (GetCurrentMediaType)", hr);
     UINT32 w = 0, h = 0, num = 0, den = 0;
     MFGetAttributeSize(cur, MF_MT_FRAME_SIZE, &w, &h);
     if (SUCCEEDED(MFGetAttributeRatio(cur, MF_MT_FRAME_RATE, &num, &den)) && den) r.fps = (double)num / den;

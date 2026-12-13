@@ -49,6 +49,87 @@ void sdk_input_motors_hold(bool hold);  // sdk/input.cpp: rumble off while the g
 static void ApplyWindowMode(bool windowed);
 static bool g_windowed;
 
+// ---- focus ----
+// Keyboard, player 1's pad, audio.mute_unfocused and game.pause_unfocused all follow "the game window has the focus".
+// Under Wine/Proton (Linux, Steam Deck, Batocera) the foreground window is what the X11/Wayland window manager tells
+// Wine; with no window manager (a console-like setup) or one Wine doesn't follow, our window may never be reported as
+// foreground, and the game would be deaf, mute and paused for good. So under Wine the game also counts as focused when
+// no window at all is foreground, or while Wine has never once reported ours (focus never arrived).
+// game.ignore_focus=1 (settings.ini, or NICECRASH_GAME_IGNORE_FOCUS=1): always focused, on any system.
+static const char* WineVersion() {  // ntdll's wine_get_version: present only under Wine
+    typedef const char*(__cdecl * Fn)();
+    static Fn fn = (Fn)(void*)GetProcAddress(GetModuleHandleA("ntdll.dll"), "wine_get_version");
+    return fn ? fn() : nullptr;
+}
+static bool g_wine;           // running under Wine/Proton (set when the window is made)
+static bool g_everForeground; // Wine has reported our window as foreground at least once
+static bool IgnoreFocus() {
+    static int v = -1;
+    if (v < 0) v = Settings_GetInt("game.ignore_focus") != 0;
+    return v != 0;
+}
+static bool FocusedNow() {
+    if (!g_hwnd) return false;
+    HWND fg = GetForegroundWindow();
+    if (fg == g_hwnd) {
+        g_everForeground = true;
+        return true;
+    }
+    if (IgnoreFocus()) return true;
+    // Wine's own desktop window (class "#32769") as foreground means no Windows program is in front: seen on Batocera
+    // 44 (Wine 11.17, openbox) a minute into a run, with nothing else on screen, and the focus pause never ended.
+    if (g_wine && (!fg || fg == GetDesktopWindow() || !g_everForeground)) return true;
+    return false;
+}
+// Changes of focus in the log (window thread, each retrace): without them a game that hears nothing, plays no sound
+// or stands still in a pause looks like a hang.
+// Under Wine, bring our window back: restored if minimised, shown, on top, asked for the focus. Batocera 44 (Wine
+// 11.17, openbox): the Windows key showed Wine's desktop; after Alt+Tab the game counted as focused again (no
+// foreground window: the fallback) and played, but its window stayed hidden behind: a black screen with sound.
+// Once per change into the fallback (not repeatedly: on a Linux desktop that would keep taking the focus back from
+// other programs), 20 times a run at most, never for hidden or off-screen test windows.
+static void RaiseWindow(const char* why) {
+    static int n;
+    if (!g_hwnd || getenv("NICECRASH_HIDEWINDOW") || n >= 20) return;
+    n++;
+    const bool iconic = IsIconic(g_hwnd), visible = IsWindowVisible(g_hwnd);
+    if (iconic) ShowWindow(g_hwnd, SW_RESTORE);
+    else if (!visible) ShowWindow(g_hwnd, SW_SHOW);
+    SetWindowPos(g_hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+    const BOOL ok = SetForegroundWindow(g_hwnd);
+    SetFocus(g_hwnd);
+    InvalidateRect(g_hwnd, nullptr, FALSE);
+    fprintf(stderr, "[vi] raised the window (%s): it was %s; focus request %s, foreground now %s\n", why,
+            iconic ? "minimised" : visible ? "shown" : "hidden", ok ? "granted" : "refused",
+            GetForegroundWindow() == g_hwnd ? "ours" : "not ours");
+    fflush(stderr);
+}
+static void LogFocus(bool focused) {
+    // 0 off, 1 our window in front, 2 focused by the fallback (Wine) or game.ignore_focus: a change between 1 and 2
+    // is logged too, so a log shows when Wine moved the foreground away (e.g. to its desktop window).
+    static int last = -1, lines;
+    const int state = !focused ? 0 : GetForegroundWindow() == g_hwnd ? 1 : 2;
+    if (state == last) return;
+    const int was = last;
+    last = state;
+    HWND fg = GetForegroundWindow();  // what Wine/Windows has in front now (read before any raise below)
+    DWORD pid = 0;
+    char cls[64] = "";
+    if (fg) {
+        GetWindowThreadProcessId(fg, &pid);
+        GetClassNameA(fg, cls, sizeof cls);
+    }
+    if (lines < 40) {
+        if (++lines == 40) fprintf(stderr, "[vi] (no more focus lines)\n");
+        fprintf(stderr, "[vi] focus %s (foreground window %p, class \"%s\", %s)%s\n", focused ? "on" : "off", (void*)fg,
+                cls, !fg ? "none" : pid == GetCurrentProcessId() ? "this process" : "another process",
+                focused && fg != g_hwnd ? (IgnoreFocus() ? ": game.ignore_focus" : ": Wine fallback") : "");
+    }
+    // Into the fallback after our window had been in front: Wine moved the foreground away (desktop window, or none
+    // after Alt+Tab); make sure our window is the one on screen.
+    if (state == 2 && was != -1 && g_wine && g_everForeground && !IgnoreFocus()) RaiseWindow("Wine fallback");
+}
+
 void sdk_input_key_down(unsigned vk);  // sdk/input.cpp: a tap between two game frames still counts
 bool sdk_input_take_menu_request();    // sdk/input.cpp: Esc, Tab or a Start hold asked for the Nice Crash menu
 bool sdk_menu_test_wants_open();
@@ -156,6 +237,24 @@ static LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
             sdk_input_motors_hold(false);
         }
         break;
+    case WM_DISPLAYCHANGE:
+        // A display added or removed, or its mode changed (Batocera 44, Wine 11.17: plugging an HDMI TV into the laptop
+        // left the borderless picture black, sound going on). Under Wine the borderless window is not moved or resized
+        // with the new desktop: cover the monitor again and bring the window back. (On Windows, unchanged.)
+        if (g_wine) {
+            fprintf(stderr, "[vi] display changed: %ux%u, %u bits\n", (unsigned)LOWORD(lp), (unsigned)HIWORD(lp),
+                    (unsigned)wp);
+            if (!g_windowed && !getenv("NICECRASH_HIDEWINDOW")) {
+                ApplyWindowMode(false);
+                RECT r{};
+                GetClientRect(hw, &r);
+                fprintf(stderr, "[vi] borderless window now %ldx%ld\n", r.right - r.left, r.bottom - r.top);
+            }
+            RaiseWindow("display changed");
+            InvalidateRect(hw, nullptr, FALSE);
+            fflush(stderr);
+        }
+        break;
     case WM_CLOSE:
         sdk_input_shutdown();
         ExitProcess(0);
@@ -212,6 +311,13 @@ static void CreateGameWindow() {
     // late. One request for the whole run; Windows drops it when the process ends.
     timeBeginPeriod(1);
     g_windowThread = GetCurrentThreadId();
+    if (const char* wv = WineVersion()) {
+        g_wine = true;
+        typedef void(__cdecl * HostFn)(const char**, const char**);
+        const char *sys = nullptr, *rel = nullptr;
+        if (auto hv = (HostFn)(void*)GetProcAddress(GetModuleHandleA("ntdll.dll"), "wine_get_host_version")) hv(&sys, &rel);
+        fprintf(stderr, "[vi] running under Wine %s (%s %s): focus fallback on\n", wv, sys ? sys : "?", rel ? rel : "?");
+    }
     // Paths with accents or non-Latin letters rely on the UTF-8 code page from the exe's manifest (Windows 10 1903+).
     if (GetACP() != 65001)
         fprintf(stderr, "[vi] warning: code page %u, not UTF-8: folders with non-English letters may not be found\n",
@@ -234,6 +340,13 @@ static void CreateGameWindow() {
     g_hwnd = CreateWindowA(wc.lpszClassName, PROJECT_NAME, WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 640,
                            480, nullptr, nullptr, wc.hInstance, nullptr);
     ApplyWindowMode(host_cfg().windowMode == 0);
+    // Under Wine, ask for the focus outright: without a window manager nothing else may give it to us (Windows itself
+    // activates a newly shown window, so this stays Wine-only). Never for hidden or off-screen test windows.
+    if (g_wine && !getenv("NICECRASH_HIDEWINDOW")) {
+        BOOL ok = SetForegroundWindow(g_hwnd);
+        SetFocus(g_hwnd);
+        fprintf(stderr, "[vi] asked Wine for the focus: %s\n", ok ? "granted" : "refused");
+    }
     g_dc = GetDC(g_hwnd);
     PIXELFORMATDESCRIPTOR pfd{};
     pfd.nSize = sizeof pfd;
@@ -264,6 +377,9 @@ static void CreateGameWindow() {
                         PROJECT_NAME, MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND);
             ExitProcess(93);
         }
+        // Which driver drew the run (Intel/Mesa under Wine, AMD, NVIDIA...): in every log, not only the report.
+        const char* ven = (const char*)glGetString(GL_VENDOR);
+        fprintf(stderr, "[vi] OpenGL %s, %s, %s\n", ver, ren ? ren : "?", ven ? ven : "?");
     }
     // NICECRASH_GLDEBUG=1 (debugging): the driver's messages (errors, warnings) on stderr and in the trace ring, as
     // they happen (synchronous), to find what a driver abort follows.
@@ -699,15 +815,25 @@ void sdk_vi_poll() {
     }
     if (windowThread) Pump();
     // game.pause_unfocused (launched runs): the game stops while another window has the focus.
-    if (windowThread && host_cfg().pauseUnfocused && (GetForegroundWindow() != g_hwnd || IsIconic(g_hwnd))) {
+    if (windowThread) LogFocus(FocusedNow());
+    if (windowThread && host_cfg().pauseUnfocused && (!FocusedNow() || IsIconic(g_hwnd))) {
         LARGE_INTEGER p0;
         QueryPerformanceCounter(&p0);
         sdk_input_motors_hold(true);
         g_holding = true;
-        while (GetForegroundWindow() != g_hwnd || IsIconic(g_hwnd)) {
+        fprintf(stderr, "[vi] paused: the window is in the background%s (game.pause_unfocused)\n",
+                IsIconic(g_hwnd) ? " (minimised)" : "");
+        fflush(stderr);
+        while (!FocusedNow() || IsIconic(g_hwnd)) {
             Pump();
             Sleep(30);
         }
+        LogFocus(true);
+        fprintf(stderr, "[vi] resumed after %.1f s\n", [&] {
+            LARGE_INTEGER n;
+            QueryPerformanceCounter(&n);
+            return (double)(n.QuadPart - p0.QuadPart) / (double)g_freq.QuadPart;
+        }());
         g_holding = false;
         sdk_input_motors_hold(false);
         QueryPerformanceCounter(&g_last);  // no catch-up burst afterwards
@@ -889,7 +1015,7 @@ u32 sdk_vi_retrace_count() { return g_retrace; }
 // The mouse as the Wii Remote pointer: its position over the picture as -1..1 (x right, y down), as KPAD reports
 // the pointer. False when the window is not focused or the cursor is outside the picture.
 bool sdk_vi_pointer(float* x, float* y) {
-    if (!g_hwnd || GetForegroundWindow() != g_hwnd) return false;
+    if (!FocusedNow()) return false;
     POINT p;
     if (!GetCursorPos(&p) || !ScreenToClient(g_hwnd, &p)) return false;
     // The picture as xfb_present draws it: 16:9 (or 4:3) centred with black bars outside, and in it the XFB's 448
@@ -904,8 +1030,8 @@ bool sdk_vi_pointer(float* x, float* y) {
     *y = 2.0f * (p.y - top) / height - 1.0f;
     return *x >= -1.0f && *x <= 1.0f && *y >= -1.0f && *y <= 1.0f;
 }
-bool sdk_vi_mouse_button() { return g_hwnd && GetForegroundWindow() == g_hwnd && (GetAsyncKeyState(VK_LBUTTON) & 0x8000); }
-bool sdk_vi_has_focus() { return g_hwnd && GetForegroundWindow() == g_hwnd; }
+bool sdk_vi_mouse_button() { return FocusedNow() && (GetAsyncKeyState(VK_LBUTTON) & 0x8000); }
+bool sdk_vi_has_focus() { return FocusedNow(); }
 void* sdk_vi_hwnd() { return g_hwnd; }
 
 // Direct EFB pixel access. The Wii maps the EFB at 0x08000000 (uncached) for these; the host EFB is an OpenGL
