@@ -49,6 +49,18 @@ Nothing here was run under Wine: there is no Wine on the dev PC (see "Testing un
   a helper that puts the desktop window in front at 25 s: the build before this change paused at frame ~1200 and never
   resumed; with it the race runs on (frame 3601) and the log says `[vi] focus on (… "#32769", another process): Wine
   fallback`. Focus lines now also note a change between "our window in front" and "focused by the fallback".
+- **Black screen after the Windows key (Batocera, same box):** the Windows key showed Wine's desktop (`focus off …
+  "#32769"`, paused, muted); after Alt+Tab the log says `focus on (… none): Wine fallback`, `resumed after 11.3 s`,
+  sound back, but the picture stayed black: the game counted as focused again, yet its window was never brought back
+  in front (Wine still reported no foreground window). Fix: when the game turns focused through the Wine fallback
+  after its window had been in front, it restores the window if minimised, shows it, puts it on top and asks for the
+  focus, once per change (20 a run at most; never for test windows), logging `[vi] raised the window (Wine fallback):
+  it was minimised|shown|hidden; focus request granted|refused, foreground now ours|not ours`. Reproduced under Wine
+  9.0 with a helper that hides the game window and puts the desktop window in front: before, the game ran on with its
+  window hidden for good (sound, no picture); now `raised the window …: it was hidden; … foreground now ours` and the
+  window is back. A window that is really minimised (iconic) still pauses until it is restored (Alt+Tab under a
+  window manager restores it; then the raise runs as the pause ends). Not done here: the launcher's own hand-off
+  after "Quit to launcher" (batocera-m1 lane).
 - Trade-off: under Wine on a normal Linux desktop, switching to a non-Wine program may also show as no foreground or
   as the desktop window, so pause/mute in the background won't kick in there. The game keeps running instead of
   freezing for good.

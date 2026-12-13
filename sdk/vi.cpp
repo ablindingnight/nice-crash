@@ -83,25 +83,51 @@ static bool FocusedNow() {
 }
 // Changes of focus in the log (window thread, each retrace): without them a game that hears nothing, plays no sound
 // or stands still in a pause looks like a hang.
+// Under Wine, bring our window back: restored if minimised, shown, on top, asked for the focus. Batocera 44 (Wine
+// 11.17, openbox): the Windows key showed Wine's desktop; after Alt+Tab the game counted as focused again (no
+// foreground window: the fallback) and played, but its window stayed hidden behind: a black screen with sound.
+// Once per change into the fallback (not repeatedly: on a Linux desktop that would keep taking the focus back from
+// other programs), 20 times a run at most, never for hidden or off-screen test windows.
+static void RaiseWindow(const char* why) {
+    static int n;
+    if (!g_hwnd || getenv("NICECRASH_HIDEWINDOW") || n >= 20) return;
+    n++;
+    const bool iconic = IsIconic(g_hwnd), visible = IsWindowVisible(g_hwnd);
+    if (iconic) ShowWindow(g_hwnd, SW_RESTORE);
+    else if (!visible) ShowWindow(g_hwnd, SW_SHOW);
+    SetWindowPos(g_hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+    const BOOL ok = SetForegroundWindow(g_hwnd);
+    SetFocus(g_hwnd);
+    InvalidateRect(g_hwnd, nullptr, FALSE);
+    fprintf(stderr, "[vi] raised the window (%s): it was %s; focus request %s, foreground now %s\n", why,
+            iconic ? "minimised" : visible ? "shown" : "hidden", ok ? "granted" : "refused",
+            GetForegroundWindow() == g_hwnd ? "ours" : "not ours");
+    fflush(stderr);
+}
 static void LogFocus(bool focused) {
     // 0 off, 1 our window in front, 2 focused by the fallback (Wine) or game.ignore_focus: a change between 1 and 2
     // is logged too, so a log shows when Wine moved the foreground away (e.g. to its desktop window).
     static int last = -1, lines;
     const int state = !focused ? 0 : GetForegroundWindow() == g_hwnd ? 1 : 2;
     if (state == last) return;
+    const int was = last;
     last = state;
-    if (lines >= 40) return;
-    if (++lines == 40) fprintf(stderr, "[vi] (no more focus lines)\n");
-    HWND fg = GetForegroundWindow();
+    HWND fg = GetForegroundWindow();  // what Wine/Windows has in front now (read before any raise below)
     DWORD pid = 0;
     char cls[64] = "";
     if (fg) {
         GetWindowThreadProcessId(fg, &pid);
         GetClassNameA(fg, cls, sizeof cls);
     }
-    fprintf(stderr, "[vi] focus %s (foreground window %p, class \"%s\", %s)%s\n", focused ? "on" : "off", (void*)fg, cls,
-            !fg ? "none" : pid == GetCurrentProcessId() ? "this process" : "another process",
-            focused && fg != g_hwnd ? (IgnoreFocus() ? ": game.ignore_focus" : ": Wine fallback") : "");
+    if (lines < 40) {
+        if (++lines == 40) fprintf(stderr, "[vi] (no more focus lines)\n");
+        fprintf(stderr, "[vi] focus %s (foreground window %p, class \"%s\", %s)%s\n", focused ? "on" : "off", (void*)fg,
+                cls, !fg ? "none" : pid == GetCurrentProcessId() ? "this process" : "another process",
+                focused && fg != g_hwnd ? (IgnoreFocus() ? ": game.ignore_focus" : ": Wine fallback") : "");
+    }
+    // Into the fallback after our window had been in front: Wine moved the foreground away (desktop window, or none
+    // after Alt+Tab); make sure our window is the one on screen.
+    if (state == 2 && was != -1 && g_wine && g_everForeground && !IgnoreFocus()) RaiseWindow("Wine fallback");
 }
 
 void sdk_input_key_down(unsigned vk);  // sdk/input.cpp: a tap between two game frames still counts
