@@ -27,6 +27,13 @@ static void PrintFrame(HANDLE proc, DWORD64 pc, int i) {
         fprintf(stderr, "  #%-2d %08llx %s+0x%llx\n", i, (unsigned long long)pc, name, (unsigned long long)disp);
 }
 
+// The data folder for a crash report, worked out at start-up: inside a crash the heap may be broken, and
+// portcfg::Dir() allocates (and on a portable install's first run copies the saves).
+static char s_dataDir[MAX_PATH * 2];
+__attribute__((constructor)) static void CacheDataDir() {
+    snprintf(s_dataDir, sizeof s_dataDir, "%s", portcfg::Dir().c_str());
+}
+
 static LONG WINAPI OnCrash(EXCEPTION_POINTERS* ep) {
     // Started directly (no launcher, no console), stderr goes nowhere: write the report to
     // %LOCALAPPDATA%\NiceCrash\logs\crash_<date>_<time>.txt instead, so every crash leaves a trace. The same when
@@ -36,9 +43,8 @@ static LONG WINAPI OnCrash(EXCEPTION_POINTERS* ep) {
         const char* el = getenv("NICECRASH_ERROR_LOG");
         bool logsOff = el && !strcmp(el, "0");
         if (logsOff || (t != FILE_TYPE_DISK && t != FILE_TYPE_PIPE && t != FILE_TYPE_CHAR)) {
-            std::string data = portcfg::Dir();
-            const char* la = data.c_str();
-            {
+            const char* la = s_dataDir;
+            if (*la) {
                 char path[MAX_PATH];
                 SYSTEMTIME st;
                 GetLocalTime(&st);

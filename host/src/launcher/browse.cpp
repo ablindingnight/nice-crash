@@ -1,5 +1,6 @@
 // The launcher's file and folder chooser (browse.h). Everything works with a D-pad and two buttons.
 #include "browse.h"
+#include "browsepath.h"
 #include "tasks.h"
 #include "ui.h"
 
@@ -40,13 +41,6 @@ bool IsDirW(const std::wstring& p) {
     return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
 }
 
-// "C:\" has no parent but the drive list.
-std::wstring Parent(const std::wstring& d) {
-    if (d.size() <= 3) return L"";
-    size_t cut = d.find_last_of(L'\\');
-    return cut <= 2 ? d.substr(0, 3) : d.substr(0, cut);
-}
-
 std::wstring Join(const std::wstring& d, const std::wstring& name) {
     return d.back() == L'\\' ? d + name : d + L'\\' + name;
 }
@@ -62,7 +56,7 @@ void List(const std::wstring& dir) {
         DWORD n = GetLogicalDriveStringsW(511, drives);
         for (const wchar_t* d = drives; n && n < 511 && *d; d += wcslen(d) + 1) s.entries.push_back({DRIVE, d, d});
     } else {
-        s.entries.push_back({UP, L"Up one folder", Parent(dir)});
+        s.entries.push_back({UP, L"Up one folder", ParentDir(dir)});
         std::vector<Entry> folders, files;
         WIN32_FIND_DATAW fd;
         HANDLE h = FindFirstFileW(Join(dir, L"*").c_str(), &fd);
@@ -105,10 +99,7 @@ void Open(bool folderOnly, const std::wstring& title, const std::wstring& start)
     s = State();
     s.folderOnly = folderOnly;
     s.title = title;
-    std::wstring d = start;
-    while (d.size() > 3 && d.back() == L'\\') d.pop_back();
-    while (!d.empty() && !IsDirW(d)) d = Parent(d);
-    List(d);
+    List(NearestDir(start, IsDirW));
 }
 
 int DefaultIndex() { return s.want; }
@@ -189,7 +180,7 @@ Result Draw() {
         g.consumed = true;
         if (s.dir.empty()) r.what = Result::CANCELLED;
         else {
-            GoTo(Parent(s.dir), s.dir);
+            GoTo(ParentDir(s.dir), s.dir);
             r.what = Result::CHANGED;
         }
     }
