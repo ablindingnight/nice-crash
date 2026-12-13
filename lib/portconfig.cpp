@@ -30,11 +30,6 @@ std::string InstallDir() {
     return d;
 }
 
-bool UnderWine() {
-    HMODULE nt = GetModuleHandleA("ntdll.dll");
-    return nt && GetProcAddress(nt, "wine_get_version");
-}
-
 std::string FindPortableRoot() {
     const char* e = getenv("NICECRASH_PORTABLE");  // 1 or 0 overrides the two tests below
     if (e && !strcmp(e, "0")) return "";
@@ -81,6 +76,11 @@ void MakePortableDir(const std::string& root, const std::string& dir) {
 }
 
 }  // namespace
+
+bool UnderWine() {
+    HMODULE nt = GetModuleHandleA("ntdll.dll");
+    return nt && GetProcAddress(nt, "wine_get_version");
+}
 
 const std::string& PortableRoot() {
     static const std::string root = FindPortableRoot();

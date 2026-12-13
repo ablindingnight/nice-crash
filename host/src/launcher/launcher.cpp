@@ -4,6 +4,7 @@
 // Pad first, mouse welcome: arrows/D-pad move, Enter/A acts, Esc/B goes back, Q E / LB RB switch pages,
 // Start plays, Y opens Settings.
 #include "launcher.h"
+#include "browse.h"
 #include <shellapi.h>
 #include <shobjidl.h>
 #include <mmsystem.h>
@@ -31,7 +32,7 @@ using tasks::State;
 
 namespace {
 
-enum Screen { HOME, DISC, FIRSTRUN, SETTINGS };
+enum Screen { HOME, DISC, FIRSTRUN, SETTINGS, BROWSE };
 enum Page { P_FILES, P_DISPLAY, P_GRAPHICS, P_AUDIO, P_CONTROLS, P_LANGUAGE, P_BUILDS, P_LOGS, P_ABOUT, P_COUNT };
 
 struct App {
@@ -59,6 +60,8 @@ struct App {
     double toastUntil = 0;
     std::wstring playError;
     bool gameRunning = false;
+    Screen browseFrom = DISC;                                // our own file chooser: where it returns to
+    std::function<void(const std::string&)> browsePicked;    // and what gets the choice
     bool directPlay = false;   // --play: the window stays hidden unless something needs the player
     bool runsLoaded = false, lastFailed = false;  // cached run history for Home (reloaded on Go(HOME) and game exit)
     tasks::Run lastRun;
@@ -290,6 +293,37 @@ std::string PickImage() {
     return out;
 }
 
+// Under Wine (Batocera) the player may have only a controller, and Windows' file window takes none; on Batocera it came
+// up as a black screen. There the launcher browses itself. NICECRASH_BUILTIN_PICKER=1 or 0 overrides, for tests.
+bool OwnPicker() {
+    const char* e = getenv("NICECRASH_BUILTIN_PICKER");
+    return e && *e ? *e != '0' : portcfg::UnderWine();
+}
+
+void Browse(bool folderOnly, const wchar_t* title, const std::string& start,
+            std::function<void(const std::string&)> picked) {
+    browse::Open(folderOnly, title, ui::W(start));
+    A.browseFrom = A.screen;
+    A.browsePicked = picked;
+    A.screen = BROWSE;
+    A.pendingFocus = true;
+}
+
+// Where browsing for the disc starts: Batocera's Wii games, else its roms, else the player's own folder.
+std::string DiscStartDir() {
+    std::string d = tasks::WiiDir();
+    if (!d.empty()) return d;
+    if (GetFileAttributesA("Z:\\userdata\\roms") != INVALID_FILE_ATTRIBUTES) return "Z:\\userdata\\roms";
+    const char* home = getenv("USERPROFILE");
+    return home ? home : "";
+}
+
+// Explorer windows and web pages take no controller either: under Wine, say where the thing is instead.
+void Reveal(const std::string& path) {
+    if (OwnPicker()) Toast(ui::W(path));
+    else tasks::OpenPath(path);
+}
+
 extern bool g_dirty;
 
 // A picked disc image is checked and unpacked (~half a minute to a few minutes) on a worker thread, with a panel
@@ -487,7 +521,7 @@ void HomeScreen() {
         });
         float vy = ry + 18;
         if (lastRun.logged) {
-            if (Link(L"View log", 734, vy, 15, col::tilt, true, nullptr, RIGHT)) tasks::OpenPath(tasks::LogPath());
+            if (Link(L"View log", 734, vy, 15, col::tilt, true, nullptr, RIGHT)) Reveal(tasks::LogPath());
             if (Link(L"Copy report", 734, vy + 26, 15, col::tilt, true, nullptr, RIGHT) &&
                 tasks::CopyToClipboard(A.hwnd, tasks::BugReport()))
                 Toast(L"Report copied. Paste it wherever you send it.");
@@ -611,7 +645,10 @@ void HomeScreen() {
         });
         if (avail) {
             if (Link(L"Get it", 734, ry + 18, 15, col::tilt, true, nullptr, RIGHT))
-                ShellExecuteW(nullptr, L"open", up.url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                {
+                    if (OwnPicker()) Toast(up.url);
+                    else ShellExecuteW(nullptr, L"open", up.url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                }
         } else if (Link(L"Builds", 734, ry + 18, 15, col::tilt, true, nullptr, RIGHT)) {
             GoPage(P_BUILDS);
         }
@@ -738,7 +775,8 @@ void DiscScreen() {
         FillRound(x, cy, colW, 62, 6, Alpha(col::panel, 0.6f));
         StrokeRound(x, cy, colW, 62, 6, col::faint, 1);
         Text(L"No disc dumps found in Downloads, Desktop or Documents.", F_BODY_SEMI, 16, x + 20, cy + 12, col::dim);
-        Text(L"Choose the folder yourself with Browse\u2026, or drop it on this window.", F_BODY, 14, x + 20, cy + 36, col::dim);
+        Text(OwnPicker() ? L"Choose it yourself with Browse\u2026."
+                         : L"Choose the folder yourself with Browse\u2026, or drop it on this window.", F_BODY, 14, x + 20, cy + 36, col::dim);
         cy += 70;
     }
     // Drop zone.
@@ -752,12 +790,21 @@ void DiscScreen() {
         p.AddRectangle(Gdiplus::RectF(x + 1, dy + 1, colW - 2, dh - 2));
         g.g->DrawPath(&pen, &p);
         Icon("folder", x + 18, dy + 20, 26, col::tilt, 1.8f);
-        Text(L"Drop your disc image or dump folder here", F_BODY_SEMI, 15, x + 60, dy + 14, col::fg);
+        bool own = OwnPicker();
+        Text(own ? L"Choose your disc image or dump folder" : L"Drop your disc image or dump folder here", F_BODY_SEMI, 15,
+             x + 60, dy + 14, col::fg);
         Text(L".iso, .rvz, .wbfs and more, or a folder from Dolphin's Extract.", F_BODY, 13, x + 60, dy + 36, col::dim);
+        if (own) {
+            float ow = TextWidth(L"BROWSE\u2026", F_DISPLAY, 17, 0.12f) + 52;
+            if (cands.empty()) DefaultFocus(g.focusCount);
+            if (Button2(L"Browse\u2026", x + colW - ow - 16, dy + 11))
+                Browse(false, L"Find your Excite Truck disc", DiscStartDir(), [](const std::string& p) { AddPickedFolder(p); });
+        } else {
         float bw = TextWidth(L"FOLDER\u2026", F_DISPLAY, 17, 0.12f) + 52;
         float iw = TextWidth(L"DISC IMAGE\u2026", F_DISPLAY, 17, 0.12f) + 52;
         if (Button2(L"Folder\u2026", x + colW - bw - 16, dy + 11)) AddPickedFolder(PickFolder());
         if (Button2(L"Disc image\u2026", x + colW - bw - 16 - 12 - iw, dy + 11)) AddPickedFolder(PickImage());
+        }
     }
     // Aside.
     {
@@ -1272,8 +1319,13 @@ void PageFiles() {
         g.focusCount--;  // the button shares the row's focus slot
         if (Button2(L"Change…", kMainX + kMainW - bw, cy - 4) || (Focused(idx) && g.in.accept && !g.consumed)) {
             g.consumed = true;
-            std::string to = PickFolder(L"Choose where Nice Crash keeps its game data");
-            if (!to.empty()) StartDataMove(to);
+            if (OwnPicker()) {
+                Browse(true, L"Choose where Nice Crash keeps its game data", Settings_DataDir(),
+                       [](const std::string& p) { StartDataMove(p); });
+            } else {
+                std::string to = PickFolder(L"Choose where Nice Crash keeps its game data");
+                if (!to.empty()) StartDataMove(to);
+            }
         }
     }
     {
@@ -1302,7 +1354,7 @@ void PageFiles() {
         Toast(A.st.dump.verified ? L"Your disc checks out." : L"Your disc didn't check out. See Status.");
     }
     bx += bw + 24;
-    if (Button2(L"Open folder", bx, g_rowY, &bw, s.dump.found)) tasks::OpenPath(s.dump.path);
+    if (Button2(L"Open folder", bx, g_rowY, &bw, s.dump.found)) Reveal(s.dump.path);
     bx += bw + 24;
     if (Button2(L"Index again", bx, g_rowY, &bw, s.dump.verified)) StartChecklist(false);
     g_rowY += 60;
@@ -1340,7 +1392,7 @@ void PageFiles() {
             g_rowY += 28;
         }
         g_rowY += 12;
-        if (Button2(L"Open backups", kMainX, g_rowY, nullptr, !list.empty())) tasks::OpenPath(savebackup::Dir());
+        if (Button2(L"Open backups", kMainX, g_rowY, nullptr, !list.empty())) Reveal(savebackup::Dir());
         g_rowY += 60;
     }
 
@@ -1682,7 +1734,7 @@ void PageLogs() {
         Text(tasks::DescribeExit(r.code), F_BODY_SEMI, dsz, kMainX + 240, g_rowY, c);
         std::string log = tasks::RunLogPath((int)i);
         if (!log.empty()) {
-            if (Link(L"Open", kMainX + kMainW, g_rowY - 1, 14, col::tilt, false, nullptr, RIGHT)) tasks::OpenPath(log);
+            if (Link(L"Open", kMainX + kMainW, g_rowY - 1, 14, col::tilt, false, nullptr, RIGHT)) Reveal(log);
         } else {
             Text(r.logged ? L"rotated out" : L"no log", F_BODY, 13, kMainX + kMainW, g_rowY + 1, col::dim, RIGHT);
         }
@@ -1690,7 +1742,7 @@ void PageLogs() {
     }
     g_rowY += 12;
     float bx = kMainX, bw;
-    if (Button2(L"Open folder", bx, g_rowY, &bw)) tasks::OpenPath(tasks::LogDir());
+    if (Button2(L"Open folder", bx, g_rowY, &bw)) Reveal(tasks::LogDir());
     bx += bw + 24;
     if (Button2(L"Copy report", bx, g_rowY, &bw)) {
         if (tasks::CopyToClipboard(A.hwnd, tasks::BugReport())) Toast(L"Report copied. Paste it wherever you send it.");
@@ -1700,7 +1752,7 @@ void PageLogs() {
         std::string dir = tasks::SaveReport();
         if (dir.empty()) Toast(L"Couldn't write the report folder.");
         else {
-            tasks::OpenPath(dir);
+            Reveal(dir);
             Toast(L"Report saved. Nothing was sent; attach the folder wherever you report the problem.");
         }
     }
@@ -1748,7 +1800,7 @@ void PageAbout() {
     }
     g_rowY = y;
     float bw;
-    if (Button2(L"Open settings folder", kMainX, g_rowY, &bw)) tasks::OpenPath(portcfg::Dir());
+    if (Button2(L"Open settings folder", kMainX, g_rowY, &bw)) Reveal(portcfg::Dir());
     g_rowY += 60;
     EndRows();
     AsideTitle(L"Your settings", kTop);
@@ -1873,6 +1925,19 @@ void SettingsScreen() {
     if ((g.in.back || g.in.rclick) && !g.consumed) { g.consumed = true; Go(HOME); }
 }
 
+// ---------------------------------------------------------------- choosing a file or folder
+
+void BrowseScreen() {
+    browse::Result r = browse::Draw();
+    DefaultFocus(browse::DefaultIndex());
+    if (r.what == browse::Result::CHANGED) A.pendingFocus = true;
+    if (r.what == browse::Result::PICKED || r.what == browse::Result::CANCELLED) {
+        if (A.browseFrom == SETTINGS) GoPage(A.page);
+        else Go(A.browseFrom);
+        if (r.what == browse::Result::PICKED && A.browsePicked) A.browsePicked(r.path);
+    }
+}
+
 // ---------------------------------------------------------------- frame and window
 
 long long g_tStart, g_tBack, g_tScreen;
@@ -1900,6 +1965,7 @@ void Frame(Gdiplus::Graphics* gr, int w, int h, const Input& in) {
     case DISC: DiscScreen(); break;
     case FIRSTRUN: FirstRunScreen(); break;
     case SETTINGS: SettingsScreen(); break;
+    case BROWSE: BrowseScreen(); break;
     }
     LARGE_INTEGER qb; QueryPerformanceCounter(&qb); g_tScreen = qb.QuadPart;
     DrawDiscJob();
@@ -2394,6 +2460,10 @@ int LauncherShot(const std::string& which, const std::string& out, int w, int h)
     const char* pages[] = {"files", "display", "graphics", "audio", "controls", "language", "builds", "logs", "about"};
     if (which == "home") A.screen = HOME;
     else if (which == "disc") A.screen = DISC;
+    else if (which == "browse") {
+        browse::Open(false, L"Find your Excite Truck disc", ui::W(DiscStartDir()));
+        A.screen = BROWSE;
+    }
     else if (which == "firstrun") { A.screen = FIRSTRUN; A.demoChecklist = true; }
     else if (which.rfind("settings:", 0) == 0) {
         A.screen = SETTINGS;

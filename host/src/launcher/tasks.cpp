@@ -764,10 +764,14 @@ static bool s_scanRunning = false;
 static std::vector<Candidate> s_cands;
 static std::wstring s_scanSummary;
 
+bool LooksLikeDump(const std::string& dir) {
+    return IsFile(dir + "\\sys\\main.dol") || IsFile(dir + "\\DATA\\sys\\main.dol") || IsFile(dir + "\\files\\tocres.res") ||
+           IsFile(dir + "\\DATA\\files\\tocres.res");
+}
+
 static void FindDumps(const std::string& dir, int depth, std::vector<std::string>& out) {
     if (depth < 0 || out.size() > 20) return;
-    if (IsFile(dir + "\\sys\\main.dol") || IsFile(dir + "\\DATA\\sys\\main.dol") || IsFile(dir + "\\files\\tocres.res") ||
-        IsFile(dir + "\\DATA\\files\\tocres.res")) {
+    if (LooksLikeDump(dir)) {
         out.push_back(dir);
         return;
     }
@@ -810,7 +814,7 @@ Candidate JudgeDump(const std::string& path) {
 // Batocera keeps the player's Wii games in /userdata/roms/wii, which Wine shows as this folder (NICECRASH_WII_DIR:
 // another one, for tests). The disc image there named like Excite Truck is offered with no file window, so a
 // controller is enough. One only: checking an image unpacks it.
-static std::string BatoceraWiiDir() {
+std::string WiiDir() {
     const char* e = getenv("NICECRASH_WII_DIR");
     std::string d = e && *e ? e : "Z:\\userdata\\roms\\wii";
     return IsDir(d) ? d : "";
@@ -849,7 +853,7 @@ static DWORD WINAPI ScanThread(void*) {
     }
     for (auto& r : roots)
         if (IsDir(r)) FindDumps(r, 3, found);
-    std::string wii = BatoceraWiiDir();
+    std::string wii = WiiDir();
     if (!wii.empty()) {
         FindDumps(wii, 1, found);
         FindBatoceraImage(wii, found);

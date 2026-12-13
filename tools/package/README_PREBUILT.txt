@@ -29,9 +29,9 @@ FIRST RUN (about a minute)
 BATOCERA (not yet tested on a real Batocera: tell us how it goes)
   1. Rename this folder to NiceCrash.pc and copy it to /userdata/roms/windows.
   2. Update the game list. Nice Crash is listed under Windows.
-  3. The first time, the launcher opens. If your Excite Truck disc image is in /userdata/roms/wii and its file
-     name has "Excite Truck" in it, it is offered by itself: pick it, then press PLAY. After that the game starts
-     straight away, and quitting it takes you back to Batocera.
+  3. The first time, the launcher opens. An extracted disc folder in /userdata/roms/wii, or a disc image there with
+     "Excite Truck" in its name, is offered by itself: press A, then PLAY. Otherwise press Browse and pick it with
+     the pad. After that the game starts straight away, and quitting it takes you back to Batocera.
   Settings and saves stay in NiceCrash.pc/userdata, so they survive a change of Wine version. Back that folder up,
   and keep it when you update Nice Crash. More: docs/BATOCERA.md on GitHub.
 

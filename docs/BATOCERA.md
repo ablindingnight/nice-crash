@@ -11,17 +11,17 @@ Linux subsystem), with no Batocera around it. The steps below follow the
 ## What you need
 
 - Batocera on a 64-bit PC (x86_64). ARM boards can't run it.
-- Your own Excite Truck disc image. A btrfs or ext4 data partition is what Batocera recommends for Windows games.
+- Your own Excite Truck disc: an image, or the folder Dolphin extracts it to (with `sys` and `files` inside). A btrfs or ext4 data partition is what Batocera recommends for Windows games.
 
 ## Install
 
 1. Unzip the release, rename the `NiceCrash` folder to `NiceCrash.pc`, and copy it to `/userdata/roms/windows/`.
 2. Update the game list. Nice Crash appears under **Windows**.
 3. Start it. The first time, the launcher opens and asks for your game:
-   - If your disc image is in `/userdata/roms/wii` and its file name contains "Excite Truck", it is offered by itself.
-     Pick it with an Xbox-style pad. Checking it takes a minute or so.
-   - Otherwise press the button to choose a file (you will need a mouse). Linux folders are under drive `Z:`, for
-     example `Z:\userdata\roms\wii`.
+   - An extracted disc folder in `/userdata/roms/wii`, or a disc image there with "Excite Truck" in its file name, is
+     offered by itself. Press **A**. Checking an image takes a minute or so.
+   - Otherwise press **Browse** and pick it from the launcher's own list, with the pad: **A** opens, **B** goes up a
+     folder, **Start** cancels. Your Batocera folders are under drive `Z:`.
 4. Press **PLAY**.
 
 From then on, starting it from Batocera goes straight into the game (`autorun.cmd` runs `NiceCrash.exe --play`), and
@@ -29,6 +29,8 @@ From then on, starting it from Batocera goes straight into the game (`autorun.cm
 
 ## Settings, saves and updates
 
+- The launcher opens no Windows file windows or web pages here; buttons that would ("Open folder", "View log") show
+  the path instead, so you can find it over the network share.
 - In the game, press **Esc** or hold **Start** for the Nice Crash menu.
 - Settings, saves, logs and the unpacked disc are in `NiceCrash.pc/userdata/`, so changing the Wine or Proton runner
   keeps them. Back that folder up.
