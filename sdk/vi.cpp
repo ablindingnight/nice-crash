@@ -17,6 +17,8 @@
 #include <shlobj.h>
 #include <mmsystem.h>
 #include <string>
+#include <atomic>
+#include "kiosk.h"
 #include <vector>
 #include "settings.h"
 #include "texpack.h"
@@ -53,20 +55,29 @@ static bool g_windowed;
 // Keyboard, player 1's pad, audio.mute_unfocused and game.pause_unfocused all follow "the game window has the focus".
 // Under Wine/Proton (Linux, Steam Deck, Batocera) the foreground window is what the X11/Wayland window manager tells
 // Wine; with no window manager (a console-like setup) or one Wine doesn't follow, our window may never be reported as
-// foreground, and the game would be deaf, mute and paused for good. So under Wine the game also counts as focused when
-// no window at all is foreground, or while Wine has never once reported ours (focus never arrived).
+// foreground, and the game would be deaf, mute and paused for good. So in a Batocera run under Wine (lib/kiosk.h: started
+// with --play, a .pc folder or a portable install) the game also counts as focused when no window at all is foreground,
+// when Wine's own desktop window is, or while Wine has never once reported ours (focus never arrived), and brings its
+// window back to the front then. On a normal Linux desktop (Steam Deck desktop mode, Lutris) none of that: pause and
+// mute in the background work as on Windows, and the game never takes the focus back.
 // game.ignore_focus=1 (settings.ini, or NICECRASH_GAME_IGNORE_FOCUS=1): always focused, on any system.
 static const char* WineVersion() {  // ntdll's wine_get_version: present only under Wine
     typedef const char*(__cdecl * Fn)();
     static Fn fn = (Fn)(void*)GetProcAddress(GetModuleHandleA("ntdll.dll"), "wine_get_version");
     return fn ? fn() : nullptr;
 }
-static bool g_wine;           // running under Wine/Proton (set when the window is made)
-static bool g_everForeground; // Wine has reported our window as foreground at least once
+// Read from the input, audio and game threads too: atomics.
+static std::atomic<bool> g_wine;           // running under Wine/Proton (set when the window is made)
+static std::atomic<bool> g_kiosk;          // and a Batocera run: the focus fallback and the window raise are on
+static std::atomic<bool> g_everForeground; // Wine has reported our window as foreground at least once
 static bool IgnoreFocus() {
-    static int v = -1;
-    if (v < 0) v = Settings_GetInt("game.ignore_focus") != 0;
-    return v != 0;
+    static std::atomic<int> v{-1};
+    int x = v.load(std::memory_order_relaxed);
+    if (x < 0) {
+        x = Settings_GetInt("game.ignore_focus") != 0;
+        v.store(x, std::memory_order_relaxed);
+    }
+    return x != 0;
 }
 static bool FocusedNow() {
     if (!g_hwnd) return false;
@@ -78,7 +89,7 @@ static bool FocusedNow() {
     if (IgnoreFocus()) return true;
     // Wine's own desktop window (class "#32769") as foreground means no Windows program is in front: seen on Batocera
     // 44 (Wine 11.17, openbox) a minute into a run, with nothing else on screen, and the focus pause never ended.
-    if (g_wine && (!fg || fg == GetDesktopWindow() || !g_everForeground)) return true;
+    if (g_kiosk && (!fg || fg == GetDesktopWindow() || !g_everForeground)) return true;
     return false;
 }
 // Changes of focus in the log (window thread, each retrace): without them a game that hears nothing, plays no sound
@@ -123,11 +134,11 @@ static void LogFocus(bool focused) {
         if (++lines == 40) fprintf(stderr, "[vi] (no more focus lines)\n");
         fprintf(stderr, "[vi] focus %s (foreground window %p, class \"%s\", %s)%s\n", focused ? "on" : "off", (void*)fg,
                 cls, !fg ? "none" : pid == GetCurrentProcessId() ? "this process" : "another process",
-                focused && fg != g_hwnd ? (IgnoreFocus() ? ": game.ignore_focus" : ": Wine fallback") : "");
+                focused && fg != g_hwnd ? (IgnoreFocus() ? ": game.ignore_focus" : ": Wine fallback (Batocera run)") : "");
     }
     // Into the fallback after our window had been in front: Wine moved the foreground away (desktop window, or none
     // after Alt+Tab); make sure our window is the one on screen.
-    if (state == 2 && was != -1 && g_wine && g_everForeground && !IgnoreFocus()) RaiseWindow("Wine fallback");
+    if (state == 2 && was != -1 && g_kiosk && g_everForeground && !IgnoreFocus()) RaiseWindow("Wine fallback");
 }
 
 void sdk_input_key_down(unsigned vk);  // sdk/input.cpp: a tap between two game frames still counts
@@ -250,7 +261,7 @@ static LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
                 GetClientRect(hw, &r);
                 fprintf(stderr, "[vi] borderless window now %ldx%ld\n", r.right - r.left, r.bottom - r.top);
             }
-            RaiseWindow("display changed");
+            if (g_kiosk) RaiseWindow("display changed");  // a Batocera run only: never take the focus on a desktop
             InvalidateRect(hw, nullptr, FALSE);
             fflush(stderr);
         }
@@ -316,7 +327,10 @@ static void CreateGameWindow() {
         typedef void(__cdecl * HostFn)(const char**, const char**);
         const char *sys = nullptr, *rel = nullptr;
         if (auto hv = (HostFn)(void*)GetProcAddress(GetModuleHandleA("ntdll.dll"), "wine_get_host_version")) hv(&sys, &rel);
-        fprintf(stderr, "[vi] running under Wine %s (%s %s): focus fallback on\n", wv, sys ? sys : "?", rel ? rel : "?");
+        const char* why = "";
+        g_kiosk = kiosk::Active(&why);
+        fprintf(stderr, "[vi] running under Wine %s (%s %s): focus fallback %s (%s)\n", wv, sys ? sys : "?",
+                rel ? rel : "?", g_kiosk ? "on" : "off", why);
     }
     // Paths with accents or non-Latin letters rely on the UTF-8 code page from the exe's manifest (Windows 10 1903+).
     if (GetACP() != 65001)
