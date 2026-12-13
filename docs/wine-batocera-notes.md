@@ -73,9 +73,19 @@ Nothing here was run under Wine: there is no Wine on the dev PC (see "Testing un
   primary GPU after the HDMI plug and a reboot, and from then even Batocera's own menu was black with no game
   running. So the TV black screen was at least partly Batocera's hybrid-GPU switch (Theo set `nvidia-driver=false`).
   The display-change handling stays (right for a real hot-plug), but it is unproven until a single-GPU test.
-- Trade-off: under Wine on a normal Linux desktop, switching to a non-Wine program may also show as no foreground or
-  as the desktop window, so pause/mute in the background won't kick in there. The game keeps running instead of
-  freezing for good.
+- **Batocera runs only (review, 2026-12-13):** the fallback (no foreground / Wine's desktop window / focus never
+  arrived = focused) and the window raise first applied to every Wine run, so on a normal Linux desktop (Steam Deck
+  desktop mode, Lutris, plain Wine) the game would never pause or mute in the background and could take the focus back
+  up to 20 times. They now apply only to a Batocera run, decided once by `lib/kiosk.h` (shared with feat/batocera-m1):
+  under Wine and started with `--play` (`NICECRASH_STARTED_BY_PLAY`), or from a `<name>.pc` folder, or with
+  `portable.txt` beside the game; `NICECRASH_KIOSK=1|0` overrides. The log says which:
+  `[vi] running under Wine … : focus fallback on (started with --play | a Batocera .pc folder | …)` or `off (a Wine
+  desktop run …)`. The launcher's pad check follows the same test. Under any Wine the display-change handler still
+  puts a borderless window back over its monitor, but raises it only in a Batocera run. The focus state read from the
+  input/audio threads (`g_wine`, `g_kiosk`, `g_everForeground`, the `game.ignore_focus` cache) is atomic now.
+  Checked under Wine 9.0 with the hide-the-window helper: without the flag the game logs `focus off (… none)` and
+  pauses, no raise; with `NICECRASH_STARTED_BY_PLAY=1` the fallback and the raise work as before; from a scratch
+  `nc.pc\build\` folder: `focus fallback on (a Batocera .pc folder)`. Windows: race to frame 4200, checkers 0.
 
 ### 1b. Every host-side delete leaked under Wine (HIGH; found by running under Wine 9.0)
 - **Evidence:** `runtime/crash.cpp` `port_host_free` (called by the game's `operator delete` for every pointer outside

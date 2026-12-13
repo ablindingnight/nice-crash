@@ -23,6 +23,7 @@
 #include "update.h"
 #include "bindings.h"
 #include "presets.h"
+#include "kiosk.h"
 #include "savebackup.h"
 #include "ui.h"
 
@@ -2083,18 +2084,19 @@ WORD g_padPrev = 0;
 float g_stickRepeat = 0;
 int g_stickDir = 0;
 
-// The pad drives the launcher only while it has the focus. Under Wine/Proton with no window manager (Batocera and
-// other console-like setups) Wine may never report our window as foreground: there it also counts when no window is
-// foreground, or until Wine first reports ours, as long as the launcher is shown and no game is running (as the game
-// does, sdk/vi.cpp). game.ignore_focus=1 forces it on any system.
+// The pad drives the launcher only while it has the focus. In a Batocera run under Wine (lib/kiosk.h) Wine may never
+// report our window as foreground: there it also counts when no window or Wine's desktop window is foreground, or until
+// Wine first reports ours, as long as the launcher is shown and no game is running (as the game does, sdk/vi.cpp).
+// game.ignore_focus=1 forces it on any system.
 bool PadFocus() {
     HWND fg = GetForegroundWindow();
     static bool everFg;
     if (fg == A.hwnd) return everFg = true;
     if (A.gameRunning || !IsWindowVisible(A.hwnd) || IsIconic(A.hwnd)) return false;
     if (Settings_GetInt("game.ignore_focus")) return true;
-    static const bool wine = GetProcAddress(GetModuleHandleA("ntdll.dll"), "wine_get_version") != nullptr;
-    return wine && (!fg || fg == GetDesktopWindow() || !everFg);  // Wine's desktop window = nothing in front
+    // A Batocera run only (lib/kiosk.h): on a Linux desktop the launcher follows the focus as on Windows.
+    static const bool kioskRun = kiosk::Active();
+    return kioskRun && (!fg || fg == GetDesktopWindow() || !everFg);  // Wine's desktop window = nothing in front
 }
 
 void PollPad(float dt) {
