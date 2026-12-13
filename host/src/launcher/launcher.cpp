@@ -25,6 +25,7 @@
 #include "presets.h"
 #include "savebackup.h"
 #include "ui.h"
+#include "audiodev.h"
 
 using namespace ui;
 using tasks::State;
@@ -1156,6 +1157,7 @@ struct Modes {
     std::vector<std::wstring> monitors;
     std::vector<std::string> audioValues;
     std::vector<std::wstring> audioLabels;
+    std::vector<AudioDev> audioDevs;  // audioValues[i + 1] is audioDevs[i]
     int deskW = 1920, deskH = 1080;
     bool loaded = false;
 } M;
@@ -1205,16 +1207,11 @@ void LoadModes() {
     EnumDisplayMonitors(nullptr, nullptr, MonEnum, 0);
     M.audioValues.push_back("default");
     M.audioLabels.push_back(L"System default");
-    UINT n = waveOutGetNumDevs();
-    for (UINT i = 0; i < n; i++) {
-        WAVEOUTCAPSW caps;
-        if (waveOutGetDevCapsW(i, &caps, sizeof caps) == MMSYSERR_NOERROR) {
-            int len = WideCharToMultiByte(CP_UTF8, 0, caps.szPname, -1, nullptr, 0, nullptr, nullptr);
-            std::string s(len ? len - 1 : 0, 0);
-            WideCharToMultiByte(CP_UTF8, 0, caps.szPname, -1, &s[0], len, nullptr, nullptr);
-            M.audioValues.push_back(s);
-            M.audioLabels.push_back(caps.szPname);
-        }
+    // Full names (waveOut's own are cut to 31 characters: GitHub issue 2), lib/audiodev.h.
+    M.audioDevs = AudioDev_List();
+    for (auto& d : M.audioDevs) {
+        M.audioValues.push_back(d.name);
+        M.audioLabels.push_back(W(d.name));
     }
 }
 
@@ -1459,13 +1456,35 @@ void PageGraphics() {
     Note(L"Renderer: OpenGL. The setting lives under Builds.", kTop + 110);
 }
 
+// Output device: the saved value is matched the way the game matches it (AudioDev_Find), so a name cut short by an
+// older version still shows its device, and one that isn't connected shows as itself, not as "System default".
+void AudioDeviceRow() {
+    std::vector<std::string> values = M.audioValues;
+    std::vector<std::wstring> labels = M.audioLabels;
+    std::string v = Settings_Get("audio.device");
+    int f = AudioDev_Find(M.audioDevs, v);
+    int sel = f >= 0 ? f + 1 : 0;
+    std::wstring help;
+    if (f < 0 && !v.empty() && v != "default") {
+        values.push_back(v);
+        labels.push_back(W(v) + L" (not found)");
+        sel = (int)values.size() - 1;
+        help = L"This device isn't connected, so the game plays through the system default.";
+    }
+    float cy;
+    int idx = Row(L"Output device", help, "audio.device", 36, &cy);
+    int was = sel;
+    if (Picker(labels, &sel, kCtlX, cy, 300, idx) && sel != was && sel < (int)values.size())
+        Settings_Set("audio.device", values[sel].c_str());
+}
+
 void PageAudio() {
     LoadModes();
     SliderRow(L"Master volume", "audio.master", 0, 100, 5, L"%", L"The final level of everything the game plays.");
     SegRow(L"Wii Remote speaker", "audio.remote_speaker", {{"off", L"Off"}, {"main", L"Main output"}},
            L"Sounds the Wii plays from the remote's speaker are mixed into your main output.");
     ToggleRow(L"Mute in background", "audio.mute_unfocused", L"Silence the game while another window has focus.");
-    PickerRow(L"Output device", "audio.device", M.audioValues, M.audioLabels);
+    AudioDeviceRow();
     EndRows();
     AsideTitle(L"Audio", kTop);
     TextWrap(L"Music and effects get their own sliders once the port can tell them apart.", F_BODY, 13, kAsideX,

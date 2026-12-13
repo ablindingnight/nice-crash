@@ -1,0 +1,114 @@
+// Sound output devices, shared by the launcher (Audio > Output device) and the game (sdk/ax.cpp). Header only.
+//
+// waveOut names a device in WAVEOUTCAPS.szPname, a 32-character field: longer names are cut to 31 characters
+// ("Speakers (Built-in Audio Digita" for "Speakers (Built-in Audio Digital Stereo (HDMI))", GitHub issue 2).
+// The full name comes from the device's Core Audio endpoint (waveOutMessage DRV_QUERYFUNCTIONINSTANCEID, then the
+// endpoint's PKEY_Device_FriendlyName); where that is not available (old Windows, some Wine versions) the cut name
+// is used. settings.ini audio.device holds the full name; AudioDev_Find also accepts the cut name (settings saved
+// by v0.4.1 and older) and the endpoint id, and a unique prefix either way round.
+#pragma once
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <mmsystem.h>
+#include <mmddk.h>
+#include <objbase.h>
+#include <mmdeviceapi.h>
+#include <string>
+#include <vector>
+
+#ifndef DRV_QUERYFUNCTIONINSTANCEID
+#define DRV_QUERYFUNCTIONINSTANCEID (DRV_RESERVED + 17)
+#define DRV_QUERYFUNCTIONINSTANCEIDSIZE (DRV_RESERVED + 18)
+#endif
+
+struct AudioDev {
+    UINT id;               // waveOut device number
+    std::string name;      // full name (UTF-8): the endpoint's friendly name, or the waveOut name
+    std::string waveName;  // waveOut's name, cut to 31 characters when longer
+    std::string endpoint;  // Core Audio endpoint id, "" when not known
+};
+
+inline std::string AudioDev_Utf8(const wchar_t* w) {
+    int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
+    if (n <= 1) return std::string();
+    std::string s(n - 1, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w, -1, &s[0], n, nullptr, nullptr);
+    return s;
+}
+
+// The endpoint's friendly name, "" when it cannot be read. COM: initialised here when the thread has not done it.
+inline std::string AudioDev_EndpointName(const std::wstring& endpoint) {
+    static const CLSID kClsidEnum = {0xBCDE0395, 0xE52F, 0x467C, {0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E}};
+    static const IID kIidEnum = {0xA95664D2, 0x9614, 0x4F35, {0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17, 0xE6}};
+    static const PROPERTYKEY kFriendly = {{0xA45C254E, 0xDF1C, 0x4EFD, {0x80, 0x20, 0x67, 0xD1, 0x46, 0xA8, 0x50, 0xE0}}, 14};
+    std::string out;
+    HRESULT ci = CoInitializeEx(nullptr, COINIT_MULTITHREADED);  // RPC_E_CHANGED_MODE: an STA thread, also fine
+    IMMDeviceEnumerator* en = nullptr;
+    if (SUCCEEDED(CoCreateInstance(kClsidEnum, nullptr, CLSCTX_ALL, kIidEnum, (void**)&en)) && en) {
+        IMMDevice* d = nullptr;
+        if (SUCCEEDED(en->GetDevice(endpoint.c_str(), &d)) && d) {
+            IPropertyStore* ps = nullptr;
+            if (SUCCEEDED(d->OpenPropertyStore(STGM_READ, &ps)) && ps) {
+                PROPVARIANT v;
+                PropVariantInit(&v);
+                if (SUCCEEDED(ps->GetValue(kFriendly, &v)) && v.vt == VT_LPWSTR && v.pwszVal) out = AudioDev_Utf8(v.pwszVal);
+                PropVariantClear(&v);
+                ps->Release();
+            }
+            d->Release();
+        }
+        en->Release();
+    }
+    if (SUCCEEDED(ci)) CoUninitialize();
+    return out;
+}
+
+inline std::vector<AudioDev> AudioDev_List() {
+    std::vector<AudioDev> list;
+    UINT n = waveOutGetNumDevs();
+    for (UINT i = 0; i < n; i++) {
+        WAVEOUTCAPSW caps;
+        if (waveOutGetDevCapsW(i, &caps, sizeof caps) != MMSYSERR_NOERROR) continue;
+        AudioDev d;
+        d.id = i;
+        d.waveName = AudioDev_Utf8(caps.szPname);
+        ULONG bytes = 0;
+        HWAVEOUT h = (HWAVEOUT)(UINT_PTR)i;
+        if (waveOutMessage(h, DRV_QUERYFUNCTIONINSTANCEIDSIZE, (DWORD_PTR)&bytes, 0) == MMSYSERR_NOERROR && bytes > 2 &&
+            bytes < 4096) {
+            std::wstring id(bytes / sizeof(wchar_t), L'\0');
+            if (waveOutMessage(h, DRV_QUERYFUNCTIONINSTANCEID, (DWORD_PTR)&id[0], bytes) == MMSYSERR_NOERROR) {
+                id.resize(wcslen(id.c_str()));
+                d.endpoint = AudioDev_Utf8(id.c_str());
+                d.name = AudioDev_EndpointName(id);
+            }
+        }
+        // Use the endpoint's name only when it agrees with waveOut's (the same device, just not cut short).
+        if (d.name.empty() || d.name.compare(0, d.waveName.size(), d.waveName) != 0) d.name = d.waveName;
+        list.push_back(d);
+    }
+    return list;
+}
+
+// The list entry for a saved audio.device value, or -1 (then: the system default). Exact full name, endpoint id or
+// waveOut name first; then a unique prefix match of at least 16 bytes either way round (a cut name saved by an
+// older version against a full name, or a full name typed by hand against a cut waveOut name).
+inline int AudioDev_Find(const std::vector<AudioDev>& list, const std::string& want) {
+    if (want.empty() || want == "default") return -1;
+    for (size_t i = 0; i < list.size(); i++)
+        if (list[i].name == want || (!list[i].endpoint.empty() && list[i].endpoint == want)) return (int)i;
+    for (size_t i = 0; i < list.size(); i++)
+        if (list[i].waveName == want) return (int)i;
+    auto prefix = [](const std::string& a, const std::string& b) {  // one starts with the other, 16+ bytes shared
+        size_t n = a.size() < b.size() ? a.size() : b.size();
+        return n >= 16 && a.compare(0, n, b, 0, n) == 0;
+    };
+    int hit = -1;
+    for (size_t i = 0; i < list.size(); i++) {
+        if (prefix(list[i].name, want) || prefix(list[i].waveName, want)) {
+            if (hit >= 0) return -1;  // two devices fit: don't guess
+            hit = (int)i;
+        }
+    }
+    return hit;
+}
