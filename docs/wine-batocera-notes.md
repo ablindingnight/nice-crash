@@ -61,6 +61,14 @@ Nothing here was run under Wine: there is no Wine on the dev PC (see "Testing un
   window is back. A window that is really minimised (iconic) still pauses until it is restored (Alt+Tab under a
   window manager restores it; then the raise runs as the pause ends). Not done here: the launcher's own hand-off
   after "Quit to launcher" (batocera-m1 lane).
+- **Black picture after plugging in an HDMI TV (Batocera, same box, borderless on the laptop's eDP-1):** sound went
+  on, picture black. The game did nothing on a display change. Now, under Wine only, `WM_DISPLAYCHANGE` logs
+  `[vi] display changed: WxH, N bits`, puts a borderless/fullscreen window back over its monitor (monitor looked up
+  again, `[vi] borderless window now WxH`) and raises it (`raised the window (display changed)`). Checked under Wine 9.0
+  by moving the borderless window to 800x450 and sending the message: before, it stayed there; now back at 0,0
+  1920x1080 and still drawing. A real xrandr hot-plug can't be done under Xvfb, so whether this is all the TV case
+  needs is for the tester to say (their log will show these lines). On Windows nothing changes (Windows moves windows
+  itself on a display change).
 - Trade-off: under Wine on a normal Linux desktop, switching to a non-Wine program may also show as no foreground or
   as the desktop window, so pause/mute in the background won't kick in there. The game keeps running instead of
   freezing for good.
