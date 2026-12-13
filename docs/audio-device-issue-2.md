@@ -42,6 +42,8 @@ Nothing in the log.
   `[ax] output ok: "<device>" <rate> Hz, <n> buffers in 5.0 s, mix peak <a>, out peak <b>, volume <v>%`.
   How to read it: buffers ≈ 156 in 5 s means the device is taking sound. mix peak 0 means the game made no sound.
   mix peak > 0 with out peak 0 means the volume or the focus mute.
+- Every 30 s, a device clock check, logged only when the device took sound more than 2% off its rate or sound had
+  to be skipped: `[ax] device clock: <measured> Hz over 30 s (opened at <rate> Hz), <n> skips`.
 
 ## Test hooks
 `NICECRASH_AXFAIL=dev,map,32000,48000,44100,all` makes those opens fail as if the driver refused them.
@@ -60,3 +62,12 @@ to frame 4000 with STATECHECK: 0 differences. 70 s race with the device open: fi
 
 **Not verified:** anything under Wine/Proton or on Batocera. We can't run it here, so whether the reporter's silence
 is fixed depends on which of the cases above it is. The new log lines will say.
+
+## Under Wine (WSL2 + Wine 9.0 + WSLg PulseAudio, run by the Wine audit session)
+Device list, 32 kHz open, forced 48 kHz and the "32 kHz refused" fallback all worked (error 32 logged, then 48 kHz).
+But in each 65 s run there were 20-38 "queued: skipped" lines and 1-2 "output lost: reopening" (each recovered).
+They happen while the game holds 60 fps and its audio clock is exact, so the sink takes data too slowly or in bursts.
+WSLg's PulseAudio goes over RDP, so this may not happen on a real Batocera HDMI sink: the device clock line above
+will show it on the ASUS/Batocera test. If it does happen there, the fix (more or larger buffers under Wine, or
+following the device's clock instead of skipping) changes latency and CPU wakeups: see docs/compat-vs-perf.md.
+Full lines: side-session notes, wine-audio-run.md.

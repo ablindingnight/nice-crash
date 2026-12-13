@@ -216,6 +216,7 @@ const long long kHigh = kRate / 5, kLow = kRate / 10;  // 200 ms, 100 ms
 const int kSkipEvery = 128;
 bool g_trimming;
 int g_trims;
+int g_skips;  // "queued: skipped" events (the device clock check below reports them)
 
 // Settings, read once on the game thread (Settings_Get's pointer is per thread).
 std::string g_wantDev;
@@ -267,6 +268,7 @@ bool Fill(WAVEHDR* h) {  // false: the device no longer takes buffers
     long long queued = g_wr - g_rd;
     if (queued > kRate / 2) {  // half a second or more behind (the device was gone, a long stall): skip it at once
         fprintf(stderr, "[ax] %lld ms of sound queued: skipped\n", queued * 1000 / kRate);
+        g_skips++;
         g_rd = g_wr - kLow;
         queued = kLow;
     }
@@ -344,6 +346,11 @@ DWORD WINAPI Feeder(void*) {
     int sinceReopen = -1;  // buffers played since a reopen (logged once it is clearly working)
     int played = 0;        // buffers played since this open
     bool healthLogged = false;
+    // Device clock check: every 30 s, how fast the device really took sound. Logged (at most 20 times) when it is
+    // more than 2% off the rate it was opened at, or sound had to be skipped: a sink that takes data too slowly or
+    // in bursts (seen under Wine with WSLg's PulseAudio) shows up here with numbers.
+    DWORD winStart = start;
+    int winPlayed = 0, winSkips = 0, clockLogs = 0;
     for (;;) {
         if (!g_wo) {
             if (GetTickCount() - lastTry >= 2000) {
@@ -354,6 +361,9 @@ DWORD WINAPI Feeder(void*) {
                     sinceReopen = 0;
                     played = 0;
                     healthLogged = false;
+                    winStart = GetTickCount();
+                    winPlayed = 0;
+                    winSkips = g_skips;
                 }
             }
             Sleep(50);
@@ -365,6 +375,7 @@ DWORD WINAPI Feeder(void*) {
                 lastDone = GetTickCount();
                 lost = !Fill(&g_hdr[i]);
                 played++;
+                winPlayed++;
                 if (sinceReopen >= 0 && ++sinceReopen == 100) {
                     fprintf(stderr, "[ax] sound playing again\n");
                     sinceReopen = -1;
@@ -372,6 +383,19 @@ DWORD WINAPI Feeder(void*) {
             }
         // Once, 5 s after an open: is sound reaching the device, and is it loud? (A report with "out peak 0" and
         // "mix peak" > 0 means the volume or the focus mute; "mix peak 0" means the game made no sound.)
+        if (GetTickCount() - winStart >= 30000) {
+            double secs = (GetTickCount() - winStart) / 1000.0;
+            int rate = g_ladder[g_cur].rate;
+            double hz = winPlayed * (double)g_bufFrames / secs;
+            int skips = g_skips - winSkips;
+            if (clockLogs < 20 && (hz < rate * 0.98 || hz > rate * 1.02 || skips)) {
+                clockLogs++;
+                fprintf(stderr, "[ax] device clock: %.0f Hz over %.0f s (opened at %d Hz), %d skips\n", hz, secs, rate, skips);
+            }
+            winStart = GetTickCount();
+            winPlayed = 0;
+            winSkips = g_skips;
+        }
         if (!healthLogged && played > kNBuf && GetTickCount() - openedAt > 5000) {
             healthLogged = true;
             EnterCriticalSection(&g_cs);
