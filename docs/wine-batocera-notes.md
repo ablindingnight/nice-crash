@@ -86,6 +86,11 @@ Nothing here was run under Wine: there is no Wine on the dev PC (see "Testing un
   Checked under Wine 9.0 with the hide-the-window helper: without the flag the game logs `focus off (… none)` and
   pauses, no raise; with `NICECRASH_STARTED_BY_PLAY=1` the fallback and the raise work as before; from a scratch
   `nc.pc\build\` folder: `focus fallback on (a Batocera .pc folder)`. Windows: race to frame 4200, checkers 0.
+  **At merge with feat/batocera-m1:** that branch has the same test as `portcfg::Kiosk()` (31c386d). Keep one: in
+  `sdk/vi.cpp` set `g_kiosk = portcfg::Kiosk()` (it is already inside the under-Wine branch) and log its reason; in
+  the launcher's `PadFocus()` use `portcfg::UnderWine() && portcfg::Kiosk()` (Kiosk() is also true for portable.txt
+  on plain Windows, where the fallback must stay off); then delete `lib/kiosk.h`. `NICECRASH_KIOSK=1|0` exists only
+  in kiosk.h: keep it in Kiosk() or drop it.
 
 ### 1b. Every host-side delete leaked under Wine (HIGH; found by running under Wine 9.0)
 - **Evidence:** `runtime/crash.cpp` `port_host_free` (called by the game's `operator delete` for every pointer outside
