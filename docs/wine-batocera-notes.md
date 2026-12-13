@@ -69,6 +69,10 @@ Nothing here was run under Wine: there is no Wine on the dev PC (see "Testing un
   1920x1080 and still drawing. A real xrandr hot-plug can't be done under Xvfb, so whether this is all the TV case
   needs is for the tester to say (their log will show these lines). On Windows nothing changes (Windows moves windows
   itself on a display change).
+  Later finding: on that laptop (Intel UHD 620 + GTX 1050) Batocera switched to the NVIDIA 580 driver as the PRIME
+  primary GPU after the HDMI plug and a reboot, and from then even Batocera's own menu was black with no game
+  running. So the TV black screen was at least partly Batocera's hybrid-GPU switch (Theo set `nvidia-driver=false`).
+  The display-change handling stays (right for a real hot-plug), but it is unproven until a single-GPU test.
 - Trade-off: under Wine on a normal Linux desktop, switching to a non-Wine program may also show as no foreground or
   as the desktop window, so pause/mute in the background won't kick in there. The game keeps running instead of
   freezing for good.
