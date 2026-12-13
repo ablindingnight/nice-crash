@@ -76,15 +76,20 @@ static bool FocusedNow() {
         return true;
     }
     if (IgnoreFocus()) return true;
-    if (g_wine && (!fg || !g_everForeground)) return true;
+    // Wine's own desktop window (class "#32769") as foreground means no Windows program is in front: seen on Batocera
+    // 44 (Wine 11.17, openbox) a minute into a run, with nothing else on screen, and the focus pause never ended.
+    if (g_wine && (!fg || fg == GetDesktopWindow() || !g_everForeground)) return true;
     return false;
 }
 // Changes of focus in the log (window thread, each retrace): without them a game that hears nothing, plays no sound
 // or stands still in a pause looks like a hang.
 static void LogFocus(bool focused) {
+    // 0 off, 1 our window in front, 2 focused by the fallback (Wine) or game.ignore_focus: a change between 1 and 2
+    // is logged too, so a log shows when Wine moved the foreground away (e.g. to its desktop window).
     static int last = -1, lines;
-    if ((int)focused == last) return;
-    last = focused;
+    const int state = !focused ? 0 : GetForegroundWindow() == g_hwnd ? 1 : 2;
+    if (state == last) return;
+    last = state;
     if (lines >= 40) return;
     if (++lines == 40) fprintf(stderr, "[vi] (no more focus lines)\n");
     HWND fg = GetForegroundWindow();
