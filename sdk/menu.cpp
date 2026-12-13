@@ -30,6 +30,7 @@ void sdk_input_shutdown();            // sdk/input.cpp: every motor off before t
 extern "C" void sdk_vi_apply_display();  // sdk/vi.cpp: window mode, size and vsync from host_cfg()
 unsigned sdk_input_menu_pad();     // sdk/input.cpp
 void sdk_input_swallow_held();     // sdk/input.cpp
+void sdk_input_exit_combo(int slot, unsigned buttons);  // sdk/input.cpp
 void* sdk_vi_hwnd();
 void gxr_state_dirty();
 u32 sdk_vi_retrace_count();
@@ -499,15 +500,16 @@ void ResetRow(Row& r) {
 // "Quit to launcher" and "Quit game". The launcher that started the game is usually still there, hidden or minimised:
 // it is told to come back (a second one would only poke it and leave), and it ends the game itself if this process
 // hangs on the way out. On Batocera it did: a black screen, with the game still there.
-[[noreturn]] void EndFromMenu(bool toLauncher) {
+[[noreturn]] void EndFromMenu(NiceCrashEnd how) {
     Settings_Flush();
-    fprintf(stderr, "[menu] %s\n", toLauncher ? "quit to launcher" : "quit game");
+    fprintf(stderr, "[menu] %s\n",
+            how == NC_TO_LAUNCHER ? "quit to launcher" : how == NC_EXIT_ALL ? "Select + Start held: exit" : "quit game");
     if (HWND w = FindWindowW(L"NiceCrashLauncher", nullptr)) {
         DWORD pid = 0;
         GetWindowThreadProcessId(w, &pid);
         AllowSetForegroundWindow(pid);
-        PostMessageW(w, RegisterWindowMessageW(NICECRASH_END_MSG), toLauncher ? 1 : 0, 0);
-    } else if (toLauncher) {
+        PostMessageW(w, RegisterWindowMessageW(NICECRASH_END_MSG), how, 0);
+    } else if (how == NC_TO_LAUNCHER) {
         char exe[MAX_PATH];
         GetModuleFileNameA(nullptr, exe, sizeof exe);
         std::string dir = exe;
@@ -557,9 +559,9 @@ void Activate(Row& r) {
         break;
     }
     case aQuitLauncher:
-        EndFromMenu(true);
+        EndFromMenu(NC_TO_LAUNCHER);
     case aQuitGame:
-        EndFromMenu(false);
+        EndFromMenu(NC_QUIT_GAME);
     default:
         break;
     }
@@ -609,6 +611,7 @@ unsigned g_padPrev, g_padIgnore;
 DWORD g_repeatAt;
 void PadInput() {
     unsigned b = sdk_input_menu_pad();
+    sdk_input_exit_combo(4, b);
     b &= ~g_padIgnore;  // the buttons held when the menu opened, until let go
     g_padIgnore &= sdk_input_menu_pad();
     unsigned edge = b & ~g_padPrev;
@@ -1010,6 +1013,8 @@ void sdk_fps_frame(int w, int h) {
 
 // One menu frame over the presented game picture (the default framebuffer is bound, sdk/vi.cpp swaps after).
 // False once the menu has closed.
+void sdk_menu_exit_all() { EndFromMenu(NC_EXIT_ALL); }
+
 bool sdk_menu_frame(int w, int h) {
     g_winW = w;
     g_winH = h;

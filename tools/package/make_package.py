@@ -199,8 +199,10 @@ def top_files(prebuilt=False):
     with open(os.path.join(PKG, 'Start Nice Crash.cmd'), 'w', newline='\r\n') as f:
         f.write('@echo off\nstart "" "%~dp0build\\NiceCrash.exe"\n')
     # Batocera: rename the folder to NiceCrash.pc and its Windows system runs this (LF line ends required).
+    # DRI_PRIME=0: on a hybrid laptop Batocera exports PRIME variables and Mesa then renders on the discrete GPU
+    # (nouveau: very choppy, crackling sound); this keeps the main one.
     with open(os.path.join(PKG, 'autorun.cmd'), 'w', newline='\n') as f:
-        f.write('DIR=build\nCMD=NiceCrash.exe --play\n')
+        f.write('DIR=build\nCMD=NiceCrash.exe --play\nENV=DRI_PRIME=0\n')
     for f in glob.glob(os.path.join(PORT, 'assets', 'fonts', 'OFL-*.txt')):
         shutil.copy2(f, os.path.join(PKG, 'LICENSES', 'fonts-' + os.path.basename(f)))
 

@@ -14,6 +14,16 @@ inline bool RaiseWindowToFront(HWND w) {
     return GetForegroundWindow() == w;
 }
 
-// The game tells the launcher that is waiting for it that the player quit from its menu (wParam 1: "Quit to launcher",
-// so come back; 0: "Quit game"). Sent with RegisterWindowMessageW of this name.
+// The game tells the launcher that is waiting for it that the player quit. Sent with RegisterWindowMessageW of this
+// name, wParam one of the values below.
 #define NICECRASH_END_MSG L"NiceCrashGameEnding"
+enum NiceCrashEnd {
+    NC_QUIT_GAME = 0,     // "Quit game": the launcher does what it does after any run
+    NC_TO_LAUNCHER = 1,   // "Quit to launcher": come back
+    NC_EXIT_ALL = 2,      // Select + Start held: close the launcher too (back to Batocera)
+};
+
+// Set by the launcher for itself and its games when it was started with --play (Batocera's autorun.cmd): holding
+// Select + Start for NICECRASH_EXIT_HOLD_MS then closes everything.
+#define NICECRASH_PLAY_ENV "NICECRASH_STARTED_BY_PLAY"
+#define NICECRASH_EXIT_HOLD_MS 1500

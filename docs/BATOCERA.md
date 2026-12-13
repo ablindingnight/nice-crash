@@ -25,7 +25,16 @@ Linux subsystem), with no Batocera around it. The steps below follow the
 4. Press **PLAY**.
 
 From then on, starting it from Batocera goes straight into the game (`autorun.cmd` runs `NiceCrash.exe --play`), and
-**Quit game** takes you back to Batocera. If the game stops with an error, the launcher opens and says so.
+**Quit game** takes you back to Batocera. From anywhere, including the
+launcher, you can also **hold Select (minus), then hold Start (plus) as well, for a second and a half**. Batocera's
+own exit hotkey does not reach the game. (Select on its own is the Wii HOME button, so that menu may flash up first.) If the game stops with an error, the launcher opens and says so.
+
+## Graphics and sound
+
+- **Laptops with two graphics chips** (Intel plus NVIDIA or AMD): the package's `autorun.cmd` has `ENV=DRI_PRIME=0`,
+  which keeps the game on the main chip. Without it, one test laptop (Intel UHD 620 + GTX 1050) rendered on the
+  open-source NVIDIA driver: very choppy, with crackling sound. To use the other chip, remove that line.
+- **No sound on a TV**: set Batocera's **Audio output** to HDMI. The HDMI device may be listed under the TV's name.
 
 ## Settings, saves and updates
 

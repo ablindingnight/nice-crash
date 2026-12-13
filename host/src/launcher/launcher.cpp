@@ -68,6 +68,7 @@ struct App {
     bool gameRunning = false;
     Screen browseFrom = DISC;                                // our own file chooser: where it returns to
     std::function<void(const std::string&)> browsePicked;    // and what gets the choice
+    bool startedByPlay = false, exitAsked = false;  // --play; Select + Start held: close everything
     bool showAsked = false;    // the game's "Quit to launcher": come back when it has ended
     ULONGLONG endBy = 0;       // the game said it is quitting: still running then, it is ended
     int raiseTries = 0;        // under Wine, asks for the front again while this counts up to its limit
@@ -2213,6 +2214,18 @@ void PollPad(float dt) {
     if (!PadFocus()) { g_padPrev = s.Gamepad.wButtons; return; }
     WORD b = s.Gamepad.wButtons, edge = b & ~g_padPrev;
     g_padPrev = b;
+    // Started with --play: Select + Start held here closes the launcher too (the game's: sdk/input.cpp).
+    static ULONGLONG exitSince;
+    const bool exitHeld = A.startedByPlay && (b & XINPUT_GAMEPAD_BACK) && (b & XINPUT_GAMEPAD_START);
+    if (!exitHeld) {
+        exitSince = 0;
+    } else if (!exitSince) {
+        exitSince = GetTickCount64();
+    } else if (GetTickCount64() - exitSince >= NICECRASH_EXIT_HOLD_MS) {
+        tasks::LogLine("[launcher] Select + Start held: closing");
+        PostQuitMessage(0);
+    }
+    if (exitHeld) edge &= ~XINPUT_GAMEPAD_START;  // not a press of PLAY
     // The triggers, for remapping only.
     static unsigned trigPrev;
     unsigned trig = (s.Gamepad.bLeftTrigger > 64 ? bind::PAD_LT : 0) | (s.Gamepad.bRightTrigger > 64 ? bind::PAD_RT : 0);
@@ -2278,7 +2291,8 @@ void MakeDpiAware() {
 LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
     static const UINT showMsg = RegisterWindowMessageW(NICECRASH_END_MSG);
     if (msg == showMsg) {
-        A.showAsked = wp != 0;
+        A.showAsked = wp == NC_TO_LAUNCHER;
+        A.exitAsked = wp == NC_EXIT_ALL;
         A.endBy = GetTickCount64() + 4000;
         return 0;
     }
@@ -2439,6 +2453,11 @@ LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
         // Started with --play and the game failed: show the launcher, so the player sees why.
         bool showFailure = A.directPlay && wp != 0;
         A.directPlay = false;
+        if (A.exitAsked) {  // the run is recorded: close the launcher too
+            tasks::LogLine("[launcher] Select + Start held in the game: closing");
+            PostQuitMessage(0);
+            return 0;
+        }
         const bool asked = A.showAsked;
         A.showAsked = false;
         if (!showFailure && !asked && (!IsWindowVisible(hw) || Settings_GetInt("launcher.close_on_play"))) {
@@ -2689,6 +2708,8 @@ int LauncherMain(bool play) {
         return 0;
     }
     MakeDpiAware();
+    A.startedByPlay = play;
+    if (play) SetEnvironmentVariableA(NICECRASH_PLAY_ENV, "1");  // the game gets it too
     A.t0 = GetTickCount64();
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     if (!ui::Init(FontDir())) {
