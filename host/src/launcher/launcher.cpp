@@ -16,6 +16,7 @@
 #include <map>
 #include <atomic>
 #include "portconfig.h"
+#include "winraise.h"
 #include "project.h"
 #include "dumpcheck.h"
 #include "settings.h"
@@ -67,6 +68,10 @@ struct App {
     bool gameRunning = false;
     Screen browseFrom = DISC;                                // our own file chooser: where it returns to
     std::function<void(const std::string&)> browsePicked;    // and what gets the choice
+    bool showAsked = false;    // the game's "Quit to launcher": come back when it has ended
+    ULONGLONG endBy = 0;       // the game said it is quitting: still running then, it is ended
+    int raiseTries = 0;        // under Wine, asks for the front again while this counts up to its limit
+    ULONGLONG raiseNext = 0;
     bool directPlay = false;   // --play: the window stays hidden unless something needs the player
     bool runsLoaded = false, lastFailed = false;  // cached run history for Home (reloaded on Go(HOME) and game exit)
     tasks::Run lastRun;
@@ -2183,6 +2188,20 @@ bool PadFocus() {
     return wine && (!fg || !everFg);
 }
 
+// The window comes back after the game: shown, on top, focused and repainted. Under Wine that may not take at once
+// (openbox on Batocera), so it asks again for a few seconds, and the log says how it went.
+void ShowLauncher() {
+    bool front = RaiseWindowToFront(A.hwnd);
+    g_dirty = true;
+    // Buttons still held from the game's menu are not presses here (A would start the game again).
+    XINPUT_STATE s{};
+    if (g_xget && g_xget(0, &s) == ERROR_SUCCESS) g_padPrev = s.Gamepad.wButtons;
+    A.raiseTries++;
+    A.raiseNext = GetTickCount64() + 300;
+    tasks::LogLine("[launcher] window shown/raised (try %d): %s", A.raiseTries, front ? "in front" : "not in front");
+    if (front || !portcfg::UnderWine() || A.raiseTries >= 8) A.raiseTries = 0;
+}
+
 void PollPad(float dt) {
     if (g_cap.on && (Now() > g_cap.until || A.screen != SETTINGS || A.page != P_CONTROLS)) {
         g_cap.on = false;
@@ -2257,6 +2276,12 @@ void MakeDpiAware() {
 }
 
 LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
+    static const UINT showMsg = RegisterWindowMessageW(NICECRASH_END_MSG);
+    if (msg == showMsg) {
+        A.showAsked = wp != 0;
+        A.endBy = GetTickCount64() + 4000;
+        return 0;
+    }
     switch (msg) {  // anything that can change what's on screen asks for a full repaint
     case WM_MOUSEMOVE: case WM_MOUSELEAVE: case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_LBUTTONDBLCLK:
     case WM_RBUTTONUP: case WM_MOUSEWHEEL: case WM_KEYDOWN: case WM_SIZE: case WM_DPICHANGED: case WM_DROPFILES:
@@ -2410,18 +2435,21 @@ LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_GAME_EXIT: {
         A.gameRunning = false;
         A.runsLoaded = false;
+        A.endBy = 0;
         // Started with --play and the game failed: show the launcher, so the player sees why.
         bool showFailure = A.directPlay && wp != 0;
         A.directPlay = false;
-        if (!showFailure && (!IsWindowVisible(hw) || Settings_GetInt("launcher.close_on_play"))) {
+        const bool asked = A.showAsked;
+        A.showAsked = false;
+        if (!showFailure && !asked && (!IsWindowVisible(hw) || Settings_GetInt("launcher.close_on_play"))) {
             // "Close the launcher": the run is recorded, so leave now.
             PostQuitMessage(0);
             return 0;
         }
         Settings_Reload();  // the in-game menu may have changed settings
         Go(HOME);
-        ShowWindow(hw, SW_RESTORE);
-        SetForegroundWindow(hw);
+        A.raiseTries = 0;
+        ShowLauncher();
         if (wp != 0) Toast(L"The game stopped unexpectedly. See Last run.");
         return 0;
     }
@@ -2724,6 +2752,14 @@ int LauncherMain(bool play) {
         ULONGLONG now = GetTickCount64();
         float dt = (now - last) / 1000.f;
         last = now;
+        if (A.endBy && GetTickCount64() >= A.endBy) {
+            A.endBy = 0;
+            if (tasks::GameRunning()) {
+                tasks::LogLine("[launcher] the game did not close by itself: ended");
+                tasks::StopGame(0);
+            }
+        }
+        if (A.raiseTries && !A.gameRunning && GetTickCount64() >= A.raiseNext) ShowLauncher();
         FinishDiscJob();
         if (DiscJobRunning()) g_nav.clear();
         if (IsWindowVisible(A.hwnd) && !IsIconic(A.hwnd)) {

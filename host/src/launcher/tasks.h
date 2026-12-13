@@ -105,7 +105,7 @@ Checklist Snapshot();
 // The game.
 bool StartGame(std::string& err);   // with the current settings; false + err if it couldn't start
 bool GameRunning();
-void StopGame();                    // ends the game process (debugging; the player quits from the game)
+void StopGame(unsigned code = 1);   // ends the game process (debugging, or one that hangs while quitting)
 void SetGameExitWindow(void* hwnd, unsigned msg);  // posted when the game exits
 
 struct Run {

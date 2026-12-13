@@ -22,6 +22,7 @@
 #include "presets.h"
 #include "sdk.h"
 #include "settings.h"
+#include "winraise.h"
 
 void sdk_perf_start(double seconds);  // sdk/perf.cpp: the performance report
 void sdk_input_shutdown();            // sdk/input.cpp: every motor off before the process ends
@@ -495,6 +496,35 @@ void ResetRow(Row& r) {
     }
 }
 
+// "Quit to launcher" and "Quit game". The launcher that started the game is usually still there, hidden or minimised:
+// it is told to come back (a second one would only poke it and leave), and it ends the game itself if this process
+// hangs on the way out. On Batocera it did: a black screen, with the game still there.
+[[noreturn]] void EndFromMenu(bool toLauncher) {
+    Settings_Flush();
+    fprintf(stderr, "[menu] %s\n", toLauncher ? "quit to launcher" : "quit game");
+    if (HWND w = FindWindowW(L"NiceCrashLauncher", nullptr)) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(w, &pid);
+        AllowSetForegroundWindow(pid);
+        PostMessageW(w, RegisterWindowMessageW(NICECRASH_END_MSG), toLauncher ? 1 : 0, 0);
+    } else if (toLauncher) {
+        char exe[MAX_PATH];
+        GetModuleFileNameA(nullptr, exe, sizeof exe);
+        std::string dir = exe;
+        dir.resize(dir.find_last_of("\\/") + 1);
+        std::string launcher = dir + "NiceCrash.exe";
+        ShellExecuteA(nullptr, "open", launcher.c_str(), nullptr, dir.c_str(), SW_SHOWNORMAL);
+    }
+    if (getenv("NICECRASH_TEST_HANGEXIT")) Sleep(INFINITE);  // test hook: the launcher has to end us
+    sdk_input_shutdown();
+    fflush(nullptr);
+    // Under Wine, ExitProcess can hang while the audio and GL libraries unload: end without unloading them. Everything
+    // worth keeping is already written (settings above, saves as the game makes them).
+    HMODULE nt = GetModuleHandleA("ntdll.dll");
+    if (nt && GetProcAddress(nt, "wine_get_version")) TerminateProcess(GetCurrentProcess(), 0);
+    ExitProcess(0);
+}
+
 void Close() { g_open = false; }
 
 void Activate(Row& r) {
@@ -526,21 +556,10 @@ void Activate(Row& r) {
         ShellExecuteA(nullptr, "open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         break;
     }
-    case aQuitLauncher: {
-        Settings_Flush();
-        char exe[MAX_PATH];
-        GetModuleFileNameA(nullptr, exe, sizeof exe);
-        std::string dir = exe;
-        dir.resize(dir.find_last_of("\\/") + 1);
-        std::string launcher = dir + "NiceCrash.exe";
-        ShellExecuteA(nullptr, "open", launcher.c_str(), nullptr, dir.c_str(), SW_SHOWNORMAL);
-        sdk_input_shutdown();
-        ExitProcess(0);
-    }
+    case aQuitLauncher:
+        EndFromMenu(true);
     case aQuitGame:
-        Settings_Flush();
-        sdk_input_shutdown();
-        ExitProcess(0);
+        EndFromMenu(false);
     default:
         break;
     }

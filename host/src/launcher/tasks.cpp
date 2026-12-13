@@ -1651,9 +1651,9 @@ void SetGameExitWindow(void* hwnd, unsigned msg) {
 
 bool GameRunning() { Lk lk; return s_game != nullptr; }
 
-void StopGame() {
+void StopGame(unsigned code) {
     Lk lk;
-    if (s_game) TerminateProcess(s_game, 1);
+    if (s_game) TerminateProcess(s_game, code);
 }
 
 static std::string RunsPath() { return LogDir() + "\\runs.tsv"; }
