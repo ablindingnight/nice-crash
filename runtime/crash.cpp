@@ -552,7 +552,15 @@ __attribute__((constructor(102))) static void InstallProfiler() {
 // operator delete of a pointer outside the game heaps (patches/host-allocator.patch.txt): free() it only if it really
 // is a malloc block. A pointer into the exe image (a static object) or a thread stack would make Windows end the
 // game with heap corruption (0xC0000374); those are logged once per caller and skipped.
+// The heap malloc() uses: the process heap with Windows' C runtime, but a private heap of its own under Wine's
+// msvcrt/ucrtbase. Validating against GetProcessHeap() there refused every block, so under Wine every host delete was
+// skipped and leaked (found 2026-12-13 running under Wine 9.0).
 extern "C" void free(void* p);
+extern "C" intptr_t __cdecl _get_heap_handle(void);
+static HANDLE CrtHeap() {
+    static HANDLE h = (HANDLE)_get_heap_handle();
+    return h ? h : GetProcessHeap();
+}
 extern "C" void port_host_free(void* p, void* caller) {
     MEMORY_BASIC_INFORMATION mi{};
     bool heap = VirtualQuery(p, &mi, sizeof mi) && mi.State == MEM_COMMIT && mi.Type == MEM_PRIVATE;
@@ -562,7 +570,7 @@ extern "C" void port_host_free(void* p, void* caller) {
         GetCurrentThreadStackLimits(&lo, &hi);
         if ((ULONG_PTR)p >= lo && (ULONG_PTR)p < hi) heap = false;
     }
-    if (heap && HeapValidate(GetProcessHeap(), 0, p)) {
+    if (heap && HeapValidate(CrtHeap(), 0, p)) {
         free(p);
         return;
     }
