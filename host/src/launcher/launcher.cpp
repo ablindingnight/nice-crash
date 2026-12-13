@@ -59,6 +59,7 @@ struct App {
     double toastUntil = 0;
     std::wstring playError;
     bool gameRunning = false;
+    bool directPlay = false;   // --play: the window stays hidden unless something needs the player
     bool runsLoaded = false, lastFailed = false;  // cached run history for Home (reloaded on Go(HOME) and game exit)
     tasks::Run lastRun;
     // titlebar buttons in window pixels, for hit-testing
@@ -209,7 +210,7 @@ void Play() {
         // "Close": the window goes away now; the launcher stays out of sight only to note how the run ended
         // (for the crash row next time), then exits.
         ShowWindow(A.hwnd, SW_HIDE);
-    } else {
+    } else if (!A.directPlay) {
         ShowWindow(A.hwnd, SW_MINIMIZE);
     }
 }
@@ -2316,7 +2317,10 @@ LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_GAME_EXIT: {
         A.gameRunning = false;
         A.runsLoaded = false;
-        if (!IsWindowVisible(hw) || Settings_GetInt("launcher.close_on_play")) {
+        // Started with --play and the game failed: show the launcher, so the player sees why.
+        bool showFailure = A.directPlay && wp != 0;
+        A.directPlay = false;
+        if (!showFailure && (!IsWindowVisible(hw) || Settings_GetInt("launcher.close_on_play"))) {
             // "Close the launcher": the run is recorded, so leave now.
             PostQuitMessage(0);
             return 0;
@@ -2546,7 +2550,7 @@ static int FollowChecklist() {
     }
 }
 
-int LauncherMain() {
+int LauncherMain(bool play) {
     // One launcher at a time: a second one (the shortcut clicked again while the first is hidden behind the game)
     // would unpack the disc and write the settings at the same time. Bring the game or the first launcher forward.
     HANDLE one = CreateMutexA(nullptr, FALSE, "NiceCrashLauncherOpen");
@@ -2599,8 +2603,15 @@ int LauncherMain() {
                              nullptr, nullptr, wc.hInstance, nullptr);
     tasks::SetGameExitWindow(A.hwnd, WM_GAME_EXIT);
     update::Allow();
-    ShowWindow(A.hwnd, SW_SHOW);
-    UpdateWindow(A.hwnd);
+    if (play && CurrentAction() == ACT_PLAY) {
+        A.directPlay = true;
+        Play();
+        if (!A.gameRunning) A.directPlay = false;  // it did not start: the window shows the reason
+    }
+    if (!A.directPlay) {
+        ShowWindow(A.hwnd, SW_SHOW);
+        UpdateWindow(A.hwnd);
+    }
 
     ULONGLONG last = GetTickCount64();
     bool quit = false;

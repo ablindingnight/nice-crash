@@ -20,7 +20,7 @@ from the decomp source at the pinned commit plus the port source. What goes in:
 --prebuilt (2026-11-23) ships the game ready-made instead, a few MB, no first-run build:
 
   NiceCrash/
-    Start Nice Crash.cmd, README.txt (README_PREBUILT.txt), LICENSES/ (+ the runtime libraries zig links in)
+    Start Nice Crash.cmd, autorun.cmd (Batocera), README.txt (README_PREBUILT.txt), LICENSES/ (+ the runtime libraries zig links in)
     build/NiceCrash.exe, import.exe, enhance.exe, NiceCrashGame.exe, build_info.txt (port commit, decomp pin)
     build/fonts/               the launcher's fonts (SIL OFL)
     build/tools/dtk/, build/tools/realesrgan/   as above; no zig, no Python, no source
@@ -198,6 +198,9 @@ def top_files(prebuilt=False):
                  os.path.join(PKG, 'README.txt'))
     with open(os.path.join(PKG, 'Start Nice Crash.cmd'), 'w', newline='\r\n') as f:
         f.write('@echo off\nstart "" "%~dp0build\\NiceCrash.exe"\n')
+    # Batocera: rename the folder to NiceCrash.pc and its Windows system runs this (LF line ends required).
+    with open(os.path.join(PKG, 'autorun.cmd'), 'w', newline='\n') as f:
+        f.write('DIR=build\nCMD=NiceCrash.exe --play\n')
     for f in glob.glob(os.path.join(PORT, 'assets', 'fonts', 'OFL-*.txt')):
         shutil.copy2(f, os.path.join(PKG, 'LICENSES', 'fonts-' + os.path.basename(f)))
 

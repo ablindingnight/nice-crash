@@ -1,0 +1,56 @@
+# Nice Crash on Batocera
+
+Nice Crash is a Windows program. Batocera runs it through its Windows (Wine/Proton) system.
+
+**Status: not yet tested on a real Batocera.** One player has it running through Proton with an earlier version. The
+`.pc` folder behaviour, starting straight into the game and quitting were tested under plain Wine 9.0 (in Windows'
+Linux subsystem), with no Batocera around it. The steps below follow the
+[Batocera wiki](https://wiki.batocera.org/systems:windows). If something differs on your box, please
+[open an issue](https://github.com/ablindingnight/nice-crash/issues).
+
+## What you need
+
+- Batocera on a 64-bit PC (x86_64). ARM boards can't run it.
+- Your own Excite Truck disc image. A btrfs or ext4 data partition is what Batocera recommends for Windows games.
+
+## Install
+
+1. Unzip the release, rename the `NiceCrash` folder to `NiceCrash.pc`, and copy it to `/userdata/roms/windows/`.
+2. Update the game list. Nice Crash appears under **Windows**.
+3. Start it. The first time, the launcher opens and asks for your game:
+   - If your disc image is in `/userdata/roms/wii` and its file name contains "Excite Truck", it is offered by itself.
+     Pick it with an Xbox-style pad. Checking it takes a minute or so.
+   - Otherwise press the button to choose a file (you will need a mouse). Linux folders are under drive `Z:`, for
+     example `Z:\userdata\roms\wii`.
+4. Press **PLAY**.
+
+From then on, starting it from Batocera goes straight into the game (`autorun.cmd` runs `NiceCrash.exe --play`), and
+**Quit game** takes you back to Batocera. If the game stops with an error, the launcher opens and says so.
+
+## Settings, saves and updates
+
+- In the game, press **Esc** or hold **Start** for the Nice Crash menu.
+- Settings, saves, logs and the unpacked disc are in `NiceCrash.pc/userdata/`, so changing the Wine or Proton runner
+  keeps them. Back that folder up.
+- To update, copy the new release's files over the old ones. Keep `userdata`.
+- Coming from an earlier version that ran from another folder: the first start copies your settings and saves from the
+  Wine profile it finds, if it is the same one. The disc is imported again.
+- The same "everything beside the game" behaviour can be turned on anywhere with an empty `portable.txt` next to
+  `autorun.cmd`.
+
+## If something is wrong
+
+- **No sound, or the pad does nothing:** note your Batocera version and Wine runner, then add `ignore_focus=1` under
+  `[game]` in `userdata/NiceCrash/settings.ini` and try again.
+- **Sending a log:** in the launcher, Logs > **Save report**; the folder is under `userdata/NiceCrash/reports/`. To get
+  to the launcher once the game is set up, use **Quit to launcher** in the in-game menu.
+- **Tilt steering, rumble, the light bar** use direct USB access on Windows and may not work under Wine. The pad still
+  works as a normal pad.
+- **Enhance my game** and the enhanced intro video use Windows' video system, which Wine often lacks. The normal game
+  videos don't.
+
+## Not covered yet
+
+Speed on small PCs (Intel N100 and similar) hasn't been measured.
+
+Technical notes from the Wine audit: [wine-batocera-notes.md](wine-batocera-notes.md).
