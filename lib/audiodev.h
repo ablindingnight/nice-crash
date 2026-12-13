@@ -91,13 +91,15 @@ inline std::vector<AudioDev> AudioDev_List() {
 }
 
 // Whether a saved value is a cut waveOut name that more than one device shares (and no full name equals it).
+// Also true when full names couldn't be read (each name equals its cut waveOut name) and several are the same.
 inline bool AudioDev_Ambiguous(const std::vector<AudioDev>& list, const std::string& want) {
-    int n = 0;
+    int full = 0, cut = 0;
     for (auto& d : list) {
-        if (d.name == want) return false;
-        if (d.waveName == want) n++;
+        if (d.name == want) full++;
+        if (d.waveName == want) cut++;
     }
-    return n > 1;
+    if (full == 1) return false;  // one device has exactly this full name
+    return full > 1 || cut > 1;
 }
 
 // The list entry for a saved audio.device value, or -1 (then: the system default). Exact full name, endpoint id or
@@ -106,12 +108,14 @@ inline bool AudioDev_Ambiguous(const std::vector<AudioDev>& list, const std::str
 inline int AudioDev_Find(const std::vector<AudioDev>& list, const std::string& want) {
     if (want.empty() || want == "default") return -1;
     for (size_t i = 0; i < list.size(); i++)
-        if (list[i].name == want || (!list[i].endpoint.empty() && list[i].endpoint == want)) return (int)i;
-    // waveOut's cut name: only when it names one device. On Batocera's Wine, "Speakers (Out: HDA Intel PCH - ALC256
+        if (!list[i].endpoint.empty() && list[i].endpoint == want) return (int)i;
+    // waveOut's cut name: only when it names one device. Under Batocera's Wine, "Speakers (Out: HDA Intel PCH - ALC256
     // Analog)" and three "... - HDMI n" outputs all cut to "Speakers (Out: HDA Intel PCH - ": v0.4.1 saved that and
-    // then always played on the first (the analog speakers). Several matches: the system default, and the caller
-    // says "choose again" (AudioDev_Ambiguous).
+    // then always played on the first (the analog speakers). Several matches (also when full names couldn't be read):
+    // the system default, and the caller says "choose again" (AudioDev_Ambiguous).
     if (AudioDev_Ambiguous(list, want)) return -1;
+    for (size_t i = 0; i < list.size(); i++)
+        if (list[i].name == want) return (int)i;
     for (size_t i = 0; i < list.size(); i++)
         if (list[i].waveName == want) return (int)i;
     auto prefix = [](const std::string& a, const std::string& b) {  // one starts with the other, 16+ bytes shared
