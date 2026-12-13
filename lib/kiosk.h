@@ -3,6 +3,9 @@
 // back to the front). On a normal Linux desktop (Steam Deck desktop mode, Lutris, plain Wine) those workarounds would
 // keep the game from pausing or muting in the background and could take the focus from other programs, so there the
 // Windows behaviour stays.
+// NICECRASH_KIOSK=1|0 is the only override. NICECRASH_PORTABLE (where saves live, lib/portconfig on feat/batocera-m1)
+// is deliberately not read: a Batocera player keeping saves in the Wine profile (PORTABLE=0) still needs these
+// workarounds, and a desktop player keeping saves beside the game (PORTABLE=1) must not get them.
 #pragma once
 #include <windows.h>
 #include <cstdlib>
