@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include "project.h"
+#include "winraise.h"
 
 namespace portcfg {
 
@@ -86,6 +87,8 @@ const std::string& PortableRoot() {
     static const std::string root = FindPortableRoot();
     return root;
 }
+
+bool Kiosk() { return getenv(NICECRASH_PLAY_ENV) != nullptr || !PortableRoot().empty(); }
 
 std::string Dir() {
     const std::string& root = PortableRoot();

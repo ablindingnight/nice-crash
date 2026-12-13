@@ -12,6 +12,9 @@ namespace portcfg {
 // Batocera <name>.pc folder under Wine. Empty otherwise (the usual Windows install).
 const std::string& PortableRoot();
 bool UnderWine();
+// A console-like setup where the game has the screen to itself (Batocera): a portable install, or started with --play
+// (the launcher passes that on to its games). For behaviour that would be wrong on a desktop.
+bool Kiosk();
 std::string Dir();                 // %LOCALAPPDATA%\<PROJECT_DIRNAME>, or the portable one; created on demand
 std::string DumpIniPath();         // Dir() + "\dump.ini"
 std::string SetIndexPath();        // Dir() + "\sets.tsv"
