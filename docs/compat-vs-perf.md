@@ -1,0 +1,13 @@
+# Compatibility vs performance: who owns what
+
+Compatibility branches (fix/audio-device-2, fix/wine-compat) fix "doesn't work on this setup". They never change
+pacing, frame timing, GPU work, loading stalls or the 60 fps target: that is the **performance lane** (see the port
+handoff, sections 4 and 5), which isn't started and needs Theo's go. If a compatibility finding touches performance,
+it goes here, not into the compat branch. Each branch adds its own entries; merge both.
+
+| Finding | Found by | Lane | Status |
+|---|---|---|---|
+| 48/44.1 kHz output is resampled from the 32 kHz mix on the sound thread (linear, about 3 multiplies per sample). It only runs when 32 kHz fails or `audio.output_rate` asks for it. Buffer *duration* is unchanged (4 × 32 ms). | audio session (issue 2) | compat (in fix/audio-device-2) | done; CPU cost too small to measure here |
+| Under Wine, waveOut buffer count and size (4 × 32 ms) might be too few for a slow PC and cause crackle. Changing them changes latency and CPU wakeups. | audio session (issue 2) | **performance** | not touched; revisit only if a Wine/N100 report shows crackle or "catching up" lines |
+| After a device is reopened, the 2 s ring is skipped down to 100 ms ("2000 ms of sound queued: skipped"). That's existing behaviour, not a stall, but it shows in logs. | audio session | — | note only |
+| N100-class low-power PC as a performance baseline. Profile slow scenes before choosing optimizations or a low-power preset. Check gamepad-only navigation and UI readability for couch/handheld play. (Issue 2's reporter: Intel N100, probably a mini PC on a TV over HDMI, not confirmed; Batocera also runs on handhelds.) | TC (2026-12-13) | **performance** | not started; reporter asked (optional) for the Measure performance report, device model, resolution and typical FPS |
