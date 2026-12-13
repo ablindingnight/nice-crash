@@ -23,7 +23,8 @@ echo "built $B/enhance.exe"
 H="$HERE/host/src"
 # A build made after its version's release tag (a test build) shows its commit in the launcher's title bar.
 V=$(sed -n 's/^#define LAUNCHER_VERSION "\(.*\)".*/\1/p' "$L/project.h")
-T=$(git -C "$HERE" rev-parse -q --verify "v$V-preview^{commit}" 2>/dev/null || true)
+# Release tags are vX.Y.Z (from 0.4.2) or vX.Y-preview (up to 0.4.1).
+T=$(git -C "$HERE" rev-parse -q --verify "v$V^{commit}" 2>/dev/null || git -C "$HERE" rev-parse -q --verify "v$V-preview^{commit}" 2>/dev/null || true)
 TAG=""
 if [ -n "$T" ] && [ "$T" != "$(git -C "$HERE" rev-parse HEAD)" ]; then TAG="+$(git -C "$HERE" rev-parse --short HEAD)"; fi
 cxx -DLAUNCHER_BUILD_TAG="\"$TAG\"" -o "$B/NiceCrash.exe" "$H/main.cpp" "$H/viewer.cpp" "$H/launcher/launcher.cpp" "$H/launcher/ui.cpp" \

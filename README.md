@@ -6,7 +6,7 @@ Bring your own disc: **no game files are included**. Everything is read from you
 
 ![Nice Crash launcher: ready to race](docs/images/launcher-home.png)
 
-> Work in progress, an early preview. Not affiliated with or endorsed by Nintendo or Monster Games.
+> Work in progress. Not affiliated with or endorsed by Nintendo or Monster Games.
 
 ## How to play
 
@@ -16,7 +16,8 @@ Bring your own disc: **no game files are included**. Everything is read from you
   A plain `.nkit.iso` works too; if the launcher says an NKit image can't be read, convert it with Dolphin
   (right-click the game > Convert File > ISO or RVZ) and pick that file. On every disc the game's text is in English
   for now;
-- Windows 10 or 11 (64-bit) with any graphics card or laptop graphics from the last ten years (OpenGL 3.0);
+- Windows 10 or 11 (64-bit) with any graphics card or laptop graphics from the last ten years (OpenGL 3.0),
+  or Linux through Wine or Proton, including Batocera ([Nice Crash on Batocera](docs/BATOCERA.md));
 - about 1 GB of free disk space;
 - a game controller (Xbox-style) or the keyboard. From v0.4 also PlayStation 4 pads (USB or Bluetooth) and the
   Switch 2 Pro Controller (USB).
