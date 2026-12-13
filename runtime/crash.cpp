@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <csignal>
 #include <cstring>
+#include "portconfig.h"
 
 static void PrintFrame(HANDLE proc, DWORD64 pc, int i) {
     char buf[sizeof(SYMBOL_INFO) + 256];
@@ -35,14 +36,15 @@ static LONG WINAPI OnCrash(EXCEPTION_POINTERS* ep) {
         const char* el = getenv("NICECRASH_ERROR_LOG");
         bool logsOff = el && !strcmp(el, "0");
         if (logsOff || (t != FILE_TYPE_DISK && t != FILE_TYPE_PIPE && t != FILE_TYPE_CHAR)) {
-            const char* la = getenv("LOCALAPPDATA");
-            if (la) {
+            std::string data = portcfg::Dir();
+            const char* la = data.c_str();
+            {
                 char path[MAX_PATH];
                 SYSTEMTIME st;
                 GetLocalTime(&st);
-                snprintf(path, sizeof path, "%s\\NiceCrash\\logs", la);
+                snprintf(path, sizeof path, "%s\\logs", la);
                 CreateDirectoryA(path, nullptr);
-                snprintf(path, sizeof path, "%s\\NiceCrash\\logs\\crash_%04d-%02d-%02d_%02d-%02d-%02d.txt", la, st.wYear,
+                snprintf(path, sizeof path, "%s\\logs\\crash_%04d-%02d-%02d_%02d-%02d-%02d.txt", la, st.wYear,
                          st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
                 freopen(path, "w", stderr);
             }

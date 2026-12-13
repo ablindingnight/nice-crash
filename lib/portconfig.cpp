@@ -3,14 +3,99 @@
 #include <windows.h>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include "project.h"
 
 namespace portcfg {
 
-std::string Dir() {
+namespace {
+
+bool IsDir(const std::string& p) {
+    DWORD a = GetFileAttributesA(p.c_str());
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+}
+bool Exists(const std::string& p) { return GetFileAttributesA(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
+
+// The folder the game was unzipped into: the exe's folder, or its parent for <install>\build\*.exe.
+std::string InstallDir() {
+    char exe[MAX_PATH * 2];
+    DWORD n = GetModuleFileNameA(nullptr, exe, sizeof exe);
+    if (!n || n >= sizeof exe) return "";
+    std::string d = exe;
+    size_t cut = d.find_last_of("\\/");
+    if (cut == std::string::npos) return "";
+    d.resize(cut);
+    cut = d.find_last_of("\\/");
+    if (cut != std::string::npos && !_stricmp(d.c_str() + cut + 1, "build")) d.resize(cut);
+    return d;
+}
+
+std::string FindPortableRoot() {
+    const char* e = getenv("NICECRASH_PORTABLE");  // 1 or 0 overrides the two tests below
+    if (e && !strcmp(e, "0")) return "";
+    std::string d = InstallDir();
+    if (d.empty()) return "";
+    if (e && !strcmp(e, "1")) return d;
+    if (Exists(d + "\\portable.txt")) return d;
+    // Batocera's Windows games are folders named <name>.pc. Its Wine profile (where %LOCALAPPDATA% lives) can change
+    // with the Wine runner, so saves kept there would seem to vanish.
+    if (UnderWine() && d.size() > 3 && !_stricmp(d.c_str() + d.size() - 3, ".pc")) return d;
+    return "";
+}
+
+void CopyTree(const std::string& from, const std::string& to) {
+    CreateDirectoryA(to.c_str(), nullptr);
+    WIN32_FIND_DATAA f;
+    HANDLE h = FindFirstFileA((from + "\\*").c_str(), &f);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        if (!strcmp(f.cFileName, ".") || !strcmp(f.cFileName, "..")) continue;
+        std::string a = from + "\\" + f.cFileName, b = to + "\\" + f.cFileName;
+        if (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+            CopyTree(a, b);
+        else
+            CopyFileA(a.c_str(), b.c_str(), TRUE);
+    } while (FindNextFileA(h, &f));
+    FindClose(h);
+}
+
+std::string ProfileDir() {
     const char* base = getenv("LOCALAPPDATA");
-    std::string d = std::string(base ? base : ".") + "\\" + PROJECT_DIRNAME;
-    CreateDirectoryA(d.c_str(), nullptr);
+    return std::string(base ? base : ".") + "\\" + PROJECT_DIRNAME;
+}
+
+// The first portable run takes the settings and saves along from the profile, if this PC already has some. The disc
+// import is not copied: its paths point into the profile, so the launcher imports again.
+void MakePortableDir(const std::string& root, const std::string& dir) {
+    if (IsDir(dir)) return;
+    CreateDirectoryA((root + "\\userdata").c_str(), nullptr);
+    CreateDirectoryA(dir.c_str(), nullptr);
+    std::string old = ProfileDir();
+    CopyFileA((old + "\\settings.ini").c_str(), (dir + "\\settings.ini").c_str(), TRUE);
+    if (IsDir(old + "\\nand")) CopyTree(old + "\\nand", dir + "\\nand");
+}
+
+}  // namespace
+
+bool UnderWine() {
+    HMODULE nt = GetModuleHandleA("ntdll.dll");
+    return nt && GetProcAddress(nt, "wine_get_version");
+}
+
+const std::string& PortableRoot() {
+    static const std::string root = FindPortableRoot();
+    return root;
+}
+
+std::string Dir() {
+    const std::string& root = PortableRoot();
+    if (root.empty()) {
+        std::string d = ProfileDir();
+        CreateDirectoryA(d.c_str(), nullptr);
+        return d;
+    }
+    std::string d = root + "\\userdata\\" + PROJECT_DIRNAME;
+    MakePortableDir(root, d);
     return d;
 }
 

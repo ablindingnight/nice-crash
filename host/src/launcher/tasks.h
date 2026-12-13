@@ -30,6 +30,8 @@ struct DumpInfo {
 };
 DumpInfo InspectDump(const std::string& path, bool measure);  // a folder or a disc image (extracted once, cached)
 bool IsDiscImage(const std::string& path);                     // .iso .rvz .wia .wbfs .ciso .gcz .nfs
+bool LooksLikeDump(const std::string& folder);                 // has the files of an extracted disc
+std::string WiiDir();                                          // Batocera's Wii games as Wine shows them, or ""
 std::string DiscCacheDir();                                    // <game data folder>\disc
 // The game data folder (launcher.data_dir, default %USERPROFILE%\Games\Nice Crash): disc, cache, textures, dump.
 bool ChangeDataDir(const std::string& to, std::string& err);  // moves what is there, then switches
@@ -103,7 +105,7 @@ Checklist Snapshot();
 // The game.
 bool StartGame(std::string& err);   // with the current settings; false + err if it couldn't start
 bool GameRunning();
-void StopGame();                    // ends the game process (debugging; the player quits from the game)
+void StopGame(unsigned code = 1);   // ends the game process (debugging, or one that hangs while quitting)
 void SetGameExitWindow(void* hwnd, unsigned msg);  // posted when the game exits
 
 struct Run {

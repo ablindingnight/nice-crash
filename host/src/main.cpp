@@ -2,6 +2,7 @@
 // the phase-0 texture viewer is still here for debugging (viewer.cpp):
 //
 //   NiceCrash                                   the launcher
+//   NiceCrash --play                            straight into the game if it is set up (else the launcher)
 //   NiceCrash --ui-shot <screen> <out.bmp> [w h]  render a launcher screen to a .bmp (launcher.h lists them)
 //   NiceCrash --setup <disc> [--rebuild]         the first-run checklist (import + build) without the window
 //   NiceCrash --launch-game [seconds]            start the game as PLAY does, end it after N s, print the run
@@ -61,6 +62,7 @@ int main(int argc, char** argv) {
         AttachParentConsole();
         return LauncherLaunchTest(argc >= 3 ? atoi(argv[2]) : 20);
     }
+    if (argc == 2 && std::string(argv[1]) == "--play") return LauncherMain(true);
     if (argc > 1) {
         AttachParentConsole();
         return ViewerMain(argc, argv);

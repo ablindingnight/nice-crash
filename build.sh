@@ -21,7 +21,12 @@ echo "built $B/import.exe"
 "$Z" c++ -target x86_64-windows-gnu -std=c++17 -O2 -o "$B/enhance.exe" "$HERE/tools/enhance/enhance.cpp" "$B/nicecrash.res"   -lmfplat -lmfreadwrite -lole32 -lwindowscodecs
 echo "built $B/enhance.exe"
 H="$HERE/host/src"
-cxx -o "$B/NiceCrash.exe" "$H/main.cpp" "$H/viewer.cpp" "$H/launcher/launcher.cpp" "$H/launcher/ui.cpp" \
-  "$H/launcher/tasks.cpp" "$H/launcher/truckrun.cpp" "$H/launcher/update.cpp" "$B/nicecrash.res" -lwinhttp -lopengl32 -lgdi32 -luser32 -lgdiplus -lole32 -lshell32 -lwinmm \
+# A build made after its version's release tag (a test build) shows its commit in the launcher's title bar.
+V=$(sed -n 's/^#define LAUNCHER_VERSION "\(.*\)".*/\1/p' "$L/project.h")
+T=$(git -C "$HERE" rev-parse -q --verify "v$V-preview^{commit}" 2>/dev/null || true)
+TAG=""
+if [ -n "$T" ] && [ "$T" != "$(git -C "$HERE" rev-parse HEAD)" ]; then TAG="+$(git -C "$HERE" rev-parse --short HEAD)"; fi
+cxx -DLAUNCHER_BUILD_TAG="\"$TAG\"" -o "$B/NiceCrash.exe" "$H/main.cpp" "$H/viewer.cpp" "$H/launcher/launcher.cpp" "$H/launcher/ui.cpp" \
+  "$H/launcher/tasks.cpp" "$H/launcher/browse.cpp" "$H/launcher/truckrun.cpp" "$H/launcher/update.cpp" "$B/nicecrash.res" -lwinhttp -lopengl32 -lgdi32 -luser32 -lgdiplus -lole32 -lshell32 -lwinmm \
   -Wl,--subsystem,windows
 echo "built $B/NiceCrash.exe"

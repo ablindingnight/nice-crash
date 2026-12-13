@@ -764,10 +764,14 @@ static bool s_scanRunning = false;
 static std::vector<Candidate> s_cands;
 static std::wstring s_scanSummary;
 
+bool LooksLikeDump(const std::string& dir) {
+    return IsFile(dir + "\\sys\\main.dol") || IsFile(dir + "\\DATA\\sys\\main.dol") || IsFile(dir + "\\files\\tocres.res") ||
+           IsFile(dir + "\\DATA\\files\\tocres.res");
+}
+
 static void FindDumps(const std::string& dir, int depth, std::vector<std::string>& out) {
     if (depth < 0 || out.size() > 20) return;
-    if (IsFile(dir + "\\sys\\main.dol") || IsFile(dir + "\\DATA\\sys\\main.dol") || IsFile(dir + "\\files\\tocres.res") ||
-        IsFile(dir + "\\DATA\\files\\tocres.res")) {
+    if (LooksLikeDump(dir)) {
         out.push_back(dir);
         return;
     }
@@ -807,6 +811,31 @@ Candidate JudgeDump(const std::string& path) {
     return c;
 }
 
+// Batocera keeps the player's Wii games in /userdata/roms/wii, which Wine shows as this folder (NICECRASH_WII_DIR:
+// another one, for tests). The disc image there named like Excite Truck is offered with no file window, so a
+// controller is enough. One only: checking an image unpacks it.
+std::string WiiDir() {
+    const char* e = getenv("NICECRASH_WII_DIR");
+    std::string d = e && *e ? e : "Z:\\userdata\\roms\\wii";
+    return IsDir(d) ? d : "";
+}
+
+static void FindBatoceraImage(const std::string& dir, std::vector<std::string>& out) {
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA((dir + "\\*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        std::string name = fd.cFileName;
+        for (char& c : name) c = (char)tolower((unsigned char)c);
+        if (name.find("excite") == std::string::npos || name.find("truck") == std::string::npos) continue;
+        std::string p = dir + "\\" + fd.cFileName;
+        if (!IsDiscImage(p)) continue;
+        out.push_back(p);
+        break;
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+}
+
 static DWORD WINAPI ScanThread(void*) {
     std::vector<std::string> roots, found;
     const char* home = getenv("USERPROFILE");
@@ -824,6 +853,11 @@ static DWORD WINAPI ScanThread(void*) {
     }
     for (auto& r : roots)
         if (IsDir(r)) FindDumps(r, 3, found);
+    std::string wii = WiiDir();
+    if (!wii.empty()) {
+        FindDumps(wii, 1, found);
+        FindBatoceraImage(wii, found);
+    }
     // A whole-disc extraction (DATA\files) can also show up as its DATA folder; keep the outermost.
     std::vector<std::string> uniq;
     for (auto& f : found) {
@@ -844,7 +878,8 @@ static DWORD WINAPI ScanThread(void*) {
     }
     std::stable_sort(cands.begin(), cands.end(), [](const Candidate& a, const Candidate& b) { return a.kind < b.kind; });
     wchar_t sum[128];
-    swprintf(sum, 128, L"Searched Downloads, Desktop, Documents · %d found", (int)cands.size());
+    swprintf(sum, 128, L"Searched Downloads, Desktop, Documents%ls · %d found", wii.empty() ? L"" : L", Wii games",
+             (int)cands.size());
     Lk lk;
     s_cands = cands;
     s_scanSummary = sum;
@@ -1616,9 +1651,9 @@ void SetGameExitWindow(void* hwnd, unsigned msg) {
 
 bool GameRunning() { Lk lk; return s_game != nullptr; }
 
-void StopGame() {
+void StopGame(unsigned code) {
     Lk lk;
-    if (s_game) TerminateProcess(s_game, 1);
+    if (s_game) TerminateProcess(s_game, code);
 }
 
 static std::string RunsPath() { return LogDir() + "\\runs.tsv"; }

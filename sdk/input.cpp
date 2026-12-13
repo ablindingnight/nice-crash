@@ -20,6 +20,7 @@
 #include "hostcfg.h"
 #include "bindings.h"
 #include "settings.h"
+#include "winraise.h"
 #include "motion.h"
 
 typedef void (*WPADConnectCallback)(s32 chan, s32 result);
@@ -707,11 +708,30 @@ static f32 Axis(SHORT v, int dead) {
     return v < 0 ? -t : t;
 }
 
+// Select + Start held for 1.5 s, in a game started with --play: the player wants back to Batocera, whose own hotkey
+// never reaches a Wine game. `slot` keeps each caller's own timer (pads 0-3; 4: the Nice Crash menu, every pad OR'd).
+void sdk_menu_exit_all();  // sdk/menu.cpp: ends the game and tells the launcher to close
+void sdk_input_exit_combo(int slot, unsigned buttons) {
+    static const bool on = getenv(NICECRASH_PLAY_ENV) != nullptr;
+    static const bool test = getenv("NICECRASH_TEST_EXITCOMBO") != nullptr;  // test hook: both held all the time
+    static DWORD since[5];
+    if (!on) return;
+    if (test) buttons |= XSTART | XBACK;
+    if ((buttons & (XSTART | XBACK)) != (XSTART | XBACK)) {
+        since[slot] = 0;
+        return;
+    }
+    if (!since[slot]) since[slot] = GetTickCount();
+    else if (GetTickCount() - since[slot] >= NICECRASH_EXIT_HOLD_MS) sdk_menu_exit_all();
+}
+
 // Buttons and the stick of pad `chan` as remote bits and a tilt (steer: -1..1 right; lean: -1..1 back/forward).
 static u32 PadHold(int chan, f32* steer, f32* lean) {  // lean: +1 = back (remote nose up), -1 = forward
-    XState s;
+    XState s{};
     *steer = *lean = 0;
-    if (!PadState(chan, &s, true) && !(chan == 0 && g_scriptPad)) return 0;
+    const bool have = PadState(chan, &s, true);
+    sdk_input_exit_combo(chan, have ? s.buttons : 0);  // before the latch: held from inside the menu counts too
+    if (!have && !(chan == 0 && g_scriptPad)) return 0;
     // Release latch (after the Nice Crash menu): triggers count as bits 0x400 (LT) and 0x800 (RT) here.
     if (g_swallowPad[chan]) {
         WORD now = s.buttons | (s.lt > 64 ? 0x400 : 0) | (s.rt > 64 ? 0x800 : 0);
@@ -724,7 +744,11 @@ static u32 PadHold(int chan, f32* steer, f32* lean) {  // lean: +1 = back (remot
     static DWORD startDown[4];
     static bool startOpened[4];
     static u32 plusUntil[4];
-    if (s.buttons & XSTART) {
+    if ((s.buttons & XSTART) && (s.buttons & XBACK) && getenv(NICECRASH_PLAY_ENV)) {
+        s.buttons &= ~XSTART;  // part of the exit hold: neither + nor the menu
+        startDown[chan] = 0;
+        startOpened[chan] = false;
+    } else if (s.buttons & XSTART) {
         if (!startDown[chan]) startDown[chan] = GetTickCount();
         else if (!startOpened[chan] && GetTickCount() - startDown[chan] >= 500 && !IsHomeButtonActive()) {
             startOpened[chan] = true;

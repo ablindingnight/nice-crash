@@ -8,7 +8,11 @@
 
 namespace portcfg {
 
-std::string Dir();                 // created on demand
+// The install folder when everything is kept beside the game (in <root>\userdata): a portable.txt there, or a
+// Batocera <name>.pc folder under Wine. Empty otherwise (the usual Windows install).
+const std::string& PortableRoot();
+bool UnderWine();
+std::string Dir();                 // %LOCALAPPDATA%\<PROJECT_DIRNAME>, or the portable one; created on demand
 std::string DumpIniPath();         // Dir() + "\dump.ini"
 std::string SetIndexPath();        // Dir() + "\sets.tsv"
 

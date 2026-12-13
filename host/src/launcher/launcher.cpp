@@ -4,6 +4,7 @@
 // Pad first, mouse welcome: arrows/D-pad move, Enter/A acts, Esc/B goes back, Q E / LB RB switch pages,
 // Start plays, Y opens Settings.
 #include "launcher.h"
+#include "browse.h"
 #include <shellapi.h>
 #include <shobjidl.h>
 #include <mmsystem.h>
@@ -15,6 +16,7 @@
 #include <map>
 #include <atomic>
 #include "portconfig.h"
+#include "winraise.h"
 #include "project.h"
 #include "dumpcheck.h"
 #include "settings.h"
@@ -27,12 +29,16 @@
 #include "ui.h"
 #include "audiodev.h"
 
+#ifndef LAUNCHER_BUILD_TAG
+#define LAUNCHER_BUILD_TAG ""  // build.sh: "+<commit>" for builds made after the version's release tag
+#endif
+
 using namespace ui;
 using tasks::State;
 
 namespace {
 
-enum Screen { HOME, DISC, FIRSTRUN, SETTINGS };
+enum Screen { HOME, DISC, FIRSTRUN, SETTINGS, BROWSE };
 enum Page { P_FILES, P_DISPLAY, P_GRAPHICS, P_AUDIO, P_CONTROLS, P_LANGUAGE, P_BUILDS, P_LOGS, P_ABOUT, P_COUNT };
 
 struct App {
@@ -47,6 +53,7 @@ struct App {
     std::vector<tasks::Candidate> cands, extra;   // extra: folders the player picked or dropped
     int candSel = 0;
     bool scanStarted = false;
+    bool scanPending = false, discMoved = false;  // the search is still running; the player has moved the highlight
     bool showDumpHelp = false;
     // first run
     bool showDetails = false;
@@ -60,6 +67,14 @@ struct App {
     double toastUntil = 0;
     std::wstring playError;
     bool gameRunning = false;
+    Screen browseFrom = DISC;                                // our own file chooser: where it returns to
+    std::function<void(const std::string&)> browsePicked;    // and what gets the choice
+    bool startedByPlay = false, exitAsked = false;  // --play; Select + Start held: close everything
+    bool showAsked = false;    // the game's "Quit to launcher": come back when it has ended
+    ULONGLONG endBy = 0;       // the game said it is quitting: still running then, it is ended
+    int raiseTries = 0;        // under Wine, asks for the front again while this counts up to its limit
+    ULONGLONG raiseNext = 0;
+    bool directPlay = false;   // --play: the window stays hidden unless something needs the player
     bool runsLoaded = false, lastFailed = false;  // cached run history for Home (reloaded on Go(HOME) and game exit)
     tasks::Run lastRun;
     // titlebar buttons in window pixels, for hit-testing
@@ -152,7 +167,7 @@ void TitleBar() {
     float L = g.viewL, R = g.viewR;
     Star(L + 28 + 8, 26, 8, col::gold);
     float w = Text(L"NICE CRASH", F_DISPLAY, 15, L + 52, 18, col::fg, LEFT, 0.14f);
-    Text(L"launcher " LAUNCHER_VERSION, F_MONO, 12, L + 52 + w + 14, 19, col::dim);
+    Text(L"launcher " LAUNCHER_VERSION LAUNCHER_BUILD_TAG, F_MONO, 12, L + 52 + w + 14, 19, col::dim);
     const char* icons[3] = {"gear", "min", "close"};
     RECT* rects[3] = {&A.tbGear, &A.tbMin, &A.tbClose};
     for (int i = 0; i < 3; i++) {
@@ -210,7 +225,7 @@ void Play() {
         // "Close": the window goes away now; the launcher stays out of sight only to note how the run ended
         // (for the crash row next time), then exits.
         ShowWindow(A.hwnd, SW_HIDE);
-    } else {
+    } else if (!A.directPlay) {
         ShowWindow(A.hwnd, SW_MINIMIZE);
     }
 }
@@ -288,6 +303,37 @@ std::string PickImage() {
     }
     dlg->Release();
     return out;
+}
+
+// Under Wine (Batocera) the player may have only a controller, and Windows' file window takes none; on Batocera it came
+// up as a black screen. There the launcher browses itself. NICECRASH_BUILTIN_PICKER=1 or 0 overrides, for tests.
+bool OwnPicker() {
+    const char* e = getenv("NICECRASH_BUILTIN_PICKER");
+    return e && *e ? *e != '0' : portcfg::UnderWine();
+}
+
+void Browse(bool folderOnly, const wchar_t* title, const std::string& start,
+            std::function<void(const std::string&)> picked) {
+    browse::Open(folderOnly, title, ui::W(start));
+    A.browseFrom = A.screen;
+    A.browsePicked = picked;
+    A.screen = BROWSE;
+    A.pendingFocus = true;
+}
+
+// Where browsing for the disc starts: Batocera's Wii games, else its roms, else the player's own folder.
+std::string DiscStartDir() {
+    std::string d = tasks::WiiDir();
+    if (!d.empty()) return d;
+    if (GetFileAttributesA("Z:\\userdata\\roms") != INVALID_FILE_ATTRIBUTES) return "Z:\\userdata\\roms";
+    const char* home = getenv("USERPROFILE");
+    return home ? home : "";
+}
+
+// Explorer windows and web pages take no controller either: under Wine, say where the thing is instead.
+void Reveal(const std::string& path) {
+    if (OwnPicker()) Toast(ui::W(path));
+    else tasks::OpenPath(path);
 }
 
 extern bool g_dirty;
@@ -487,7 +533,7 @@ void HomeScreen() {
         });
         float vy = ry + 18;
         if (lastRun.logged) {
-            if (Link(L"View log", 734, vy, 15, col::tilt, true, nullptr, RIGHT)) tasks::OpenPath(tasks::LogPath());
+            if (Link(L"View log", 734, vy, 15, col::tilt, true, nullptr, RIGHT)) Reveal(tasks::LogPath());
             if (Link(L"Copy report", 734, vy + 26, 15, col::tilt, true, nullptr, RIGHT) &&
                 tasks::CopyToClipboard(A.hwnd, tasks::BugReport()))
                 Toast(L"Report copied. Paste it wherever you send it.");
@@ -611,7 +657,10 @@ void HomeScreen() {
         });
         if (avail) {
             if (Link(L"Get it", 734, ry + 18, 15, col::tilt, true, nullptr, RIGHT))
-                ShellExecuteW(nullptr, L"open", up.url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                {
+                    if (OwnPicker()) Toast(up.url);
+                    else ShellExecuteW(nullptr, L"open", up.url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                }
         } else if (Link(L"Builds", 734, ry + 18, 15, col::tilt, true, nullptr, RIGHT)) {
             GoPage(P_BUILDS);
         }
@@ -676,6 +725,18 @@ void DiscScreen() {
     A.cands = cands;
     if (A.candSel >= (int)cands.size()) A.candSel = 0;
 
+    // Left and Right step through the buttons too: two sit side by side here, and a D-pad player tries them.
+    if ((g.in.left || g.in.right) && g.prevFocusCount > 0)
+        g.focus = (g.focus + (g.in.right ? 1 : g.prevFocusCount - 1)) % g.prevFocusCount;
+    // The search finishes after the screen opens: put the highlight on what it found, unless the player has moved it.
+    if (g.in.up || g.in.dn || g.in.left || g.in.right) A.discMoved = true;
+    if (tasks::DiscScanRunning()) {
+        A.scanPending = true;
+    } else if (A.scanPending) {
+        A.scanPending = false;
+        if (!A.discMoved && !cands.empty()) g.focus = A.candSel = 0;
+    }
+
     float x = 96, y = 84, colW = 1088 - 330 - 48;
     Eyebrow(A.st.haveDump ? L"Choose your disc" : L"First run \u00B7 choose your disc", x, y);
     float hs = 52;
@@ -738,10 +799,12 @@ void DiscScreen() {
         FillRound(x, cy, colW, 62, 6, Alpha(col::panel, 0.6f));
         StrokeRound(x, cy, colW, 62, 6, col::faint, 1);
         Text(L"No disc dumps found in Downloads, Desktop or Documents.", F_BODY_SEMI, 16, x + 20, cy + 12, col::dim);
-        Text(L"Choose the folder yourself with Browse\u2026, or drop it on this window.", F_BODY, 14, x + 20, cy + 36, col::dim);
+        Text(OwnPicker() ? L"Choose it yourself with Browse\u2026."
+                         : L"Choose the folder yourself with Browse\u2026, or drop it on this window.", F_BODY, 14, x + 20, cy + 36, col::dim);
         cy += 70;
     }
     // Drop zone.
+    int pickIdx = 0;
     {
         float dy = cy + 6, dh = 66;
         Gdiplus::Pen pen(Alpha(col::tilt, 0.45f), 2);
@@ -752,12 +815,21 @@ void DiscScreen() {
         p.AddRectangle(Gdiplus::RectF(x + 1, dy + 1, colW - 2, dh - 2));
         g.g->DrawPath(&pen, &p);
         Icon("folder", x + 18, dy + 20, 26, col::tilt, 1.8f);
-        Text(L"Drop your disc image or dump folder here", F_BODY_SEMI, 15, x + 60, dy + 14, col::fg);
+        bool own = OwnPicker();
+        pickIdx = g.focusCount;
+        Text(own ? L"Choose your disc image or dump folder" : L"Drop your disc image or dump folder here", F_BODY_SEMI, 15,
+             x + 60, dy + 14, col::fg);
         Text(L".iso, .rvz, .wbfs and more, or a folder from Dolphin's Extract.", F_BODY, 13, x + 60, dy + 36, col::dim);
+        if (own) {
+            float ow = TextWidth(L"BROWSE\u2026", F_DISPLAY, 17, 0.12f) + 52;
+            if (Button2(L"Browse\u2026", x + colW - ow - 16, dy + 11))
+                Browse(false, L"Find your Excite Truck disc", DiscStartDir(), [](const std::string& p) { AddPickedFolder(p); });
+        } else {
         float bw = TextWidth(L"FOLDER\u2026", F_DISPLAY, 17, 0.12f) + 52;
         float iw = TextWidth(L"DISC IMAGE\u2026", F_DISPLAY, 17, 0.12f) + 52;
         if (Button2(L"Folder\u2026", x + colW - bw - 16, dy + 11)) AddPickedFolder(PickFolder());
         if (Button2(L"Disc image\u2026", x + colW - bw - 16 - 12 - iw, dy + 11)) AddPickedFolder(PickImage());
+        }
     }
     // Aside.
     {
@@ -792,12 +864,6 @@ void DiscScreen() {
     }
     // Footer.
     float fy = 720 - 40 - 62;
-    float lw;
-    if (Link(A.showDumpHelp ? L"What we look for" : L"How do I dump my disc?", x, fy + 18, 15, col::tilt, true, &lw))
-        A.showDumpHelp = !A.showDumpHelp;
-    if (A.st.haveDump && A.st.dump.verified) {
-        if (Link(L"Back", x + lw + 32, fy + 18, 15, col::dim, false)) Go(HOME);
-    }
     bool ok = !cands.empty() && cands[A.candSel].kind == 0;
     float pbx = 96 + 1088 - 260;
     {
@@ -805,11 +871,12 @@ void DiscScreen() {
         Key(L"\u2191", kx, fy + 20, &kw);
         Key(L"\u2193", kx + kw + 4, fy + 20, &kw);
         Text(L"choose", F_BODY_SEMI, 12, kx + 56, fy + 23, col::dim);
-        Key(g_padLast ? L"A" : L"ENTER", kx + 104, fy + 20, &kw);
+        Key(g_padLast ? L"START" : L"ENTER", kx + 104, fy + 20, &kw);
         Text(L"continue", F_BODY_SEMI, 12, kx + 104 + kw + 6, fy + 23, col::dim);
     }
-    int pi = g.focusCount;
-    if (PlayButton(L"CONTINUE", pbx, fy, 260, 62, true, true)) {
+    bool go = PlayButton(L"CONTINUE", pbx, fy, 260, 62, true, true);
+    if (!go && g.in.start && !g.consumed) go = g.consumed = true;  // Start continues from anywhere on this screen
+    if (go) {
         if (ok) {
             Settings_Set("launcher.dump_path", cands[A.candSel].info.path.c_str());
             A.st = tasks::Refresh();
@@ -820,7 +887,13 @@ void DiscScreen() {
                             : L"That folder can't be used. Pick one marked Ready.");
     }
     if (!ok) FillRound(pbx - 14, fy - 2, 290, 66, 8, Alpha(col::skyMid, 0.45f));  // dim when there's nothing to continue with
-    DefaultFocus(firstIdx >= 0 ? firstIdx : pi);
+    float lw;
+    if (Link(A.showDumpHelp ? L"What we look for" : L"How do I dump my disc?", x, fy + 18, 15, col::tilt, true, &lw))
+        A.showDumpHelp = !A.showDumpHelp;
+    if (A.st.haveDump && A.st.dump.verified) {
+        if (Link(L"Back", x + lw + 32, fy + 18, 15, col::dim, false)) Go(HOME);
+    }
+    DefaultFocus(firstIdx >= 0 ? firstIdx : pickIdx);
     if (g.in.back && !g.consumed && A.st.haveDump && A.st.dump.verified) { g.consumed = true; Go(HOME); }
 }
 
@@ -1268,8 +1341,13 @@ void PageFiles() {
         g.focusCount--;  // the button shares the row's focus slot
         if (Button2(L"Change…", kMainX + kMainW - bw, cy - 4) || (Focused(idx) && g.in.accept && !g.consumed)) {
             g.consumed = true;
-            std::string to = PickFolder(L"Choose where Nice Crash keeps its game data");
-            if (!to.empty()) StartDataMove(to);
+            if (OwnPicker()) {
+                Browse(true, L"Choose where Nice Crash keeps its game data", Settings_DataDir(),
+                       [](const std::string& p) { StartDataMove(p); });
+            } else {
+                std::string to = PickFolder(L"Choose where Nice Crash keeps its game data");
+                if (!to.empty()) StartDataMove(to);
+            }
         }
     }
     {
@@ -1298,7 +1376,7 @@ void PageFiles() {
         Toast(A.st.dump.verified ? L"Your disc checks out." : L"Your disc didn't check out. See Status.");
     }
     bx += bw + 24;
-    if (Button2(L"Open folder", bx, g_rowY, &bw, s.dump.found)) tasks::OpenPath(s.dump.path);
+    if (Button2(L"Open folder", bx, g_rowY, &bw, s.dump.found)) Reveal(s.dump.path);
     bx += bw + 24;
     if (Button2(L"Index again", bx, g_rowY, &bw, s.dump.verified)) StartChecklist(false);
     g_rowY += 60;
@@ -1336,7 +1414,7 @@ void PageFiles() {
             g_rowY += 28;
         }
         g_rowY += 12;
-        if (Button2(L"Open backups", kMainX, g_rowY, nullptr, !list.empty())) tasks::OpenPath(savebackup::Dir());
+        if (Button2(L"Open backups", kMainX, g_rowY, nullptr, !list.empty())) Reveal(savebackup::Dir());
         g_rowY += 60;
     }
 
@@ -1703,7 +1781,7 @@ void PageLogs() {
         Text(tasks::DescribeExit(r.code), F_BODY_SEMI, dsz, kMainX + 240, g_rowY, c);
         std::string log = tasks::RunLogPath((int)i);
         if (!log.empty()) {
-            if (Link(L"Open", kMainX + kMainW, g_rowY - 1, 14, col::tilt, false, nullptr, RIGHT)) tasks::OpenPath(log);
+            if (Link(L"Open", kMainX + kMainW, g_rowY - 1, 14, col::tilt, false, nullptr, RIGHT)) Reveal(log);
         } else {
             Text(r.logged ? L"rotated out" : L"no log", F_BODY, 13, kMainX + kMainW, g_rowY + 1, col::dim, RIGHT);
         }
@@ -1711,7 +1789,7 @@ void PageLogs() {
     }
     g_rowY += 12;
     float bx = kMainX, bw;
-    if (Button2(L"Open folder", bx, g_rowY, &bw)) tasks::OpenPath(tasks::LogDir());
+    if (Button2(L"Open folder", bx, g_rowY, &bw)) Reveal(tasks::LogDir());
     bx += bw + 24;
     if (Button2(L"Copy report", bx, g_rowY, &bw)) {
         if (tasks::CopyToClipboard(A.hwnd, tasks::BugReport())) Toast(L"Report copied. Paste it wherever you send it.");
@@ -1721,7 +1799,7 @@ void PageLogs() {
         std::string dir = tasks::SaveReport();
         if (dir.empty()) Toast(L"Couldn't write the report folder.");
         else {
-            tasks::OpenPath(dir);
+            Reveal(dir);
             Toast(L"Report saved. Nothing was sent; attach the folder wherever you report the problem.");
         }
     }
@@ -1769,7 +1847,7 @@ void PageAbout() {
     }
     g_rowY = y;
     float bw;
-    if (Button2(L"Open settings folder", kMainX, g_rowY, &bw)) tasks::OpenPath(portcfg::Dir());
+    if (Button2(L"Open settings folder", kMainX, g_rowY, &bw)) Reveal(portcfg::Dir());
     g_rowY += 60;
     EndRows();
     AsideTitle(L"Your settings", kTop);
@@ -1894,6 +1972,19 @@ void SettingsScreen() {
     if ((g.in.back || g.in.rclick) && !g.consumed) { g.consumed = true; Go(HOME); }
 }
 
+// ---------------------------------------------------------------- choosing a file or folder
+
+void BrowseScreen() {
+    browse::Result r = browse::Draw();
+    DefaultFocus(browse::DefaultIndex());
+    if (r.what == browse::Result::CHANGED) A.pendingFocus = true;
+    if (r.what == browse::Result::PICKED || r.what == browse::Result::CANCELLED) {
+        if (A.browseFrom == SETTINGS) GoPage(A.page);
+        else Go(A.browseFrom);
+        if (r.what == browse::Result::PICKED && A.browsePicked) A.browsePicked(r.path);
+    }
+}
+
 // ---------------------------------------------------------------- frame and window
 
 long long g_tStart, g_tBack, g_tScreen;
@@ -1921,6 +2012,7 @@ void Frame(Gdiplus::Graphics* gr, int w, int h, const Input& in) {
     case DISC: DiscScreen(); break;
     case FIRSTRUN: FirstRunScreen(); break;
     case SETTINGS: SettingsScreen(); break;
+    case BROWSE: BrowseScreen(); break;
     }
     LARGE_INTEGER qb; QueryPerformanceCounter(&qb); g_tScreen = qb.QuadPart;
     DrawDiscJob();
@@ -2119,6 +2211,20 @@ bool PadFocus() {
     return wine && (!fg || fg == GetDesktopWindow() || !everFg);  // Wine's desktop window = nothing in front
 }
 
+// The window comes back after the game: shown, on top, focused and repainted. Under Wine that may not take at once
+// (openbox on Batocera), so it asks again for a few seconds, and the log says how it went.
+void ShowLauncher() {
+    bool front = RaiseWindowToFront(A.hwnd);
+    g_dirty = true;
+    // Buttons still held from the game's menu are not presses here (A would start the game again).
+    XINPUT_STATE s{};
+    if (g_xget && g_xget(0, &s) == ERROR_SUCCESS) g_padPrev = s.Gamepad.wButtons;
+    A.raiseTries++;
+    A.raiseNext = GetTickCount64() + 300;
+    tasks::LogLine("[launcher] window shown/raised (try %d): %s", A.raiseTries, front ? "in front" : "not in front");
+    if (front || !portcfg::UnderWine() || A.raiseTries >= 8) A.raiseTries = 0;
+}
+
 void PollPad(float dt) {
     if (g_cap.on && (Now() > g_cap.until || A.screen != SETTINGS || A.page != P_CONTROLS)) {
         g_cap.on = false;
@@ -2130,6 +2236,18 @@ void PollPad(float dt) {
     if (!PadFocus()) { g_padPrev = s.Gamepad.wButtons; return; }
     WORD b = s.Gamepad.wButtons, edge = b & ~g_padPrev;
     g_padPrev = b;
+    // Started with --play: Select + Start held here closes the launcher too (the game's: sdk/input.cpp).
+    static ULONGLONG exitSince;
+    const bool exitHeld = A.startedByPlay && (b & XINPUT_GAMEPAD_BACK) && (b & XINPUT_GAMEPAD_START);
+    if (!exitHeld) {
+        exitSince = 0;
+    } else if (!exitSince) {
+        exitSince = GetTickCount64();
+    } else if (GetTickCount64() - exitSince >= NICECRASH_EXIT_HOLD_MS) {
+        tasks::LogLine("[launcher] Select + Start held: closing");
+        PostQuitMessage(0);
+    }
+    if (exitHeld) edge &= ~XINPUT_GAMEPAD_START;  // not a press of PLAY
     // The triggers, for remapping only.
     static unsigned trigPrev;
     unsigned trig = (s.Gamepad.bLeftTrigger > 64 ? bind::PAD_LT : 0) | (s.Gamepad.bRightTrigger > 64 ? bind::PAD_RT : 0);
@@ -2193,6 +2311,13 @@ void MakeDpiAware() {
 }
 
 LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
+    static const UINT showMsg = RegisterWindowMessageW(NICECRASH_END_MSG);
+    if (msg == showMsg) {
+        A.showAsked = wp == NC_TO_LAUNCHER;
+        A.exitAsked = wp == NC_EXIT_ALL;
+        A.endBy = GetTickCount64() + 4000;
+        return 0;
+    }
     switch (msg) {  // anything that can change what's on screen asks for a full repaint
     case WM_MOUSEMOVE: case WM_MOUSELEAVE: case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_LBUTTONDBLCLK:
     case WM_RBUTTONUP: case WM_MOUSEWHEEL: case WM_KEYDOWN: case WM_SIZE: case WM_DPICHANGED: case WM_DROPFILES:
@@ -2260,16 +2385,24 @@ LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_ERASEBKGND:
         return 1;
-    case WM_MOUSEMOVE:
-        g_in.mx = (short)LOWORD(lp);
-        g_in.my = (short)HIWORD(lp);
-        g_in.moved = true;
+    case WM_MOUSEMOVE: {
+        static int lastX, lastY;
+        static bool seen;
+        int mx = (short)LOWORD(lp), my = (short)HIWORD(lp);
+        // Under Wine the pointer's first report is not a movement, and would hide the pad highlight shown at start.
+        if (!OwnPicker() || (seen && (mx != lastX || my != lastY))) g_in.moved = true;
+        seen = true;
+        lastX = mx;
+        lastY = my;
+        g_in.mx = (float)mx;
+        g_in.my = (float)my;
         if (!g_mouseTracked) {
             TRACKMOUSEEVENT t{sizeof t, TME_LEAVE, hw, 0};
             TrackMouseEvent(&t);
             g_mouseTracked = true;
         }
         return 0;
+    }
     case WM_MOUSELEAVE:
         g_mouseTracked = false;
         if (!g_in.down) g_in.mx = g_in.my = -10000;
@@ -2338,15 +2471,26 @@ LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_GAME_EXIT: {
         A.gameRunning = false;
         A.runsLoaded = false;
-        if (!IsWindowVisible(hw) || Settings_GetInt("launcher.close_on_play")) {
+        A.endBy = 0;
+        // Started with --play and the game failed: show the launcher, so the player sees why.
+        bool showFailure = A.directPlay && wp != 0;
+        A.directPlay = false;
+        if (A.exitAsked) {  // the run is recorded: close the launcher too
+            tasks::LogLine("[launcher] Select + Start held in the game: closing");
+            PostQuitMessage(0);
+            return 0;
+        }
+        const bool asked = A.showAsked;
+        A.showAsked = false;
+        if (!showFailure && !asked && (!IsWindowVisible(hw) || Settings_GetInt("launcher.close_on_play"))) {
             // "Close the launcher": the run is recorded, so leave now.
             PostQuitMessage(0);
             return 0;
         }
         Settings_Reload();  // the in-game menu may have changed settings
         Go(HOME);
-        ShowWindow(hw, SW_RESTORE);
-        SetForegroundWindow(hw);
+        A.raiseTries = 0;
+        ShowLauncher();
         if (wp != 0) Toast(L"The game stopped unexpectedly. See Last run.");
         return 0;
     }
@@ -2412,6 +2556,10 @@ int LauncherShot(const std::string& which, const std::string& out, int w, int h)
     const char* pages[] = {"files", "display", "graphics", "audio", "controls", "language", "builds", "logs", "about"};
     if (which == "home") A.screen = HOME;
     else if (which == "disc") A.screen = DISC;
+    else if (which == "browse") {
+        browse::Open(false, L"Find your Excite Truck disc", ui::W(DiscStartDir()));
+        A.screen = BROWSE;
+    }
     else if (which == "firstrun") { A.screen = FIRSTRUN; A.demoChecklist = true; }
     else if (which.rfind("settings:", 0) == 0) {
         A.screen = SETTINGS;
@@ -2568,7 +2716,7 @@ static int FollowChecklist() {
     }
 }
 
-int LauncherMain() {
+int LauncherMain(bool play) {
     // One launcher at a time: a second one (the shortcut clicked again while the first is hidden behind the game)
     // would unpack the disc and write the settings at the same time. Bring the game or the first launcher forward.
     HANDLE one = CreateMutexA(nullptr, FALSE, "NiceCrashLauncherOpen");
@@ -2582,6 +2730,8 @@ int LauncherMain() {
         return 0;
     }
     MakeDpiAware();
+    A.startedByPlay = play;
+    if (play) SetEnvironmentVariableA(NICECRASH_PLAY_ENV, "1");  // the game gets it too
     A.t0 = GetTickCount64();
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     if (!ui::Init(FontDir())) {
@@ -2589,6 +2739,7 @@ int LauncherMain() {
                     PROJECT_NAME, MB_ICONERROR);
         return 1;
     }
+    g.focusVisible = OwnPicker();  // pad players see where they are before the first press
     tasks::MigrateLegacyData();  // older builds kept the game data next to the settings
     A.st = tasks::Refresh();
     if (!A.st.haveDump) A.screen = DISC;
@@ -2621,8 +2772,15 @@ int LauncherMain() {
                              nullptr, nullptr, wc.hInstance, nullptr);
     tasks::SetGameExitWindow(A.hwnd, WM_GAME_EXIT);
     update::Allow();
-    ShowWindow(A.hwnd, SW_SHOW);
-    UpdateWindow(A.hwnd);
+    if (play && CurrentAction() == ACT_PLAY) {
+        A.directPlay = true;
+        Play();
+        if (!A.gameRunning) A.directPlay = false;  // it did not start: the window shows the reason
+    }
+    if (!A.directPlay) {
+        ShowWindow(A.hwnd, SW_SHOW);
+        UpdateWindow(A.hwnd);
+    }
 
     ULONGLONG last = GetTickCount64();
     bool quit = false;
@@ -2637,6 +2795,14 @@ int LauncherMain() {
         ULONGLONG now = GetTickCount64();
         float dt = (now - last) / 1000.f;
         last = now;
+        if (A.endBy && GetTickCount64() >= A.endBy) {
+            A.endBy = 0;
+            if (tasks::GameRunning()) {
+                tasks::LogLine("[launcher] the game did not close by itself: ended");
+                tasks::StopGame(0);
+            }
+        }
+        if (A.raiseTries && !A.gameRunning && GetTickCount64() >= A.raiseNext) ShowLauncher();
         FinishDiscJob();
         if (DiscJobRunning()) g_nav.clear();
         if (IsWindowVisible(A.hwnd) && !IsIconic(A.hwnd)) {
