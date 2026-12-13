@@ -237,6 +237,24 @@ static LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
             sdk_input_motors_hold(false);
         }
         break;
+    case WM_DISPLAYCHANGE:
+        // A display added or removed, or its mode changed (Batocera 44, Wine 11.17: plugging an HDMI TV into the laptop
+        // left the borderless picture black, sound going on). Under Wine the borderless window is not moved or resized
+        // with the new desktop: cover the monitor again and bring the window back. (On Windows, unchanged.)
+        if (g_wine) {
+            fprintf(stderr, "[vi] display changed: %ux%u, %u bits\n", (unsigned)LOWORD(lp), (unsigned)HIWORD(lp),
+                    (unsigned)wp);
+            if (!g_windowed && !getenv("NICECRASH_HIDEWINDOW")) {
+                ApplyWindowMode(false);
+                RECT r{};
+                GetClientRect(hw, &r);
+                fprintf(stderr, "[vi] borderless window now %ldx%ld\n", r.right - r.left, r.bottom - r.top);
+            }
+            RaiseWindow("display changed");
+            InvalidateRect(hw, nullptr, FALSE);
+            fflush(stderr);
+        }
+        break;
     case WM_CLOSE:
         sdk_input_shutdown();
         ExitProcess(0);
