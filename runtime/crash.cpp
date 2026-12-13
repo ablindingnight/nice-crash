@@ -578,7 +578,10 @@ extern "C" void port_host_free(void* p, void* caller) {
     static int nseen;
     for (int i = 0; i < nseen; i++)
         if (seen[i] == caller) return;
-    if (nseen < 32) seen[nseen++] = caller;
+    // Once per caller, 32 callers at most: past that, silence (it used to log, and load symbols, on every call).
+    if (nseen >= 32) return;
+    if (++nseen == 32) fprintf(stderr, "[delete] (no more lines: 32 callers listed)\n");
+    seen[nseen - 1] = caller;
     HANDLE proc = GetCurrentProcess();
     SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES);
     SymInitialize(proc, nullptr, TRUE);

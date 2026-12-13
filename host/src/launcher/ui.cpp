@@ -48,7 +48,26 @@ std::wstring W(const std::string& s) {
 
 static bool TryFamily(FontCollection* coll, const wchar_t* name, int style, FontPick& out) {
     FontFamily* f = new FontFamily(name, coll);
-    if (f->GetLastStatus() != Ok) { delete f; return false; }
+    if (f->GetLastStatus() != Ok) {
+        delete f;
+        f = nullptr;
+        // Wine's GDI+ lists a private collection's families (GetFamilies) but finds most of them by name only
+        // sometimes (seen with Wine 9.0: Barlow Medium found, Barlow Condensed and JetBrains Mono not), which left
+        // the launcher with no font and a crash at the first text. Take the listed family itself.
+        if (coll) {
+            int n = coll->GetFamilyCount(), found = 0;
+            std::vector<FontFamily> fams(n > 0 ? n : 0);
+            if (n > 0) coll->GetFamilies(n, fams.data(), &found);
+            for (int i = 0; i < found && !f; i++) {
+                wchar_t got[LF_FACESIZE] = L"";
+                if (fams[i].GetFamilyName(got) == Ok && !_wcsicmp(got, name)) {
+                    f = fams[i].Clone();
+                    if (f && f->GetLastStatus() != Ok) { delete f; f = nullptr; }
+                }
+            }
+        }
+        if (!f) return false;
+    }
     out.fam = f;
     out.style = style;
     out.name = name;
@@ -74,10 +93,11 @@ bool Init(const std::wstring& fontDir) {
         for (int i = 0; i < found; i++) {
             wchar_t name[LF_FACESIZE];
             fams[i].GetFamilyName(name);
-            printf("font family '%ls': regular %d bold %d italic %d bolditalic %d\n", name,
+            fprintf(stderr, "font family '%ls': regular %d bold %d italic %d bolditalic %d\n", name,
                    fams[i].IsStyleAvailable(FontStyleRegular), fams[i].IsStyleAvailable(FontStyleBold),
                    fams[i].IsStyleAvailable(FontStyleItalic), fams[i].IsStyleAvailable(FontStyleBoldItalic));
         }
+        fflush(stderr);
     }
     struct Cand { const wchar_t* name; int style; bool priv; };
     const int BI = FontStyleBoldItalic, B = FontStyleBold, R = FontStyleRegular, I = FontStyleItalic;
@@ -92,10 +112,47 @@ bool Init(const std::wstring& fontDir) {
         {{L"Barlow", B, true}, {L"Segoe UI", B, false}},
         {{L"JetBrains Mono", R, true}, {L"Cascadia Mono", R, false}, {L"Consolas", R, false}, {L"Courier New", R, false}},
     };
+    // Under Wine none of the Windows fonts above exist (no Bahnschrift, Segoe UI or Arial in a Wine prefix): without
+    // the bundled ones a family stayed null and the first text drawn crashed. Fall back to GDI+'s generic sans serif,
+    // then to any family at all, and log it; with no font whatsoever, fail here (the caller says so) instead.
+    const int nPriv = s_private->GetFamilyCount();
     for (int i = 0; i < F_COUNT; i++) {
         for (auto& c : cands[i])
             if (TryFamily(c.priv ? (FontCollection*)s_private : nullptr, c.name, c.style, s_fonts[i])) break;
         if (!s_fonts[i].fam) TryFamily(nullptr, L"Arial", FontStyleRegular, s_fonts[i]);
+        if (!s_fonts[i].fam) {
+            const FontFamily* g = FontFamily::GenericSansSerif();
+            if (g && g->GetLastStatus() == Ok) {
+                s_fonts[i].fam = g->Clone();
+                s_fonts[i].style = FontStyleRegular;
+                s_fonts[i].name = L"(generic sans serif)";
+            }
+        }
+        if (!s_fonts[i].fam) {
+            InstalledFontCollection installed;
+            FontCollection* colls[2] = {s_private, &installed};
+            for (FontCollection* coll : colls) {
+                int n = coll->GetFamilyCount(), found = 0;
+                if (n <= 0) continue;
+                std::vector<FontFamily> fams(n);
+                coll->GetFamilies(n, fams.data(), &found);
+                if (found > 0) {
+                    wchar_t name[LF_FACESIZE] = L"";
+                    fams[0].GetFamilyName(name);
+                    if (TryFamily(coll == s_private ? coll : nullptr, name, FontStyleRegular, s_fonts[i])) break;
+                }
+            }
+        }
+        if (!s_fonts[i].fam) {
+            fprintf(stderr, "[ui] no usable font at all (%d bundled families from %ls)\n", nPriv, fontDir.c_str());
+            fflush(stderr);
+            return false;
+        }
+        if (cands[i].empty() || s_fonts[i].name != cands[i][0].name) {
+            fprintf(stderr, "[ui] font %d: %ls (%d bundled families from %ls)\n", i, s_fonts[i].name.c_str(), nPriv,
+                    fontDir.c_str());
+            fflush(stderr);
+        }
     }
     return true;
 }

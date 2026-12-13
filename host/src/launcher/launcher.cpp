@@ -2563,7 +2563,8 @@ int LauncherMain() {
     A.t0 = GetTickCount64();
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     if (!ui::Init(FontDir())) {
-        MessageBoxA(nullptr, "GDI+ failed to start.", PROJECT_NAME, MB_ICONERROR);
+        MessageBoxA(nullptr, "GDI+ failed to start, or no font could be loaded (the fonts folder next to NiceCrash.exe).",
+                    PROJECT_NAME, MB_ICONERROR);
         return 1;
     }
     tasks::MigrateLegacyData();  // older builds kept the game data next to the settings
