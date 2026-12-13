@@ -90,6 +90,16 @@ inline std::vector<AudioDev> AudioDev_List() {
     return list;
 }
 
+// Whether a saved value is a cut waveOut name that more than one device shares (and no full name equals it).
+inline bool AudioDev_Ambiguous(const std::vector<AudioDev>& list, const std::string& want) {
+    int n = 0;
+    for (auto& d : list) {
+        if (d.name == want) return false;
+        if (d.waveName == want) n++;
+    }
+    return n > 1;
+}
+
 // The list entry for a saved audio.device value, or -1 (then: the system default). Exact full name, endpoint id or
 // waveOut name first; then a unique prefix match of at least 16 bytes either way round (a cut name saved by an
 // older version against a full name, or a full name typed by hand against a cut waveOut name).
@@ -97,6 +107,11 @@ inline int AudioDev_Find(const std::vector<AudioDev>& list, const std::string& w
     if (want.empty() || want == "default") return -1;
     for (size_t i = 0; i < list.size(); i++)
         if (list[i].name == want || (!list[i].endpoint.empty() && list[i].endpoint == want)) return (int)i;
+    // waveOut's cut name: only when it names one device. On Batocera's Wine, "Speakers (Out: HDA Intel PCH - ALC256
+    // Analog)" and three "... - HDMI n" outputs all cut to "Speakers (Out: HDA Intel PCH - ": v0.4.1 saved that and
+    // then always played on the first (the analog speakers). Several matches: the system default, and the caller
+    // says "choose again" (AudioDev_Ambiguous).
+    if (AudioDev_Ambiguous(list, want)) return -1;
     for (size_t i = 0; i < list.size(); i++)
         if (list[i].waveName == want) return (int)i;
     auto prefix = [](const std::string& a, const std::string& b) {  // one starts with the other, 16+ bytes shared

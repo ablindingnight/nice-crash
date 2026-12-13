@@ -71,3 +71,12 @@ WSLg's PulseAudio goes over RDP, so this may not happen on a real Batocera HDMI 
 will show it on the ASUS/Batocera test. If it does happen there, the fix (more or larger buffers under Wine, or
 following the device's clock instead of skipping) changes latency and CPU wakeups: see docs/compat-vs-perf.md.
 Full lines: side-session notes, wine-audio-run.md.
+
+## Real Batocera (2026-12-13, Theo's ASUS X705UDR, Batocera 44, Wine 11.17, Intel UHD 620)
+The tester build (test/tester-build) played sound on the system default (32 kHz, out peak 13707, no device clock
+warnings). The device list showed **why issue 2 happened**: Batocera's Wine names its outputs
+"Speakers (Out: HDA Intel PCH - ALC256 Analog)" and "... - HDMI 0/1/2". Cut to 31 characters, all four are
+"Speakers (Out: HDA Intel PCH - ". v0.4.1 saved that cut name for an HDMI choice, and matching it picked the
+first device, the analog speakers: no sound on the TV whatever was chosen. A cut name several devices share is now
+treated as "choose again" (system default meanwhile, logged, the launcher says "(several devices)") instead of
+picking the first.

@@ -502,6 +502,9 @@ bool OpenDevice() {
         if (f != lastFind || g_rounds == 0) {
             lastFind = f;
             if (found >= 0) fprintf(stderr, "[ax] audio.device \"%s\" is device %u \"%s\"\n", g_wantDev.c_str(), list[found].id, f.c_str());
+            else if (AudioDev_Ambiguous(list, g_wantDev))
+                fprintf(stderr, "[ax] audio.device \"%s\" is a cut name several devices share (saved by v0.4.1 or older): using the "
+                                "system default; choose the device again in the launcher\n", g_wantDev.c_str());
             else fprintf(stderr, "[ax] audio.device \"%s\" not found: using the system default\n", g_wantDev.c_str());
         }
     }

@@ -1466,10 +1466,13 @@ void AudioDeviceRow() {
     int sel = f >= 0 ? f + 1 : 0;
     std::wstring help;
     if (f < 0 && !v.empty() && v != "default") {
+        bool amb = AudioDev_Ambiguous(M.audioDevs, v);
         values.push_back(v);
-        labels.push_back(W(v) + L" (not found)");
+        labels.push_back(W(v) + (amb ? L" (several devices)" : L" (not found)"));
         sel = (int)values.size() - 1;
-        help = L"This device isn't connected, so the game plays through the system default.";
+        help = amb ? L"An older version saved this name cut short, and several devices share it. Choose your device again; "
+                     L"until then the game uses the system default."
+                   : L"This device isn't connected, so the game plays through the system default.";
     }
     float cy;
     int idx = Row(L"Output device", help, "audio.device", 36, &cy);
