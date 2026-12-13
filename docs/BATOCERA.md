@@ -2,10 +2,9 @@
 
 Nice Crash is a Windows program. Batocera runs it through its Windows (Wine/Proton) system.
 
-**Status: not yet tested on a real Batocera.** One player has it running through Proton with an earlier version. The
-`.pc` folder behaviour, starting straight into the game and quitting were tested under plain Wine 9.0 (in Windows'
-Linux subsystem), with no Batocera around it. The steps below follow the
-[Batocera wiki](https://wiki.batocera.org/systems:windows). If something differs on your box, please
+**Status: tested on a real Batocera 44** (December 2026, a laptop with Intel UHD 620 + GTX 1050, on its own screen
+and on an HDMI TV): the disc found by itself, play, sound on the TV, menus and exit with a Logitech F310. Other
+hardware is untested. If something differs on your box, please
 [open an issue](https://github.com/ablindingnight/nice-crash/issues).
 
 ## What you need
