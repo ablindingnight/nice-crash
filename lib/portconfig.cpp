@@ -88,7 +88,6 @@ const std::string& PortableRoot() {
     return root;
 }
 
-bool Kiosk() { return getenv(NICECRASH_PLAY_ENV) != nullptr || !PortableRoot().empty(); }
 
 std::string Dir() {
     const std::string& root = PortableRoot();
