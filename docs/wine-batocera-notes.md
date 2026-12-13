@@ -175,9 +175,8 @@ Results:
 - **Audio** (fix/audio-device-2's build, for the audio session, master volume 0): WSLg's PulseAudio works through
   Wine (`PulseAudio Output`, `RDP Sink`); details in that session's notes, not on this branch.
 - One Windows check run of the `wine3` build ended early (exit 0xFFFFFFFF at the menu movie, about frame 900, no crash
-  line); its rerun passed the whole race with all checkers at 0. The only change in that build (the `[delete]` cap)
-  runs only when a delete is refused, which never happens on Windows (0 `[delete]` lines), so this looks like an
-  unrelated one-off; noted in case it shows again.
+  line): another session's test script force-stopped every NiceCrashGame.exe by name at that moment (it told us so).
+  Not a bug; the rerun passed the whole race with all checkers at 0.
 
 Not covered locally: Intel iris speed, Proton (vs plain Wine), real pads through winebus/SDL, HDMI audio, a TV's
 refresh rate, Batocera's own window/compositor setup.
