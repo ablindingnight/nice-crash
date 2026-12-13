@@ -2083,6 +2083,20 @@ WORD g_padPrev = 0;
 float g_stickRepeat = 0;
 int g_stickDir = 0;
 
+// The pad drives the launcher only while it has the focus. Under Wine/Proton with no window manager (Batocera and
+// other console-like setups) Wine may never report our window as foreground: there it also counts when no window is
+// foreground, or until Wine first reports ours, as long as the launcher is shown and no game is running (as the game
+// does, sdk/vi.cpp). game.ignore_focus=1 forces it on any system.
+bool PadFocus() {
+    HWND fg = GetForegroundWindow();
+    static bool everFg;
+    if (fg == A.hwnd) return everFg = true;
+    if (A.gameRunning || !IsWindowVisible(A.hwnd) || IsIconic(A.hwnd)) return false;
+    if (Settings_GetInt("game.ignore_focus")) return true;
+    static const bool wine = GetProcAddress(GetModuleHandleA("ntdll.dll"), "wine_get_version") != nullptr;
+    return wine && (!fg || !everFg);
+}
+
 void PollPad(float dt) {
     if (g_cap.on && (Now() > g_cap.until || A.screen != SETTINGS || A.page != P_CONTROLS)) {
         g_cap.on = false;
@@ -2091,7 +2105,7 @@ void PollPad(float dt) {
     if (!g_xget) return;
     XINPUT_STATE s{};
     if (g_xget(0, &s) != ERROR_SUCCESS) { g_padPrev = 0; return; }
-    if (GetForegroundWindow() != A.hwnd) { g_padPrev = s.Gamepad.wButtons; return; }
+    if (!PadFocus()) { g_padPrev = s.Gamepad.wButtons; return; }
     WORD b = s.Gamepad.wButtons, edge = b & ~g_padPrev;
     g_padPrev = b;
     // The triggers, for remapping only.
