@@ -2185,7 +2185,7 @@ bool PadFocus() {
     if (A.gameRunning || !IsWindowVisible(A.hwnd) || IsIconic(A.hwnd)) return false;
     if (Settings_GetInt("game.ignore_focus")) return true;
     static const bool wine = GetProcAddress(GetModuleHandleA("ntdll.dll"), "wine_get_version") != nullptr;
-    return wine && (!fg || !everFg);
+    return wine && (!fg || fg == GetDesktopWindow() || !everFg);  // Wine's desktop window = nothing in front
 }
 
 // The window comes back after the game: shown, on top, focused and repainted. Under Wine that may not take at once

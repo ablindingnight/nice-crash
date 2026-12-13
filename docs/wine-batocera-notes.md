@@ -24,8 +24,9 @@ Nothing here was run under Wine: there is no Wine on the dev PC (see "Testing un
   ends), or, if it does run, no sound and pad 1 / keyboard do nothing. Nothing in the log said why.
 - **Fix:** `FocusedNow()` in `sdk/vi.cpp`, used by everything above:
   - our window foreground: focused (as before; Windows behaviour is unchanged);
-  - under Wine only (ntdll exports `wine_get_version`): also focused when no window is foreground, or while Wine has
-    never once reported our window as foreground ("focus never arrived");
+  - under Wine only (ntdll exports `wine_get_version`): also focused when no window is foreground, when Wine's own
+    desktop window (class `#32769`) is the foreground window, or while Wine has never once reported our window as
+    foreground ("focus never arrived");
   - new setting `game.ignore_focus=1` (settings.ini, or `NICECRASH_GAME_IGNORE_FOCUS=1`): always focused, on any
     system: the escape hatch if the automatic fallback is not enough (for example if Wine reports some other window,
     after ours was foreground once).
@@ -39,6 +40,30 @@ Nothing here was run under Wine: there is no Wine on the dev PC (see "Testing un
   (game.pause_unfocused)` and `[vi] resumed after N s`.
 - Note for the audio bug: with `audio.mute_unfocused=1` (default) an unfocused window under Wine is silent too, so
   "no audio" reports from Linux could be this as well as the device-name bug.
+
+- **Confirmed on real Batocera (2026-12-13):** Batocera 44, Wine 11.17, openbox, Mesa on Intel UHD 620 (tester build
+  with this branch at 8b4db7f). The game got the focus at start, then a minute in Wine reported its desktop window as
+  foreground (`[vi] focus off (foreground window 00020020, class "#32769", another process)`) with nothing else on
+  screen; the log ends at `[vi] paused: … (game.pause_unfocused)` and `[ax] muted`: the game froze. The fallback now
+  counts Wine's desktop window as "nothing in front" (game and launcher pad). Reproduced locally under Wine 9.0 with
+  a helper that puts the desktop window in front at 25 s: the build before this change paused at frame ~1200 and never
+  resumed; with it the race runs on (frame 3601) and the log says `[vi] focus on (… "#32769", another process): Wine
+  fallback`. Focus lines now also note a change between "our window in front" and "focused by the fallback".
+- **Black screen after the Windows key (Batocera, same box):** the Windows key showed Wine's desktop (`focus off …
+  "#32769"`, paused, muted); after Alt+Tab the log says `focus on (… none): Wine fallback`, `resumed after 11.3 s`,
+  sound back, but the picture stayed black: the game counted as focused again, yet its window was never brought back
+  in front (Wine still reported no foreground window). Fix: when the game turns focused through the Wine fallback
+  after its window had been in front, it restores the window if minimised, shows it, puts it on top and asks for the
+  focus, once per change (20 a run at most; never for test windows), logging `[vi] raised the window (Wine fallback):
+  it was minimised|shown|hidden; focus request granted|refused, foreground now ours|not ours`. Reproduced under Wine
+  9.0 with a helper that hides the game window and puts the desktop window in front: before, the game ran on with its
+  window hidden for good (sound, no picture); now `raised the window …: it was hidden; … foreground now ours` and the
+  window is back. A window that is really minimised (iconic) still pauses until it is restored (Alt+Tab under a
+  window manager restores it; then the raise runs as the pause ends). Not done here: the launcher's own hand-off
+  after "Quit to launcher" (batocera-m1 lane).
+- Trade-off: under Wine on a normal Linux desktop, switching to a non-Wine program may also show as no foreground or
+  as the desktop window, so pause/mute in the background won't kick in there. The game keeps running instead of
+  freezing for good.
 
 ### 1b. Every host-side delete leaked under Wine (HIGH; found by running under Wine 9.0)
 - **Evidence:** `runtime/crash.cpp` `port_host_free` (called by the game's `operator delete` for every pointer outside
