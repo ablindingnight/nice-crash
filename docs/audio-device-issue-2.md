@@ -80,3 +80,13 @@ warnings). The device list showed **why issue 2 happened**: Batocera's Wine name
 first device, the analog speakers: no sound on the TV whatever was chosen. A cut name several devices share is now
 treated as "choose again" (system default meanwhile, logged, the launcher says "(several devices)") instead of
 picking the first.
+
+### HDMI on a TV (same box, Samsung TV on HDMI)
+- With the TV attached, Wine lists the HDMI output by the TV's name: "Speakers (Out: HDA Intel PCH - SAMSUNG)". A
+  saved "HDMI 0" was then "not found" and the game used the system default, as designed.
+- PipeWire only had "Built-in Audio Analog Stereo" (card profile analog-only), so sound sent to the HDMI device
+  went nowhere, and Batocera's Audio output menu offered only "auto" and analog. After
+  `pactl set-card-profile alsa_card.pci-0000_00_1f.3 output:hdmi-stereo+input:analog-stereo` the sink was
+  "Built-in Audio Digital Stereo (HDMI)", the reporter's device, and the game on "System default" played on the TV.
+- Latency: about 1 s from button to sound through winepulse; `PULSE_LATENCY_MSEC=60` (autorun.cmd ENV= line) made
+  it "passable". Our own buffering is 4 x 32 ms.
