@@ -27,6 +27,10 @@
 #include "savebackup.h"
 #include "ui.h"
 
+#ifndef LAUNCHER_BUILD_TAG
+#define LAUNCHER_BUILD_TAG ""  // build.sh: "+<commit>" for builds made after the version's release tag
+#endif
+
 using namespace ui;
 using tasks::State;
 
@@ -47,6 +51,7 @@ struct App {
     std::vector<tasks::Candidate> cands, extra;   // extra: folders the player picked or dropped
     int candSel = 0;
     bool scanStarted = false;
+    bool scanPending = false, discMoved = false;  // the search is still running; the player has moved the highlight
     bool showDumpHelp = false;
     // first run
     bool showDetails = false;
@@ -155,7 +160,7 @@ void TitleBar() {
     float L = g.viewL, R = g.viewR;
     Star(L + 28 + 8, 26, 8, col::gold);
     float w = Text(L"NICE CRASH", F_DISPLAY, 15, L + 52, 18, col::fg, LEFT, 0.14f);
-    Text(L"launcher " LAUNCHER_VERSION, F_MONO, 12, L + 52 + w + 14, 19, col::dim);
+    Text(L"launcher " LAUNCHER_VERSION LAUNCHER_BUILD_TAG, F_MONO, 12, L + 52 + w + 14, 19, col::dim);
     const char* icons[3] = {"gear", "min", "close"};
     RECT* rects[3] = {&A.tbGear, &A.tbMin, &A.tbClose};
     for (int i = 0; i < 3; i++) {
@@ -713,6 +718,18 @@ void DiscScreen() {
     A.cands = cands;
     if (A.candSel >= (int)cands.size()) A.candSel = 0;
 
+    // Left and Right step through the buttons too: two sit side by side here, and a D-pad player tries them.
+    if ((g.in.left || g.in.right) && g.prevFocusCount > 0)
+        g.focus = (g.focus + (g.in.right ? 1 : g.prevFocusCount - 1)) % g.prevFocusCount;
+    // The search finishes after the screen opens: put the highlight on what it found, unless the player has moved it.
+    if (g.in.up || g.in.dn || g.in.left || g.in.right) A.discMoved = true;
+    if (tasks::DiscScanRunning()) {
+        A.scanPending = true;
+    } else if (A.scanPending) {
+        A.scanPending = false;
+        if (!A.discMoved && !cands.empty()) g.focus = A.candSel = 0;
+    }
+
     float x = 96, y = 84, colW = 1088 - 330 - 48;
     Eyebrow(A.st.haveDump ? L"Choose your disc" : L"First run \u00B7 choose your disc", x, y);
     float hs = 52;
@@ -780,6 +797,7 @@ void DiscScreen() {
         cy += 70;
     }
     // Drop zone.
+    int pickIdx = 0;
     {
         float dy = cy + 6, dh = 66;
         Gdiplus::Pen pen(Alpha(col::tilt, 0.45f), 2);
@@ -791,12 +809,12 @@ void DiscScreen() {
         g.g->DrawPath(&pen, &p);
         Icon("folder", x + 18, dy + 20, 26, col::tilt, 1.8f);
         bool own = OwnPicker();
+        pickIdx = g.focusCount;
         Text(own ? L"Choose your disc image or dump folder" : L"Drop your disc image or dump folder here", F_BODY_SEMI, 15,
              x + 60, dy + 14, col::fg);
         Text(L".iso, .rvz, .wbfs and more, or a folder from Dolphin's Extract.", F_BODY, 13, x + 60, dy + 36, col::dim);
         if (own) {
             float ow = TextWidth(L"BROWSE\u2026", F_DISPLAY, 17, 0.12f) + 52;
-            if (cands.empty()) DefaultFocus(g.focusCount);
             if (Button2(L"Browse\u2026", x + colW - ow - 16, dy + 11))
                 Browse(false, L"Find your Excite Truck disc", DiscStartDir(), [](const std::string& p) { AddPickedFolder(p); });
         } else {
@@ -839,12 +857,6 @@ void DiscScreen() {
     }
     // Footer.
     float fy = 720 - 40 - 62;
-    float lw;
-    if (Link(A.showDumpHelp ? L"What we look for" : L"How do I dump my disc?", x, fy + 18, 15, col::tilt, true, &lw))
-        A.showDumpHelp = !A.showDumpHelp;
-    if (A.st.haveDump && A.st.dump.verified) {
-        if (Link(L"Back", x + lw + 32, fy + 18, 15, col::dim, false)) Go(HOME);
-    }
     bool ok = !cands.empty() && cands[A.candSel].kind == 0;
     float pbx = 96 + 1088 - 260;
     {
@@ -852,11 +864,12 @@ void DiscScreen() {
         Key(L"\u2191", kx, fy + 20, &kw);
         Key(L"\u2193", kx + kw + 4, fy + 20, &kw);
         Text(L"choose", F_BODY_SEMI, 12, kx + 56, fy + 23, col::dim);
-        Key(g_padLast ? L"A" : L"ENTER", kx + 104, fy + 20, &kw);
+        Key(g_padLast ? L"START" : L"ENTER", kx + 104, fy + 20, &kw);
         Text(L"continue", F_BODY_SEMI, 12, kx + 104 + kw + 6, fy + 23, col::dim);
     }
-    int pi = g.focusCount;
-    if (PlayButton(L"CONTINUE", pbx, fy, 260, 62, true, true)) {
+    bool go = PlayButton(L"CONTINUE", pbx, fy, 260, 62, true, true);
+    if (!go && g.in.start && !g.consumed) go = g.consumed = true;  // Start continues from anywhere on this screen
+    if (go) {
         if (ok) {
             Settings_Set("launcher.dump_path", cands[A.candSel].info.path.c_str());
             A.st = tasks::Refresh();
@@ -867,7 +880,13 @@ void DiscScreen() {
                             : L"That folder can't be used. Pick one marked Ready.");
     }
     if (!ok) FillRound(pbx - 14, fy - 2, 290, 66, 8, Alpha(col::skyMid, 0.45f));  // dim when there's nothing to continue with
-    DefaultFocus(firstIdx >= 0 ? firstIdx : pi);
+    float lw;
+    if (Link(A.showDumpHelp ? L"What we look for" : L"How do I dump my disc?", x, fy + 18, 15, col::tilt, true, &lw))
+        A.showDumpHelp = !A.showDumpHelp;
+    if (A.st.haveDump && A.st.dump.verified) {
+        if (Link(L"Back", x + lw + 32, fy + 18, 15, col::dim, false)) Go(HOME);
+    }
+    DefaultFocus(firstIdx >= 0 ? firstIdx : pickIdx);
     if (g.in.back && !g.consumed && A.st.haveDump && A.st.dump.verified) { g.consumed = true; Go(HOME); }
 }
 
@@ -2305,16 +2324,24 @@ LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_ERASEBKGND:
         return 1;
-    case WM_MOUSEMOVE:
-        g_in.mx = (short)LOWORD(lp);
-        g_in.my = (short)HIWORD(lp);
-        g_in.moved = true;
+    case WM_MOUSEMOVE: {
+        static int lastX, lastY;
+        static bool seen;
+        int mx = (short)LOWORD(lp), my = (short)HIWORD(lp);
+        // Under Wine the pointer's first report is not a movement, and would hide the pad highlight shown at start.
+        if (!OwnPicker() || (seen && (mx != lastX || my != lastY))) g_in.moved = true;
+        seen = true;
+        lastX = mx;
+        lastY = my;
+        g_in.mx = (float)mx;
+        g_in.my = (float)my;
         if (!g_mouseTracked) {
             TRACKMOUSEEVENT t{sizeof t, TME_LEAVE, hw, 0};
             TrackMouseEvent(&t);
             g_mouseTracked = true;
         }
         return 0;
+    }
     case WM_MOUSELEAVE:
         g_mouseTracked = false;
         if (!g_in.down) g_in.mx = g_in.my = -10000;
@@ -2641,6 +2668,7 @@ int LauncherMain(bool play) {
                     PROJECT_NAME, MB_ICONERROR);
         return 1;
     }
+    g.focusVisible = OwnPicker();  // pad players see where they are before the first press
     tasks::MigrateLegacyData();  // older builds kept the game data next to the settings
     A.st = tasks::Refresh();
     if (!A.st.haveDump) A.screen = DISC;
