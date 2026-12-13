@@ -44,7 +44,7 @@
     (templates inside extern "C" 18 files, extern "C"/C++ linkage mismatches 16, rvalue-to-reference calls 19,
     switch jumps over initialised locals 4, conflicting prototypes 5, Bink/unk_8020F3B4 C files ...). 21 of them are
     on the boot path.
-  - Tooling note: run zig with a working directory outside %LOCALAPPDATA%'s parent. From C:\Users\theop\AppData it
+  - Tooling note: run zig with a working directory outside %LOCALAPPDATA%'s parent. From C:\Users\<you>\AppData it
     writes relative cache paths ("Local\zig\...") and fails with "failed to rename ... FileNotFound" (30 s/unit);
     from port/ a unit takes 0.1-0.5 s.
 

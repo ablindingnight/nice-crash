@@ -63,17 +63,16 @@ to frame 4000 with STATECHECK: 0 differences. 70 s race with the device open: fi
 **Not verified:** anything under Wine/Proton or on Batocera. We can't run it here, so whether the reporter's silence
 is fixed depends on which of the cases above it is. The new log lines will say.
 
-## Under Wine (WSL2 + Wine 9.0 + WSLg PulseAudio, run by the Wine audit session)
+## Under Wine (WSL2 + Wine 9.0 + WSLg PulseAudio)
 Device list, 32 kHz open, forced 48 kHz and the "32 kHz refused" fallback all worked (error 32 logged, then 48 kHz).
 But in each 65 s run there were 20-38 "queued: skipped" lines and 1-2 "output lost: reopening" (each recovered).
 They happen while the game holds 60 fps and its audio clock is exact, so the sink takes data too slowly or in bursts.
 WSLg's PulseAudio goes over RDP, so this may not happen on a real Batocera HDMI sink: the device clock line above
-will show it on the ASUS/Batocera test. If it does happen there, the fix (more or larger buffers under Wine, or
+will show it on a real Batocera test. If it does happen there, the fix (more or larger buffers under Wine, or
 following the device's clock instead of skipping) changes latency and CPU wakeups: see docs/compat-vs-perf.md.
-Full lines: side-session notes, wine-audio-run.md.
 
-## Real Batocera (2026-12-13, Theo's ASUS X705UDR, Batocera 44, Wine 11.17, Intel UHD 620)
-The tester build (test/tester-build) played sound on the system default (32 kHz, out peak 13707, no device clock
+## Real Batocera (2026-12-13, a tester's laptop: Intel UHD 620 + GTX 1050, Batocera 44, Wine 11.17)
+A test build played sound on the system default (32 kHz, out peak 13707, no device clock
 warnings). The device list showed **why issue 2 happened**: Batocera's Wine names its outputs
 "Speakers (Out: HDA Intel PCH - ALC256 Analog)" and "... - HDMI 0/1/2". Cut to 31 characters, all four are
 "Speakers (Out: HDA Intel PCH - ". v0.4.1 saved that cut name for an HDMI choice, and matching it picked the
@@ -81,8 +80,8 @@ first device, the analog speakers: no sound on the TV whatever was chosen. A cut
 treated as "choose again" (system default meanwhile, logged, the launcher says "(several devices)") instead of
 picking the first.
 
-### HDMI on a TV (same box, Samsung TV on HDMI)
-- With the TV attached, Wine lists the HDMI output by the TV's name: "Speakers (Out: HDA Intel PCH - SAMSUNG)". A
+### HDMI on a TV (same laptop, a TV on HDMI)
+- With the TV attached, Wine lists the HDMI output by the TV's name: "Speakers (Out: HDA Intel PCH - <TV brand>)". A
   saved "HDMI 0" was then "not found" and the game used the system default, as designed.
 - PipeWire only had "Built-in Audio Analog Stereo" (card profile analog-only), so sound sent to the HDMI device
   went nowhere, and Batocera's Audio output menu offered only "auto" and analog. After

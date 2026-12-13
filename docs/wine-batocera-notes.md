@@ -71,7 +71,7 @@ Nothing here was run under Wine: there is no Wine on the dev PC (see "Testing un
   itself on a display change).
   Later finding: on that laptop (Intel UHD 620 + GTX 1050) Batocera switched to the NVIDIA 580 driver as the PRIME
   primary GPU after the HDMI plug and a reboot, and from then even Batocera's own menu was black with no game
-  running. So the TV black screen was at least partly Batocera's hybrid-GPU switch (Theo set `nvidia-driver=false`).
+  running. So the TV black screen was at least partly Batocera's hybrid-GPU switch (the tester set `nvidia-driver=false`).
   The display-change handling stays (right for a real hot-plug), but it is unproven until a single-GPU test.
 - **Batocera runs only (review, 2026-12-13):** the fallback (no foreground / Wine's desktop window / focus never
   arrived = focused) and the window raise first applied to every Wine run, so on a normal Linux desktop (Steam Deck
@@ -86,11 +86,8 @@ Nothing here was run under Wine: there is no Wine on the dev PC (see "Testing un
   Checked under Wine 9.0 with the hide-the-window helper: without the flag the game logs `focus off (… none)` and
   pauses, no raise; with `NICECRASH_STARTED_BY_PLAY=1` the fallback and the raise work as before; from a scratch
   `nc.pc\build\` folder: `focus fallback on (a Batocera .pc folder)`. Windows: race to frame 4200, checkers 0.
-  **At merge with feat/batocera-m1** (agreed with that session): `lib/kiosk.h` stays the one test; delete
-  `portcfg::Kiosk()` (31c386d, no callers) and have portconfig use `kiosk::UnderWine()`. To decide then:
-  portconfig's `FindPortableRoot` also honours `NICECRASH_PORTABLE=0|1`, which `kiosk::Active` ignores
-  (`NICECRASH_KIOSK=0|1` overrides it instead); either make kiosk.h honour NICECRASH_PORTABLE too or leave the two
-  switches separate (one for where saves live, one for the focus workarounds).
+  **Merged (v0.4.3):** `lib/kiosk.h` is the one test; the unused `portcfg::Kiosk()` was removed. The two switches
+  stay separate: `NICECRASH_PORTABLE=0|1` for where saves live, `NICECRASH_KIOSK=0|1` for the focus workarounds.
 
 ### 1b. Every host-side delete leaked under Wine (HIGH; found by running under Wine 9.0)
 - **Evidence:** `runtime/crash.cpp` `port_host_free` (called by the game's `operator delete` for every pointer outside
@@ -204,10 +201,10 @@ Nothing here was run under Wine: there is no Wine on the dev PC (see "Testing un
 4. Graphics: try the Low preset; report the fps (Esc > System > Measure performance).
 5. Two pads (if they have them): does player 2 appear only once in Controls > Controllers?
 
-## Testing under Wine locally (done 2026-12-13, with Theo's OK)
+## Testing under Wine locally (done 2026-12-13)
 Setup: WSL2 Ubuntu 24.04, Ubuntu's Wine 9.0 (`wine wine64 wine32:i386`, plus `libgl1:i386 libglx-mesa0:i386
 libgl1-mesa-dri:i386` for the 32-bit game), Xvfb `:99` with **no window manager** (the Batocera case; nothing shows
-on the Windows desktop), a fresh prefix `~/nc-wine` with drive `K:` -> `/mnt/c`. Mesa there is **llvmpipe**
+on the Windows desktop), a fresh prefix with drive `K:` -> `/mnt/c`. Mesa there is **llvmpipe**
 (software), not Intel iris, so speed says nothing about the N100. Scripts (scratch, not in the repo): the game is
 run with `EXCITE_TRUCK_DISC`, `NICECRASH_DOL`, `NICECRASH_SETTINGS_FILE`, `NICECRASH_NAND` (scratch copies),
 `NICECRASH_MUTE=1`, `NICECRASH_LAUNCHED=1` (focus pause and mute active), `NICECRASH_INPUT`/`AUTOPILOT` (Mexico race),
@@ -224,10 +221,10 @@ Results:
 - **v0.4.1's launcher:** crashes after its window appears (finding 1c). This branch's launcher: runs, renders right.
 - **No 32-bit GL installed:** the game logs `[vi] no OpenGL 3.0 driver (OpenGL none, none)` and shows its message box
   (exit 93 once dismissed): graceful.
-- **Audio** (fix/audio-device-2's build, for the audio session, master volume 0): WSLg's PulseAudio works through
-  Wine (`PulseAudio Output`, `RDP Sink`); details in that session's notes, not on this branch.
+- **Audio** (fix/audio-device-2's build, master volume 0): WSLg's PulseAudio works through
+  Wine (`PulseAudio Output`, `RDP Sink`); details in docs/audio-device-issue-2.md.
 - One Windows check run of the `wine3` build ended early (exit 0xFFFFFFFF at the menu movie, about frame 900, no crash
-  line): another session's test script force-stopped every NiceCrashGame.exe by name at that moment (it told us so).
+  line): a separate test script force-stopped every NiceCrashGame.exe by name at that moment.
   Not a bug; the rerun passed the whole race with all checkers at 0.
 
 Not covered locally: Intel iris speed, Proton (vs plain Wine), real pads through winebus/SDL, HDMI audio, a TV's
