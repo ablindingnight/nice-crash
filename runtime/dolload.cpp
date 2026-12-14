@@ -55,6 +55,30 @@ static void Swap(unsigned char* p, int n) {
     }
 }
 
+// Started on its own (a game launcher's catalog naming NiceCrashGame.exe, a shortcut to it) before the disc is set
+// up: open the launcher beside it instead, which sets the disc up and then starts the game, and wait for it, so the
+// game launcher sees one session from start to end. Not when the launcher started us (NICECRASH_LAUNCHED).
+static void HandToLauncher() {
+    if (getenv("NICECRASH_LAUNCHED") || getenv("NICECRASH_DOL") || getenv("NICECRASH_HIDEWINDOW")) return;
+    wchar_t exe[MAX_PATH * 2];
+    DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH * 2);
+    if (!n || n >= MAX_PATH * 2) return;
+    std::wstring dir(exe, n);
+    dir.resize(dir.find_last_of(L"\\/") + 1);
+    std::wstring launcher = dir + L"NiceCrash.exe";
+    if (GetFileAttributesW(launcher.c_str()) == INVALID_FILE_ATTRIBUTES) return;
+    std::wstring cmd = L"\"" + launcher + L"\" --play";
+    STARTUPINFOW si{sizeof si};
+    PROCESS_INFORMATION pi{};
+    fprintf(stderr, "[dol] the disc isn't set up yet: opening the launcher (NiceCrash.exe) to set it up\n");
+    if (!CreateProcessW(launcher.c_str(), &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi)) return;
+    CloseHandle(pi.hThread);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 0;
+    GetExitCodeProcess(pi.hProcess, &code);
+    ExitProcess(code);
+}
+
 __attribute__((constructor(104))) static void LoadDolData() {
     std::string path;
     portcfg::Values v;
@@ -62,6 +86,7 @@ __attribute__((constructor(104))) static void LoadDolData() {
     if (const char* e = getenv("NICECRASH_DOL")) path = e;
     FILE* f = path.empty() ? nullptr : fopen(path.c_str(), "rb");
     if (!f) {
+        HandToLauncher();
         fprintf(stderr, "[dol] cannot open main.dol (%s): run build/import.exe on your disc first\n", path.c_str());
         exit(94);
     }

@@ -6,7 +6,7 @@ The package holds NO Nintendo data: the tester's own disc is imported on their P
 from the decomp source at the pinned commit plus the port source. What goes in:
 
   NiceCrash/
-    Start Nice Crash.cmd       opens build\\NiceCrash.exe
+    Nice Crash.exe             opens build\\NiceCrash.exe (host/src/starter.cpp)
     README.txt                 the tester's steps
     LICENSES/                  every third-party licence
     build/NiceCrash.exe        launcher (+ import.exe, enhance.exe), compiled now from this checkout
@@ -20,7 +20,7 @@ from the decomp source at the pinned commit plus the port source. What goes in:
 --prebuilt (2026-11-23) ships the game ready-made instead, a few MB, no first-run build:
 
   NiceCrash/
-    Start Nice Crash.cmd, autorun.cmd (Batocera), recomplauncher.json (game launchers), README.txt (README_PREBUILT.txt), LICENSES/ (+ the runtime libraries zig links in)
+    Nice Crash.exe, autorun.cmd (Batocera), recomplauncher.json (game launchers), README.txt (README_PREBUILT.txt), LICENSES/ (+ the runtime libraries zig links in)
     build/NiceCrash.exe, import.exe, enhance.exe, NiceCrashGame.exe, build_info.txt (port commit, decomp pin)
     build/fonts/               the launcher's fonts (SIL OFL)
     build/tools/dtk/, build/tools/realesrgan/   as above; no zig, no Python, no source
@@ -31,7 +31,7 @@ from the decomp source at the pinned commit plus the port source. What goes in:
 After assembling, tools/package/scan_package.py checks the folder for anything from the disc or main.dol; the
 script fails if it finds any. --dol/--disc give it the developer's own dump to compare against (read only).
 """
-import argparse, glob, os, shutil, subprocess, sys, zipfile
+import argparse, glob, os, re, shutil, subprocess, sys, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PORT = os.path.normpath(os.path.join(HERE, '..', '..'))
@@ -100,7 +100,7 @@ def build_launcher():
         sys.exit('make_package: build.sh failed:\n' + r.stdout[-3000:] + r.stderr[-3000:])
     for p in glob.glob(os.path.join(out, '*.pdb')) + glob.glob(os.path.join(out, '*.res')):
         os.remove(p)
-    log('launcher           NiceCrash.exe, import.exe, enhance.exe')
+    log('launcher           NiceCrash.exe, import.exe, enhance.exe, NiceCrashStart.exe')
 
 
 def find_zig_dir():
@@ -196,8 +196,9 @@ def prebuilt_extras():
 def top_files(prebuilt=False):
     shutil.copy2(os.path.join(HERE, 'README_PREBUILT.txt' if prebuilt else 'README_TESTER.txt'),
                  os.path.join(PKG, 'README.txt'))
-    with open(os.path.join(PKG, 'Start Nice Crash.cmd'), 'w', newline='\r\n') as f:
-        f.write('@echo off\nstart "" "%~dp0build\\NiceCrash.exe"\n')
+    # "Nice Crash.exe" (host/src/starter.cpp) starts build\NiceCrash.exe: the one program at the top, for players and for
+    # game launchers that guess what to start (they took the old "Start Nice Crash.cmd", which failed under Wine).
+    os.replace(os.path.join(PKG, 'build', 'NiceCrashStart.exe'), os.path.join(PKG, 'Nice Crash.exe'))
     # Batocera: rename the folder to NiceCrash.pc and its Windows system runs this (LF line ends required).
     # DRI_PRIME=0: on a hybrid laptop Batocera exports PRIME variables and Mesa then renders on the discrete GPU
     # (nouveau: very choppy, crackling sound); this keeps the main one.
@@ -220,7 +221,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--python-zip', help='python-3.x.y-embed-amd64.zip from python.org')
     ap.add_argument('--no-upscaler', action='store_true')
-    ap.add_argument('--zip', action='store_true', help='also write build/package/NiceCrash-<date>-<commit>.zip')
+    ap.add_argument('--zip', action='store_true', help='also write build/package/NiceCrash-<tag>-windows-x64.zip')
     ap.add_argument('--dol', help='your own main.dol, for the scan (read only)')
     ap.add_argument('--disc', help='your own extracted disc folder (DATA), for the scan (read only)')
     ap.add_argument('--prebuilt', action='store_true',
@@ -259,8 +260,15 @@ def main():
         import datetime
         head = subprocess.run(['git', '-C', PORT, 'rev-parse', '--short=7', 'HEAD'], capture_output=True,
                               text=True).stdout.strip()
-        # date + port commit: a tester's bug report names the exact build
-        zp = os.path.join(OUT, 'NiceCrash-%s-%s.zip' % (datetime.date.today().isoformat(), head))
+        # NiceCrash-<release tag>-windows-x64.zip, or NiceCrash-v<version>-<commit>-windows-x64.zip for a test build:
+        # one pattern (NiceCrash-*-windows-x64.zip) for every release, which game launchers' catalogs pick the download
+        # by, and the version in the name (build/build_info.txt has the exact commits).
+        tag = subprocess.run(['git', '-C', PORT, 'describe', '--tags', '--exact-match', 'HEAD'], capture_output=True,
+                             text=True).stdout.strip()
+        if not tag:
+            ver = re.search(r'#define NICECRASH_VERSION "([^"]+)"', open(os.path.join(PORT, 'lib', 'project.h')).read())
+            tag = 'v%s-%s' % (ver.group(1) if ver else datetime.date.today().isoformat(), head)
+        zp = os.path.join(OUT, 'NiceCrash-%s-windows-x64.zip' % tag)
         if os.path.exists(zp):
             os.remove(zp)
         with zipfile.ZipFile(zp, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as z:

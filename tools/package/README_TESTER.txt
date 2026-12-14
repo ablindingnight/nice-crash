@@ -16,7 +16,7 @@ WHAT YOU NEED
 
 FIRST RUN (about 5 to 15 minutes, once)
   1. Unzip this folder somewhere with a short path, for example C:\Games\NiceCrash. Don't run it from inside the zip.
-  2. Double-click "Start Nice Crash.cmd" (or build\NiceCrash.exe).
+  2. Double-click "Nice Crash.exe" (or build\NiceCrash.exe).
      Windows SmartScreen may warn that the app is unrecognised: click "More info", then "Run anyway".
   3. The launcher asks for your game: drag your disc image (or the extracted folder) onto the window, or pick it.
   4. It checks that it is the retail USA disc, unpacks it, indexes the files and then BUILDS the game on your PC.

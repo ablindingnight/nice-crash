@@ -48,7 +48,7 @@ driven by hand, an `.rvz` image, another PC.
 
 | Path | What | Source | Licence |
 | --- | --- | --- | --- |
-| `Start Nice Crash.cmd`, `README.txt` | starts `build\NiceCrash.exe`; the tester's steps | this repo | ours |
+| `Nice Crash.exe`, `README.txt` | starts `build\NiceCrash.exe` (host/src/starter.cpp); the tester's steps | this repo | ours |
 | `build/NiceCrash.exe`, `import.exe`, `enhance.exe` | launcher, dump importer, movie encoder | compiled by `build.sh` at package time | ours (unpublished) |
 | `sdk/ runtime/ shim/ lib/ patches/ assets/ tools/gametrial/` | the port source the build needs, as committed at HEAD (other sessions' uncommitted edits never ship) | this repo | ours |
 | `assets/fonts/` | Barlow, Barlow Condensed, JetBrains Mono | Google Fonts | SIL OFL 1.1 |
@@ -73,7 +73,7 @@ docs and investigations, `host/` (the launcher ships compiled). `--no-upscaler` 
 ## Steps on the tester's side
 
 1. Unzip anywhere with a short path (e.g. `C:\Games\NiceCrash`).
-2. Run `Start Nice Crash.cmd` (SmartScreen: More info → Run anyway; the exes are unsigned).
+2. Run `Nice Crash.exe` (SmartScreen: More info → Run anyway; the exes are unsigned).
 3. Drop the disc image on the launcher. The checklist: find → check it's a retail disc (USA, Europe or Japan) → bundled tools → source →
    unpack and index → **build** → ready. Then PLAY.
 4. Problems: Logs page → Save report, and send the folder. Error logs are on by default in this phase
@@ -118,7 +118,7 @@ it). A snippet for the bottom of the page:
   <p>A PC build of Excite Truck made from the decompilation. It contains no game data: you need your own
      Excite Truck disc (Wii, USA) dumped to an .iso or .rvz. The game is built on your PC the first time you run it.</p>
   <p><a href="downloads/NiceCrash-YYYY-MM-DD.zip">Download NiceCrash-YYYY-MM-DD.zip</a> (~160 MB, Windows 10/11 64-bit)</p>
-  <p>Unzip, run "Start Nice Crash.cmd", drop your disc image on the window. Read README.txt first.</p>
+  <p>Unzip, run "Nice Crash.exe", drop your disc image on the window. Read README.txt first.</p>
 </section>
 ```
 
@@ -137,7 +137,7 @@ python -I tools/package/make_package.py --dol "<your main.dol>" --disc "<your ex
 
 The Python embeddable zip is read from `build/package-cache/python-*-embed-amd64.zip` (download it from python.org
 once; without it the package has no Python and the tester needs Python 3.11+ on PATH). `--dol`/`--disc` are only
-read, to compare against. `--zip` writes `build/package/NiceCrash-<date>-<port commit>.zip`.
+read, to compare against. `--zip` writes `build/package/NiceCrash-<release tag>-windows-x64.zip` (a test build: `NiceCrash-v<version>-<commit>-windows-x64.zip`).
 
 ## What the launcher does on a clean PC
 

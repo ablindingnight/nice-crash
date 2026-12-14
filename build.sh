@@ -31,3 +31,7 @@ cxx -DLAUNCHER_BUILD_TAG="\"$TAG\"" -o "$B/NiceCrash.exe" "$H/main.cpp" "$H/view
   "$H/launcher/tasks.cpp" "$H/launcher/browse.cpp" "$H/launcher/truckrun.cpp" "$H/launcher/update.cpp" "$B/nicecrash.res" -lwinhttp -lopengl32 -lgdi32 -luser32 -lgdiplus -lole32 -lshell32 -lwinmm \
   -Wl,--subsystem,windows
 echo "built $B/NiceCrash.exe"
+# "Nice Crash.exe" for the top of the release folder: starts build\NiceCrash.exe (host/src/starter.cpp).
+"$Z" c++ -target x86_64-windows-gnu -std=c++17 -O2 -municode -o "$B/NiceCrashStart.exe" "$H/starter.cpp" "$B/nicecrash.res" \
+  -Wl,--subsystem,windows
+echo "built $B/NiceCrashStart.exe"

@@ -38,8 +38,8 @@ static const std::string& Root() {
             // Started by double-clicking the game's exe instead of the launcher: say what to do instead of vanishing.
             if (!getenv("NICECRASH_LAUNCHED") && !getenv("NICECRASH_HIDEWINDOW"))
                 MessageBoxA(nullptr,
-                            "The game hasn't been set up yet.\n\nStart " PROJECT_NAME " with NiceCrash.exe (or "
-                            "Start Nice Crash.cmd) and give it your Excite Truck disc image first.",
+                            "The game hasn't been set up yet.\n\nStart " PROJECT_NAME " with Nice Crash.exe (or "
+                            "build\\NiceCrash.exe) and give it your Excite Truck disc image first.",
                             PROJECT_NAME, MB_OK | MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND);
             exit(95);
         }
