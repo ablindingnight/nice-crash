@@ -59,3 +59,18 @@ the N100 report: Low preset (480 lines, no MSAA, game filters).
   shadow copies are loaded straight back as textures by the GPU (glare.cpp DrawGlare, gx.cpp DrawShadowAlphaBuffer)
   and the sky blend reads disc textures (cenvmap.cpp imapN.tex), so this is likely Dolphin's texture cache needing
   the RAM image for a reinterpreted copy; our renderer finds copies by address.
+
+### Where the render thread's time goes (profiler with callers, stand-in, race, 2026-12-13)
+
+- About 31% of the render thread is waiting for work (the frame's commands not yet sent), so in busy scenes the two
+  threads take turns more than they overlap: the game waits for each frame's drawing before the next (FinishGxFrame
+  waits for draw done, as on the Wii).
+- Busy time: vertex work ~36% (fastv::Vertices 21%, ReadN 5%, CPU lighting 6.5%, memcpy into the stream 3.5%), GL
+  driver ~14% (from present 4.5%, BindTexMap's binds and parameters 4%, draws ~2%), FIFO interpretation ~2%, texture
+  checksums ~2% (about 210 textures and 5 MB checked a frame; almost nothing is re-uploaded except the sky blend).
+- Batching already merges draws: 22-37k GX draws become 570-1900 GL draws, through a persistent mapped vertex ring.
+  Draw merging, Dolphin's first trick, is in place.
+- Dolphin's remaining trick, transform and lighting on the GPU, would remove the CPU lighting and part of the vertex
+  work, but GX changes matrices between most of those 22-37k draws: done naively it would split the batches (Dolphin
+  itself flushes on matrix writes). It needs matrices streamed per vertex. The other route is spreading the vertex
+  work over the idle cores (the N100 has four; two are mostly idle).
