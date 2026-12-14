@@ -1,8 +1,8 @@
 // Nice Crash launcher (handoff step 7, design NICE_CRASH_UI_DESIGN.md section 3, mockups/launcher_home.html).
 // Screens: Home, the disc picker, the first-run checklist and Settings (Game files, Display, Graphics, Audio,
 // Controls, Language, Builds, Logs, About). Starts build/NiceCrashGame.exe with the chosen settings.
-// Pad first, mouse welcome: arrows/D-pad move, Enter/A acts, Esc/B goes back, Q E / LB RB switch pages,
-// Start plays, Y opens Settings.
+// Pad first, mouse welcome: arrows/D-pad move, Enter/A acts, Esc/B goes back, Q E / LB RB switch pages (in
+// Settings also Left/Right on a row without a value), Start plays, Y opens Settings.
 #include "launcher.h"
 #include "browse.h"
 #include <shellapi.h>
@@ -1648,6 +1648,7 @@ void BindRow(int a) {
     if (Focused(idx) && !g.consumed && !g_cap.on) {
         if (g.in.left) g_bindCol = 0;
         if (g.in.right) g_bindCol = 1;
+        if (g.in.left || g.in.right) g.consumed = true;
     }
     for (int c = 0; c < 2; c++) {
         const bool pad = c == 1, lock = pad && fixed;
@@ -2006,6 +2007,10 @@ void SettingsScreen() {
 
     if (g.in.prevTab && !g.consumed) { g.consumed = true; GoPage(A.page - 1); }
     if (g.in.nextTab && !g.consumed) { g.consumed = true; GoPage(A.page + 1); }
+    // D-pad or arrow keys: Left/Right switch pages too, on rows that don't use them (buttons, links, empty pages).
+    // Rows with a value (choices, sliders, toggles, the key columns) take them first.
+    if (g.in.left && !g.consumed) { g.consumed = true; GoPage(A.page - 1); }
+    if (g.in.right && !g.consumed) { g.consumed = true; GoPage(A.page + 1); }
     if ((g.in.back || g.in.rclick) && !g.consumed) { g.consumed = true; Go(HOME); }
 }
 
@@ -2637,7 +2642,16 @@ int LauncherShot(const std::string& which, const std::string& out, int w, int h)
     if (const char* e = getenv("NICECRASH_UISHOT_KEY")) WndProc(nullptr, WM_KEYDOWN, strtoul(e, nullptr, 16), 1);
     for (int i = 0; i < 40; i++) {  // a few frames, so async work (the disc search) can land
         Gdiplus::Graphics gr(BB.dc);
-        Frame(&gr, w, h, in);
+        // The key above reaches the screen as the window's loop hands it over: after the screen's settling frame.
+        Input fin = in;
+        bool settling = A.resetFocus || A.pendingFocus;
+        A.resetFocus = settling;
+        A.pendingFocus = false;
+        if (!settling && !g_nav.empty()) {
+            ApplyNav(fin, g_nav.front());
+            g_nav.erase(g_nav.begin());
+        }
+        Frame(&gr, w, h, fin);
         if (A.screen == DISC && tasks::DiscScanRunning()) Sleep(100);
         else if (i > 2) break;
     }

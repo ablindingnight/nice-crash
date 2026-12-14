@@ -720,12 +720,13 @@ static bool StepValue(int idx, int* sel, int n, bool wrap) {
     if (!Focused(idx) || g.consumed) return false;
     int d = (g.in.right ? 1 : 0) - (g.in.left ? 1 : 0);
     if (!d) return false;
+    // Taken even at the first or last choice: Left/Right on a row without a value switch settings pages.
+    g.consumed = true;
     int v = *sel + d;
     if (wrap) v = (v + n) % n;
     v = std::max(0, std::min(n - 1, v));
     if (v == *sel) return false;
     *sel = v;
-    g.consumed = true;
     return true;
 }
 
