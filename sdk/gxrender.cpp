@@ -366,6 +366,8 @@ int UploadGameMips(int fmt, const u8* src, size_t bytes, int w, int h, u32 mode1
 }
 
 // Bind texture map `m` (0-7) from the BP registers. Returns false when there is nothing usable.
+static unsigned g_nTexUp, g_nTexSum, g_nTexBind;  // textures decoded and uploaded, checksummed, bound (the same)
+static size_t g_texUpBytes, g_texSumBytes;  // per display frame (NICECRASH_FRAMETIME)
 bool BindTexMap(int m) {
     u32 img0 = g_gx.bp[(m < 4 ? 0x88 : 0xA8) + (m & 3)];
     u32 img3 = g_gx.bp[(m < 4 ? 0x94 : 0xB4) + (m & 3)];
@@ -401,10 +403,13 @@ bool BindTexMap(int m) {
     const bool wantMips = ((mode0 >> 5) & 3) && (g_cmpMode < 0 || (g_cmpMode & 1));
     key ^= (unsigned long long)(g_cmpMode + 1) << 61;
     GLTex& t = g_texCache[key];
+    g_nTexBind++;
     u32 sum = t.sum;
     if (!t.id || t.frame != g_frameNo) {
         sum = Checksum(src, bytes) ^ (ci ? Checksum(g_tmem + tlutOff, fmt == 8 ? 32 : 512) : 0);
         t.frame = g_frameNo;
+        g_nTexSum++;
+        g_texSumBytes += bytes;
     }
     // Texture packs (sdk/texpack.cpp): a replacement found by the texture's content is uploaded instead.
     std::string packName;
@@ -454,6 +459,10 @@ bool BindTexMap(int m) {
         if (!t.id) glGenTextures(1, &t.id);
         t.params = ~0u;
         port_trace("tex-upload", addr, (unsigned)(fmt << 24 | w << 12 | h));
+        g_nTexUp++;
+        g_texUpBytes += bytes;
+        if (NC_ENV("NICECRASH_TEXUPLOG") && g_frameNo > 600)
+            fprintf(stderr, "[texup] frame %u %08x fmt %d %dx%d changes %u\n", g_frameNo, addr, fmt, w, h, t.changes);
         glBindTexture(GL_TEXTURE_2D, t.id);
         PlainLevels();
         // graphics.ui_filter (sdk/uiscale.cpp): 2D art uploaded bigger and smoothed, with mip levels.
@@ -1976,6 +1985,10 @@ void gxr_copy(u32 bp52) {
             if (++n == 120) {
                 fprintf(stderr, "[ft] per frame: %u draws, %u state applies, %u GL batches\n", dr / n, ap / n, fl / n);
                 fprintf(stderr, "[ft] rendering %.2f million CPU cycles per frame, %u vertices, %u computed\n", (g_gxCycles - gxc) / 1e6 / n, vx / n, vn / n);
+                fprintf(stderr, "[ft] textures per frame: %u bound, %u checksummed (%zu KB), %u decoded+uploaded (%zu KB)\n",
+                        g_nTexBind / n, g_nTexSum / n, g_texSumBytes / n / 1024, g_nTexUp / n, g_texUpBytes / n / 1024);
+                g_nTexBind = g_nTexSum = g_nTexUp = 0;
+                g_texSumBytes = g_texUpBytes = 0;
                 vx = vn = 0;
                 gxc = g_gxCycles;
                 fl = ap = dr = 0;
