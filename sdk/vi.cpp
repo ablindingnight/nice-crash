@@ -13,6 +13,7 @@
 #include "xfb.h"
 #include "project.h"
 #include "sdk.h"
+void sdk_tl(const char* what, int v);  // sdk/renderthread.cpp (NICECRASH_TIMELINE)
 #include "hostcfg.h"
 #include <shlobj.h>
 #include <mmsystem.h>
@@ -952,6 +953,7 @@ static HANDLE RetraceTimer() {
 void VIWaitForRetrace(void) {
     if (!g_hwnd) CreateGameWindow();
     u32 start = g_retrace;
+    sdk_tl("g.vwait", (int)start);
     HANDLE timer = RetraceTimer();
     while (g_retrace == start) {
         LARGE_INTEGER now;
@@ -972,6 +974,7 @@ void VIWaitForRetrace(void) {
         sdk_cpu_acquire();
         sdk_vi_poll();
     }
+    sdk_tl("g.vwaited", (int)g_retrace);
 }
 
 // GX synchronisation the SDK implements with GPU interrupts: on the host the interpreter runs synchronously, so

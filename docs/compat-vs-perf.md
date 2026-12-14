@@ -88,3 +88,39 @@ the N100 report: Low preset (480 lines, no MSAA, game filters).
   full with the game, render, Mesa driver and worker threads; two workers were clearly worse. Needs play-testing.
 - What is left on the render thread per draw: the record (copies of matrices and FIFO bytes, ~420 cycles), vertex
   reuse hashing, and the inline draws with per-vertex matrices (skinned meshes, ~17k vertices a frame).
+
+### Skinned meshes, GPU transform and lighting, copy readback (perf/gpu-vertex, 2026-12-14)
+
+Stand-in (four cores at 2 GHz, Radeon 660M, Mesa radeonsi under Wine), race frames, render thread busy per frame:
+
+| Build | Render busy | Race work | Average | Slowest 1% |
+|---|---|---|---|---|
+| Before (old breakpoint, copy and encode paths) | 23.6 ms | 25.1 ms | 54.0 fps | 26.0 fps |
+| New defaults (CPU vertex path) | 22.7 ms | 22.2 ms | 54.4 fps | 26.3 fps |
+| New defaults + NICECRASH_GPUTL=1 | 21.6 ms | 21.1 ms | 55.3 fps | 27.7 fps |
+
+- Skinned meshes on the worker (draws with per-vertex matrices, rows copied per draw): no gain with one worker, so
+  only on with two or more workers (NICECRASH_VTXROWS=1/0 overrides). Checked: 127 million vertices equal.
+- Vertex decode by a function per attribute format (Dolphin's vertex loader idea, without a JIT): render thread
+  -1.4 ms. NICECRASH_VTXCHECK: 300 million vertices equal.
+- GPU transform and lighting (NICECRASH_GPUTL=1, opt-in): an uber vertex shader with the lighting setup and a
+  matrix palette in uniform buffers (a persistent mapped ring). Vertices carry raw position, normal, colors, texture
+  coordinates and the index of their palette block, so matrix changes between GX draws no longer split the batch.
+  The setup block ends a batch only when its bytes change. Lines and points stay on the CPU path.
+  NICECRASH_GPUTLCHECK=1 runs the shader's arithmetic on the CPU and compares it with the CPU path: 319 million
+  vertices the same, 0 different. Render thread -1.1 ms on top of the other changes. The worker threads only decode
+  on this path, which cost more in records than they saved (21.5 -> 24.2 ms), so they stay off with it
+  (NICECRASH_GPUTLWORKERS=1 turns them on).
+- The frame's commands now go to the render thread when the game ends its frame (GXDisableBreakPt) instead of at
+  the next frame's flush after the retrace wait: race work 22.5 -> 21.7 ms, slowest 1% 26.3 -> 28.0 fps
+  (NICECRASH_BPWAIT=1 gives the old way).
+- EFB copies read back by the CPU (the 512x512 sky blend target and two 256x256 copies) were resolved at draw done
+  in 2.1-2.4 ms a frame: mapping a fresh pixel buffer, copying 1 MB out of uncached memory, encoding. Now the pixel
+  buffers are persistent, mapped once and kept in CPU-cached memory, the readback is flushed and fenced at the copy,
+  and RGBA8 is encoded with SSE2 straight from the mapped buffer: resolve 2.2 -> 0.3 ms, the copy itself +0.9 ms.
+  NICECRASH_COPYENCCHECK=1 compares the SSE2 encoder with the plain one: 3401 copies the same.
+  NICECRASH_COPYMAPEACH=1 and NICECRASH_COPYENCSLOW=1 give the old ways.
+- NICECRASH_FRAMETIME now splits the render thread by part. GPU path, race: vertex code ~11 ms (decode, vertex reuse
+  hashing, writing the stream), state 3.4 ms, draw calls 2.5 ms, texture binds 0.9 ms, copies 0.9 ms, resolves
+  0.3 ms. The Radeon is ~31% busy: the limit stays the render thread's CPU time.
+- Other things tried: no vertex reuse (worse), vsync off (no change), no flush after the readback (no change).
