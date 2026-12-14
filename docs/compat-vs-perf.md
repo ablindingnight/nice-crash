@@ -39,7 +39,7 @@ the N100 report: Low preset (480 lines, no MSAA, game filters).
 
 | Finding | Found by | Evidence | Owner lane | Status |
 |---|---|---|---|---|
-| Skip the RAM image of EFB copies the CPU never reads (shadow alpha buffer, glare blur); keep it for drtex's sky blends. | perf | NOCOPYRAM run above | performance | next: tell the copies apart in the renderer |
+| Skip the RAM image of EFB copies the CPU never reads (shadow alpha buffer, glare blur); keep it for drtex's sky blends. | perf | NOCOPYRAM run above | performance | done (perf/copy-ram): copies made without clearing the EFB (glare, shadow) skip it; on the stand-in race work 28.3 -> 25.4 ms average (none at all: 24.0), pacing 82% -> 87%, 53.6 fps average; `NICECRASH_COPYRAM=all` restores the old behaviour |
 | Vertex conversion (fastv::Vertices + ReadN, ~24% of the render thread) and CPU lighting (~6%): SIMD, caching static display lists, or lighting in shaders. | perf | profile above | performance | not started |
 | GL call count under Wine (WoW64 crossings, ~29%): fewer, larger batches. | perf | profile above | performance | not started |
 | Batocera reads only the first `ENV=` line of autorun.cmd; the package wrote two, so `PULSE_LATENCY_MSEC=60` never applied. | perf | /usr/bin/batocera-wine getWine_var | compat | fixed in make_package (one line) |

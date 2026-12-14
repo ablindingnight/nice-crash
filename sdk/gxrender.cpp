@@ -1814,6 +1814,19 @@ void gxr_peek_sync() {  // draw sync 2: the frame's 3D is drawn and not yet clea
     p_bindBuffer(GL_PIXEL_PACK_BUFFER_, 0);
 }
 
+// Does the game's CPU read this copy's RAM image? Only three places copy the EFB to a texture (excite-truck
+// src/game): drtex.cpp CopyEfbToRenderTarget (clear on), whose render targets the CPU reads back when it blends the
+// sky textures (cenvmap.cpp BlendTextures); glare.cpp's blur and gx.cpp's shadow alpha buffer (clear off) are only
+// ever sampled by the GPU. Skipping their RAM image saves a readback and a CPU encode per copy every frame (the shadow
+// buffer is 640x448): on an N100-class CPU the race's frame work fell from 21-35 ms to 17-25 ms with no RAM images at
+// all (docs/compat-vs-perf.md). NICECRASH_COPYRAM=all: every copy as before; NICECRASH_NOCOPYRAM=1: none.
+static bool CopyRamWanted(bool clear) {
+    static const char* mode = NC_ENV("NICECRASH_COPYRAM");
+    if (NC_ENV("NICECRASH_NOCOPYRAM")) return false;
+    if (mode && !strcmp(mode, "all")) return true;
+    return clear;
+}
+
 void gxr_copy(u32 bp52) {
     port_trace("copy", bp52, g_gx.bp[0x4B]);
     gxr_end_batch();
@@ -1844,7 +1857,7 @@ void gxr_copy(u32 bp52) {
         int gtw = half ? ew / 2 : ew, gth = half ? eh / 2 : eh;
         bool gpu = !depth && !NC_ENV("NICECRASH_COPYDUMP") &&
                    GpuCopy(g_efbCopies[dst], dst, real, inten, px0, py0, pw, ph, ww, wh, gtw, gth,
-                           gtw > 0 && gth > 0 && dst && !NC_ENV("NICECRASH_NOCOPYRAM"));
+                           gtw > 0 && gth > 0 && dst && CopyRamWanted(clear));
         if (gpu) {
             if (NC_ENV("NICECRASH_COPYLOG") || g_frameNo == g_logFrame) {
                 static int n;
@@ -1918,7 +1931,7 @@ void gxr_copy(u32 bp52) {
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, pw, ph, 0, GL_RGBA, GL_UNSIGNED_BYTE, out.data());
         // RAM copy at EFB resolution (the game reads some copies with the CPU: drtex blends sky textures).
-        if (tw > 0 && th > 0 && dst && !NC_ENV("NICECRASH_NOCOPYRAM")) {
+        if (tw > 0 && th > 0 && dst && CopyRamWanted(clear)) {
             std::vector<u8> small((size_t)tw * th * 4);
             for (int y = 0; y < th; y++)
                 for (int x = 0; x < tw; x++) {
