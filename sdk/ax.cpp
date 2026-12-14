@@ -220,6 +220,7 @@ int g_skips;  // "queued: skipped" events (the device clock check below reports 
 
 // Settings, read once on the game thread (Settings_Get's pointer is per thread).
 std::string g_wantDev;
+bool g_wine;  // running under Wine
 int g_wantRate;  // 0 = auto
 
 // The fallback ladder and where the feeder is on it.
@@ -471,8 +472,10 @@ void OpenOutput() {
     if (const char* f = getenv("NICECRASH_AXFAIL")) g_fail = std::string(",") + f + ",";
     if (const char* s = getenv("NICECRASH_AXSTALL")) g_stall = atoi(s);
     typedef const char*(__cdecl * WineVer)(void);
-    if (WineVer wv = (WineVer)(void*)GetProcAddress(GetModuleHandleA("ntdll.dll"), "wine_get_version"))
+    if (WineVer wv = (WineVer)(void*)GetProcAddress(GetModuleHandleA("ntdll.dll"), "wine_get_version")) {
         fprintf(stderr, "[ax] running under Wine %s\n", wv());
+        g_wine = true;
+    }
     fprintf(stderr, "[ax] audio.device \"%s\", audio.output_rate %s\n", g_wantDev.c_str(),
             g_wantRate ? std::to_string(g_wantRate).c_str() : "auto");
     if (!OpenDevice()) fprintf(stderr, "[ax] no audio output device (trying again every 2 s)\n");
@@ -521,6 +524,28 @@ bool OpenDevice() {
                                 "system default; choose the device again in the launcher\n", g_wantDev.c_str());
             else fprintf(stderr, "[ax] audio.device \"%s\" not found: using the system default\n", g_wantDev.c_str());
         }
+    }
+    // Under Wine with no sound-server "default" entry, "system default" is just device 0: prefer the screen's own HDMI
+    // output when exactly one entry is named after a screen, and say so either way.
+    int screen = -1;
+    if (found < 0 && (g_wantDev.empty() || g_wantDev == "default") && g_wine && AudioDev_WineAlsaNames(list) &&
+        !AudioDev_HasServerDefault(list)) {
+        screen = AudioDev_ScreenOutput(list);
+        static std::string lastWarn;
+        std::string w = screen >= 0 ? list[screen].name : prefName;
+        if (w != lastWarn) {
+            lastWarn = w;
+            if (screen >= 0)
+                fprintf(stderr, "[ax] Wine lists no \"default\" output (the system's sound server can't be reached from Wine), "
+                                "so \"system default\" would play on \"%s\": playing on \"%s\" instead, the connected "
+                                "screen's own sound\n", prefName.empty() ? "device 0" : prefName.c_str(), list[screen].name.c_str());
+            else
+                fprintf(stderr, "[ax] warning: Wine lists no \"default\" output (the system's sound server can't be reached "
+                                "from Wine): \"system default\" plays on \"%s\", which may not be your TV or speakers. If "
+                                "there's no sound, choose your TV's entry in the launcher: Settings > Audio > Output device\n",
+                        prefName.empty() ? "device 0" : prefName.c_str());
+        }
+        if (screen >= 0) found = screen;
     }
     std::vector<int> rates = {kRate, 48000, 44100};
     if (g_wantRate) {

@@ -13,6 +13,7 @@
 #include <mmddk.h>
 #include <objbase.h>
 #include <mmdeviceapi.h>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -165,4 +166,42 @@ inline std::string AudioDev_DefaultEndpointName() {
     }
     if (SUCCEEDED(ci)) CoUninitialize();
     return out;
+}
+
+// Wine's ALSA driver names outputs "Speakers (Out: <card> - <device>)". Its "Speakers (Out: default)" entry is the Linux
+// sound server's default (the output the system's settings chose); when the server can't be reached from Wine, that
+// entry is missing, "system default" falls to device 0 (any card, any port) and plays where nobody listens (issue 2:
+// a second HDMI port; reproduced on Batocera 44 by stopping PipeWire).
+inline bool AudioDev_WineAlsaNames(const std::vector<AudioDev>& list) {
+    for (auto& d : list)
+        if (d.name.compare(0, 15, "Speakers (Out: ") == 0) return true;
+    return false;
+}
+inline bool AudioDev_HasServerDefault(const std::vector<AudioDev>& list) {
+    for (auto& d : list)
+        if (d.name == "Speakers (Out: default)" || d.name.find("(Out: default") != std::string::npos ||
+            d.name.find("(Out: pipewire") != std::string::npos || d.name.find("(Out: pulse") != std::string::npos)
+            return true;
+    return false;
+}
+// The one output named after a connected screen: an HDMI/DisplayPort output of an HD-Audio card reports the screen's
+// own name ("Speakers (Out: HDA Intel PCH - SAMSUNG)") where an unused port says "HDMI 1". -1 when none or several.
+inline int AudioDev_ScreenOutput(const std::vector<AudioDev>& list) {
+    int hit = -1;
+    for (size_t i = 0; i < list.size(); i++) {
+        const std::string& n = list[i].name;
+        if (n.compare(0, 15, "Speakers (Out: ") != 0 || n.back() != ')') continue;
+        size_t dash = n.find(" - ", 15);
+        if (dash == std::string::npos) continue;
+        std::string card = n.substr(15, dash - 15), port = n.substr(dash + 3, n.size() - 1 - (dash + 3));
+        if (card.find("HDA") == std::string::npos && card.find("HD-Audio") == std::string::npos) continue;
+        bool generic = port.empty();
+        for (const char* g : {"HDMI", "DP", "Analog", "Digital", "USB", "IEC958", "SPDIF", "S/PDIF", "Headphone", "Speaker",
+                              "Line", "Generic"})
+            if (port.compare(0, strlen(g), g) == 0 || port.find(std::string(" ") + g) != std::string::npos) generic = true;
+        if (generic) continue;
+        if (hit >= 0) return -1;
+        hit = (int)i;
+    }
+    return hit;
 }
