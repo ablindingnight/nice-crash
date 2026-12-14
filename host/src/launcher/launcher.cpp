@@ -1234,6 +1234,7 @@ struct Modes {
     std::vector<AudioDev> audioDevs;  // audioValues[i + 1] is audioDevs[i]
     int audioPref = -1;               // the device "system default" plays on (index into audioDevs), -1 unknown
     int audioScreen = -1;             // the output named after the connected screen (Wine), -1 none
+    int audioLinux = -1;              // Wine without a sound-server entry: the Linux default output's raw entry, -1 none
     bool audioWine = false, audioNoServer = false;
     int deskW = 1920, deskH = 1080;
     bool loaded = false;
@@ -1289,12 +1290,15 @@ void LoadModes() {
     M.audioWine = AudioDev_UnderWine();
     M.audioNoServer = AudioDev_ServerMissing(M.audioDevs, M.audioWine);
     M.audioScreen = AudioDev_WineAlsaNames(M.audioDevs) ? AudioDev_ScreenOutput(M.audioDevs) : -1;
+    M.audioLinux = M.audioNoServer ? AudioDev_LinuxDefault(M.audioDevs) : -1;
     int pref = AudioDev_PreferredId();
     for (size_t i = 0; i < M.audioDevs.size(); i++)
         if ((int)M.audioDevs[i].id == pref) M.audioPref = (int)i;
     for (size_t i = 0; i < M.audioDevs.size(); i++) {
         M.audioValues.push_back(M.audioDevs[i].name);
-        M.audioLabels.push_back(W(M.audioDevs[i].name) + ((int)i == M.audioScreen ? L" (your screen)" : L""));
+        M.audioLabels.push_back(W(M.audioDevs[i].name) + ((int)i == M.audioLinux    ? L" (system's default)"
+                                                          : (int)i == M.audioScreen ? L" (your screen)"
+                                                                                    : L""));
     }
 }
 

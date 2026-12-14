@@ -388,7 +388,11 @@ void BuildRows() {
         labels.reserve(devs.size() + 1);
         effects.reserve(devs.size() + 1);
         labels.push_back("System default");
-        if (dflt >= 0)
+        const int lin = AudioDev_ServerMissing(devs, wine) ? AudioDev_LinuxDefault(devs) : -1;
+        if (dflt >= 0 && dflt == lin)
+            effects.push_back("Plays on " + devs[dflt].name + ", the system's default output (asked from Linux: Wine "
+                              "can't reach the sound settings directly here).");
+        else if (dflt >= 0)
             effects.push_back("Plays on " + devs[dflt].name + ", your screen's own sound (Wine can't reach the system's "
                               "sound settings here).");
         else if (AudioDev_ServerMissing(devs, wine))
