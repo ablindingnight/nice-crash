@@ -2686,7 +2686,7 @@ int LauncherJudgeTest(const char* path) {
 }
 
 // --enhance: runs "Enhance my game" without the window and prints each step as it changes (testing).
-static int FollowChecklist();
+static int FollowChecklist(bool progressLines);
 int LauncherEnhanceTest() {
     tasks::StartEnhance();
     // NICECRASH_ENHANCE_PLAYTEST=<seconds>: once upscaling runs, start the game for that long, then stop it, printing
@@ -2717,7 +2717,7 @@ int LauncherEnhanceTest() {
             Sleep(1000);
         }
     }
-    return FollowChecklist();
+    return FollowChecklist(false);
 }
 
 // --setup <disc image or folder> [--rebuild]: the first-run checklist (find, verify, tools, source, index, build)
@@ -2725,7 +2725,8 @@ int LauncherEnhanceTest() {
 // clean install (docs/TESTER_PACKAGE.md) and for a tester to rerun a failed setup from a console.
 int LauncherSetupTest(const char* path, bool rebuild) {
     tasks::StartChecklist(path, rebuild);
-    int r = FollowChecklist();
+    int r = FollowChecklist(false);
+    Settings_Flush();
     if (r) {
         tasks::Checklist c = tasks::Snapshot();
         printf("---- log (last %d lines)\n", (int)c.log.size());
@@ -2734,7 +2735,34 @@ int LauncherSetupTest(const char* path, bool rebuild) {
     return r;
 }
 
-static int FollowChecklist() {
+// The setup step a game launcher runs before the first Play (recomplauncher.json "prepare": Quiver Launcher,
+// RecompLauncher): the same checklist with no window, printing "progress <0..1> <what>" lines, exit 0 when ready. The
+// same disc set up already: done at once.
+static int FollowChecklist(bool progressLines);
+int LauncherPrepare(const char* path) {
+    tasks::State st = tasks::Refresh();
+    if (st.imported && st.built && st.dump.found) {
+        tasks::DumpInfo given = tasks::InspectDump(path, false);
+        char want[MAX_PATH * 2], have[MAX_PATH * 2];
+        if (given.found && GetFullPathNameA(given.files.c_str(), sizeof want, want, nullptr) &&
+            GetFullPathNameA(st.dump.files.c_str(), sizeof have, have, nullptr) && !_stricmp(want, have)) {
+            printf("progress 1 Already set up\n");
+            return 0;
+        }
+    }
+    printf("progress 0 Checking your disc\n");
+    fflush(stdout);
+    tasks::StartChecklist(path, false);
+    int r = FollowChecklist(true);
+    Settings_Flush();  // the disc's path: written later in the background, after this process is gone
+    if (r) {
+        tasks::Checklist c = tasks::Snapshot();
+        for (auto& l : c.log) printf("%s\n", l.c_str());
+    }
+    return r;
+}
+
+static int FollowChecklist(bool progressLines) {
     Sleep(50);  // the worker thread marks the checklist running
     std::vector<int> lastState, lastTenth;
     for (;;) {
@@ -2755,10 +2783,24 @@ static int FollowChecklist() {
                 WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), &r[0], n, nullptr, nullptr);
                 return r;
             };
-            printf("%s: %s %s\n", u8(s.title).c_str(), st[s.state], u8(s.detail).c_str());
+            if (progressLines) {  // the whole checklist as one number: finished steps, and the active one's share
+                double done = 0;
+                for (const tasks::Step& t : c.steps)
+                    done += t.state == tasks::DONE || t.state == tasks::SKIPPED ? 1
+                          : t.state == tasks::ACTIVE && t.progress >= 0 ? t.progress : 0;
+                if (s.state == tasks::ACTIVE || s.state == tasks::FAILED)
+                    printf("progress %.2f %s%s%s\n", done / c.steps.size(), u8(s.title).c_str(), s.detail.empty() ? "" : ": ",
+                           u8(s.detail).c_str());
+            } else {
+                printf("%s: %s %s\n", u8(s.title).c_str(), st[s.state], u8(s.detail).c_str());
+            }
             fflush(stdout);
         }
         if (!c.running) {
+            if (progressLines) {
+                if (!c.failed) printf("progress 1 Ready to play\n");
+                return c.failed || c.cancelled ? 1 : 0;
+            }
             printf("finished %d failed %d cancelled %d\n", c.finished, c.failed, c.cancelled);
             return c.failed ? 1 : 0;
         }

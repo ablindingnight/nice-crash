@@ -422,8 +422,8 @@ std::string Settings_DataDir(void) {
     std::string v = Settings_Get("launcher.data_dir");
     if (v.empty()) v = Settings_Default("launcher.data_dir");
     // A portable install keeps the game data beside the game too, unless the player chose a folder.
-    if (!portcfg::PortableRoot().empty() && v == Settings_Default("launcher.data_dir"))
-        v = portcfg::PortableRoot() + "\\userdata\\Games";
+    if (!portcfg::UserDataDir().empty() && v == Settings_Default("launcher.data_dir"))
+        v = portcfg::UserDataDir() + "\\Games";
     if (!ExpandEnvironmentStringsA(v.c_str(), out, sizeof out) || strchr(out, '%')) return portcfg::Dir();
     std::string d = out;
     while (d.size() > 3 && (d.back() == '\\' || d.back() == '/')) d.pop_back();

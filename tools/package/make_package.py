@@ -20,7 +20,7 @@ from the decomp source at the pinned commit plus the port source. What goes in:
 --prebuilt (2026-11-23) ships the game ready-made instead, a few MB, no first-run build:
 
   NiceCrash/
-    Start Nice Crash.cmd, autorun.cmd (Batocera), README.txt (README_PREBUILT.txt), LICENSES/ (+ the runtime libraries zig links in)
+    Start Nice Crash.cmd, autorun.cmd (Batocera), recomplauncher.json (game launchers), README.txt (README_PREBUILT.txt), LICENSES/ (+ the runtime libraries zig links in)
     build/NiceCrash.exe, import.exe, enhance.exe, NiceCrashGame.exe, build_info.txt (port commit, decomp pin)
     build/fonts/               the launcher's fonts (SIL OFL)
     build/tools/dtk/, build/tools/realesrgan/   as above; no zig, no Python, no source
@@ -205,6 +205,9 @@ def top_files(prebuilt=False):
     with open(os.path.join(PKG, 'autorun.cmd'), 'w', newline='\n') as f:
         # Batocera reads only the first ENV= line (batocera-wine: grep ^ENV= | head -1, then eval): one line, all variables.
         f.write('DIR=build\nCMD=NiceCrash.exe --play\nENV=DRI_PRIME=0 PULSE_LATENCY_MSEC=60\n')
+    # Game launchers (Quiver Launcher, RecompLauncher) read it at the top of the release: which program to start, the
+    # player's disc, and the setup step (NiceCrash.exe --prepare --game <disc>).
+    shutil.copy2(os.path.join(PORT, 'recomplauncher.json'), os.path.join(PKG, 'recomplauncher.json'))
     for f in glob.glob(os.path.join(PORT, 'assets', 'fonts', 'OFL-*.txt')):
         shutil.copy2(f, os.path.join(PKG, 'LICENSES', 'fonts-' + os.path.basename(f)))
 

@@ -51,6 +51,12 @@
       "url": "https://github.com/ablindingnight/nice-crash/blob/main/docs/COMMON_PROBLEMS.md"
     }
   ],
+  "launchers": [
+    {
+      "path": "recomplauncher.json",
+      "format": "recomplauncher"
+    }
+  ],
   "tags": [
     "pc-port",
     "native",

@@ -77,6 +77,10 @@ the importer, builds the game when needed, holds the settings, and PLAY starts `
   `NICECRASH_<SECTION>_<KEY>` environment variables override it (also `NICECRASH_ASPECT`, `NICECRASH_ERROR_LOG`).
 - Logs: `%LOCALAPPDATA%\NiceCrash\logs\` (`nicecrash_log.txt` + 4 older runs when "Save error logs" is on, and
   `runs.tsv`, the last 10 runs).
+- Game launchers (Quiver Launcher, RecompLauncher): `recomplauncher.json` at the top of the release says what to
+  start (`build/NiceCrash.exe --play`) and the setup step, `NiceCrash --prepare --game <disc image>` (no window,
+  `progress <0..1> <step>` lines, exit 0 when ready to play). With `RECOMPLAUNCHER_DATA` set, settings, saves, logs and
+  the unpacked disc go in that folder; with `RECOMPLAUNCHER=1` the launcher leaves updates to the game launcher.
 - Debugging: `NiceCrash --ui-shot <home|disc|firstrun|settings:<page>> out.bmp [w h]` renders a screen;
   `NiceCrash --launch-game [s]` starts the game as PLAY does; `NICECRASH_GAME_EXE` and `NICECRASH_SETTINGS_FILE`
   point at another game exe or settings file.

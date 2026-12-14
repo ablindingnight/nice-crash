@@ -67,9 +67,9 @@ std::string ProfileDir() {
 
 // The first portable run takes the settings and saves along from the profile, if this PC already has some. The disc
 // import is not copied: its paths point into the profile, so the launcher imports again.
-void MakePortableDir(const std::string& root, const std::string& dir) {
+void MakePortableDir(const std::string& data, const std::string& dir) {
     if (IsDir(dir)) return;
-    CreateDirectoryA((root + "\\userdata").c_str(), nullptr);
+    CreateDirectoryA(data.c_str(), nullptr);
     CreateDirectoryA(dir.c_str(), nullptr);
     std::string old = ProfileDir();
     CopyFileA((old + "\\settings.ini").c_str(), (dir + "\\settings.ini").c_str(), TRUE);
@@ -88,16 +88,32 @@ const std::string& PortableRoot() {
     return root;
 }
 
+// A game launcher that installs Nice Crash (Quiver Launcher, RecompLauncher) names the folder for everything it writes
+// (RECOMPLAUNCHER_DATA, its {data}: recompdata in the install folder), so updates, backups and uninstalls keep it.
+const std::string& UserDataDir() {
+    static const std::string dir = [] {
+        const char* e = getenv("RECOMPLAUNCHER_DATA");
+        if (e && *e) {
+            std::string d = e;
+            while (d.size() > 3 && (d.back() == '\\' || d.back() == '/')) d.pop_back();
+            return d;
+        }
+        const std::string& root = PortableRoot();
+        return root.empty() ? std::string() : root + "\\userdata";
+    }();
+    return dir;
+}
+
 
 std::string Dir() {
-    const std::string& root = PortableRoot();
-    if (root.empty()) {
+    const std::string& data = UserDataDir();
+    if (data.empty()) {
         std::string d = ProfileDir();
         CreateDirectoryA(d.c_str(), nullptr);
         return d;
     }
-    std::string d = root + "\\userdata\\" + PROJECT_DIRNAME;
-    MakePortableDir(root, d);
+    std::string d = data + "\\" + PROJECT_DIRNAME;
+    MakePortableDir(data, d);
     return d;
 }
 

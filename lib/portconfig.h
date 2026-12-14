@@ -11,6 +11,9 @@ namespace portcfg {
 // The install folder when everything is kept beside the game (in <root>\userdata): a portable.txt there, or a
 // Batocera <name>.pc folder under Wine. Empty otherwise (the usual Windows install).
 const std::string& PortableRoot();
+// Where a portable run keeps everything: <root>\userdata, or the folder a game launcher gives (RECOMPLAUNCHER_DATA).
+// Empty for the usual Windows install (%LOCALAPPDATA%).
+const std::string& UserDataDir();
 bool UnderWine();
 // "Is this a Batocera run" for the Wine focus workarounds: lib/kiosk.h (kiosk::Active), the one test.
 std::string Dir();                 // %LOCALAPPDATA%\<PROJECT_DIRNAME>, or the portable one; created on demand

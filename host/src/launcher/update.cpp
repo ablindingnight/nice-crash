@@ -156,6 +156,13 @@ void Start() {
         std::thread([t] { Finish(t, std::string(kReleasePrefix) + "tag/" + t); }).detach();
         return;
     }
+    // Started by a game launcher that keeps Nice Crash up to date (Quiver Launcher, RecompLauncher: RECOMPLAUNCHER=1):
+    // updates come from there, so the launcher doesn't offer its own.
+    const char* managed = getenv("RECOMPLAUNCHER");
+    if (managed && !strcmp(managed, "1")) {
+        g_res.state = OFF;
+        return;
+    }
     if (!g_allowed || Settings_GetInt("launcher.check_updates") == 0) {
         g_res.state = OFF;  // turning the setting on later starts the check then
         return;

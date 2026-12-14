@@ -1,0 +1,29 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "repo": "ablindingnight/nice-crash",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your Excite Truck disc image: USA (REXE01), Europe (REXP01) or Japan (REXJ01), as .iso, .rvz, .wbfs, .wia, .gcz or .ciso.",
+      "formats": [{ "type": "file", "extensions": ["iso", "rvz", "wbfs", "wia", "gcz", "ciso"] }],
+      "check": { "ids": ["REXE01", "REXP01", "REXJ01"] }
+    }
+  ],
+  "start": {
+    "program": ["build/NiceCrash.exe"],
+    "args": ["--play"],
+    "env": { "PULSE_LATENCY_MSEC": "60" }
+  },
+  "prepare": {
+    "program": ["build/NiceCrash.exe"],
+    "args": ["--prepare", "--game", "{input:game}"],
+    "label": "Checks your disc and indexes the game's files"
+  },
+  "saves": ["{data}/NiceCrash/nand"],
+  "folders": {
+    "saves": [{ "path": "{data}/NiceCrash/nand" }],
+    "logs": [{ "path": "{data}/NiceCrash/logs" }]
+  },
+  "exit_codes": { "0": "ok" }
+}

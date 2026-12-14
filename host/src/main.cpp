@@ -5,6 +5,7 @@
 //   NiceCrash --play                            straight into the game if it is set up (else the launcher)
 //   NiceCrash --ui-shot <screen> <out.bmp> [w h]  render a launcher screen to a .bmp (launcher.h lists them)
 //   NiceCrash --setup <disc> [--rebuild]         the first-run checklist (import + build) without the window
+//   NiceCrash --prepare --game <disc>            the same for a game launcher (recomplauncher.json): progress lines
 //   NiceCrash --launch-game [seconds]            start the game as PLAY does, end it after N s, print the run
 //   NiceCrash --viewer [--disc ...] [--tex ...]   the phase-0 viewer; --disc, --tex, --dol, --scan and
 //                                               --screenshot also select it
@@ -58,11 +59,17 @@ int main(int argc, char** argv) {
         int LauncherSetupTest(const char* path, bool rebuild);
         return LauncherSetupTest(argv[2], argc >= 4 && std::string(argv[3]) == "--rebuild");
     }
+    if (argc >= 4 && std::string(argv[1]) == "--prepare" && std::string(argv[2]) == "--game") {
+        AttachParentConsole();
+        int LauncherPrepare(const char* path);
+        return LauncherPrepare(argv[3]);
+    }
     if (argc >= 2 && std::string(argv[1]) == "--launch-game") {
         AttachParentConsole();
         return LauncherLaunchTest(argc >= 3 ? atoi(argv[2]) : 20);
     }
-    if (argc == 2 && std::string(argv[1]) == "--play") return LauncherMain(true);
+    // Options a game launcher adds after --play (its player's own) are let through.
+    if (argc >= 2 && std::string(argv[1]) == "--play") return LauncherMain(true);
     if (argc > 1) {
         AttachParentConsole();
         return ViewerMain(argc, argv);
