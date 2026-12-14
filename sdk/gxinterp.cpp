@@ -18,7 +18,7 @@ u32 sdk_vi_retrace_count();  // sdk/vi.cpp
 extern "C" bool sdk_vi_present_owed();  // sdk/vi.cpp
 void gxr_peek_sync();        // sdk/gxrender.cpp
 GXRegs g_gx;
-u32 g_cpVer = 1, g_xfVer = 1, g_reuse = 1;
+u32 g_cpVer = 1, g_xfVer = 1, g_reuse = 1, g_xfSetVer = 1;
 
 namespace {
 
@@ -26,6 +26,7 @@ inline void SetXF(u32 addr, u32 v) {
     if (g_gx.xf[addr] == v) return;
     g_gx.xf[addr] = v;
     if (!++g_xfVer) g_xfVer = 1;
+    if (addr >= 0x500 && !++g_xfSetVer) g_xfSetVer = 1;
 }
 
 struct State {

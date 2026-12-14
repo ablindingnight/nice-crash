@@ -693,17 +693,22 @@ inline void Norm3(float a[3]) {
     if (l > 0) a[0] /= l, a[1] /= l, a[2] /= l;
 }
 // Eye-space position and normal of a vertex (position matrix row pnmtx; normal matrix at 0x400 + (pnmtx & 31) * 3).
+// The same with the matrices given (pm: 3x4 position rows, nm: 3x3 normal rows): the vertex worker threads' form.
+inline void EyeSpaceM(const float* m, const float* n, const Vtx& v, float ep[3], float en[3]) {
+    for (int r = 0; r < 3; r++) ep[r] = m[r * 4] * v.pos[0] + m[r * 4 + 1] * v.pos[1] + m[r * 4 + 2] * v.pos[2] + m[r * 4 + 3];
+    for (int r = 0; r < 3; r++) en[r] = n[r * 3] * v.nrm[0] + n[r * 3 + 1] * v.nrm[1] + n[r * 3 + 2] * v.nrm[2];
+    Norm3(en);
+}
+inline void EyeMatrices(int pnmtx, float pm[12], float nm[9]) {
+    for (int k = 0; k < 12; k++) pm[k] = xff(pnmtx * 4 + k);
+    for (int k = 0; k < 9; k++) nm[k] = xff(0x400 + (pnmtx & 31) * 3 + k);
+}
 void EyeSpace(LightSetup& L, const Vtx& v, float ep[3], float en[3]) {
     if (L.cachedMtx != v.pnmtx) {
         L.cachedMtx = v.pnmtx;
-        for (int k = 0; k < 12; k++) L.pm[k] = xff(v.pnmtx * 4 + k);
-        for (int k = 0; k < 9; k++) L.nm[k] = xff(0x400 + (v.pnmtx & 31) * 3 + k);
+        EyeMatrices(v.pnmtx, L.pm, L.nm);
     }
-    const float* m = L.pm;
-    for (int r = 0; r < 3; r++) ep[r] = m[r * 4] * v.pos[0] + m[r * 4 + 1] * v.pos[1] + m[r * 4 + 2] * v.pos[2] + m[r * 4 + 3];
-    const float* n = L.nm;
-    for (int r = 0; r < 3; r++) en[r] = n[r * 3] * v.nrm[0] + n[r * 3 + 1] * v.nrm[1] + n[r * 3 + 2] * v.nrm[2];
-    Norm3(en);
+    EyeSpaceM(L.pm, L.nm, v, ep, en);
 }
 // One channel (0/1) for one vertex: colour control `cc`, alpha control `ac`; vtx = the vertex colour.
 void LightChannel(const LightSetup& L, int ch, const u8 vtx[4], const float ep[3], const float en[3], u8 out[4]) {
@@ -1003,7 +1008,9 @@ static bool SameDrawRegs() {
     return false;
 }
 
+namespace fastv { void vpool_drain(); }  // gxvertex.inc: the vertex workers' pending draws, finished
 void gxr_flush_batch() {
+    fastv::vpool_drain();
     g_reuse++;
     if (!g_batchN) return;
     port_trace("draw", (unsigned)g_batchN, (unsigned)g_batchIdx.n);
@@ -1376,6 +1383,7 @@ void gxr_draw(int prim, int vat, int count, const u8* data) {
     size_t base = g_batchN;
     u8* bvBytes;
     if (tri) {
+        fastv::vpool::On();  // before the batch's pointer is taken: starting reserves the batch's room
         bvBytes = g_batch.Add((size_t)count * stride);
     } else {
         if (lineV.size() < (size_t)count * stride) lineV.resize((size_t)count * stride);
