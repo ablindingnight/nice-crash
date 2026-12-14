@@ -11,6 +11,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
+#include <io.h>
 #include <string>
 #include "portconfig.h"
 #include "wiimem.h"
@@ -79,6 +81,35 @@ static void HandToLauncher() {
     ExitProcess(code);
 }
 
+// Started directly by a game launcher (Quiver Launcher starts NiceCrashGame.exe) or a shortcut, once the disc is
+// set up: nothing captures our output then, so write the same log the launcher would (logs\nicecrash_log.txt, the
+// older ones kept as .1 to .4), which players are asked for when something goes wrong. Off with
+// NICECRASH_ERROR_LOG=0, like the launcher's "Save error logs".
+static void OwnLog() {
+    if (getenv("NICECRASH_LAUNCHED") || getenv("NICECRASH_HIDEWINDOW")) return;
+    if (const char* e = getenv("NICECRASH_ERROR_LOG"); e && !strcmp(e, "0")) return;
+    std::string d = portcfg::Dir() + "\\logs";
+    CreateDirectoryA(d.c_str(), nullptr);
+    std::string p = d + "\\nicecrash_log.txt";
+    DeleteFileA((p + ".4").c_str());
+    for (int i = 3; i >= 1; i--)
+        MoveFileExA((p + "." + std::to_string(i)).c_str(), (p + "." + std::to_string(i + 1)).c_str(),
+                    MOVEFILE_REPLACE_EXISTING);
+    MoveFileExA(p.c_str(), (p + ".1").c_str(), MOVEFILE_REPLACE_EXISTING);
+    if (!freopen(p.c_str(), "w", stderr)) return;
+    setvbuf(stderr, nullptr, _IONBF, 0);
+    // The crash report (runtime/crash.cpp) writes to the Windows stderr handle: point it at the log too.
+    SetStdHandle(STD_ERROR_HANDLE, (HANDLE)_get_osfhandle(_fileno(stderr)));
+    if (freopen(p.c_str(), "a", stdout)) setvbuf(stdout, nullptr, _IONBF, 0);
+    time_t t = time(nullptr);
+    char b[32];
+    strftime(b, sizeof b, "%Y-%m-%d %H:%M:%S", localtime(&t));
+    char cmd[64] = "";
+    GetEnvironmentVariableA("RECOMPLAUNCHER", cmd, sizeof cmd);
+    fprintf(stderr, "%s [game] started directly, not by NiceCrash.exe%s\n", b,
+            cmd[0] ? " (a game launcher, RECOMPLAUNCHER set)" : "");
+}
+
 __attribute__((constructor(104))) static void LoadDolData() {
     std::string path;
     portcfg::Values v;
@@ -90,6 +121,7 @@ __attribute__((constructor(104))) static void LoadDolData() {
         fprintf(stderr, "[dol] cannot open main.dol (%s): run build/import.exe on your disc first\n", path.c_str());
         exit(94);
     }
+    OwnLog();
     unsigned char h[0x100];
     if (fread(h, 1, sizeof h, f) != sizeof h) exit(94);
     const RegionDol* region = nullptr;
