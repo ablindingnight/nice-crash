@@ -81,6 +81,7 @@ bool Load() {
 
 struct Prog {
     GLuint id;
+    bool gpu;  // the GPU transform-and-lighting vertex program (UberVS)
     GLint reg, kon, aref, tex, tdim, imtx, ishift;
     // The uniform values last given to this program (programs keep them).
     bool sent = false;
@@ -445,6 +446,155 @@ float S11(u32 v) {  // 11-bit signed TEV register component -> float (255 = 1.0)
     return x / 255.0f;
 }
 
+// GPU transform and lighting (sdk/gxvertex.inc, gpu namespace): the vertex program for G texture generators. Its
+// arithmetic is EmuGpu's, line for line. Uniform blocks: Pal (the batch's matrix palette), Set (the XF setup).
+int g_palN;          // palette vec4s (0 = the GPU path is unavailable)
+bool g_wantGpu;      // gxt_begin: link/bind the GPU variant
+GLuint g_uvs[9];
+std::string UberVS(int G) {
+    char b[160];
+    std::string s =
+        "#version 120\n"
+        "#extension GL_ARB_uniform_buffer_object : require\n";
+    snprintf(b, sizeof b, "layout(std140) uniform Pal { vec4 pal[%d]; };\n", g_palN);
+    s += b;
+    s += "layout(std140) uniform Set { vec4 su[98]; };\n"
+         "attribute vec3 apos;\nattribute vec3 anrm;\nattribute vec4 ac0;\nattribute vec4 ac1;\nattribute float amb;\n";
+    for (int i = 0; i < G; i++) {
+        snprintf(b, sizeof b, "attribute vec2 atc%d;\n", i);
+        s += b;
+    }
+    s += "varying vec4 col1;\n"
+         "vec4 Chan(int c, vec4 vc, vec3 eye, vec3 en) {\n"
+         "  vec4 res;\n"
+         "  for (int part = 0; part < 2; part++) {\n"
+         "    int p = c * 2 + part;\n"
+         "    vec4 cfg = su[5 + p], cfg2 = su[9 + p];\n"
+         "    vec4 mat = cfg.x > 0.5 ? vc : su[21 + c];\n"
+         "    vec4 r = mat;\n"
+         "    if (cfg.y > 0.5) {\n"
+         "      vec4 lacc = cfg.z > 0.5 ? vc : su[23 + c];\n"
+         "      for (int i = 0; i < 8; i++) {\n"
+         "        vec4 m = su[13 + p * 2 + i / 4];\n"
+         "        int j = i - (i / 4) * 4;\n"
+         "        float on = j == 0 ? m.x : j == 1 ? m.y : j == 2 ? m.z : m.w;\n"
+         "        if (on < 0.5) continue;\n"
+         "        vec3 ld = su[49 + i].xyz - eye;\n"
+         "        float dist2 = dot(ld, ld), dist = sqrt(dist2);\n"
+         "        if (dist > 0.0) ld /= dist;\n"
+         "        float attn = 1.0;\n"
+         "        if (cfg2.x > 0.5) {\n"
+         "          vec3 cosA = su[33 + i].xyz, dk = su[41 + i].xyz, dir = su[57 + i].xyz;\n"
+         "          float a, den;\n"
+         "          if (cfg2.x < 1.5) {\n"
+         "            a = max(dot(ld, dir), 0.0);\n"
+         "            den = dk.x + dk.y * dist + dk.z * dist2;\n"
+         "          } else {\n"
+         "            a = dot(en, ld) >= 0.0 ? dot(en, dir) : 0.0;\n"
+         "            a = max(a, 0.0);\n"
+         "            den = dk.x + dk.y * a + dk.z * a * a;\n"
+         "          }\n"
+         "          float num = cosA.x + cosA.y * a + cosA.z * a * a;\n"
+         "          attn = max(num, 0.0) / (den != 0.0 ? den : 1e-6);\n"
+         "        }\n"
+         "        float dif = 1.0;\n"
+         "        if (cfg.w > 0.5) {\n"
+         "          dif = dot(ld, en);\n"
+         "          if (cfg.w > 1.5 && cfg.w < 2.5) dif = max(dif, 0.0);\n"
+         "        }\n"
+         "        lacc += attn * dif * su[25 + i];\n"
+         "      }\n"
+         "      r = mat * clamp(lacc, 0.0, 1.0);\n"
+         "    }\n"
+         "    if (part == 0) res.rgb = r.rgb; else res.a = r.a;\n"
+         "  }\n"
+         "  if (su[9 + c * 2].y < 0.5) res = vec4(1.0);\n"
+         "  return res;\n"
+         "}\n"
+         "void main() {\n"
+         "  int b = int(amb + 0.5);\n"
+         "  vec4 P = vec4(apos, 1.0);\n"
+         "  vec3 eye = vec3(dot(pal[b], P), dot(pal[b + 1], P), dot(pal[b + 2], P));\n"
+         "  vec4 cl = su[0] * vec4(eye, 0.0) + su[1] * eye.z + su[2];\n"
+         "  gl_Position = gl_ModelViewProjectionMatrix * (su[3] * cl.w + cl * su[4]);\n"
+         "  vec3 en = vec3(0.0, 0.0, 1.0);\n"
+         "  if (su[97].y > 0.5) {\n"
+         "    en = vec3(dot(pal[b + 3].xyz, anrm), dot(pal[b + 4].xyz, anrm), dot(pal[b + 5].xyz, anrm));\n"
+         "    float l = length(en);\n"
+         "    if (l > 0.0) en /= l;\n"
+         "  }\n"
+         "  gl_FrontColor = Chan(0, ac0, eye, en);\n"
+         "  col1 = Chan(1, ac1, eye, en);\n";
+    for (int i = 0; i < 8; i++) {
+        if (i >= G) {
+            snprintf(b, sizeof b, "  gl_TexCoord[%d] = vec4(0.0, 0.0, 0.0, 1.0);\n", i);
+            s += b;
+            continue;
+        }
+        char t[2048];
+        snprintf(t, sizeof t,
+                 "  {\n"
+                 "    vec4 g = su[%d];\n"
+                 "    vec4 inp = g.x < 0.5 ? P : g.x < 1.5 ? vec4(anrm, 1.0) : vec4(atc%d, 1.0, 1.0);\n"
+                 "    int t = b + %d;\n"
+                 "    vec3 q = vec3(dot(pal[t], inp), dot(pal[t + 1], inp), dot(pal[t + 2], inp));\n"
+                 "    if (g.y < 0.5) q.z = 1.0;\n"
+                 "    if (g.w > 0.5) {\n"
+                 "      if (g.z > 0.5) { float l = length(q); if (l > 0.0) q /= l; }\n"
+                 "      vec4 q4 = vec4(q, 1.0);\n"
+                 "      q = vec3(dot(su[%d], q4), dot(su[%d], q4), dot(su[%d], q4));\n"
+                 "    }\n"
+                 "    if (g.y > 0.5 && q.z != 0.0) q.xy /= q.z;\n"
+                 "    gl_TexCoord[%d] = vec4(q.xy, 0.0, 1.0);\n"
+                 "  }\n",
+                 65 + i, i, 6 + 3 * i, 73 + 3 * i, 74 + 3 * i, 75 + 3 * i, i);
+        s += t;
+    }
+    s += "}\n";
+    return s;
+}
+typedef GLuint(APIENTRY* GetUBI_t)(GLuint, const GLchar_*);
+typedef void(APIENTRY* UBB_t)(GLuint, GLuint, GLuint);
+GetUBI_t s_getUBI;
+UBB_t s_ubb;
+// Links fs with the vertex program of the kind wanted; 0 when it fails.
+GLuint LinkProg(GLuint fs, bool gpu, int G) {
+    GLuint vs = g_vs;
+    if (gpu) {
+        if (!g_uvs[G]) g_uvs[G] = Compile(GL_VERTEX_SHADER_, UberVS(G));
+        vs = g_uvs[G];
+    }
+    if (!vs || !fs) return 0;
+    GLuint id = p_glCreateProgram();
+    p_glAttachShader(id, vs);
+    p_glAttachShader(id, fs);
+    if (gpu) {
+        static const char* names[5] = {"apos", "anrm", "ac0", "ac1", "amb"};
+        for (int i = 0; i < 5; i++) p_glBindAttribLocation(id, i, names[i]);
+        for (int i = 0; i < G; i++) {
+            char n[8];
+            snprintf(n, sizeof n, "atc%d", i);
+            p_glBindAttribLocation(id, 5 + i, n);
+        }
+    } else {
+        p_glBindAttribLocation(id, 6, "col1in");
+    }
+    p_glLinkProgram(id);
+    GLint ok = 0;
+    p_glGetProgramiv(id, GL_LINK_STATUS_, &ok);
+    if (!ok) {
+        char log[2048];
+        p_glGetProgramInfoLog(id, sizeof log, nullptr, log);
+        fprintf(stderr, "[tev] link failed%s: %s\n", gpu ? " (GPU vertex program)" : "", log);
+        return 0;
+    }
+    if (gpu) {
+        s_ubb(id, s_getUBI(id, "Pal"), 0);
+        s_ubb(id, s_getUBI(id, "Set"), 1);
+    }
+    return id;
+}
+
 }  // namespace
 
 bool gxt_begin(const bool texOk[8]) {
@@ -454,7 +604,8 @@ bool gxt_begin(const bool texOk[8]) {
     // only for a new combination; tens of thousands of draws per frame look programs up).
     u64 h = 1469598103934665603ull;
     auto mix = [&](u32 v) { h = (h ^ v) * 1099511628211ull; };
-    mix((u32)nStages);
+    const bool gpu = g_wantGpu && g_palN > 0;
+    mix((u32)nStages | (gpu ? 0x80000000u : 0));
     mix(g_gx.bp[0xF3] & 0xFFFFFF);
     for (int i = 0; i < 8; i++) mix(texOk[i]);
     for (int st = 0; st < nStages; st++) {
@@ -485,6 +636,7 @@ bool gxt_begin(const bool texOk[8]) {
     snprintf(b, sizeof b, "%d|%06x|%d%d%d%d%d%d%d%d|", nStages, g_gx.bp[0xF3] & 0xFF0000 | (g_gx.bp[0xF3] >> 16 & 0xFF) << 0,
              texOk[0], texOk[1], texOk[2], texOk[3], texOk[4], texOk[5], texOk[6], texOk[7]);
     key = b;
+    if (gpu) key += "G|";
     key += std::to_string((g_gx.bp[0xF3] >> 16) & 0xFF) + "|f" + std::to_string(FogKey()) + "|";
     for (int st = 0; st < nStages; st++) {
         snprintf(b, sizeof b, "%06x%06x", g_gx.bp[0xC0 + st * 2] & 0xFFFFFF, g_gx.bp[0xC1 + st * 2] & 0xFFFFFF);
@@ -515,20 +667,15 @@ bool gxt_begin(const bool texOk[8]) {
         std::string fsrc = BuildFS(nStages, texOk);
         GLuint fs = g_vs ? Compile(GL_FRAGMENT_SHADER_, fsrc) : 0;
         Prog pr{};
+        pr.gpu = gpu;
         if (fs) {
-            pr.id = p_glCreateProgram();
-            p_glAttachShader(pr.id, g_vs);
-            p_glAttachShader(pr.id, fs);
-            p_glBindAttribLocation(pr.id, 6, "col1in");
-            p_glLinkProgram(pr.id);
-            GLint ok = 0;
-            p_glGetProgramiv(pr.id, GL_LINK_STATUS_, &ok);
-            if (!ok) {
-                char log[2048];
-                p_glGetProgramInfoLog(pr.id, sizeof log, nullptr, log);
-                fprintf(stderr, "[tev] link failed: %s\n", log);
-                pr.id = 0;
-            } else {
+            int G = g_gx.bp[0x00] & 15;
+            pr.id = LinkProg(fs, gpu, G < 8 ? G : 8);
+            if (!pr.id && gpu) {
+                fprintf(stderr, "[gputl] the GPU vertex program failed: transform and lighting back on the CPU\n");
+                g_palN = 0;
+            }
+            if (pr.id) {
                 pr.reg = p_glGetUniformLocation(pr.id, "reg");
                 pr.kon = p_glGetUniformLocation(pr.id, "kon");
                 pr.aref = p_glGetUniformLocation(pr.id, "aref");
@@ -737,8 +884,10 @@ void ArraysOff() {
     s_bind(GL_ELEMENT_ARRAY_BUFFER_, 0);
     s_stride = s_nTex = 0;
 }
+void GpuArraysOff();
 bool DrawStreamed(unsigned mode, const void* base, int stride, int n, int nTex, const unsigned* idx, int nIdx) {
     if (!Stream()) return false;
+    GpuArraysOff();
     INT_PTR vAt = s_vtx.Take((size_t)n * stride, stride);
     if (vAt < 0) return false;
     INT_PTR iAt = idx ? s_idx.Take((size_t)nIdx * 4, 4) : 0;
@@ -775,14 +924,129 @@ bool DrawStreamed(unsigned mode, const void* base, int stride, int n, int nTex, 
     else glDrawArrays(mode, first, n);
     return true;
 }
+// ---- GPU transform and lighting: the uniform ring and the GV vertex arrays ----
+#define GL_UNIFORM_BUFFER_ 0x8A11
+typedef void(APIENTRY* BBR_t)(GLenum, GLuint, GLuint, INT_PTR, INT_PTR);
+BBR_t s_bbr;
+Ring s_ubo;
+size_t s_uboAlign = 256;
+int s_gStride, s_gN = -1;  // the GV arrays as set up (-1 = off)
+void GpuArraysOff() {
+    if (s_gN < 0) return;
+    for (int i = 0; i < 5 + s_gN; i++) p_glDisableVertexAttribArray(i);
+    s_bind(GL_ARRAY_BUFFER_, 0);
+    s_bind(GL_ELEMENT_ARRAY_BUFFER_, 0);
+    s_gN = -1;
+    s_gStride = 0;
+}
 }  // namespace
 
-void gxt_arrays_reset() { ArraysOff(); }
+// Whether the GPU transform-and-lighting path can run (uniform buffers, the streaming rings, and the vertex program
+// compiling); returns the palette size in vec4s, 0 = no.
+int gxt_gpu_probe() {
+    static int done = -1;
+    if (done >= 0) return done;
+    done = 0;
+    if (!Load() || !Stream()) return 0;
+    s_getUBI = (GetUBI_t)(void*)wglGetProcAddress("glGetUniformBlockIndex");
+    s_ubb = (UBB_t)(void*)wglGetProcAddress("glUniformBlockBinding");
+    s_bbr = (BBR_t)(void*)wglGetProcAddress("glBindBufferRange");
+    auto gen = (GenBuf_t)(void*)wglGetProcAddress("glGenBuffers");
+    auto storage = (BufStorage_t)(void*)wglGetProcAddress("glBufferStorage");
+    auto map = (MapRange_t)(void*)wglGetProcAddress("glMapBufferRange");
+    if (!s_getUBI || !s_ubb || !s_bbr || !gen || !storage || !map) {
+        fprintf(stderr, "[gputl] uniform buffers missing: transform and lighting on the CPU\n");
+        return 0;
+    }
+    GLint maxBlock = 0, align = 0;
+    glGetIntegerv(0x8A30 /* MAX_UNIFORM_BLOCK_SIZE */, &maxBlock);
+    glGetIntegerv(0x8A34 /* UNIFORM_BUFFER_OFFSET_ALIGNMENT */, &align);
+    if (align > 0) s_uboAlign = (size_t)align;
+    int palN = maxBlock / 16;
+    if (palN > 4096) palN = 4096;
+    if (palN < 512) {
+        fprintf(stderr, "[gputl] uniform blocks too small (%d bytes): transform and lighting on the CPU\n", maxBlock);
+        return 0;
+    }
+    g_palN = palN;
+    const size_t size = 16u << 20, slack = (size_t)palN * 16 + 4096;
+    const GLbitfield flags = 0x02 | 0x40 | 0x80;  // write, persistent, coherent
+    gen(1, &s_ubo.id);
+    s_bind(GL_UNIFORM_BUFFER_, s_ubo.id);
+    storage(GL_UNIFORM_BUFFER_, (INT_PTR)(size + slack), nullptr, flags);
+    s_ubo.p = (unsigned char*)map(GL_UNIFORM_BUFFER_, 0, (INT_PTR)(size + slack), flags);
+    s_ubo.size = size;
+    s_bind(GL_UNIFORM_BUFFER_, 0);
+    if (!s_ubo.p) {
+        g_palN = 0;
+        fprintf(stderr, "[gputl] uniform ring failed: transform and lighting on the CPU\n");
+        return 0;
+    }
+    // The vertex program must compile here (a driver without the extension in GLSL 1.20 refuses it).
+    g_uvs[1] = Compile(GL_VERTEX_SHADER_, UberVS(1));
+    if (!g_uvs[1]) {
+        g_palN = 0;
+        fprintf(stderr, "[gputl] the vertex program does not compile: transform and lighting on the CPU\n");
+        return 0;
+    }
+    const char* ren = (const char*)glGetString(GL_RENDERER);
+    fprintf(stderr, "[gputl] transform and lighting on the GPU (palette %d, uniform alignment %d, %s)\n", palN,
+            (int)s_uboAlign, ren ? ren : "?");
+    done = palN;
+    return done;
+}
+void gxt_want_gpu(bool on) { g_wantGpu = on; }
+bool gxt_bound_gpu() { return g_cur && g_cur->gpu && g_palN > 0; }
+
+// One GPU batch: GV vertices (sdk/gxvertex.inc), the setup (98 vec4s) and the palette (palN vec4s).
+void gxt_draw_gpu(const void* base, int stride, int n, int G, const unsigned* idx, int nIdx, const float* su,
+                  const float* pal, int palN) {
+    if (!nIdx) return;
+    ArraysOff();
+    INT_PTR vAt = s_vtx.Take((size_t)n * stride, stride);
+    INT_PTR iAt = s_idx.Take((size_t)nIdx * 4, 4);
+    INT_PTR uAt = s_ubo.Take(2048 + (size_t)palN * 16, s_uboAlign);
+    if (vAt < 0 || iAt < 0 || uAt < 0) {
+        fprintf(stderr, "[gputl] batch too big for the rings (%d vertices, %d indices, %d matrices): skipped\n", n, nIdx, palN);
+        return;
+    }
+    memcpy(s_vtx.p + vAt, base, (size_t)n * stride);
+    memcpy(s_idx.p + iAt, idx, (size_t)nIdx * 4);
+    memcpy(s_ubo.p + uAt, su, 98 * 16);
+    memcpy(s_ubo.p + uAt + 2048, pal, (size_t)palN * 16);
+    s_bbr(GL_UNIFORM_BUFFER_, 1, s_ubo.id, uAt, 98 * 16);
+    s_bbr(GL_UNIFORM_BUFFER_, 0, s_ubo.id, uAt + 2048, (INT_PTR)g_palN * 16);
+    if (s_gN < 0) {
+        s_bind(GL_ARRAY_BUFFER_, s_vtx.id);
+        s_bind(GL_ELEMENT_ARRAY_BUFFER_, s_idx.id);
+    }
+    if (s_gStride != stride || s_gN != G) {
+        const char* z = nullptr;
+        p_glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, z);
+        p_glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, z + 12);
+        p_glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, stride, z + 24);
+        p_glVertexAttribPointer(3, 4, GL_UNSIGNED_BYTE, GL_TRUE, stride, z + 28);
+        p_glVertexAttribPointer(4, 1, GL_FLOAT, GL_FALSE, stride, z + 32);
+        for (int i = 0; i < G; i++) p_glVertexAttribPointer(5 + i, 2, GL_FLOAT, GL_FALSE, stride, z + 36 + i * 8);
+        int was = s_gN < 0 ? 0 : 5 + s_gN, now = 5 + G;
+        for (int i = was; i < now; i++) p_glEnableVertexAttribArray(i);
+        for (int i = now; i < was; i++) p_glDisableVertexAttribArray(i);
+        s_gStride = stride;
+        s_gN = G;
+    }
+    s_draw(GL_TRIANGLES, 0, (GLuint)(n - 1), nIdx, GL_UNSIGNED_INT, (const void*)iAt, (GLint)(vAt / stride));
+}
+
+void gxt_arrays_reset() {
+    ArraysOff();
+    GpuArraysOff();
+}
 
 void gxt_draw_arrays(unsigned mode, const void* base, int stride, int n, int nTex, const unsigned* idx, int nIdx) {
     if (nTex < 0) nTex = 0;
     if (DrawStreamed(mode, base, stride, n, nTex, idx, nIdx)) return;
     ArraysOff();
+    GpuArraysOff();
     const unsigned char* b = (const unsigned char*)base;
     bool ext = Load();
     glEnableClientState(GL_VERTEX_ARRAY);

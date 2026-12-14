@@ -4,6 +4,9 @@
 #include <cstdlib>
 #include <cstring>
 #include "sdk.h"
+void sdk_tl(const char* what, int v);  // sdk/renderthread.cpp (NICECRASH_TIMELINE)
+#include "gxinterp.h"
+#include "renderthread.h"
 
 static u8* g_buf;
 static size_t g_len, g_cap;
@@ -83,7 +86,15 @@ void GXEnableBreakPt(void* wr) {
     g_bpOn = true;
     g_bp = g_len;
 }
-void GXDisableBreakPt(void) { g_bpOn = false; }
+// The GP goes on as soon as the breakpoint is lifted (FinishGxFrame lifts it once the last frame is drawn): the frame
+// held behind it goes to the render thread now, not at the next GXFlush, which comes only after the game has waited
+// for the retrace (the render thread sat idle meanwhile). NICECRASH_BPWAIT=1: the old way.
+void GXDisableBreakPt(void) {
+    sdk_tl("g.bpoff", 0);
+    g_bpOn = false;
+    static const bool wait = getenv("NICECRASH_BPWAIT") != nullptr;
+    if (!wait && !g_dlOn && rt_on()) gxi_flush();
+}
 // The SDK's FIFO pointers are meaningless on the host; report an empty, consistent FIFO.
 void GXGetFifoPtrs(void* fifo, void** rd, void** wr) {
     if (rd) *rd = nullptr;

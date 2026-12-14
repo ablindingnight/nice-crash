@@ -29,15 +29,54 @@ HANDLE g_idle;                // auto-reset: set whenever the last job ends
 DWORD g_tid;
 volatile LONG g_presentDue;
 std::vector<int> g_callbacks;
+LARGE_INTEGER g_qpf;
+volatile LONG64 g_busyTicks, g_waitTicks, g_presentTicks, g_busyCycles;  // NICECRASH_FRAMETIME: render thread working; the game waiting for it
 
+// NICECRASH_TIMELINE=<retrace>: from that retrace on, 6000 events of the game and render threads with their times
+// (sdk_tl), printed to the log when full: where each thread waits for the other.
+struct TlEv {
+    LONG64 t;
+    const char* what;
+    int v;
+    DWORD tid;
+};
+TlEv g_tl[6000];
+volatile LONG g_tlN = -1;
+}  // namespace
+u32 sdk_vi_retrace_count();
+void sdk_tl(const char* what, int v) {
+    static const int from = getenv("NICECRASH_TIMELINE") ? atoi(getenv("NICECRASH_TIMELINE")) : -1;
+    if (from < 0 || g_tlN >= 6000) return;
+    if (g_tlN < 0) {
+        if ((int)sdk_vi_retrace_count() < from) return;
+        InterlockedCompareExchange(&g_tlN, 0, -1);
+    }
+    LONG i = InterlockedIncrement(&g_tlN) - 1;
+    if (i >= 6000) return;
+    LARGE_INTEGER t;
+    QueryPerformanceCounter(&t);
+    g_tl[i] = {t.QuadPart, what, v, GetCurrentThreadId()};
+    if (i == 5999) {
+        LARGE_INTEGER f;
+        QueryPerformanceFrequency(&f);
+        for (int k = 0; k < 6000; k++)
+            fprintf(stderr, "[tl] %.3f %u %s %d\n", (g_tl[k].t - g_tl[0].t) * 1000.0 / f.QuadPart, (unsigned)g_tl[k].tid,
+                    g_tl[k].what, g_tl[k].v);
+    }
+}
+namespace {
 DWORD WINAPI Main(void*) {
     sdk_prof_thread("render");
     static const bool late = getenv("NICECRASH_RACECHECK") != nullptr;
     std::vector<u8> carry;  // a command cut off at the end of a run waits here for the rest
     for (;;) {
         AcquireSRWLockExclusive(&g_lock);
-        while (!g_presentDue && (g_jobs.empty() || (late && !g_waiters)))
-            SleepConditionVariableSRW(&g_work, &g_lock, INFINITE, 0);
+        if (!g_presentDue && (g_jobs.empty() || (late && !g_waiters))) {
+            sdk_tl("r.sleep", 0);
+            while (!g_presentDue && (g_jobs.empty() || (late && !g_waiters)))
+                SleepConditionVariableSRW(&g_work, &g_lock, INFINITE, 0);
+            sdk_tl("r.wake", 0);
+        }
         Job j;
         bool have = !g_jobs.empty() && !(late && !g_waiters);
         if (have) {
@@ -46,8 +85,22 @@ DWORD WINAPI Main(void*) {
             g_busy = true;
         }
         ReleaseSRWLockExclusive(&g_lock);
-        if (g_presentDue) rt_present_now();
-        if (!have) continue;
+        LARGE_INTEGER t0, t1;
+        QueryPerformanceCounter(&t0);
+        if (g_presentDue) {
+            sdk_tl("r.present", 0);
+            rt_present_now();
+            sdk_tl("r.presented", 0);
+            LARGE_INTEGER tp;
+            QueryPerformanceCounter(&tp);
+            InterlockedAdd64(&g_presentTicks, tp.QuadPart - t0.QuadPart);
+        }
+        if (!have) {
+            QueryPerformanceCounter(&t1);
+            InterlockedAdd64(&g_busyTicks, t1.QuadPart - t0.QuadPart);
+            continue;
+        }
+        sdk_tl(j.fn ? "r.fn" : "r.bytes", (int)j.bytes.size());
         if (j.fn) {
             j.fn(j.arg);
         } else {
@@ -60,6 +113,9 @@ DWORD WINAPI Main(void*) {
             carry.erase(carry.begin(), carry.begin() + used);
             gxi_job_done();
         }
+        sdk_tl("r.done", 0);
+        QueryPerformanceCounter(&t1);
+        InterlockedAdd64(&g_busyTicks, t1.QuadPart - t0.QuadPart);
         AcquireSRWLockExclusive(&g_lock);
         g_busy = false;
         if (g_jobs.empty()) SetEvent(g_idle);
@@ -87,6 +143,9 @@ bool Idle() {
 // The game's thread made the window: it must answer messages the render thread's calls send it (a window resized from
 // the in-game menu), or both would wait for ever. Posted messages (keys) stay in the queue.
 void WaitIdle(bool poll) {
+    sdk_tl("g.waitidle", poll);
+    LARGE_INTEGER w0, w1;
+    QueryPerformanceCounter(&w0);
     AcquireSRWLockExclusive(&g_lock);
     g_waiters++;
     ReleaseSRWLockExclusive(&g_lock);
@@ -105,6 +164,9 @@ void WaitIdle(bool poll) {
     AcquireSRWLockExclusive(&g_lock);
     g_waiters--;
     ReleaseSRWLockExclusive(&g_lock);
+    QueryPerformanceCounter(&w1);
+    InterlockedAdd64(&g_waitTicks, w1.QuadPart - w0.QuadPart);
+    sdk_tl("g.idle", 0);
 }
 
 }  // namespace
@@ -137,6 +199,7 @@ void rt_call(void (*fn)(void*), void* arg) {
     WaitIdle(false);
 }
 void rt_submit(const u8* p, size_t n) {
+    sdk_tl("g.submit", (int)n);
     Start();
     Job j;
     j.bytes.assign(p, p + n);
@@ -168,4 +231,15 @@ void rt_wait() {
     cb.swap(g_callbacks);
     ReleaseSRWLockExclusive(&g_lock);
     for (int t : cb) gxi_callback(t);
+}
+
+// Milliseconds since the last call: the render thread working, and the game thread waiting for it.
+void rt_take_times(double* busy, double* wait, double* present, double* mcycles) {
+    if (!g_qpf.QuadPart) QueryPerformanceFrequency(&g_qpf);
+    LONG64 b = InterlockedExchange64(&g_busyTicks, 0), w = InterlockedExchange64(&g_waitTicks, 0),
+           p = InterlockedExchange64(&g_presentTicks, 0), c = InterlockedExchange64(&g_busyCycles, 0);
+    *busy = b * 1000.0 / g_qpf.QuadPart;
+    *wait = w * 1000.0 / g_qpf.QuadPart;
+    *present = p * 1000.0 / g_qpf.QuadPart;
+    *mcycles = c / 1e6;
 }

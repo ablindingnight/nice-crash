@@ -127,7 +127,7 @@ inline float ReadComp(const u8* p, int fmt, float scale, bool le) {
     }
 }
 
-inline void ReadColor(const u8* p, int fmt, u8 out[4], bool le) {
+__attribute__((always_inline)) inline void ReadColor(const u8* p, int fmt, u8 out[4], bool le) {
     switch (fmt) {
     case 0: {  // RGB565
         u16 v = le ? le16(p) : be16(p);
@@ -253,13 +253,63 @@ std::unordered_map<u32, EfbCopy> g_efbCopies;
 const int kCopyBpp[16] = {4, 8, 8, 16, 16, 16, 32, 8, 8, 8, 8, 16, 16, 16, 16, 16};
 
 // Encode a copy (rgba = what the target format samples as, w x h at EFB resolution) into RAM as GX tiles.
+void EncodeCopyP(u8* dst, int real, const u8* rgbaP, int w, int h, u32 strideLines);
 void EncodeCopy(u8* dst, int real, const std::vector<u8>& rgba, int w, int h, u32 strideLines) {
+    EncodeCopyP(dst, real, rgba.data(), w, h, strideLines);
+}
+static bool g_encSlow = NC_ENV("NICECRASH_COPYENCSLOW") != nullptr;
+void EncodeCopyP(u8* dst, int real, const u8* rgbaP, int w, int h, u32 strideLines) {
     int bpp = kCopyBpp[real];
+    static const bool encCheck = NC_ENV("NICECRASH_COPYENCCHECK") != nullptr;  // the SSE2 path against the plain one
+    static bool inCheck;
+    if (encCheck && !inCheck && real == 6 && !g_encSlow && w % 4 == 0 && h % 4 == 0) {
+        inCheck = true;
+        size_t rowBytes = strideLines ? (size_t)strideLines * 32 : (size_t)(w / 4) * 64, n = rowBytes * (h / 4);
+        std::vector<u8> a(n), b(n);
+        memcpy(a.data(), dst, n);
+        memcpy(b.data(), dst, n);
+        EncodeCopyP(a.data(), real, rgbaP, w, h, strideLines);
+        g_encSlow = true;
+        EncodeCopyP(b.data(), real, rgbaP, w, h, strideLines);
+        g_encSlow = false;
+        static unsigned same, diff;
+        (a == b ? same : diff)++;
+        if ((same + diff) % 200 == 1) fprintf(stderr, "[copyenc] %u the same, %u different\n", same, diff);
+        inCheck = false;
+    }
+    // RGBA8 in whole blocks, four texels at a time (SSE2): a row of a block is 16 bytes R G B A ..., which becomes
+    // 8 bytes of A R pairs and 8 of G B pairs (drtex's 512x512 render target every race frame).
+    if (real == 6 && w % 4 == 0 && h % 4 == 0 && !g_encSlow) {
+        int bx = w / 4, by = h / 4;
+        size_t rowBytes = strideLines ? (size_t)strideLines * 32 : (size_t)bx * 64;
+        const __m128i lo8 = _mm_set1_epi32(0xFF), lo16 = _mm_set1_epi32(0xFFFF);
+        for (int j = 0; j < by; j++)
+            for (int i = 0; i < bx; i++) {
+                u8* b = dst + j * rowBytes + (size_t)i * 64;
+                for (int y = 0; y < 4; y += 2) {
+                    __m128i v0 = _mm_loadu_si128((const __m128i*)(rgbaP + ((size_t)(j * 4 + y) * w + i * 4) * 4));
+                    __m128i v1 = _mm_loadu_si128((const __m128i*)(rgbaP + ((size_t)(j * 4 + y + 1) * w + i * 4) * 4));
+                    // per texel (little endian) v = A << 24 | B << 16 | G << 8 | R; AR pair bytes [A, R] = R << 8 | A,
+                    // GB pair bytes [G, B] = B << 8 | G.
+                    auto ar = [&](__m128i v) {
+                        __m128i x = _mm_or_si128(_mm_srli_epi32(v, 24), _mm_slli_epi32(_mm_and_si128(v, lo8), 8));
+                        return _mm_srai_epi32(_mm_slli_epi32(x, 16), 16);  // sign-extended: packs keeps the bits
+                    };
+                    auto gb = [&](__m128i v) {
+                        __m128i x = _mm_and_si128(_mm_srli_epi32(v, 8), lo16);
+                        return _mm_srai_epi32(_mm_slli_epi32(x, 16), 16);
+                    };
+                    _mm_storeu_si128((__m128i*)(b + y * 8), _mm_packs_epi32(ar(v0), ar(v1)));
+                    _mm_storeu_si128((__m128i*)(b + 32 + y * 8), _mm_packs_epi32(gb(v0), gb(v1)));
+                }
+            }
+        return;
+    }
     // Fast paths for whole-block RGBA8 and RGB565 copies (the race's reflection and shadow copies).
     if ((real == 6 || real == 4) && w % 4 == 0 && h % 4 == 0) {
         int bx = w / 4, by = h / 4, blockBytes = real == 6 ? 64 : 32;
         size_t rowBytes = strideLines ? (size_t)strideLines * 32 : (size_t)bx * blockBytes;
-        const u8* src = rgba.data();
+        const u8* src = rgbaP;
         for (int j = 0; j < by; j++)
             for (int i = 0; i < bx; i++) {
                 u8* b = dst + j * rowBytes + (size_t)i * blockBytes;
@@ -286,7 +336,7 @@ void EncodeCopy(u8* dst, int real, const std::vector<u8>& rgba, int w, int h, u3
     size_t rowBytes = strideLines ? (size_t)strideLines * 32 : (size_t)bx * blockBytes;
     auto px = [&](int x, int y) -> const u8* {
         static const u8 zero[4] = {0, 0, 0, 0};
-        return x < w && y < h ? &rgba[((size_t)y * w + x) * 4] : zero;
+        return x < w && y < h ? &rgbaP[((size_t)y * w + x) * 4] : zero;
     };
     for (int j = 0; j < by; j++) {
         for (int i = 0; i < bx; i++) {
@@ -366,6 +416,8 @@ int UploadGameMips(int fmt, const u8* src, size_t bytes, int w, int h, u32 mode1
 }
 
 // Bind texture map `m` (0-7) from the BP registers. Returns false when there is nothing usable.
+static unsigned g_nTexUp, g_nTexSum, g_nTexBind;  // textures decoded and uploaded, checksummed, bound (the same)
+static size_t g_texUpBytes, g_texSumBytes;  // per display frame (NICECRASH_FRAMETIME)
 bool BindTexMap(int m) {
     u32 img0 = g_gx.bp[(m < 4 ? 0x88 : 0xA8) + (m & 3)];
     u32 img3 = g_gx.bp[(m < 4 ? 0x94 : 0xB4) + (m & 3)];
@@ -401,10 +453,13 @@ bool BindTexMap(int m) {
     const bool wantMips = ((mode0 >> 5) & 3) && (g_cmpMode < 0 || (g_cmpMode & 1));
     key ^= (unsigned long long)(g_cmpMode + 1) << 61;
     GLTex& t = g_texCache[key];
+    g_nTexBind++;
     u32 sum = t.sum;
     if (!t.id || t.frame != g_frameNo) {
         sum = Checksum(src, bytes) ^ (ci ? Checksum(g_tmem + tlutOff, fmt == 8 ? 32 : 512) : 0);
         t.frame = g_frameNo;
+        g_nTexSum++;
+        g_texSumBytes += bytes;
     }
     // Texture packs (sdk/texpack.cpp): a replacement found by the texture's content is uploaded instead.
     std::string packName;
@@ -454,6 +509,10 @@ bool BindTexMap(int m) {
         if (!t.id) glGenTextures(1, &t.id);
         t.params = ~0u;
         port_trace("tex-upload", addr, (unsigned)(fmt << 24 | w << 12 | h));
+        g_nTexUp++;
+        g_texUpBytes += bytes;
+        if (NC_ENV("NICECRASH_TEXUPLOG") && g_frameNo > 600)
+            fprintf(stderr, "[texup] frame %u %08x fmt %d %dx%d changes %u\n", g_frameNo, addr, fmt, w, h, t.changes);
         glBindTexture(GL_TEXTURE_2D, t.id);
         PlainLevels();
         // graphics.ui_filter (sdk/uiscale.cpp): 2D art uploaded bigger and smoothed, with mip levels.
@@ -684,17 +743,22 @@ inline void Norm3(float a[3]) {
     if (l > 0) a[0] /= l, a[1] /= l, a[2] /= l;
 }
 // Eye-space position and normal of a vertex (position matrix row pnmtx; normal matrix at 0x400 + (pnmtx & 31) * 3).
+// The same with the matrices given (pm: 3x4 position rows, nm: 3x3 normal rows): the vertex worker threads' form.
+inline void EyeSpaceM(const float* m, const float* n, const Vtx& v, float ep[3], float en[3]) {
+    for (int r = 0; r < 3; r++) ep[r] = m[r * 4] * v.pos[0] + m[r * 4 + 1] * v.pos[1] + m[r * 4 + 2] * v.pos[2] + m[r * 4 + 3];
+    for (int r = 0; r < 3; r++) en[r] = n[r * 3] * v.nrm[0] + n[r * 3 + 1] * v.nrm[1] + n[r * 3 + 2] * v.nrm[2];
+    Norm3(en);
+}
+inline void EyeMatrices(int pnmtx, float pm[12], float nm[9]) {
+    for (int k = 0; k < 12; k++) pm[k] = xff(pnmtx * 4 + k);
+    for (int k = 0; k < 9; k++) nm[k] = xff(0x400 + (pnmtx & 31) * 3 + k);
+}
 void EyeSpace(LightSetup& L, const Vtx& v, float ep[3], float en[3]) {
     if (L.cachedMtx != v.pnmtx) {
         L.cachedMtx = v.pnmtx;
-        for (int k = 0; k < 12; k++) L.pm[k] = xff(v.pnmtx * 4 + k);
-        for (int k = 0; k < 9; k++) L.nm[k] = xff(0x400 + (v.pnmtx & 31) * 3 + k);
+        EyeMatrices(v.pnmtx, L.pm, L.nm);
     }
-    const float* m = L.pm;
-    for (int r = 0; r < 3; r++) ep[r] = m[r * 4] * v.pos[0] + m[r * 4 + 1] * v.pos[1] + m[r * 4 + 2] * v.pos[2] + m[r * 4 + 3];
-    const float* n = L.nm;
-    for (int r = 0; r < 3; r++) en[r] = n[r * 3] * v.nrm[0] + n[r * 3 + 1] * v.nrm[1] + n[r * 3 + 2] * v.nrm[2];
-    Norm3(en);
+    EyeSpaceM(L.pm, L.nm, v, ep, en);
 }
 // One channel (0/1) for one vertex: colour control `cc`, alpha control `ac`; vtx = the vertex colour.
 void LightChannel(const LightSetup& L, int ch, const u8 vtx[4], const float ep[3], const float en[3], u8 out[4]) {
@@ -895,7 +959,20 @@ static size_t g_batchN;  // vertices in g_batch
 static Buf<unsigned> g_batchIdx;  // triangles as indices into g_batch
 static unsigned g_nFlush, g_nApply, g_nDraw, g_nVtx, g_nVtxNew;  // per display frame (NICECRASH_FRAMETIME)
 static bool g_stateDirty = true, g_batchValid, g_bTev, g_bTexOn;
-static int g_bNTex;
+// NICECRASH_FRAMETIME: render thread time by part, TSC cycles (draw calls, texture binds, vertices, state, copies).
+// The TSC, not QueryPerformanceCounter: under Wine that costs ~280 ns a call, which per draw doubled the frame.
+unsigned long long g_sec[6];
+static const bool g_secOn = getenv("NICECRASH_FRAMETIME") != nullptr;
+struct SecTimer {
+    int k;
+    unsigned long long t0;
+    explicit SecTimer(int k) : k(k), t0(g_secOn ? __builtin_ia32_rdtsc() : 0) {}
+    ~SecTimer() {
+        if (g_secOn) g_sec[k] += __builtin_ia32_rdtsc() - t0;
+    }
+};
+static bool g_bGpu;  // the batch is GV vertices for the GPU vertex program (sdk/gxvertex.inc gpu)
+static int g_bNTex, g_bStride = 24;
 static bool g_glUnknown = true;  // GL state not (only) what ApplyState left
 static inline int BvStride(int nTex) { return 24 + 8 * (nTex > 0 ? nTex : 0); }
 
@@ -994,13 +1071,22 @@ static bool SameDrawRegs() {
     return false;
 }
 
+namespace fastv { void vpool_drain(); }  // gxvertex.inc: the vertex workers' pending draws, finished
+static void DrawGpuBatch();  // after gxvertex.inc
 void gxr_flush_batch() {
+    fastv::vpool_drain();
     g_reuse++;
-    if (!g_batchN) return;
+    if (!g_batchN) {
+        if (g_bGpu) DrawGpuBatch();  // empties the palette
+        return;
+    }
     port_trace("draw", (unsigned)g_batchN, (unsigned)g_batchIdx.n);
     g_nFlush++;
-    if (g_batchIdx.n)
+    if (g_bGpu) DrawGpuBatch();
+    else if (g_batchIdx.n) {
+        SecTimer st(0);
         gxt_draw_arrays(GL_TRIANGLES, g_batch.p, BvStride(g_bNTex), (int)g_batchN, g_bNTex, g_batchIdx.p, (int)g_batchIdx.n);
+    }
     g_batch.n = 0;
     g_batchN = 0;
     g_batchIdx.n = 0;
@@ -1041,6 +1127,32 @@ void gxr_drawlog_dump(const char* path) {
 
 #include "gxvertex.inc"
 
+static void DrawGpuBatch() {
+    SecTimer st(0);
+    if (g_batchN && g_batchIdx.n)
+        gxt_draw_gpu(g_batch.p, g_bStride, (int)g_batchN, g_bNTex, g_batchIdx.p, (int)g_batchIdx.n, fastv::gpu::g_su,
+                     fastv::gpu::g_pal, fastv::gpu::g_palN);
+    fastv::gpu::Emptied();
+}
+// NICECRASH_GPUTL=1: transform and lighting in the vertex program when the driver can (gxt_gpu_probe).
+static bool GpuTL() {
+    static int on = -1;
+    if (on >= 0) return on;
+    on = 0;
+    // On by default; NICECRASH_GPUTL=0 keeps transform and lighting on the CPU. Without uniform buffers, persistent
+    // mapping or a vertex shader that compiles (gxt_gpu_probe), the CPU path is used.
+    const char* e = NC_ENV("NICECRASH_GPUTL");
+    if (!e || *e != '0') {
+        int n = gxt_gpu_probe();
+        if (n) {
+            fastv::gpu::g_palMax = n;
+            fastv::gpu::g_pal = (float*)calloc((size_t)n + 64, 16);
+            on = 1;
+        }
+    }
+    return on;
+}
+
 void gxr_draw(int prim, int vat, int count, const u8* data) {
     if (!count) return;
     // NICECRASH_SKIPINVIS (debugging the green flashes): 1 = skip draws with colour writes off (PE_CMODE0 bit 3:
@@ -1072,6 +1184,7 @@ void gxr_draw(int prim, int vat, int count, const u8* data) {
     }
     g_drawsSinceCopy++;
     u32 lo = g_gx.cp[0x50], hi = g_gx.cp[0x60];
+    const bool triKind = ((prim >> 3) & 7) <= 4;
     // The reference path (the plain per-vertex code below) runs for the debugging logs, which print its vertices, and to
     // check the fast one (sdk/gxvertex.inc) against it: NICECRASH_VTXCHECK=1.
     static const bool check = NC_ENV("NICECRASH_VTXCHECK") != nullptr;
@@ -1222,11 +1335,14 @@ void gxr_draw(int prim, int vat, int count, const u8* data) {
             g_checkNow = true;
         }
     }
+    // Lines and points take the CPU path (their own arrays): a GPU batch's program is set up again for them.
+    if (g_bGpu && !triKind) g_stateDirty = g_glUnknown = true;
   setUp:
     if (!sameWindow) g_stateDirty = true;
     if (g_stateDirty || !g_batchValid) {
         g_nApply++;
         gxr_flush_batch();
+        SecTimer stState(3);
         bool texOk[8] = {};
         bool tried[8] = {};
         // Texture maps whose registers are as they were when they were bound stay bound (unit m = map m).
@@ -1236,6 +1352,7 @@ void gxr_draw(int prim, int vat, int count, const u8* data) {
             u32 r[4] = {g_gx.bp[k], g_gx.bp[k + 8], g_gx.bp[k + 0x14], g_gx.bp[k + 0x18]};
             Bound& b = bound[m];
             if (!b.known || memcmp(b.r, r, sizeof r)) {
+                SecTimer stBind(1);
                 gxt_active_texture(m);
                 memcpy(b.r, r, sizeof r);
                 b.ok = BindTexMap(m);
@@ -1261,7 +1378,9 @@ void gxr_draw(int prim, int vat, int count, const u8* data) {
         const bool wasTev = g_bTev;
         if (full) ApplyState();
         else full = ApplyChanged();  // a window resize (minimise, full screen) sets everything up
+        gxt_want_gpu(!refPath && triKind && GpuTL());
         g_bTev = gxt_begin(texOk);
+        g_bGpu = g_bTev && gxt_bound_gpu();
         // The fixed-function texture and alpha test: off with a TEV program, and still off if the last batch had one.
         if (!g_bTev && !full) ApplyAlpha();
         const bool fixedOff = g_bTev && wasTev && !full;
@@ -1363,10 +1482,14 @@ void gxr_draw(int prim, int vat, int count, const u8* data) {
     int kind = (prim >> 3) & 7;
     bool tri = kind <= 4;
     static std::vector<u8> lineV;
-    const int stride = BvStride(g_bNTex);
+    SecTimer stVtx(2);
+    if (g_bGpu) fastv::GpuPrepare(vat, count, data, tev, texOn, texCoord, g_bNTex);  // may end the batch
+    g_bStride = g_bGpu ? fastv::GvStride(g_bNTex) : BvStride(g_bNTex);
+    const int stride = g_bStride;
     size_t base = g_batchN;
     u8* bvBytes;
     if (tri) {
+        fastv::vpool::On();  // before the batch's pointer is taken: starting reserves the batch's room
         bvBytes = g_batch.Add((size_t)count * stride);
     } else {
         if (lineV.size() < (size_t)count * stride) lineV.resize((size_t)count * stride);
@@ -1378,7 +1501,7 @@ void gxr_draw(int prim, int vat, int count, const u8* data) {
     int written = count;
     if (!refPath || check) {
         written = fastv::Vertices(vat, count, data, bvBytes, stride, tev, texOn, texCoord, g_bNTex, tri ? remap : nullptr,
-                                  (unsigned)base);
+                                  (unsigned)base, g_bGpu && tri);
     } else {
         for (int n = 0; n < count; n++) remap[n] = (unsigned)base + n;
     }
@@ -1558,12 +1681,69 @@ struct PendingCopy {
     GLuint pbo;
     u32 dst, stride;
     int real, tw, th, frame;
+    const u8* mapped;  // a persistently mapped read buffer (PboFor), or null
+    void* fence;
 };
+// Read-back buffers kept mapped (ARB_buffer_storage, CPU-cached: MAP_READ + CLIENT_STORAGE), one set per size:
+// mapping a buffer each time cost ~1 ms a race frame for drtex's 512x512 copy. NICECRASH_COPYMAPEACH=1: the old way.
+struct MappedPbo {
+    GLuint id;
+    const u8* p;
+};
+std::unordered_map<int, std::vector<MappedPbo>> g_mappedFree;
+typedef void(APIENTRY* BufStorage2_t)(GLenum, ptrdiff_t, const void*, GLbitfield);
+typedef void*(APIENTRY* MapRange2_t)(GLenum, ptrdiff_t, ptrdiff_t, GLbitfield);
+typedef void*(APIENTRY* Fence2_t)(GLenum, GLbitfield);
+typedef GLenum(APIENTRY* Wait2_t)(void*, GLbitfield, unsigned long long);
+typedef void(APIENTRY* DelSync2_t)(void*);
+Fence2_t p_fence2;
+Wait2_t p_wait2;
+DelSync2_t p_delSync2;
+bool PboFor(int bytes, MappedPbo& out) {
+    static int ok = -1;
+    static BufStorage2_t storage;
+    static MapRange2_t mapRange;
+    if (ok < 0) {
+        storage = (BufStorage2_t)(void*)wglGetProcAddress("glBufferStorage");
+        mapRange = (MapRange2_t)(void*)wglGetProcAddress("glMapBufferRange");
+        p_fence2 = (Fence2_t)(void*)wglGetProcAddress("glFenceSync");
+        p_wait2 = (Wait2_t)(void*)wglGetProcAddress("glClientWaitSync");
+        p_delSync2 = (DelSync2_t)(void*)wglGetProcAddress("glDeleteSync");
+        ok = storage && mapRange && p_fence2 && p_wait2 && p_delSync2 && !NC_ENV("NICECRASH_COPYMAPEACH");
+    }
+    if (!ok) return false;
+    auto& v = g_mappedFree[bytes];
+    if (!v.empty()) {
+        out = v.back();
+        v.pop_back();
+        return true;
+    }
+    const GLbitfield flags = 0x0001 /* MAP_READ */ | 0x0040 /* PERSISTENT */ | 0x0080 /* COHERENT */ | 0x0200 /* CLIENT_STORAGE */;
+    p_genBuffers(1, &out.id);
+    p_bindBuffer(GL_PIXEL_PACK_BUFFER_, out.id);
+    storage(GL_PIXEL_PACK_BUFFER_, bytes, nullptr, flags);
+    out.p = (const u8*)mapRange(GL_PIXEL_PACK_BUFFER_, 0, bytes, flags & ~0x0200u);
+    p_bindBuffer(GL_PIXEL_PACK_BUFFER_, 0);
+    if (!out.p) {
+        ok = 0;
+        fprintf(stderr, "[copy] persistent read buffers failed: mapped each time\n");
+        return false;
+    }
+    return true;
+}
 std::vector<PendingCopy> g_pendingCopies;
 std::vector<GLuint> g_freePbos;
 
 // Write the RAM images of finished GPU copies: those issued before display frame `before` (all with -1).
+void sdk_tl(const char* what, int v);
+static void ResolveImpl(int before);
 void ResolveCopies(int before) {
+    SecTimer st(5);
+    sdk_tl("r.resolve", before);
+    ResolveImpl(before);
+    sdk_tl("r.resolved", 0);
+}
+static void ResolveImpl(int before) {
     size_t keep = 0;
     for (size_t i = 0; i < g_pendingCopies.size(); i++) {
         PendingCopy& pc = g_pendingCopies[i];
@@ -1571,14 +1751,36 @@ void ResolveCopies(int before) {
             g_pendingCopies[keep++] = pc;
             continue;
         }
+        if (pc.mapped) {
+            auto it = g_efbCopies.find(pc.dst);
+            sdk_tl("r.map", pc.tw << 16 | pc.th);
+            p_wait2(pc.fence, 1 /* flush */, 2000000000ull);
+            p_delSync2(pc.fence);
+            sdk_tl("r.mapped", pc.frame);
+            if (it != g_efbCopies.end()) {
+                bool okDst = PhysOk("copy", pc.dst, it->second.bytes);
+                if (okDst) EncodeCopyP((u8*)Phys(pc.dst), pc.real, pc.mapped, pc.tw, pc.th, pc.stride);
+                sdk_tl("r.encoded", 0);
+                if (--it->second.pending <= 0) {
+                    it->second.pending = 0;
+                    if (okDst) it->second.ramSum = Checksum(Phys(pc.dst), it->second.bytes);
+                }
+            }
+            g_mappedFree[pc.tw * pc.th * 4].push_back({pc.pbo, pc.mapped});
+            continue;
+        }
         p_bindBuffer(GL_PIXEL_PACK_BUFFER_, pc.pbo);
         port_trace("pbo-map", pc.dst, (unsigned)(pc.tw << 16 | pc.th));
         auto it = g_efbCopies.find(pc.dst);
+        sdk_tl("r.map", pc.tw << 16 | pc.th);
         if (const u8* m = it != g_efbCopies.end() ? (const u8*)p_mapBuffer(GL_PIXEL_PACK_BUFFER_, GL_READ_ONLY_) : nullptr) {
+            sdk_tl("r.mapped", pc.frame);
             std::vector<u8> small(m, m + (size_t)pc.tw * pc.th * 4);
             p_unmapBuffer(GL_PIXEL_PACK_BUFFER_);
+            sdk_tl("r.copiedout", 0);
             bool okDst = PhysOk("copy", pc.dst, it->second.bytes);
             if (okDst) EncodeCopy((u8*)Phys(pc.dst), pc.real, small, pc.tw, pc.th, pc.stride);
+            sdk_tl("r.encoded", 0);
             if (--it->second.pending <= 0) {
                 it->second.pending = 0;
                 if (okDst) it->second.ramSum = Checksum(Phys(pc.dst), it->second.bytes);
@@ -1742,6 +1944,17 @@ bool GpuCopy(EfbCopy& c, u32 dst, int real, bool inten, int px0, int py0, int pw
         if (xfb_target_tex(small, tw, th)) {
             glBindTexture(GL_TEXTURE_2D, xfb_efb_color());
             QuadFromEfb(u0, u1, vTop, vBot);
+            MappedPbo mp{};
+            if (PboFor(tw * th * 4, mp)) {
+                p_bindBuffer(GL_PIXEL_PACK_BUFFER_, mp.id);
+                glPixelStorei(GL_PACK_ALIGNMENT, 1);
+                glReadPixels(0, 0, tw, th, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+                p_bindBuffer(GL_PIXEL_PACK_BUFFER_, 0);
+                void* fence = p_fence2(0x9117 /* SYNC_GPU_COMMANDS_COMPLETE */, 0);
+                glFlush();  // to the GPU now, so it is long done by draw done (see below)
+                g_pendingCopies.push_back({mp.id, dst, g_gx.bp[0x4D] & 0x3FF, real, tw, th, g_frameNo, mp.p, fence});
+                c.pending++;
+            } else {
             GLuint pbo;
             if (!g_freePbos.empty()) {
                 pbo = g_freePbos.back();
@@ -1760,8 +1973,14 @@ bool GpuCopy(EfbCopy& c, u32 dst, int real, bool inten, int px0, int py0, int pw
             glPixelStorei(GL_PACK_ALIGNMENT, 1);
             glReadPixels(0, 0, tw, th, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
             p_bindBuffer(GL_PIXEL_PACK_BUFFER_, 0);
-            g_pendingCopies.push_back({pbo, dst, g_gx.bp[0x4D] & 0x3FF, real, tw, th, g_frameNo});
+            // Sent to the GPU now: otherwise the driver keeps it queued with the rest of the frame, and mapping it at
+            // draw done waited for the GPU to finish the whole frame (2-2.5 ms a race frame on an N100-class PC).
+            // NICECRASH_COPYNOFLUSH=1: the old way.
+            static const bool noFlush = NC_ENV("NICECRASH_COPYNOFLUSH") != nullptr;
+            if (!noFlush) glFlush();
+            g_pendingCopies.push_back({pbo, dst, g_gx.bp[0x4D] & 0x3FF, real, tw, th, g_frameNo, nullptr, nullptr});
             c.pending++;
+            }
         }
     }
     gxt_copy_end();
@@ -1827,9 +2046,19 @@ static bool CopyRamWanted(bool clear) {
     return clear;
 }
 
+void sdk_tl(const char* what, int v);
+static void CopyImpl(u32 bp52);
 void gxr_copy(u32 bp52) {
+    sdk_tl("r.copy", (int)(bp52 & 0xFFFFFF));
+    SecTimer st(4);
+    CopyImpl(bp52);
+    sdk_tl("r.copied", 0);
+}
+static void CopyImpl(u32 bp52) {
     port_trace("copy", bp52, g_gx.bp[0x4B]);
+    sdk_tl("r.endbatch", 0);
     gxr_end_batch();
+    sdk_tl("r.endbatched", 0);
     bool toXfb = (bp52 >> 14) & 1, clear = (bp52 >> 11) & 1;
     if (toXfb && NC_ENV("NICECRASH_COPYLOG")) {
         static int n;
@@ -1976,9 +2205,36 @@ void gxr_copy(u32 bp52) {
             if (++n == 120) {
                 fprintf(stderr, "[ft] per frame: %u draws, %u state applies, %u GL batches\n", dr / n, ap / n, fl / n);
                 fprintf(stderr, "[ft] rendering %.2f million CPU cycles per frame, %u vertices, %u computed\n", (g_gxCycles - gxc) / 1e6 / n, vx / n, vn / n);
+                fprintf(stderr, "[ft] textures per frame: %u bound, %u checksummed (%zu KB), %u decoded+uploaded (%zu KB)\n",
+                        g_nTexBind / n, g_nTexSum / n, g_texSumBytes / n / 1024, g_nTexUp / n, g_texUpBytes / n / 1024);
+                g_nTexBind = g_nTexSum = g_nTexUp = 0;
+                fprintf(stderr, "[ft] vertices on worker threads %u, on the render thread %u per frame\n",
+                        fastv::g_nDeferred / n, fastv::g_nInline / n);
+                fastv::g_nDeferred = fastv::g_nInline = 0;
+                g_texSumBytes = g_texUpBytes = 0;
                 vx = vn = 0;
                 gxc = g_gxCycles;
                 fl = ap = dr = 0;
+                {
+                    void rt_take_times(double*, double*, double*, double*);
+                    double rb, gw, pr, mc;
+                    rt_take_times(&rb, &gw, &pr, &mc);
+                    fprintf(stderr, "[ft] render thread busy %.1f ms/frame; game waiting for it %.1f ms/frame; presenting %.1f ms\n",
+                            rb / n, gw / n, pr / n);
+                    // TSC ticks per ms, from the QPC over the same span
+                    static LARGE_INTEGER q0;
+                    static unsigned long long c0;
+                    LARGE_INTEGER q1, f;
+                    QueryPerformanceCounter(&q1);
+                    QueryPerformanceFrequency(&f);
+                    unsigned long long c1 = __builtin_ia32_rdtsc();
+                    double perMs = q0.QuadPart ? (double)(c1 - c0) / ((q1.QuadPart - q0.QuadPart) * 1000.0 / f.QuadPart) : 2e6;
+                    q0 = q1, c0 = c1;
+                    double k = 1.0 / perMs / n;
+                    fprintf(stderr, "[ft] render parts ms/frame: draw calls %.1f, texture binds %.1f, vertices (draw code after state) %.1f, state %.1f, copies %.1f, resolves %.1f\n",
+                            g_sec[0] * k, g_sec[1] * k, g_sec[2] * k, g_sec[3] * k, g_sec[4] * k, g_sec[5] * k);
+                    memset(g_sec, 0, sizeof g_sec);
+                }
                 fprintf(stderr, "[ft] retrace %u: work %.1f ms/frame; <16.7 ms %d, <33.3 ms %d, more %d\n",
                         sdk_vi_retrace_count(), sum / n, under16, under33, over);
                 n = under16 = under33 = over = 0;
