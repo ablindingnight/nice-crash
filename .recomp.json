@@ -4,21 +4,29 @@
   "wikidata": "Q430080",
   "system": "Wii",
   "type": "port",
-  "original": {
-    "region": "USA",
-    "serial": "REXE01",
-    "sha1": "e51685814152f377e5c76a50067d8132e25f672b"
-  },
+  "original": [
+    {
+      "region": "USA",
+      "serial": "REXE01",
+      "sha1": "e51685814152f377e5c76a50067d8132e25f672b"
+    },
+    {
+      "region": "Europe",
+      "serial": "REXP01"
+    },
+    {
+      "region": "Japan",
+      "serial": "REXJ01"
+    }
+  ],
   "project": "Nice Crash",
   "status": "in-progress",
   "targets": [
-    "Windows"
+    "Windows",
+    "Linux"
   ],
-  "toolchain": [
-    "zig",
-    "Decomp-toolkit"
-  ],
-  "approach": "Native Windows build of the Excite Truck matching decompilation, with its own launcher; you supply your own disc",
+  "toolchain": "Own SDK layer (OpenGL 3)",
+  "approach": "Native PC build of the Excite Truck matching decompilation on its own SDK layer, with a launcher; you supply your own disc",
   "maintainers": [
     {
       "name": "ablindingnight",
@@ -33,13 +41,23 @@
     {
       "label": "Decompilation",
       "url": "https://github.com/ablindingnight/excite-truck"
+    },
+    {
+      "label": "Batocera guide",
+      "url": "https://github.com/ablindingnight/nice-crash/blob/main/docs/BATOCERA.md"
+    },
+    {
+      "label": "Common problems",
+      "url": "https://github.com/ablindingnight/nice-crash/blob/main/docs/COMMON_PROBLEMS.md"
     }
   ],
   "tags": [
     "pc-port",
     "native",
     "launcher",
-    "bring-your-own-disc"
+    "bring-your-own-disc",
+    "controller support",
+    "tilt steering"
   ],
-  "notes": "Early preview (v0.2-preview, Windows). No game files are included: the launcher checks and reads your own USA disc (REXE01, main.dol SHA-1 above); the game ships ready-made and reads its data tables from your disc at start-up."
+  "notes": "Test builds (v0.4.x). Windows 10/11; Linux, Steam Deck and Batocera through Wine or Proton (start build/NiceCrash.exe, the launcher; Start Nice Crash.cmd is only a Windows shortcut). No game files are included: the launcher checks and unpacks your own disc (USA, Europe or Japan; .iso, .rvz, .wbfs, .wia, .gcz, .ciso or an extracted folder), and the game reads its data tables from it at start-up. Gamepads, PS4 and Switch 2 Pro tilt steering, rumble, custom soundtracks, HD texture upscaling. Next: smoother on low-power PCs (Intel N100 class)."
 }
