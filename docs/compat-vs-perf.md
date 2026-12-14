@@ -134,3 +134,13 @@ Stand-in (four cores at 2 GHz, Radeon 660M, Mesa radeonsi under Wine), race fram
   frame with the same number of GL draws (~2000). Binding the uniform ranges once (a timing experiment, wrong
   pictures) took 1.7 ms of that away, but a 64 KB palette window with a per-draw offset uniform was no better than
   binding per draw (7.0 vs 6.1 ms). So on Intel graphics it stays on the CPU unless NICECRASH_GPUTL=1.
+- Why the GPU path is slower on Intel: a 64 KB palette window bound once with the batch's offset added to each
+  vertex's palette index cut the uniform binds from two a draw to ~0.06, and the draw calls cost the same (6.4 vs
+  6.2 ms a frame). The UHD 620 itself is the limit for the uber vertex shader (lighting loops over runtime
+  settings); the draw calls wait for it. Dolphin's default is a shader generated per lighting setup (uber shaders
+  only to hide compiles): that is what would make the GPU path pay off on Intel. Not done; the window change was
+  dropped.
+- Vertex worker count (CPU lighting path, Intel laptop, two runs each): 8 threads, one worker beat three (slowest
+  1% 34.8-34.9 vs 32.0-33.2 fps); 4 cores without SMT (an N100's layout), none beat one (35.7-35.8 vs 33.7-34.6
+  fps, pacing 73% vs 59-68%). Default now: no worker up to four hardware threads, one above. Laptop default run:
+  slowest 1% 36.1 fps, pacing 73% (preview 2: 31-32 fps, 60-66%).

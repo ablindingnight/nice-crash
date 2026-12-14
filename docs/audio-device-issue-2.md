@@ -98,3 +98,17 @@ picking the first.
     monitor's own entry (named after the screen) plays.
   - Fixes: the game then plays on the one output named after a connected screen, or warns in the log; the launcher
     and the pause menu show where sound will go and have a Test sound chime; the pause menu switches outputs live.
+
+## 2026-12-14: the 32-bit game without the sound server (Quiver Launcher install)
+
+- Report: through Quiver Launcher, the launcher (64-bit) listed "PulseAudio Output" and its Test sound worked on
+  System default, but in the game (32-bit) System default was silent: the game's list had only raw outputs (USB Audio,
+  HDMI, HDMI 1-3), so System default was device 0, a USB device. One raw HDMI entry played.
+- Fix: under Wine with no sound-server entry, the game asks the Linux sound server for its default output
+  (`pactl get-default-sink` and `pactl list sinks` through `Z:\bin\sh`, output to a temp file read back through Z:)
+  and plays on the raw entry named "<alsa.card_name> - <alsa.name>" (lib/audiodev.h AudioDev_LinuxDefault). Tested
+  on a Batocera 44 laptop with the HDMI profile active and the sound-server entries hidden (NICECRASH_AXNODEFAULT=1):
+  the game chose "HDA Intel PCH - HDMI 0" and /proc showed pcm3 running for it.
+- The same report's "static when loading the pre-race screen": the game makes no sound while it loads (~85 ms in
+  pieces at the menu-to-race load, logged now as "[ax] underrun"), and the gaps cut the wave mid-way. Gaps now fade
+  out and back in (sdk/ax.cpp Fill); recorded device output (NICECRASH_WAVOUT): hard edges into silence 9 -> 1.

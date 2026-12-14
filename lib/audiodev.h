@@ -13,6 +13,8 @@
 #include <mmddk.h>
 #include <objbase.h>
 #include <mmdeviceapi.h>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <cmath>
 #include <string>
@@ -92,6 +94,12 @@ inline std::vector<AudioDev> AudioDev_List() {
         if (d.name.empty() || d.name.compare(0, d.waveName.size(), d.waveName) != 0) d.name = d.waveName;
         list.push_back(d);
     }
+    // NICECRASH_AXNODEFAULT=1 (testing): hide Wine's sound-server entries, as when the 32-bit side can't reach it.
+    if (getenv("NICECRASH_AXNODEFAULT"))
+        for (size_t k = list.size(); k-- > 0;)
+            if (list[k].name.find("(Out: default") != std::string::npos || list[k].name.find("(Out: pipewire") != std::string::npos ||
+                list[k].name.find("(Out: pulse") != std::string::npos)
+                list.erase(list.begin() + k);
     return list;
 }
 
@@ -207,6 +215,80 @@ inline int AudioDev_ScreenOutput(const std::vector<AudioDev>& list) {
     return hit;
 }
 
+// Under Wine without a sound-server entry: the raw output that the Linux sound server's default output is on, found by
+// asking the server (pactl, through Wine's Z: drive and a shell) for the default sink's ALSA card and device names
+// and matching Wine's "Speakers (Out: <card> - <device>)". -1 when not under Wine, pactl isn't there, the default
+// isn't an ALSA output, or no entry matches. Asked once a process (pactl takes ~50 ms). Issue 2 (2026-12-14): a
+// Quiver Launcher install, where the 32-bit game saw only raw outputs and "system default" fell on a USB device.
+inline bool AudioDev_LinuxDefaultNames(std::string& card, std::string& dev) {
+    static int state = -1;  // -1 not asked, 0 failed, 1 found
+    static std::string sCard, sDev;
+    if (state < 0) {
+        state = 0;
+        char tmp[96];
+        snprintf(tmp, sizeof tmp, "/tmp/nicecrash_pactl_%lu.txt", (unsigned long)GetCurrentProcessId());
+        std::string cmd = std::string("Z:\\bin\\sh -c \"{ pactl get-default-sink 2>/dev/null || pactl info 2>/dev/null | "
+                                      "sed -n 's/^Default Sink: //p'; pactl list sinks 2>/dev/null; } > ") + tmp + "\"";
+        std::string wtmp = std::string("Z:") + tmp;
+        for (auto& c : wtmp)
+            if (c == '/') c = '\\';
+        DeleteFileA(wtmp.c_str());
+        STARTUPINFOA si = {sizeof si};
+        PROCESS_INFORMATION pi;
+        std::vector<char> line(cmd.begin(), cmd.end());
+        line.push_back(0);
+        if (GetFileAttributesA("Z:\\bin\\sh") != INVALID_FILE_ATTRIBUTES &&
+            CreateProcessA(nullptr, line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+            WaitForSingleObject(pi.hProcess, 3000);
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+            std::string text;
+            for (int tries = 0; tries < 30; tries++) {  // the shell may outlive the handle Wine gives back
+                if (FILE* f = fopen(wtmp.c_str(), "rb")) {
+                    char b[4096];
+                    size_t n;
+                    text.clear();
+                    while ((n = fread(b, 1, sizeof b, f)) > 0) text.append(b, n);
+                    fclose(f);
+                }
+                if (text.find("Sink #") != std::string::npos || (!text.empty() && tries > 10)) break;
+                Sleep(50);
+            }
+            DeleteFileA(wtmp.c_str());
+            size_t eol = text.find('\n');
+            std::string def = text.substr(0, eol);
+            while (!def.empty() && (def.back() == '\r' || def.back() == ' ')) def.pop_back();
+            size_t at = def.empty() ? std::string::npos : text.find("Name: " + def + "\n");
+            if (at != std::string::npos) {
+                size_t end = text.find("Sink #", at);
+                std::string block = text.substr(at, end == std::string::npos ? std::string::npos : end - at);
+                auto prop = [&](const char* key) {
+                    std::string k = std::string(key) + " = \"";
+                    size_t p = block.find(k);
+                    if (p == std::string::npos) return std::string();
+                    p += k.size();
+                    size_t q = block.find('"', p);
+                    return q == std::string::npos ? std::string() : block.substr(p, q - p);
+                };
+                sCard = prop("alsa.card_name");
+                sDev = prop("alsa.name");
+                if (!sCard.empty() && !sDev.empty()) state = 1;
+            }
+        }
+    }
+    card = sCard;
+    dev = sDev;
+    return state == 1;
+}
+inline int AudioDev_LinuxDefault(const std::vector<AudioDev>& list) {
+    std::string card, dev;
+    if (!AudioDev_WineAlsaNames(list) || !AudioDev_LinuxDefaultNames(card, dev)) return -1;
+    const std::string want = "Speakers (Out: " + card + " - " + dev + ")";
+    for (size_t i = 0; i < list.size(); i++)
+        if (list[i].name == want) return (int)i;
+    return -1;
+}
+
 inline bool AudioDev_UnderWine() {
     return GetProcAddress(GetModuleHandleA("ntdll.dll"), "wine_get_version") != nullptr;
 }
@@ -214,11 +296,17 @@ inline bool AudioDev_UnderWine() {
 inline bool AudioDev_ServerMissing(const std::vector<AudioDev>& list, bool wine) {
     return wine && AudioDev_WineAlsaNames(list) && !AudioDev_HasServerDefault(list);
 }
+// Under Wine without a sound-server entry: where "system default" should play instead of device 0. The Linux default
+// output when pactl can say, else the one output named after a connected screen; -1 when neither is known.
+inline int AudioDev_WineSystemOutput(const std::vector<AudioDev>& list) {
+    int i = AudioDev_LinuxDefault(list);
+    return i >= 0 ? i : AudioDev_ScreenOutput(list);
+}
 // Where the game will play for a saved audio.device: an index into list, or -1 for the system default (WAVE_MAPPER).
 // The same choice sdk/ax.cpp makes (a found device, else the screen's own output when the server is missing).
 inline int AudioDev_GameChoice(const std::vector<AudioDev>& list, const std::string& want, bool wine) {
     int f = AudioDev_Find(list, want);
-    if (f < 0 && (want.empty() || want == "default") && AudioDev_ServerMissing(list, wine)) f = AudioDev_ScreenOutput(list);
+    if (f < 0 && (want.empty() || want == "default") && AudioDev_ServerMissing(list, wine)) f = AudioDev_WineSystemOutput(list);
     return f;
 }
 

@@ -23,6 +23,9 @@ v0.4. With v0.3, unzip into a plain folder like `C:\Games\NiceCrash`. That's eno
 problem. If your Windows user name has such letters, v0.3 can't work around it (its settings folder is always under your
 user name): please use v0.4.
 
+**Linux, Steam Deck or Batocera through Quiver Launcher: "Start Nice Crash.cmd" stops with a missing DLL.**
+Set the program Quiver starts to `build/NiceCrash.exe` (the launcher). The `.cmd` file is only a shortcut for Windows.
+
 ## Picture and speed
 
 **Black screen, the game closes at once, or "Nice Crash needs OpenGL 3.0 graphics".**
@@ -89,6 +92,15 @@ right are swapped, turn on **Invert steering**.
 **No sound.**
 Check the launcher's **Audio** page (the output device and the volume) and that the game isn't muted in Windows'
 volume mixer. With *Mute in the background* on, the game is silent while another window is in front.
+
+**Linux, Batocera or Steam Deck: no sound on "System default", but one HDMI entry works.**
+When Wine can't reach the system's sound server from the game, it lists only the raw outputs. From v0.4.5 the game
+asks Linux which output is the default and plays there; if your output list shows *(system's default)* beside an
+entry, that's the one it found. Choosing your TV's HDMI entry in Settings > Audio still works too.
+
+**A short crackle while a race loads.**
+The game makes its sound on the same thread that loads the race, so a long load leaves a gap of about a tenth of a
+second. From v0.4.5 the gap fades in and out instead of clicking.
 
 **Sound stopped when I switched off my headset.**
 From v0.4 the game picks the sound back up within a few seconds, on the headset when it is back or on Windows'

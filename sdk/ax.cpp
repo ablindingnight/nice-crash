@@ -20,6 +20,7 @@
 #include "hostcfg.h"
 #include "settings.h"
 #include "audiodev.h"
+u32 sdk_vi_retrace_count();  // sdk/vi.cpp
 #include <vector>
 bool sdk_vi_has_focus();
 
@@ -261,6 +262,7 @@ std::string MmErr(MMRESULT r) {
 
 void WavHeader(FILE* f, u32 frames, u32 rate);
 
+constexpr int kEdge = 64;  // frames to fade sound back in after an underrun (2 ms at 32 kHz)
 bool Fill(WAVEHDR* h) {  // false: the device no longer takes buffers
     s16* d = (s16*)h->lpData;
     // audio.master (0-100), and silence while another window has the focus (audio.mute_unfocused, launched runs).
@@ -289,6 +291,7 @@ bool Fill(WAVEHDR* h) {  // false: the device no longer takes buffers
         g_trimming = false;
     }
     s16 raw[kBufMax * 2];
+    int missing = 0;  // frames the game had not made yet (underrun: played as silence)
     for (int i = 0; i < g_bufFrames; i++) {
         if (g_trimming && i % kSkipEvery == kSkipEvery - 1 && g_rd + 1 < g_wr) g_rd++;  // drop one frame
         int l = 0, r = 0;
@@ -304,7 +307,30 @@ bool Fill(WAVEHDR* h) {  // false: the device no longer takes buffers
             g_frac += g_step;
             g_rd += g_frac >> 16;
             g_frac &= 0xFFFF;
-        }  // else underrun: silence
+        } else {  // underrun: the game made no sound yet (it stalls while loading)
+            missing++;
+        }
+        // No clicks at a gap's edges: into a gap, the last sound fades to silence over ~2 ms instead of stopping
+        // mid-wave; out of it, the sound fades back in over 2 ms (GitHub issue 2: "static" when the pre-race
+        // screen loads, where the game stalls ~85 ms). g_edge: 0..kEdge, the share of the game's sound let through.
+        static int g_edge = kEdge, g_lastL, g_lastR;
+        static const bool noDeclick = getenv("NICECRASH_AXNODECLICK") != nullptr;  // testing: hard edges
+        if (noDeclick) {
+        } else if (g_rd >= g_wr && missing) {
+            g_lastL = g_lastL * 15 / 16;
+            g_lastR = g_lastR * 15 / 16;
+            l = g_lastL;
+            r = g_lastR;
+            g_edge = 0;
+        } else {
+            if (g_edge < kEdge) {
+                g_edge++;
+                l = (l * g_edge + g_lastL * (kEdge - g_edge)) / kEdge;
+                r = (r * g_edge + g_lastR * (kEdge - g_edge)) / kEdge;
+            }
+            g_lastL = l;
+            g_lastR = r;
+        }
         raw[i * 2] = (s16)l;
         raw[i * 2 + 1] = (s16)r;
         int al = l < 0 ? -l : l, ar = r < 0 ? -r : r;
@@ -318,6 +344,24 @@ bool Fill(WAVEHDR* h) {  // false: the device no longer takes buffers
         if (ar > g_peakOut) g_peakOut = ar;
     }
     LeaveCriticalSection(&g_cs);
+    // NICECRASH_WAVOUT=<file> (testing): what goes to the device, first 120 s, 16-bit stereo at the device rate.
+    static FILE* wavOut = getenv("NICECRASH_WAVOUT") ? fopen(getenv("NICECRASH_WAVOUT"), "wb") : nullptr;
+    static u32 wavOutFrames;
+    if (wavOut && wavOutFrames < (u32)g_ladder[g_cur].rate * 120) {
+        if (!wavOutFrames) WavHeader(wavOut, 0, g_ladder[g_cur].rate);
+        fwrite(d, 4, g_bufFrames, wavOut);
+        wavOutFrames += g_bufFrames;
+        if (wavOutFrames % (g_bufFrames * 16) == 0) {
+            WavHeader(wavOut, wavOutFrames, g_ladder[g_cur].rate);
+            fseek(wavOut, 0, SEEK_END);
+            fflush(wavOut);
+        }
+    }
+    if (missing) {
+        static int logged;
+        if (logged++ < 40)
+            fprintf(stderr, "[ax] underrun: %d of %d frames missing (retrace %u)\n", missing, g_bufFrames, sdk_vi_retrace_count());
+    }
     // The test chime: two notes (E5, A5), 0.35 s each, at a fixed level over whatever plays (the menu has the focus).
     if (InterlockedExchange(&g_chimeReq, 0)) g_chimePos = 0;
     if (g_chimePos >= 0) {
@@ -566,12 +610,18 @@ bool OpenDevice() {
     // output when exactly one entry is named after a screen, and say so either way.
     int screen = -1;
     if (found < 0 && (g_wantDev.empty() || g_wantDev == "default") && AudioDev_ServerMissing(list, g_wine)) {
-        screen = AudioDev_ScreenOutput(list);
-        static std::string lastWarn;
+        const int lin = AudioDev_LinuxDefault(list);
+        screen = lin >= 0 ? lin : AudioDev_ScreenOutput(list);
+        static std::string lastWarn = "\x01";  // the first warning prints even when the name is unknown
         std::string w = screen >= 0 ? list[screen].name : prefName;
         if (w != lastWarn) {
             lastWarn = w;
-            if (screen >= 0)
+            if (lin >= 0)
+                fprintf(stderr, "[ax] Wine lists no \"default\" output (the system's sound server can't be reached "
+                                "from Wine), so \"system default\" would play on \"%s\": playing on \"%s\" instead, "
+                                "the Linux sound server's default output (from pactl)\n",
+                        prefName.empty() ? "device 0" : prefName.c_str(), list[screen].name.c_str());
+            else if (screen >= 0)
                 fprintf(stderr, "[ax] Wine lists no \"default\" output (the system's sound server can't be reached from Wine), "
                                 "so \"system default\" would play on \"%s\": playing on \"%s\" instead, the connected "
                                 "screen's own sound\n", prefName.empty() ? "device 0" : prefName.c_str(), list[screen].name.c_str());
