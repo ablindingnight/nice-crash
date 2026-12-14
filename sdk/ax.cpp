@@ -10,6 +10,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <mmsystem.h>
+#include <climits>
 #include <cmath>
 #include <algorithm>
 #include <cstdio>
@@ -200,11 +201,15 @@ long long g_wr, g_rd;         // stereo frames, increasing (64-bit: 32-bit ones 
 CRITICAL_SECTION g_cs;
 HWAVEOUT g_wo;     // the feeder thread's (closed and reopened when the device goes away)
 bool g_outOn;      // sound output started (the ring is filled from then on)
-const int kBuf = 1024, kNBuf = 4;            // kBuf frames at 32 kHz (32 ms); more at higher rates, same time
-const int kBufMax = kBuf * 48000 / kRate;
-WAVEHDR g_hdr[kNBuf];
-s16 g_bufs[kNBuf][kBufMax * 2];
-int g_bufFrames = kBuf;  // per buffer at the output rate
+// kBuf frames at 32 kHz (32 ms) per buffer, kNBuf buffers; more frames at higher rates, the same time. Testing the
+// latency: NICECRASH_AXBUFMS=<ms per buffer, 8-64>, NICECRASH_AXNBUF=<buffers, 2-8>.
+int kBuf = 1024, kNBuf = 4;
+const int kBufMaxBase = 2048, kNBufMax = 8;
+const int kBufMax = kBufMaxBase * 48000 / kRate;
+WAVEHDR g_hdr[kNBufMax];
+s16 g_bufs[kNBufMax][kBufMax * 2];
+int g_bufFrames = 1024;  // per buffer at the output rate
+long long g_written;     // frames given to waveOutWrite since the open (NICECRASH_AXLAT)
 u32 g_step = 0x10000;    // ring frames per output frame, 16.16 (1.0 at 32 kHz: no resampling)
 u32 g_frac;              // position between g_rd and g_rd + 1, 16.16
 FILE* g_wav;
@@ -217,6 +222,14 @@ u32 g_outWavFrames;
 // kHigh queued, one frame in kSkipEvery is dropped (0.8% faster, not audible) until it is back under kLow.
 const long long kHigh = kRate / 5, kLow = kRate / 10;  // 200 ms, 100 ms
 const int kSkipEvery = 128;
+// The ring's slack: frames queued beyond what a fill takes. When the game stalls for a few retraces, the device plays
+// silence (an underrun) and the retraces are caught up afterwards, so the mix makes up the missed sound: from then
+// on that much more is queued for good (below kHigh nothing trimmed it), and the delay grew during a run (ring 34 ->
+// 42 ms in a 60 s race on the Batocera laptop). So the least slack of each half second is measured, and what is
+// above kSlack is dropped the same gradual way. NICECRASH_AXSLACK=<ms> changes the margin (-1: off).
+int kSlack = kRate * 16 / 1000;
+long long g_minSlack = LLONG_MAX, g_dropLeft;
+DWORD g_slackAt;
 bool g_trimming;
 int g_trims;
 int g_skips;  // "queued: skipped" events (the device clock check below reports them)
@@ -284,6 +297,16 @@ bool Fill(WAVEHDR* h) {  // false: the device no longer takes buffers
         g_rd = g_wr - kLow;
         queued = kLow;
     }
+    if (kSlack >= 0) {
+        if (queued - kBuf < g_minSlack) g_minSlack = queued - kBuf;
+        DWORD now = GetTickCount();
+        if (!g_slackAt) g_slackAt = now;
+        if (now - g_slackAt >= 500) {
+            g_dropLeft = g_minSlack > kSlack ? g_minSlack - kSlack : 0;
+            g_minSlack = LLONG_MAX;
+            g_slackAt = now;
+        }
+    }
     if (!g_trimming && queued > kHigh) {
         g_trimming = true;
         if (g_trims++ < 5) fprintf(stderr, "[ax] %lld ms of sound queued: catching up\n", queued * 1000 / kRate);
@@ -293,7 +316,10 @@ bool Fill(WAVEHDR* h) {  // false: the device no longer takes buffers
     s16 raw[kBufMax * 2];
     int missing = 0;  // frames the game had not made yet (underrun: played as silence)
     for (int i = 0; i < g_bufFrames; i++) {
-        if (g_trimming && i % kSkipEvery == kSkipEvery - 1 && g_rd + 1 < g_wr) g_rd++;  // drop one frame
+        if ((g_trimming || g_dropLeft > 0) && i % kSkipEvery == kSkipEvery - 1 && g_rd + 1 < g_wr) {  // drop one frame
+            g_rd++;
+            if (g_dropLeft > 0) g_dropLeft--;
+        }
         int l = 0, r = 0;
         if (g_rd < g_wr) {
             long a = (long)(g_rd % kRing);
@@ -389,6 +415,7 @@ bool Fill(WAVEHDR* h) {  // false: the device no longer takes buffers
     h->dwFlags &= ~WHDR_DONE;
     if (g_stalled) return true;  // test hook: the buffer never comes back
     MMRESULT e = waveOutWrite(g_wo, h, sizeof *h);
+    g_written += g_bufFrames;
     if (e != MMSYSERR_NOERROR) {
         fprintf(stderr, "[ax] waveOutWrite failed: %s\n", MmErr(e).c_str());
         return false;
@@ -452,6 +479,39 @@ DWORD WINAPI Feeder(void*) {
             }
         }
         bool lost = false;
+        // NICECRASH_AXLAT=1: every 5 s, the delay from the mix to the speaker as far as Windows (Wine) tells it: what was
+        // written and not yet played by the device's own count, plus the ring; and how often every buffer had come
+        // back at once (the device had nothing left queued: a gap, or close to one).
+        static const bool latLog = getenv("NICECRASH_AXLAT") != nullptr;
+        if (latLog && played > kNBuf) {
+            static DWORD latAt;
+            static double latSum, latMax, ringSum;
+            static int latN, dry;
+            int done = 0;
+            for (int i = 0; i < kNBuf; i++) done += (g_hdr[i].dwFlags & WHDR_DONE) != 0;
+            if (done == kNBuf) dry++;
+            MMTIME t{};
+            t.wType = TIME_SAMPLES;
+            if (waveOutGetPosition(g_wo, &t, sizeof t) == MMSYSERR_NOERROR && t.wType == TIME_SAMPLES) {
+                const int rate = g_ladder[g_cur].rate;
+                EnterCriticalSection(&g_cs);
+                long long ring = g_wr - g_rd;
+                LeaveCriticalSection(&g_cs);
+                double ms = (g_written - (long long)t.u.sample) * 1000.0 / rate + ring * 1000.0 / kRate;
+                latSum += ms;
+                ringSum += ring * 1000.0 / kRate;
+                latN++;
+                if (ms > latMax) latMax = ms;
+            }
+            if (!latAt) latAt = GetTickCount();
+            if (GetTickCount() - latAt >= 5000 && latN) {
+                fprintf(stderr, "[ax] delay %.0f ms average, %.0f ms most, ring %.0f ms (%d x %d ms buffers); device ran dry %d times\n",
+                        latSum / latN, latMax, ringSum / latN, kNBuf, g_bufFrames * 1000 / g_ladder[g_cur].rate, dry);
+                latAt = GetTickCount();
+                latSum = latMax = ringSum = 0;
+                latN = dry = 0;
+            }
+        }
         for (int i = 0; i < kNBuf && !lost; i++)
             if (g_hdr[i].dwFlags & WHDR_DONE) {
                 lastDone = GetTickCount();
@@ -542,6 +602,12 @@ void OpenOutput() {
     if (done) return;
     done = true;
     InitializeCriticalSection(&g_cs);
+    if (const char* b = getenv("NICECRASH_AXBUFMS")) {
+        int ms = atoi(b);
+        kBuf = (ms < 8 ? 8 : ms > 64 ? 64 : ms) * kRate / 1000;
+    }
+    if (const char* sl = getenv("NICECRASH_AXSLACK")) kSlack = atoi(sl) < 0 ? -1 : atoi(sl) * kRate / 1000;
+    if (const char* n = getenv("NICECRASH_AXNBUF")) kNBuf = atoi(n) < 2 ? 2 : atoi(n) > kNBufMax ? kNBufMax : atoi(n);
     if (const char* w = getenv("NICECRASH_WAV")) {
         g_wav = fopen(w, "wb");
         if (g_wav) WavHeader(g_wav, 0, kRate);
@@ -556,6 +622,10 @@ void OpenOutput() {
     if (WineVer wv = (WineVer)(void*)GetProcAddress(GetModuleHandleA("ntdll.dll"), "wine_get_version")) {
         fprintf(stderr, "[ax] running under Wine %s\n", wv());
         g_wine = true;
+        // Wine's waveOut queues all 4 buffers ahead of PulseAudio's own latency: 4 x 32 ms came out as ~145 ms from
+        // mix to speaker on Batocera, 4 x 16 ms (with the slack trim) as ~75 ms, with no more underruns than before
+        // (null-sink measurement, handoff/knowledge/PORT_PERF_INTEL_2026-12-14.md). Windows keeps 32 ms.
+        if (!getenv("NICECRASH_AXBUFMS")) kBuf = 16 * kRate / 1000;
     }
     fprintf(stderr, "[ax] audio.device \"%s\", audio.output_rate %s\n", g_wantDev.c_str(),
             g_wantRate ? std::to_string(g_wantRate).c_str() : "auto");
@@ -672,6 +742,7 @@ bool OpenDevice() {
         g_next = k;  // a reopen after a loss tries this again first (unless it never played: Feeder moves on)
         g_rounds = 0;
         g_bufFrames = kBuf * a.rate / kRate;
+        g_written = 0;
         g_step = (u32)(((unsigned long long)kRate << 16) / a.rate);
         g_frac = 0;
         g_stalled = g_stall > 0;
@@ -708,6 +779,15 @@ void Push(const s32* acc, int n) {
     for (int i = 0; i < n * 2; i++) out[i] = (s16)(acc[i] > 32767 ? 32767 : acc[i] < -32768 ? -32768 : acc[i]);
     static const u32 wavSecs = getenv("NICECRASH_WAV_SECS") ? (u32)atoi(getenv("NICECRASH_WAV_SECS")) : 60;
     if (g_wav && g_wavFrames < (u32)kRate * wavSecs) {
+        // With NICECRASH_AXLAT: every second, which frame of the NICECRASH_WAV file was mixed when (wall clock, the
+        // same clock as Linux's under Wine), to line a recording of the device's output up with the mix.
+        static const bool latLog = getenv("NICECRASH_AXLAT") != nullptr;
+        if (latLog && g_wavFrames % kRate < (u32)n) {
+            FILETIME ft;
+            GetSystemTimePreciseAsFileTime(&ft);
+            unsigned long long t = (unsigned long long)ft.dwHighDateTime << 32 | ft.dwLowDateTime;
+            fprintf(stderr, "[ax] clock: wav frame %u mixed at unix %.4f\n", g_wavFrames, t / 1e7 - 11644473600.0);
+        }
         fwrite(out, 4, n, g_wav);
         g_wavFrames += n;
         if (g_wavFrames % (kRate / 2) < (u32)n) {  // keep the header current (runs are often killed)
