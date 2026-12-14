@@ -23,8 +23,11 @@
 #include "sdk.h"
 #include "settings.h"
 #include "winraise.h"
+#include "audiodev.h"
 
 void sdk_perf_start(double seconds);  // sdk/perf.cpp: the performance report
+void sdk_ax_set_device(const char* name);  // sdk/ax.cpp: switch the sound output now
+void sdk_ax_chime();                       // sdk/ax.cpp: a test chime on the output
 void sdk_input_shutdown();            // sdk/input.cpp: every motor off before the process ends
 
 extern "C" void sdk_vi_apply_display();  // sdk/vi.cpp: window mode, size and vsync from host_cfg()
@@ -275,7 +278,7 @@ float TextWrap(Font& f, const std::string& s, float x, float y, float w, Col c) 
 
 // ---- rows ----
 enum Kind { kChoice, kSlider, kToggle, kAction, kWinSize, kInfo };  // kInfo: read-only (the Controllers list)
-enum Action { aNone, aResume, aResetAll, aOpenFolder, aQuitLauncher, aQuitGame, aMeasure };
+enum Action { aNone, aResume, aResetAll, aOpenFolder, aQuitLauncher, aQuitGame, aMeasure, aTestSound };
 struct Choice {
     const char* value;
     const char* label;
@@ -369,6 +372,45 @@ void BuildRows() {
     audio.rows.push_back({"Volume", "audio.master", kSlider, "The game's overall volume.", {}, 0, 100, 5});
     audio.rows.push_back({"Mute in the background", "audio.mute_unfocused", kToggle,
                           "Silence while another window is in front (games started from the launcher).", {}});
+    {
+        // Output device: the list the launcher shows (lib/audiodev.h), switched live. Strings live as long as the menu.
+        static std::vector<AudioDev> devs;
+        static std::vector<std::string> labels, effects;
+        devs = AudioDev_List();
+        bool wine = AudioDev_UnderWine();
+        int screen = AudioDev_WineAlsaNames(devs) ? AudioDev_ScreenOutput(devs) : -1, pref = AudioDev_PreferredId();
+        std::string prefName;
+        for (auto& d : devs)
+            if ((int)d.id == pref) prefName = d.name;
+        int dflt = AudioDev_GameChoice(devs, "default", wine);
+        labels.clear();
+        effects.clear();
+        labels.reserve(devs.size() + 1);
+        effects.reserve(devs.size() + 1);
+        labels.push_back("System default");
+        if (dflt >= 0)
+            effects.push_back("Plays on " + devs[dflt].name + ", your screen's own sound (Wine can't reach the system's "
+                              "sound settings here).");
+        else if (AudioDev_ServerMissing(devs, wine))
+            effects.push_back("Plays on " + (prefName.empty() ? std::string("device 0") : prefName) +
+                              ". Wine can't reach the system's sound settings, so this may not be your TV: test it.");
+        else
+            effects.push_back(prefName.empty() ? std::string("The output your system's sound settings chose.")
+                                               : "Plays on " + prefName + ", your system's choice.");
+        for (size_t i = 0; i < devs.size(); i++) {
+            std::string n = devs[i].name;
+            if (n.compare(0, 15, "Speakers (Out: ") == 0 && n.back() == ')') n = n.substr(15, n.size() - 16);  // Wine's ALSA names
+            labels.push_back(n + ((int)i == screen ? " (your screen)" : ""));
+            effects.push_back("Plays on " + devs[i].name + ".");
+        }
+        Row o{"Output device", "audio.device", kChoice, "Where the sound goes. Switches at once; press Test sound to check.", {}};
+        o.choices.push_back({"default", labels[0].c_str(), effects[0].c_str()});
+        for (size_t i = 0; i < devs.size(); i++)
+            o.choices.push_back({devs[i].name.c_str(), labels[i + 1].c_str(), effects[i + 1].c_str()});
+        audio.rows.push_back(o);
+        audio.rows.push_back({"Test sound", "", kAction, "Plays a short chime on the output above. Silent? Choose another output.",
+                              {}, 0, 0, 0, aTestSound});
+    }
     Tab controls{"Controls", {}};
     controls.rows.push_back({"Controllers", "", kInfo, "What the game sees, live. Player 1 also has the keyboard. "
                              "Plug in or switch on a pad and it shows here within a second.", {}});
@@ -424,6 +466,18 @@ int ChoiceIndex(const Row& r) {
     std::string v = settings::Get(r.key);
     for (size_t i = 0; i < r.choices.size(); i++)
         if (v == r.choices[i].value) return (int)i;
+    if (!strcmp(r.key, "audio.device")) {  // a cut or older name: the device the game matched it to (looked up once)
+        static std::string lastV;
+        static int lastI = 0;
+        if (v == lastV) return lastI;
+        lastV = v;
+        lastI = 0;
+        std::vector<AudioDev> devs = AudioDev_List();
+        int f = AudioDev_Find(devs, v);
+        for (size_t i = 0; f >= 0 && i < r.choices.size(); i++)
+            if (devs[f].name == r.choices[i].value) lastI = (int)i;
+        return lastI;
+    }
     return 0;
 }
 int SizeIndex() {
@@ -437,6 +491,7 @@ void Applied(const char* key) {
     host_cfg_reload();
     if (key && Settings_NeedsRestart(key)) g_restartChanged = true;
     if (!key || !strncmp(key, "display.", 8)) sdk_vi_apply_display();
+    if (key && !strcmp(key, "audio.device")) sdk_ax_set_device(settings::Get("audio.device").c_str());
 }
 
 void SetPreset(int p) {
@@ -542,6 +597,9 @@ void Activate(Row& r) {
     switch (r.action) {
     case aResume:
         Close();
+        break;
+    case aTestSound:
+        sdk_ax_chime();
         break;
     case aMeasure:
         sdk_perf_start(60);
@@ -759,8 +817,19 @@ void DrawValue(Row& r, float x, float y, float w, float h, bool sel) {
         }
         Text(fRow, "\xE2\x97\x80", x, cy + 2, arrow, sel ? 1 : 0.5f);
         Text(fRow, "\xE2\x96\xB6", x + w - 18, cy + 2, arrow, sel ? 1 : 0.5f);
-        float tw = TextW(fRow, label);
-        Text(fRow, label, x + (w - tw) / 2, cy, kFg);
+        // A value wider than the box (a long sound device name) is cut with "..."; the panel shows it whole.
+        std::string fit = label;
+        float room = w - 48;
+        if (TextW(fRow, fit.c_str()) > room) {
+            while (fit.size() > 4 && TextW(fRow, (fit + "...").c_str()) > room) {
+                fit.pop_back();
+                while (!fit.empty() && ((unsigned char)fit.back() & 0xC0) == 0x80) fit.pop_back();  // whole UTF-8 characters
+                if (!fit.empty() && (unsigned char)fit.back() >= 0xC0) fit.pop_back();
+            }
+            fit += "...";
+        }
+        float tw = TextW(fRow, fit.c_str());
+        Text(fRow, fit.c_str(), x + (w - tw) / 2, cy, kFg);
     } else if (r.kind == kInfo) {
         std::string n = sdk_pad_name(0);
         if (n.empty()) n = "Keyboard";

@@ -1232,6 +1232,9 @@ struct Modes {
     std::vector<std::string> audioValues;
     std::vector<std::wstring> audioLabels;
     std::vector<AudioDev> audioDevs;  // audioValues[i + 1] is audioDevs[i]
+    int audioPref = -1;               // the device "system default" plays on (index into audioDevs), -1 unknown
+    int audioScreen = -1;             // the output named after the connected screen (Wine), -1 none
+    bool audioWine = false, audioNoServer = false;
     int deskW = 1920, deskH = 1080;
     bool loaded = false;
 } M;
@@ -1283,9 +1286,15 @@ void LoadModes() {
     M.audioLabels.push_back(L"System default");
     // Full names (waveOut's own are cut to 31 characters: GitHub issue 2), lib/audiodev.h.
     M.audioDevs = AudioDev_List();
-    for (auto& d : M.audioDevs) {
-        M.audioValues.push_back(d.name);
-        M.audioLabels.push_back(W(d.name));
+    M.audioWine = AudioDev_UnderWine();
+    M.audioNoServer = AudioDev_ServerMissing(M.audioDevs, M.audioWine);
+    M.audioScreen = AudioDev_WineAlsaNames(M.audioDevs) ? AudioDev_ScreenOutput(M.audioDevs) : -1;
+    int pref = AudioDev_PreferredId();
+    for (size_t i = 0; i < M.audioDevs.size(); i++)
+        if ((int)M.audioDevs[i].id == pref) M.audioPref = (int)i;
+    for (size_t i = 0; i < M.audioDevs.size(); i++) {
+        M.audioValues.push_back(M.audioDevs[i].name);
+        M.audioLabels.push_back(W(M.audioDevs[i].name) + ((int)i == M.audioScreen ? L" (your screen)" : L""));
     }
 }
 
@@ -1553,11 +1562,34 @@ void AudioDeviceRow() {
                      L"until then the game uses the system default."
                    : L"This device isn't connected, so the game plays through the system default.";
     }
+    // Which output the game will use: shown under the row, and what Test sound plays on.
+    int play = AudioDev_GameChoice(M.audioDevs, v, M.audioWine);
+    std::wstring on = play >= 0 ? W(M.audioDevs[play].name)
+                                : (M.audioPref >= 0 ? W(M.audioDevs[M.audioPref].name) : std::wstring(L"the system's choice"));
+    if (help.empty()) {
+        if (play < 0 && M.audioNoServer)
+            help = L"Plays on " + on + L". Wine can't reach the system's sound settings here, so this may not be your TV: "
+                   L"press Test sound, and if it's silent choose your TV's entry.";
+        else if (play >= 0 && f < 0)
+            help = L"Plays on " + on + L", your screen's own sound (Wine can't reach the system's sound settings here).";
+        else
+            help = L"Plays on " + on + L".";
+    }
     float cy;
     int idx = Row(L"Output device", help, "audio.device", 36, &cy);
     int was = sel;
     if (Picker(labels, &sel, kCtlX, cy, 300, idx) && sel != was && sel < (int)values.size())
         Settings_Set("audio.device", values[sel].c_str());
+    g_rowY += 12;
+    float bw;
+    if (Button2(L"Test sound", kCtlX, g_rowY, &bw)) {
+        float vol = std::max(0, std::min(100, atoi(Settings_Get("audio.master")))) / 100.0f;
+        if (vol <= 0) vol = 0.8f;
+        bool ok = AudioDev_PlayTone(play >= 0 ? M.audioDevs[play].id : WAVE_MAPPER, vol);
+        Toast(ok ? L"Playing a chime on " + on + L". Silent? Choose another output and test again."
+                 : L"That output wouldn't open. Choose another one.");
+    }
+    g_rowY += 60;
 }
 
 void PageAudio() {
@@ -2057,8 +2089,17 @@ bool g_mouseTracked = false;
 // frame stay separate and in order.
 enum Nav { N_UP, N_DN, N_LEFT, N_RIGHT, N_ACCEPT, N_BACK, N_START, N_SETTINGS, N_RESET, N_PREV, N_NEXT };
 std::vector<int> g_nav;
+// After a pad or key press, the mouse must really move (kMouseWake pixels from where it was) before hovering takes the
+// highlight back: an unused mouse or air-mouse remote that drifts by a pixel (seen on a Batocera box, whose pointer is
+// hidden) otherwise keeps pulling the highlight to wherever the hidden pointer sits.
+bool g_navLock;
+int g_lockX, g_lockY, g_mouseX, g_mouseY;
+const int kMouseWake = 40;
 void PushNav(int n) {
     if (g_nav.size() < 16) g_nav.push_back(n);
+    g_navLock = true;
+    g_lockX = g_mouseX;
+    g_lockY = g_mouseY;
 }
 void ApplyNav(Input& in, int n) {
     switch (n) {
@@ -2392,7 +2433,10 @@ LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
         static bool seen;
         int mx = (short)LOWORD(lp), my = (short)HIWORD(lp);
         // Under Wine the pointer's first report is not a movement, and would hide the pad highlight shown at start.
-        if (!OwnPicker() || (seen && (mx != lastX || my != lastY))) g_in.moved = true;
+        g_mouseX = mx;
+        g_mouseY = my;
+        if (g_navLock && (abs(mx - g_lockX) > kMouseWake || abs(my - g_lockY) > kMouseWake)) g_navLock = false;
+        if (!g_navLock && (!OwnPicker() || (seen && (mx != lastX || my != lastY)))) g_in.moved = true;
         seen = true;
         lastX = mx;
         lastY = my;

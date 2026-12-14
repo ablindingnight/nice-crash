@@ -10,6 +10,8 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <mmsystem.h>
+#include <cmath>
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -237,6 +239,13 @@ int g_stall;        // NICECRASH_AXSTALL: opens left that take no sound
 bool g_stalled;     // this open takes no sound (test hook)
 std::string g_fail; // NICECRASH_AXFAIL, ",dev,map,32000,"
 
+// The pause menu: switch to the saved audio.device now (sdk_ax_set_device), and a test chime mixed into the output
+// (sdk_ax_chime). A chime of its own on another waveOut handle would fail on a raw ALSA device the game holds.
+volatile LONG g_switchReq;
+std::string g_switchTo;  // under g_cs
+volatile LONG g_chimeReq;
+int g_chimePos = -1;  // frames into the chime, -1 = none
+
 // Levels for the health line: peaks before and after the volume, and how long the focus mute was on.
 int g_peakMix, g_peakOut;
 bool g_mutedNow;
@@ -309,6 +318,21 @@ bool Fill(WAVEHDR* h) {  // false: the device no longer takes buffers
         if (ar > g_peakOut) g_peakOut = ar;
     }
     LeaveCriticalSection(&g_cs);
+    // The test chime: two notes (E5, A5), 0.35 s each, at a fixed level over whatever plays (the menu has the focus).
+    if (InterlockedExchange(&g_chimeReq, 0)) g_chimePos = 0;
+    if (g_chimePos >= 0) {
+        int rate = g_ladder[g_cur].rate, half = rate * 35 / 100;
+        for (int i = 0; i < g_bufFrames && g_chimePos < 2 * half; i++, g_chimePos++) {
+            int k = g_chimePos < half ? g_chimePos : g_chimePos - half;
+            double f = g_chimePos < half ? 659.25 : 880.0;
+            double env = std::min(1.0, std::min(k, half - k) / (rate * 0.015));
+            int v = (int)(9000.0 * env * std::sin(2 * 3.14159265358979 * f * g_chimePos / rate));
+            int l = d[i * 2] + v, r = d[i * 2 + 1] + v;
+            d[i * 2] = (s16)(l > 32767 ? 32767 : l < -32768 ? -32768 : l);
+            d[i * 2 + 1] = (s16)(r > 32767 ? 32767 : r < -32768 ? -32768 : r);
+        }
+        if (g_chimePos >= 2 * half) g_chimePos = -1;
+    }
     if (g_outWav && g_outWavFrames < (u32)g_ladder[g_cur].rate * 60) {
         fwrite(raw, 4, g_bufFrames, g_outWav);
         g_outWavFrames += g_bufFrames;
@@ -369,6 +393,19 @@ DWORD WINAPI Feeder(void*) {
             }
             Sleep(50);
             continue;
+        }
+        if (InterlockedExchange(&g_switchReq, 0)) {  // the pause menu chose another output
+            EnterCriticalSection(&g_cs);
+            std::string want = g_switchTo;
+            LeaveCriticalSection(&g_cs);
+            if (want != g_wantDev) {
+                fprintf(stderr, "[ax] audio.device changed to \"%s\": switching\n", want.c_str());
+                g_wantDev = want;
+                CloseDevice();
+                g_next = 0;
+                lastTry = GetTickCount() - 2000;
+                continue;
+            }
         }
         bool lost = false;
         for (int i = 0; i < kNBuf && !lost; i++)
@@ -528,8 +565,7 @@ bool OpenDevice() {
     // Under Wine with no sound-server "default" entry, "system default" is just device 0: prefer the screen's own HDMI
     // output when exactly one entry is named after a screen, and say so either way.
     int screen = -1;
-    if (found < 0 && (g_wantDev.empty() || g_wantDev == "default") && g_wine && AudioDev_WineAlsaNames(list) &&
-        !AudioDev_HasServerDefault(list)) {
+    if (found < 0 && (g_wantDev.empty() || g_wantDev == "default") && AudioDev_ServerMissing(list, g_wine)) {
         screen = AudioDev_ScreenOutput(list);
         static std::string lastWarn;
         std::string w = screen >= 0 ? list[screen].name : prefName;
@@ -647,6 +683,22 @@ double g_produced;  // frames mixed so far
 u32 g_ticks;
 
 }  // namespace
+
+void sdk_ax_set_device(const char* name) {
+    if (!g_outOn) return;  // no output thread (NICECRASH_MUTE, or not started yet): the next start reads the setting
+    EnterCriticalSection(&g_cs);
+    g_switchTo = name ? name : "";
+    LeaveCriticalSection(&g_cs);
+    InterlockedExchange(&g_switchReq, 1);
+}
+void sdk_ax_chime() {
+    if (g_outOn) InterlockedExchange(&g_chimeReq, 1);
+}
+// The output the game plays on now ("" before one opens), for the pause menu.
+std::string sdk_ax_output_name() {
+    if (!g_wo || g_cur >= g_ladder.size()) return std::string();
+    return g_ladder[g_cur].name;
+}
 
 double sdk_ax_seconds() { return g_produced / kRate; }  // audio mixed so far (NICECRASH_SPEEDLOG)
 

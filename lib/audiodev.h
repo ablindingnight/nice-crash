@@ -14,6 +14,7 @@
 #include <objbase.h>
 #include <mmdeviceapi.h>
 #include <cstring>
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -204,4 +205,62 @@ inline int AudioDev_ScreenOutput(const std::vector<AudioDev>& list) {
         hit = (int)i;
     }
     return hit;
+}
+
+inline bool AudioDev_UnderWine() {
+    return GetProcAddress(GetModuleHandleA("ntdll.dll"), "wine_get_version") != nullptr;
+}
+// Wine without a reachable sound server: "system default" would be device 0, wherever that is.
+inline bool AudioDev_ServerMissing(const std::vector<AudioDev>& list, bool wine) {
+    return wine && AudioDev_WineAlsaNames(list) && !AudioDev_HasServerDefault(list);
+}
+// Where the game will play for a saved audio.device: an index into list, or -1 for the system default (WAVE_MAPPER).
+// The same choice sdk/ax.cpp makes (a found device, else the screen's own output when the server is missing).
+inline int AudioDev_GameChoice(const std::vector<AudioDev>& list, const std::string& want, bool wine) {
+    int f = AudioDev_Find(list, want);
+    if (f < 0 && (want.empty() || want == "default") && AudioDev_ServerMissing(list, wine)) f = AudioDev_ScreenOutput(list);
+    return f;
+}
+
+// A short two-note chime on one output (the launcher's Test sound). Opens the device here, so the caller learns at
+// once whether it opened; plays and closes on its own thread. volume 0..1.
+struct AudioDevTone {
+    HWAVEOUT h;
+    WAVEHDR hdr;
+    std::vector<short> pcm;
+};
+inline DWORD WINAPI AudioDev_ToneThread(LPVOID p) {
+    AudioDevTone* t = (AudioDevTone*)p;
+    while (!(t->hdr.dwFlags & WHDR_DONE)) Sleep(20);
+    waveOutUnprepareHeader(t->h, &t->hdr, sizeof t->hdr);
+    waveOutClose(t->h);
+    delete t;
+    return 0;
+}
+inline bool AudioDev_PlayTone(UINT dev, float volume) {
+    const int rate = 48000, n = rate * 7 / 10;
+    AudioDevTone* t = new AudioDevTone();
+    t->pcm.resize((size_t)n * 2);
+    for (int i = 0; i < n; i++) {
+        double tm = (double)i / rate, f = i < n / 2 ? 659.25 : 880.0;  // E5 then A5
+        int k = i < n / 2 ? i : i - n / 2, len = n / 2;
+        double env = std::min(1.0, std::min(k, len - k) / (rate * 0.015));
+        short v = (short)(10000.0 * volume * env * std::sin(2 * 3.14159265358979 * f * tm));
+        t->pcm[2 * i] = t->pcm[2 * i + 1] = v;
+    }
+    WAVEFORMATEX wf = {WAVE_FORMAT_PCM, 2, (DWORD)rate, (DWORD)rate * 4, 4, 16, 0};
+    if (waveOutOpen(&t->h, dev, &wf, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) {
+        delete t;
+        return false;
+    }
+    t->hdr.lpData = (LPSTR)t->pcm.data();
+    t->hdr.dwBufferLength = (DWORD)(t->pcm.size() * sizeof(short));
+    if (waveOutPrepareHeader(t->h, &t->hdr, sizeof t->hdr) != MMSYSERR_NOERROR ||
+        waveOutWrite(t->h, &t->hdr, sizeof t->hdr) != MMSYSERR_NOERROR) {
+        waveOutClose(t->h);
+        delete t;
+        return false;
+    }
+    if (HANDLE th = CreateThread(nullptr, 0, AudioDev_ToneThread, t, 0, nullptr)) CloseHandle(th);
+    return true;
 }

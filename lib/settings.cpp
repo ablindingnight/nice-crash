@@ -50,7 +50,7 @@ const Def kDefs[] = {
     {"audio.sfx", "100", 0, nullptr},
     {"audio.remote_speaker", "main", 0, nullptr},
     {"audio.mute_unfocused", "1", 0, nullptr},
-    {"audio.device", "default", kRestart, nullptr},  // full device name (lib/audiodev.h); "default" = the system's
+    {"audio.device", "default", 0, nullptr},  // full device name (lib/audiodev.h); "default" = the system's; the pause menu switches it live (sdk/ax.cpp)
     {"audio.output_rate", "auto", kRestart, nullptr},  // auto (32000, then 48000, 44100) | 48000 | 44100 | 32000 (sdk/ax.cpp)
     {"audio.music_folder", "", kRestart, nullptr},  // custom soundtrack (the SD card's MP3s); "" = Music\Nice Crash
     {"controls.device", "auto", 0, nullptr},

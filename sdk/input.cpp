@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include "kiosk.h"
 #include "sdk.h"
 #include "hostcfg.h"
 #include "bindings.h"
@@ -708,11 +709,15 @@ static f32 Axis(SHORT v, int dead) {
     return v < 0 ? -t : t;
 }
 
-// Select + Start held for 1.5 s, in a game started with --play: the player wants back to Batocera, whose own hotkey
-// never reaches a Wine game. `slot` keeps each caller's own timer (pads 0-3; 4: the Nice Crash menu, every pad OR'd).
+// Select + Start held for 1.5 s, in a game started with --play or a Batocera run (lib/kiosk.h: a .pc folder, also when
+// started from the launcher): the player wants back to Batocera, whose own hotkey never reaches a Wine game. `slot` keeps each caller's own timer (pads 0-3; 4: the Nice Crash menu, every pad OR'd).
 void sdk_menu_exit_all();  // sdk/menu.cpp: ends the game and tells the launcher to close
+static bool sdk_input_exit_combo_on() {
+    static const bool on = getenv(NICECRASH_PLAY_ENV) != nullptr || kiosk::Active();
+    return on;
+}
 void sdk_input_exit_combo(int slot, unsigned buttons) {
-    static const bool on = getenv(NICECRASH_PLAY_ENV) != nullptr;
+    static const bool on = sdk_input_exit_combo_on();
     static const bool test = getenv("NICECRASH_TEST_EXITCOMBO") != nullptr;  // test hook: both held all the time
     static DWORD since[5];
     if (!on) return;
@@ -744,7 +749,7 @@ static u32 PadHold(int chan, f32* steer, f32* lean) {  // lean: +1 = back (remot
     static DWORD startDown[4];
     static bool startOpened[4];
     static u32 plusUntil[4];
-    if ((s.buttons & XSTART) && (s.buttons & XBACK) && getenv(NICECRASH_PLAY_ENV)) {
+    if ((s.buttons & XSTART) && (s.buttons & XBACK) && sdk_input_exit_combo_on()) {
         s.buttons &= ~XSTART;  // part of the exit hold: neither + nor the menu
         startDown[chan] = 0;
         startOpened[chan] = false;
