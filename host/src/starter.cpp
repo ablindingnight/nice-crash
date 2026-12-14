@@ -1,4 +1,4 @@
-// "Nice Crash.exe" at the top of the release (tools/package/make_package.py): starts build\NiceCrash.exe, the
+// "NiceCrash.exe" at the top of the release (tools/package/make_package.py): starts build\NiceCrash.exe, the
 // launcher, with the same options, and waits for it, returning its exit code. It replaces "Start Nice Crash.cmd": a
 // player double-clicks a program, not a script, and game launchers (Quiver Launcher, RecompLauncher), which guess the
 // program to start from the top of the folder, find a real one there (a .cmd under Wine failed for players).

@@ -65,5 +65,5 @@
     "controller support",
     "tilt steering"
   ],
-  "notes": "Test builds (v0.4.x). Windows 10/11; Linux, Steam Deck and Batocera through Wine or Proton (start Nice Crash.exe or build/NiceCrash.exe, the launcher). No game files are included: the launcher checks and unpacks your own disc (USA, Europe or Japan; .iso, .rvz, .wbfs, .wia, .gcz, .ciso or an extracted folder), and the game reads its data tables from it at start-up. Gamepads, PS4 and Switch 2 Pro tilt steering, rumble, custom soundtracks, HD texture upscaling. Next: smoother on low-power PCs (Intel N100 class)."
+  "notes": "Test builds (v0.4.x). Windows 10/11; Linux, Steam Deck and Batocera through Wine or Proton (start NiceCrash.exe or build/NiceCrash.exe, the launcher). No game files are included: the launcher checks and unpacks your own disc (USA, Europe or Japan; .iso, .rvz, .wbfs, .wia, .gcz, .ciso or an extracted folder), and the game reads its data tables from it at start-up. Gamepads, PS4 and Switch 2 Pro tilt steering, rumble, custom soundtracks, HD texture upscaling. Next: smoother on low-power PCs (Intel N100 class)."
 }

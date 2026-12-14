@@ -25,7 +25,7 @@ Bring your own disc: **no game files are included**. Everything is read from you
 **First run** (about a minute, once)
 1. Download the latest zip from **[Releases](https://github.com/ablindingnight/nice-crash/releases)** and unzip it
    somewhere with a short path, e.g. `C:\Games\NiceCrash`.
-2. Double-click **Nice Crash.exe** (`Start Nice Crash.cmd` in releases before v0.4.5). If Windows SmartScreen warns about an unrecognised app, click
+2. Double-click **NiceCrash.exe** at the top of the folder (`Start Nice Crash.cmd` before v0.4.5). If Windows SmartScreen warns about an unrecognised app, click
    *More info* > *Run anyway*.
 3. Drag your disc image (or extracted folder) onto the launcher, or pick it.
 4. The launcher checks it's a retail disc, unpacks it and indexes its files. The game comes ready-made: nothing

@@ -25,7 +25,7 @@ user name): please use v0.4.
 
 **Linux, Steam Deck or Batocera through Quiver Launcher: "Start Nice Crash.cmd" stops with a missing DLL.**
 Set the program Quiver starts to `build/NiceCrash.exe` (the launcher). The `.cmd` file is only a shortcut for Windows.
-From v0.4.5 there is no `.cmd`: the top of the release holds `Nice Crash.exe`, a real program that starts the launcher,
+From v0.4.5 there is no `.cmd`: the top of the release holds `NiceCrash.exe`, a real program that starts the launcher,
 and `NiceCrashGame.exe` started on its own before setup opens the launcher instead of stopping. The release also carries
 `recomplauncher.json`, the setup file Quiver Launcher and RecompLauncher read: they
 ask for your disc image, set it up and start the launcher by themselves, and keep your saves in the app's folder.

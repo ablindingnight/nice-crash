@@ -6,7 +6,7 @@ The package holds NO Nintendo data: the tester's own disc is imported on their P
 from the decomp source at the pinned commit plus the port source. What goes in:
 
   NiceCrash/
-    Nice Crash.exe             opens build\\NiceCrash.exe (host/src/starter.cpp)
+    NiceCrash.exe             opens build\\NiceCrash.exe (host/src/starter.cpp)
     README.txt                 the tester's steps
     LICENSES/                  every third-party licence
     build/NiceCrash.exe        launcher (+ import.exe, enhance.exe), compiled now from this checkout
@@ -20,7 +20,7 @@ from the decomp source at the pinned commit plus the port source. What goes in:
 --prebuilt (2026-11-23) ships the game ready-made instead, a few MB, no first-run build:
 
   NiceCrash/
-    Nice Crash.exe, autorun.cmd (Batocera), recomplauncher.json (game launchers), README.txt (README_PREBUILT.txt), LICENSES/ (+ the runtime libraries zig links in)
+    NiceCrash.exe, autorun.cmd (Batocera), recomplauncher.json (game launchers), README.txt (README_PREBUILT.txt), LICENSES/ (+ the runtime libraries zig links in)
     build/NiceCrash.exe, import.exe, enhance.exe, NiceCrashGame.exe, build_info.txt (port commit, decomp pin)
     build/fonts/               the launcher's fonts (SIL OFL)
     build/tools/dtk/, build/tools/realesrgan/   as above; no zig, no Python, no source
@@ -196,9 +196,9 @@ def prebuilt_extras():
 def top_files(prebuilt=False):
     shutil.copy2(os.path.join(HERE, 'README_PREBUILT.txt' if prebuilt else 'README_TESTER.txt'),
                  os.path.join(PKG, 'README.txt'))
-    # "Nice Crash.exe" (host/src/starter.cpp) starts build\NiceCrash.exe: the one program at the top, for players and for
+    # "NiceCrash.exe" (host/src/starter.cpp) starts build\NiceCrash.exe: the one program at the top, for players and for
     # game launchers that guess what to start (they took the old "Start Nice Crash.cmd", which failed under Wine).
-    os.replace(os.path.join(PKG, 'build', 'NiceCrashStart.exe'), os.path.join(PKG, 'Nice Crash.exe'))
+    os.replace(os.path.join(PKG, 'build', 'NiceCrashStart.exe'), os.path.join(PKG, 'NiceCrash.exe'))
     # Batocera: rename the folder to NiceCrash.pc and its Windows system runs this (LF line ends required).
     # DRI_PRIME=0: on a hybrid laptop Batocera exports PRIME variables and Mesa then renders on the discrete GPU
     # (nouveau: very choppy, crackling sound); this keeps the main one.
