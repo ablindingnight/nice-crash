@@ -85,7 +85,7 @@ struct Prog {
     GLint reg, kon, aref, tex, tdim, imtx, ishift;
     // The uniform values last given to this program (programs keep them).
     bool sent = false;
-    float vReg[16], vKon[16], vAref[2], vDims[16], vMtx[18], vShift[3], vFog[8];
+    float vReg[16], vKon[16], vAref[4], vDims[16], vMtx[18], vShift[3], vFog[8];
     GLint fog = -1;
 };
 std::unordered_map<std::string, Prog> g_progs;
@@ -162,13 +162,25 @@ u32 FogKey() {
     return off || (f >> 1) == 0 ? 0 : f;
 }
 
+// The alpha compare (BP 0xF3) as the program depends on it. GX's compare functions come in complementary pairs, c and
+// 7 - c (never/always, less/gequal, equal/nequal, lequal/greater), so a program tests the pair's first function and
+// the aref uniform says whether to invert: the two passes of the game's alpha-tested models (lequal, then greater:
+// SetAlphaPassState) share one program instead of switching programs ~1800 times a race frame. ~0u: no compare.
+u32 AlphaKey() {
+    u32 acmp = g_gx.bp[0xF3];
+    int comp0 = (acmp >> 16) & 7, comp1 = (acmp >> 19) & 7, logic = (acmp >> 22) & 3;
+    if (comp0 == 7 && comp1 == 7 && logic == 0) return ~0u;
+    auto base = [](int c) { return c < 4 ? c : 7 - c; };
+    return (u32)(base(comp0) | base(comp1) << 2 | logic << 4);
+}
+
 std::string BuildFS(int nStages, const bool texOk[8]) {
     std::string s =
         "#version 120\n"
         "uniform sampler2D tex[8];\n"
         "uniform vec4 reg[4];\n"
         "uniform vec4 kon[4];\n"
-        "uniform vec2 aref;\n"
+        "uniform vec4 aref;\n"  // the two 8-bit refs; z, w: invert the first, second compare (AlphaKey)
         "uniform vec2 tdim[8];\n"
         "uniform vec3 imtx[6];\n"
         "uniform float ishift[3];\n"
@@ -397,14 +409,16 @@ std::string BuildFS(int nStages, const bool texOk[8]) {
     // Alpha compare (BP 0xF3): two comparisons combined by a logic op; refs are 8-bit.
     u32 acmp = g_gx.bp[0xF3];
     int comp0 = (acmp >> 16) & 7, comp1 = (acmp >> 19) & 7, logic = (acmp >> 22) & 3;
-    static const char* kCmp[8] = {"false", "(a8 < aref.x)", "(a8 == aref.x)", "(a8 <= aref.x)",
-                                  "(a8 > aref.x)", "(a8 != aref.x)", "(a8 >= aref.x)", "true"};
+    // Each compare is its pair's first function (AlphaKey), inverted by aref.z / aref.w.
+    static const char* kCmp[4] = {"false", "(a8 < aref.x)", "(a8 == aref.x)", "(a8 <= aref.x)"};
     if (!(comp0 == 7 && comp1 == 7 && logic == 0)) {
-        std::string c1 = kCmp[comp1];
+        auto base = [](int c) { return c < 4 ? c : 7 - c; };
+        std::string c0 = std::string("(") + kCmp[base(comp0)] + " != (aref.z > 0.5))";
+        std::string c1 = std::string("(") + kCmp[base(comp1)] + " != (aref.w > 0.5))";
         for (size_t i; (i = c1.find("aref.x")) != std::string::npos;) c1.replace(i, 6, "aref.y");
         static const char* kLogic[4] = {" && ", " || ", " != ", " == "};
         s += "  float a8 = q8(outc.a);\n";
-        s += std::string("  if (!(") + kCmp[comp0] + kLogic[logic] + c1 + ")) discard;\n";
+        s += std::string("  if (!(") + c0 + kLogic[logic] + c1 + ")) discard;\n";
     }
     // Fog (BP 0xEE-0xF2, GXSetFog): from the 24-bit depth; fog[0] = A, B magnitude, 2^B shift, C; fog[1] = colour.
     if (u32 f1 = FogKey()) {
@@ -606,7 +620,7 @@ bool gxt_begin(const bool texOk[8]) {
     auto mix = [&](u32 v) { h = (h ^ v) * 1099511628211ull; };
     const bool gpu = g_wantGpu && g_palN > 0;
     mix((u32)nStages | (gpu ? 0x80000000u : 0));
-    mix(g_gx.bp[0xF3] & 0xFFFFFF);
+    mix(AlphaKey());
     for (int i = 0; i < 8; i++) mix(texOk[i]);
     for (int st = 0; st < nStages; st++) {
         mix(g_gx.bp[0xC0 + st * 2] & 0xFFFFFF);
@@ -633,11 +647,11 @@ bool gxt_begin(const bool texOk[8]) {
     // Key: everything the generated code depends on.
     std::string key;
     char b[64];
-    snprintf(b, sizeof b, "%d|%06x|%d%d%d%d%d%d%d%d|", nStages, g_gx.bp[0xF3] & 0xFF0000 | (g_gx.bp[0xF3] >> 16 & 0xFF) << 0,
+    snprintf(b, sizeof b, "%d|%08x|%d%d%d%d%d%d%d%d|", nStages, AlphaKey(),
              texOk[0], texOk[1], texOk[2], texOk[3], texOk[4], texOk[5], texOk[6], texOk[7]);
     key = b;
     if (gpu) key += "G|";
-    key += std::to_string((g_gx.bp[0xF3] >> 16) & 0xFF) + "|f" + std::to_string(FogKey()) + "|";
+    key += "f" + std::to_string(FogKey()) + "|";
     for (int st = 0; st < nStages; st++) {
         snprintf(b, sizeof b, "%06x%06x", g_gx.bp[0xC0 + st * 2] & 0xFFFFFF, g_gx.bp[0xC1 + st * 2] & 0xFFFFFF);
         key += b;
@@ -732,8 +746,10 @@ bool gxt_begin(const bool texOk[8]) {
     };
     if (changed(g_cur->vReg, reg, sizeof reg)) p_glUniform4fv(g_cur->reg, 4, reg);
     if (changed(g_cur->vKon, kon, sizeof kon)) p_glUniform4fv(g_cur->kon, 4, kon);
-    float ar[2] = {(float)(g_gx.bp[0xF3] & 0xFF), (float)((g_gx.bp[0xF3] >> 8) & 0xFF)};
-    if (changed(g_cur->vAref, ar, sizeof ar)) p_glUniform2f(g_cur->aref, ar[0], ar[1]);
+    const u32 acmp = g_gx.bp[0xF3];
+    float ar[4] = {(float)(acmp & 0xFF), (float)((acmp >> 8) & 0xFF), ((acmp >> 16) & 7) >= 4 ? 1.0f : 0.0f,
+                   ((acmp >> 19) & 7) >= 4 ? 1.0f : 0.0f};
+    if (changed(g_cur->vAref, ar, sizeof ar)) p_glUniform4fv(g_cur->aref, 1, ar);
     static const GLint units[8] = {0, 1, 2, 3, 4, 5, 6, 7};
     if (first) p_glUniform1iv(g_cur->tex, 8, units);
     // Texture sizes (BP image registers) and the indirect matrices (BP 0x06-0x0E: raw s11 elements, scale exponent).
@@ -885,7 +901,11 @@ void ArraysOff() {
     s_stride = s_nTex = 0;
 }
 void GpuArraysOff();
+// Where the last streamed draw's vertices and indices went (gxt_last_stream), for drawing them again.
+INT_PTR s_lastV = -1, s_lastI = -1;
+void DrawFromRing(unsigned mode, INT_PTR vAt, INT_PTR iAt, int stride, int n, int nTex, bool indexed, int nIdx);
 bool DrawStreamed(unsigned mode, const void* base, int stride, int n, int nTex, const unsigned* idx, int nIdx) {
+    s_lastV = s_lastI = -1;
     if (!Stream()) return false;
     GpuArraysOff();
     INT_PTR vAt = s_vtx.Take((size_t)n * stride, stride);
@@ -894,6 +914,12 @@ bool DrawStreamed(unsigned mode, const void* base, int stride, int n, int nTex, 
     if (iAt < 0) return false;
     memcpy(s_vtx.p + vAt, base, (size_t)n * stride);
     if (idx) memcpy(s_idx.p + iAt, idx, (size_t)nIdx * 4);
+    if (idx) s_lastV = vAt, s_lastI = iAt;
+    DrawFromRing(mode, vAt, iAt, stride, n, nTex, idx != nullptr, nIdx);
+    return true;
+}
+void DrawFromRing(unsigned mode, INT_PTR vAt, INT_PTR iAt, int stride, int n, int nTex, bool indexed, int nIdx) {
+    GpuArraysOff();
     if (stride != s_stride) {
         bool fresh = !s_stride;
         if (fresh) {
@@ -920,9 +946,8 @@ bool DrawStreamed(unsigned mode, const void* base, int stride, int n, int nTex, 
         s_nTex = nTex;
     }
     GLint first = (GLint)(vAt / stride);
-    if (idx) s_draw(mode, 0, (GLuint)(n - 1), nIdx, GL_UNSIGNED_INT, (const void*)iAt, first);
+    if (indexed) s_draw(mode, 0, (GLuint)(n - 1), nIdx, GL_UNSIGNED_INT, (const void*)iAt, first);
     else glDrawArrays(mode, first, n);
-    return true;
 }
 // ---- GPU transform and lighting: the uniform ring and the GV vertex arrays ----
 #define GL_UNIFORM_BUFFER_ 0x8A11
@@ -1043,6 +1068,16 @@ void gxt_draw_gpu(const void* base, int stride, int n, int G, const unsigned* id
         s_gN = G;
     }
     s_draw(GL_TRIANGLES, 0, (GLuint)(n - 1), nIdx, GL_UNSIGNED_INT, (const void*)iAt, (GLint)(vAt / stride));
+}
+
+bool gxt_last_stream(INT_PTR* vAt, INT_PTR* iAt) {
+    *vAt = s_lastV, *iAt = s_lastI;
+    return s_lastV >= 0;
+}
+const unsigned char* gxt_ring_vertices() { return s_vtx.p; }
+const unsigned char* gxt_ring_indices() { return s_idx.p; }
+void gxt_redraw_stream(unsigned mode, INT_PTR vAt, INT_PTR iAt, int stride, int n, int nTex, int nIdx) {
+    DrawFromRing(mode, vAt, iAt, stride, n, nTex < 0 ? 0 : nTex, true, nIdx);
 }
 
 void gxt_arrays_reset() {
