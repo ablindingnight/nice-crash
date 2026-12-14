@@ -449,10 +449,11 @@ bool On() {
     g_workers = 0;
     SYSTEM_INFO si;
     GetSystemInfo(&si);
-    // Cores left after the game and render threads, keeping one for the rest (Wine, sound, the driver): on a
-    // four-core N100-class PC one worker (two made the pacing uneven there), at most three.
-    int cores = (int)si.dwNumberOfProcessors, n = cores <= 2 ? 0 : cores <= 4 ? 1 : cores - 3;
-    n = n > 3 ? 3 : n;
+    // One worker when there are more than four hardware threads, none up to four. Measured on the CPU lighting path
+    // (Intel graphics, 2026-12-14, i7-8550U laptop under Batocera): with 8 threads one worker beat three (slowest 1%
+    // 34.8-34.9 vs 32.0-33.2 fps, pacing 75% vs 65-70%); limited to 4 cores without SMT (an N100's layout) none beat
+    // one (35.7-35.8 vs 33.7-34.6 fps, pacing 73% vs 59-68%). The game, render, driver and sound threads fill four.
+    int cores = (int)si.dwNumberOfProcessors, n = cores <= 4 ? 0 : 1;
     if (const char* e = NC_ENV("NICECRASH_VTXTHREADS")) n = atoi(e);
     if (NC_ENV("NICECRASH_VTXCHECK")) n = 0;  // the check compares each draw at once
     HMODULE k = GetModuleHandleA("kernelbase.dll");
