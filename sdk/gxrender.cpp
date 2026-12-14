@@ -8,6 +8,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <GL/gl.h>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -1102,6 +1103,95 @@ static bool SameDrawRegs() {
     return false;
 }
 
+// NICECRASH_GPUTIME=1: GPU timestamps at the EFB copies and the presentation; every 300 display copies, the GPU time
+// between consecutive marks (the time from one to the next on the GPU's clock, so idle gaps count when the GPU waits
+// for commands), per display copy.
+namespace gputime {
+const bool g_on = getenv("NICECRASH_GPUTIME") != nullptr;
+typedef void(APIENTRY* GenQ_t)(GLsizei, GLuint*);
+typedef void(APIENTRY* QCounter_t)(GLuint, GLenum);
+typedef void(APIENTRY* GetQi_t)(GLuint, GLenum, GLint*);
+typedef void(APIENTRY* GetQu64_t)(GLuint, GLenum, unsigned long long*);
+GenQ_t genQ;
+QCounter_t counter;
+GetQi_t getQi;
+GetQu64_t getQu64;
+struct Mark { GLuint q; std::string label; };
+std::vector<Mark> g_pending;  // in issue order
+std::vector<GLuint> g_free;
+std::string g_lastLabel;
+unsigned long long g_lastT;
+std::unordered_map<std::string, std::pair<double, unsigned>> g_sum;  // "from -> to": ms, count
+unsigned g_frames;
+void Collect() {
+    size_t done = 0;
+    for (; done < g_pending.size(); done++) {
+        GLint avail = 0;
+        getQi(g_pending[done].q, 0x8867 /* GL_QUERY_RESULT_AVAILABLE */, &avail);
+        if (!avail) break;
+        unsigned long long t = 0;
+        getQu64(g_pending[done].q, 0x8866 /* GL_QUERY_RESULT */, &t);
+        if (g_lastT) {
+            static const bool perBatch = getenv("NICECRASH_GPUTIME")[0] == '2';
+            auto& e = g_sum[perBatch ? g_pending[done].label : g_lastLabel + " -> " + g_pending[done].label];
+            e.first += (t - g_lastT) / 1e6;
+            e.second++;
+        }
+        g_lastT = t;
+        g_lastLabel = g_pending[done].label;
+        g_free.push_back(g_pending[done].q);
+    }
+    g_pending.erase(g_pending.begin(), g_pending.begin() + (ptrdiff_t)done);
+}
+void MarkAt(const std::string& label) {
+    if (!g_on) return;
+    if (!genQ) {
+        genQ = (GenQ_t)(void*)wglGetProcAddress("glGenQueries");
+        counter = (QCounter_t)(void*)wglGetProcAddress("glQueryCounter");
+        getQi = (GetQi_t)(void*)wglGetProcAddress("glGetQueryObjectiv");
+        getQu64 = (GetQu64_t)(void*)wglGetProcAddress("glGetQueryObjectui64v");
+        if (!genQ || !counter || !getQi || !getQu64) {
+            fprintf(stderr, "[gputime] no timer queries\n");
+            genQ = nullptr;
+            return;
+        }
+    }
+    if (!counter) return;
+    if (g_pending.size() > 32) Collect();
+    GLuint q;
+    if (g_free.empty()) genQ(1, &q);
+    else q = g_free.back(), g_free.pop_back();
+    counter(q, 0x8E28 /* GL_TIMESTAMP */);
+    g_pending.push_back({q, label});
+}
+void FrameDone() {
+    if (!g_on || ++g_frames < 300) return;
+    std::vector<std::pair<double, std::string>> rows;
+    double total = 0;
+    for (auto& kv : g_sum) {
+        rows.push_back({kv.second.first / g_frames, kv.first + " (x" + std::to_string(kv.second.second / g_frames) + ")"});
+        total += kv.second.first / g_frames;
+    }
+    std::sort(rows.rbegin(), rows.rend());
+    fprintf(stderr, "[gputime] per display copy: %.2f ms in all\n", total);
+    static const int nRows = getenv("NICECRASH_GPUTIME")[0] == '2' ? 40 : 14;
+    for (size_t i = 0; i < rows.size() && (int)i < nRows; i++) fprintf(stderr, "[gputime]   %6.2f ms  %s\n", rows[i].first, rows[i].second.c_str());
+    g_sum.clear();
+    g_frames = 0;
+}
+void BatchMark() {
+    static const bool perBatch = g_on && getenv("NICECRASH_GPUTIME")[0] == '2';
+    if (!perBatch) return;
+    char b[96];
+    u32 o = g_gx.bp[0x28];
+    int m = o & 7;
+    snprintf(b, sizeof b, "batch img %06x blend %06x z %02x", (o >> 6) & 1 ? g_gx.bp[(m < 4 ? 0x94 : 0xB4) + (m & 3)] & 0xFFFFFF : 0,
+             g_gx.bp[0x41] & 0xFFFFFF, g_gx.bp[0x40] & 0x1F);
+    MarkAt(b);
+}
+}  // namespace gputime
+void gxr_gpu_mark(const char* label) { gputime::MarkAt(label); }
+
 // ---- Repeated batches (CPU vertex path) ----
 // The game draws many models twice in a row with only the alpha compare and the depth write changed in between
 // (SetAlphaPassState: the two passes of alpha-tested ground pieces and trees, ~900 a race frame). Those BP registers
@@ -1179,6 +1269,7 @@ void gxr_flush_batch() {
             SecTimer st(0);
             gxt_redraw_stream(GL_TRIANGLES, rep::g_prev.vAt, rep::g_prev.iAt, rep::g_prev.stride, (int)rep::g_prev.nV,
                               rep::g_prev.nTex, (int)rep::g_prev.nI);
+            gputime::BatchMark();
             return;
         }
         rep::TakePrefix(rep::g_matched);  // the batch ended part way: draw the matched part as a batch of its own
@@ -1212,6 +1303,9 @@ void gxr_flush_batch() {
         gxt_draw_arrays(GL_TRIANGLES, g_batch.p, BvStride(g_bNTex), (int)g_batchN, g_bNTex, g_batchIdx.p, (int)g_batchIdx.n);
         streamed = gxt_last_stream(&rep::g_cur.vAt, &rep::g_cur.iAt);
     }
+    // NICECRASH_GPUTIME=2: a mark after each batch, named by its stage-0 texture, blend and depth mode (the segment
+    // that ends at it is mostly this batch's GPU time when the GPU is the limit).
+    gputime::BatchMark();
     // This batch is the one the next may repeat.
     std::swap(rep::g_prev, rep::g_cur);
     rep::g_prev.ok = rep::g_prev.ok && streamed && !rep::g_prev.d.empty();
@@ -2232,7 +2326,21 @@ static void CopyImpl(u32 bp52);
 void gxr_copy(u32 bp52) {
     sdk_tl("r.copy", (int)(bp52 & 0xFFFFFF));
     SecTimer st(4);
+    std::string what;
+    if (gputime::g_on) {
+        u32 sz = g_gx.bp[0x4A];
+        char b[64];
+        snprintf(b, sizeof b, "%s %dx%d%s", (bp52 >> 14) & 1 ? "display copy" : "copy", (int)(sz & 0x3FF) + 1,
+                 (int)((sz >> 10) & 0x3FF) + 1, (bp52 >> 11) & 1 ? " clear" : "");
+        what = b;
+        gxr_end_batch();
+        gputime::MarkAt("draws before " + what);
+    }
     CopyImpl(bp52);
+    if (gputime::g_on) {
+        gputime::MarkAt(what);
+        if ((bp52 >> 14) & 1) gputime::FrameDone();
+    }
     sdk_tl("r.copied", 0);
 }
 static void CopyImpl(u32 bp52) {

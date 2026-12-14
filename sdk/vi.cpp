@@ -29,6 +29,7 @@ void sdk_cpu_release();
 void sdk_cpu_acquire();
 void sdk_ax_tick();
 void gxr_drawlog_dump(const char* path);  // sdk/gxrender.cpp (NICECRASH_FLASHDRAWS)
+void gxr_gpu_mark(const char* label);  // sdk/gxrender.cpp (NICECRASH_GPUTIME)
 
 typedef void (*VIRetraceCallback)(u32 retraceCount);
 
@@ -715,12 +716,14 @@ static void PresentPicture() {
         u32 addr = g_nextFb ? (u32)(uintptr_t)g_nextFb : gxi_last_copy_dst();
         port_trace("present", addr, g_retrace);
         HeapCheck();
+        gxr_gpu_mark("present begins");
         if (xfb_present(addr, g_black && getenv("NICECRASH_HONOR_BLACK"), g_w, g_h)) {
             LumLog();
             if (g_shotWanted) SaveScreenshot(g_w, g_h);  // the player's: without the counter
             if (host_cfg().showFps || sdk_perf_active()) sdk_fps_frame(g_w, g_h);  // + the performance report's note
             MaybeShot();
             SwapBuffers(g_dc);
+            gxr_gpu_mark("presented");
             g_shown++;
             if (g_paceLog) {
                 static LONGLONG prevSwap;
