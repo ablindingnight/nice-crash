@@ -948,6 +948,14 @@ int gxt_gpu_probe() {
     if (done >= 0) return done;
     done = 0;
     if (!Load() || !Stream()) return 0;
+    // Intel graphics (UHD 620 under Mesa, 2026-12-14): the GPU path made races slower there (draw calls +2.7 ms a
+    // frame, slowest 1% 32 -> 21 fps), so it stays on the CPU unless NICECRASH_GPUTL=1 asks for it.
+    const char* ren0 = (const char*)glGetString(GL_RENDERER);
+    const char* want = NC_ENV("NICECRASH_GPUTL");
+    if (ren0 && strstr(ren0, "Intel") && !(want && *want == '1')) {
+        fprintf(stderr, "[gputl] transform and lighting on the CPU (faster on Intel graphics; NICECRASH_GPUTL=1 tries the GPU; %s)\n", ren0);
+        return 0;
+    }
     s_getUBI = (GetUBI_t)(void*)wglGetProcAddress("glGetUniformBlockIndex");
     s_ubb = (UBB_t)(void*)wglGetProcAddress("glUniformBlockBinding");
     s_bbr = (BBR_t)(void*)wglGetProcAddress("glBindBufferRange");

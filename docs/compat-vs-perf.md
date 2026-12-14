@@ -129,3 +129,8 @@ Stand-in (four cores at 2 GHz, Radeon 660M, Mesa radeonsi under Wine), race fram
   tried on Intel graphics; without uniform buffers, persistent mapping or a compiling vertex program it falls back
   to the CPU by itself, and the [gputl] log line names the graphics chip. NucBox at full speed, default preset:
   render thread 15.0 ms (CPU path) -> 13.9-14.5 ms, average 59 fps both, slowest 1% 20-22 fps both (loading hitches).
+- Intel UHD 620 laptop (i7-8550U, Batocera 44, Mesa): GPU transform and lighting was slower there. Low preset:
+  render thread 19.8 ms (CPU) vs 20.9 ms (GPU), slowest 1% 31.6 vs 21.1 fps; the draw calls cost 2.3-2.7 ms more a
+  frame with the same number of GL draws (~2000). Binding the uniform ranges once (a timing experiment, wrong
+  pictures) took 1.7 ms of that away, but a 64 KB palette window with a per-draw offset uniform was no better than
+  binding per draw (7.0 vs 6.1 ms). So on Intel graphics it stays on the CPU unless NICECRASH_GPUTL=1.
