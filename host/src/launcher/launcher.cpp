@@ -1547,7 +1547,7 @@ void AudioDeviceRow() {
     if (f < 0 && !v.empty() && v != "default") {
         bool amb = AudioDev_Ambiguous(M.audioDevs, v);
         values.push_back(v);
-        labels.push_back(W(v) + (amb ? L" (several devices)" : L" (not found)"));
+        labels.push_back(W(v) + (amb ? L" (old setting, several devices: choose one)" : L" (not found: plays on System default)"));
         sel = (int)values.size() - 1;
         help = amb ? L"An older version saved this name cut short, and several devices share it. Choose your device again; "
                      L"until then the game uses the system default."

@@ -20,6 +20,9 @@
 #define DRV_QUERYFUNCTIONINSTANCEID (DRV_RESERVED + 17)
 #define DRV_QUERYFUNCTIONINSTANCEIDSIZE (DRV_RESERVED + 18)
 #endif
+#ifndef DRVM_MAPPER_PREFERRED_GET
+#define DRVM_MAPPER_PREFERRED_GET (0x2000 + 21)
+#endif
 
 struct AudioDev {
     UINT id;               // waveOut device number
@@ -130,4 +133,36 @@ inline int AudioDev_Find(const std::vector<AudioDev>& list, const std::string& w
         }
     }
     return hit;
+}
+
+// Where "system default" (WAVE_MAPPER) plays: waveOut's preferred device number, or -1 when it can't be asked.
+inline int AudioDev_PreferredId() {
+    DWORD dev = (DWORD)-1, flags = 0;
+    if (waveOutMessage((HWAVEOUT)(UINT_PTR)WAVE_MAPPER, DRVM_MAPPER_PREFERRED_GET, (DWORD_PTR)&dev, (DWORD_PTR)&flags) !=
+        MMSYSERR_NOERROR)
+        return -1;
+    return dev == (DWORD)-1 ? -1 : (int)dev;
+}
+
+// The system's default output endpoint's friendly name (Core Audio), "" when it can't be read.
+inline std::string AudioDev_DefaultEndpointName() {
+    static const CLSID kClsidEnum = {0xBCDE0395, 0xE52F, 0x467C, {0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E}};
+    static const IID kIidEnum = {0xA95664D2, 0x9614, 0x4F35, {0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17, 0xE6}};
+    std::string out;
+    HRESULT ci = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    IMMDeviceEnumerator* en = nullptr;
+    if (SUCCEEDED(CoCreateInstance(kClsidEnum, nullptr, CLSCTX_ALL, kIidEnum, (void**)&en)) && en) {
+        IMMDevice* d = nullptr;
+        if (SUCCEEDED(en->GetDefaultAudioEndpoint(eRender, eConsole, &d)) && d) {
+            LPWSTR id = nullptr;
+            if (SUCCEEDED(d->GetId(&id)) && id) {
+                out = AudioDev_EndpointName(id);
+                CoTaskMemFree(id);
+            }
+            d->Release();
+        }
+        en->Release();
+    }
+    if (SUCCEEDED(ci)) CoUninitialize();
+    return out;
 }

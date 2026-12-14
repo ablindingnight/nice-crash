@@ -487,10 +487,24 @@ bool OpenDevice() {
     std::string desc;
     for (auto& d : list) {
         char b[600];
-        snprintf(b, sizeof b, "[ax]   device %u: \"%s\"%s%s%s\n", d.id, d.name.c_str(), d.name != d.waveName ? " (waveOut: \"" : "",
-                 d.name != d.waveName ? d.waveName.c_str() : "", d.name != d.waveName ? "\")" : "");
+        // The short name is Windows' old sound interface's (31 characters at most); the game matches on the full one.
+        snprintf(b, sizeof b, "[ax]   device %u: \"%s\"%s%s%s\n", d.id, d.name.c_str(),
+                 d.name != d.waveName ? " (short name: \"" : "", d.name != d.waveName ? d.waveName.c_str() : "",
+                 d.name != d.waveName ? "\")" : "");
         desc += b;
     }
+    // Which device "system default" is: under Wine it follows the Linux sound server's default output, which may not
+    // be the one the TV is on.
+    int pref = AudioDev_PreferredId();
+    std::string defEp = AudioDev_DefaultEndpointName();
+    std::string prefName;
+    for (auto& d : list)
+        if ((int)d.id == pref) prefName = d.name;
+    char db[700];
+    snprintf(db, sizeof db, "[ax] system default plays on: %s%s%s%s%s\n",
+             prefName.empty() ? "(unknown)" : "\"", prefName.c_str(), prefName.empty() ? "" : "\"",
+             defEp.empty() || defEp == prefName ? "" : "; default endpoint: ", defEp == prefName ? "" : defEp.c_str());
+    desc += db;
     if (desc != lastList) {
         lastList = desc;
         fprintf(stderr, "[ax] %u output devices:\n%s", (unsigned)list.size(), desc.c_str());
