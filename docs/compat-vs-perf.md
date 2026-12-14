@@ -31,8 +31,10 @@ the N100 report: Low preset (480 lines, no MSAA, game filters).
 - `mesa_glthread=true`: no gain (pacing worse). The OpenGL driver is not the limit.
 - Profile on the stand-in: the game thread waits about 88% of the time (win32u/ntdll); the render thread is the limit:
   54% in our code (fastv::Vertices 19%, memcpy 6%, ReadN 5%, CPU lighting LightChannel + EyeSpace 6%, EncodeCopy
-  4.5%, texture decode 2%), 29% in ntdll (Wine's 32-to-64-bit crossings into the Linux driver; about 1000-1400 GL
-  batches and 24-30k draws a frame), 17% in OPENGL32.
+  4.5%, texture decode 2%), 29% in "ntdll" and 17% in OPENGL32: Batocera's wine-tkg runs the 32-bit game as a real 32-bit
+  Linux process with 32-bit Mesa (i386-unix, /lib32/libgallium), so there is no 32-to-64-bit crossing; the sampler
+  cannot name Linux libraries, so this is mostly the Mesa driver's own work for about 1000-1400 GL batches and
+  24-30k draws a frame. A 64-bit exe would not remove it (and the game keeps Wii-style 32-bit addresses in its data).
 - `NICECRASH_NOCOPYRAM=1` (no RAM image of EFB copies): race work 17-25 ms, pacing 88%. Not usable as is: drtex blends
   the sky textures on the CPU from its copies. The shadow alpha buffer (gx.cpp, full screen every frame) and the glare
   blur (glare.cpp) are only sampled by the GPU, so their RAM images could be skipped.
@@ -41,5 +43,19 @@ the N100 report: Low preset (480 lines, no MSAA, game filters).
 |---|---|---|---|---|
 | Skip the RAM image of EFB copies the CPU never reads (shadow alpha buffer, glare blur); keep it for drtex's sky blends. | perf | NOCOPYRAM run above | performance | done (perf/copy-ram): copies made without clearing the EFB (glare, shadow) skip it; on the stand-in race work 28.3 -> 25.4 ms average (none at all: 24.0), pacing 82% -> 87%, 53.6 fps average; `NICECRASH_COPYRAM=all` restores the old behaviour |
 | Vertex conversion (fastv::Vertices + ReadN, ~24% of the render thread) and CPU lighting (~6%): SIMD, caching static display lists, or lighting in shaders. | perf | profile above | performance | not started |
-| GL call count under Wine (WoW64 crossings, ~29%): fewer, larger batches. | perf | profile above | performance | not started |
+| GL call count (Mesa driver time, ~45% of the render thread): fewer, larger batches, as Dolphin merges draws. | perf | profile above | performance | not started |
 | Batocera reads only the first `ENV=` line of autorun.cmd; the package wrote two, so `PULSE_LATENCY_MSEC=60` never applied. | perf | /usr/bin/batocera-wine getWine_var | compat | fixed in make_package (one line) |
+
+### Dolphin on the same stand-in (Batocera's dolphin-emu, OpenGL, 1x, MangoHud frame log, tutorial races played by hand)
+
+- Single core (Batocera's default): 55-60 fps in light parts, 24-40 fps for 20-50 s stretches in busy parts, where
+  the game itself slows down (crackling sound).
+- Dual core: 59-60 fps nearly throughout, short dips to 24-47 fps; sound clean. The N100 report's 55 fps matches.
+- Our port on the stand-in: 53.6 fps average, slowest 1% 24 fps, always at game speed. So dual-core Dolphin's GPU
+  thread handles the same GX command stream faster than our render thread. What it does differently: lighting in
+  the vertex shader (we light ~110-135k vertices a frame on the CPU), JIT vertex loaders streaming into one big
+  buffer, and merging consecutive draws with unchanged state into one GL call.
+- Dolphin's game settings for Excite Truck (Sys/GameSettings/REX.ini) set `EFBToTextureEnable = False`. The glare and
+  shadow copies are loaded straight back as textures by the GPU (glare.cpp DrawGlare, gx.cpp DrawShadowAlphaBuffer)
+  and the sky blend reads disc textures (cenvmap.cpp imapN.tex), so this is likely Dolphin's texture cache needing
+  the RAM image for a reinterpreted copy; our renderer finds copies by address.
