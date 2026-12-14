@@ -87,5 +87,14 @@ picking the first.
   went nowhere, and Batocera's Audio output menu offered only "auto" and analog. After
   `pactl set-card-profile alsa_card.pci-0000_00_1f.3 output:hdmi-stereo+input:analog-stereo` the sink was
   "Built-in Audio Digital Stereo (HDMI)", the reporter's device, and the game on "System default" played on the TV.
-- Latency: about 1 s from button to sound through winepulse; `PULSE_LATENCY_MSEC=60` (autorun.cmd ENV= line) made
-  it "passable". Our own buffering is 4 x 32 ms.
+- Latency: about 1 s from button to sound at first; later runs felt "passable". `PULSE_LATENCY_MSEC=60` was on a second
+  autorun.cmd `ENV=` line, which Batocera ignores (only the first `ENV=` line is read), so it was not the cause; the
+  delay is not measured yet. Our own buffering is 4 x 32 ms.
+- Follow-up on a Batocera 44 mini PC (AMD Ryzen 5 6600H, HDMI monitor), reproducing the v0.4.3 reports:
+  - wine-tkg 11.17 and wine-proton 11.0 both list "Speakers (Out: default)" (PipeWire's ALSA plugin, the output
+    Batocera's settings chose) and "system default" plays there.
+  - With PipeWire stopped, that entry is gone, Wine lists only the raw outputs, "system default" falls to device 0
+    (an unused HDMI port) and the game logs "output ok" in silence: the reporter's log, reproduced. Choosing the
+    monitor's own entry (named after the screen) plays.
+  - Fixes: the game then plays on the one output named after a connected screen, or warns in the log; the launcher
+    and the pause menu show where sound will go and have a Test sound chime; the pause menu switches outputs live.

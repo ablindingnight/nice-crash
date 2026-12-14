@@ -18,9 +18,14 @@ static void* s_mem1Hi = (void*)(uintptr_t)(WII_MEM1_BASE + WII_MEM1_SIZE);
 static void* s_mem2Lo = (void*)(uintptr_t)(WII_MEM2_BASE + 0x800);
 static void* s_mem2Hi = (void*)(uintptr_t)(WII_MEM2_BASE + 0x033E0000);
 
+void sdk_prof_thread(const char* name);  // sdk/prof.cpp: NICECRASH_PROFILE
+
 extern "C" {
 
-void OSInit(void) { sdk_log("OSInit"); }
+void OSInit(void) {
+    sdk_log("OSInit");
+    sdk_prof_thread("game");
+}
 
 void* OSGetMEM1ArenaLo(void) { return s_mem1Lo; }
 void* OSGetMEM1ArenaHi(void) { return s_mem1Hi; }

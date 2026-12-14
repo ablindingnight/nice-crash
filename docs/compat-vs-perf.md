@@ -17,3 +17,29 @@ performance lane (not started; the maintainer decides when). Each branch adds it
   Mesa rendered on nouveau (very choppy, crackly sound): compat, fixed by `ENV=DRI_PRIME=0` in autorun.cmd
   (batocera-m1). The fog in the attract intro looks odd on Intel UHD 620 / Mesa 26.2: performance/graphics lane,
   parked. Idea for later: the launcher's intro-video upscaling on Batocera.
+
+## Performance measurements on a Batocera 44 mini PC (2026-12-13)
+
+Tools: `NICECRASH_FRAMETIME=1` (game-thread work per frame), `NICECRASH_PERF=<s>` (the performance report),
+`NICECRASH_AUTOPILOT=1` with the race-check input (the same race each run), and `NICECRASH_PROFILE=<file>` (new:
+sdk/prof.cpp samples the game and render threads every millisecond; match the RVAs with the link map). Settings as
+the N100 report: Low preset (480 lines, no MSAA, game filters).
+
+- AMD Ryzen 5 6600H / Radeon 660M at full speed: 59.8 fps average, 98.6% even pacing; race work 11-13 ms per frame.
+- N100 stand-in (4 cores, no SMT, 2.0 GHz, boost off, amd-pstate passive): race work 20-35 ms per frame, slowest 1%
+  20-24 fps, 80-82% pacing: close to the N100 report (41 fps average, slowest 1% 25.8 fps).
+- `mesa_glthread=true`: no gain (pacing worse). The OpenGL driver is not the limit.
+- Profile on the stand-in: the game thread waits about 88% of the time (win32u/ntdll); the render thread is the limit:
+  54% in our code (fastv::Vertices 19%, memcpy 6%, ReadN 5%, CPU lighting LightChannel + EyeSpace 6%, EncodeCopy
+  4.5%, texture decode 2%), 29% in ntdll (Wine's 32-to-64-bit crossings into the Linux driver; about 1000-1400 GL
+  batches and 24-30k draws a frame), 17% in OPENGL32.
+- `NICECRASH_NOCOPYRAM=1` (no RAM image of EFB copies): race work 17-25 ms, pacing 88%. Not usable as is: drtex blends
+  the sky textures on the CPU from its copies. The shadow alpha buffer (gx.cpp, full screen every frame) and the glare
+  blur (glare.cpp) are only sampled by the GPU, so their RAM images could be skipped.
+
+| Finding | Found by | Evidence | Owner lane | Status |
+|---|---|---|---|---|
+| Skip the RAM image of EFB copies the CPU never reads (shadow alpha buffer, glare blur); keep it for drtex's sky blends. | perf | NOCOPYRAM run above | performance | next: tell the copies apart in the renderer |
+| Vertex conversion (fastv::Vertices + ReadN, ~24% of the render thread) and CPU lighting (~6%): SIMD, caching static display lists, or lighting in shaders. | perf | profile above | performance | not started |
+| GL call count under Wine (WoW64 crossings, ~29%): fewer, larger batches. | perf | profile above | performance | not started |
+| Batocera reads only the first `ENV=` line of autorun.cmd; the package wrote two, so `PULSE_LATENCY_MSEC=60` never applied. | perf | /usr/bin/batocera-wine getWine_var | compat | fixed in make_package (one line) |

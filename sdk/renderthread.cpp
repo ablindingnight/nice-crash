@@ -7,6 +7,7 @@
 #include <deque>
 #include <vector>
 #include "renderthread.h"
+void sdk_prof_thread(const char* name);  // sdk/prof.cpp: NICECRASH_PROFILE
 
 extern "C" void sdk_vi_poll();// sdk/vi.cpp: the retrace, when due
 extern "C" void sdk_vi_present_job();// sdk/vi.cpp: show the latest picture (OpenGL)
@@ -30,6 +31,7 @@ volatile LONG g_presentDue;
 std::vector<int> g_callbacks;
 
 DWORD WINAPI Main(void*) {
+    sdk_prof_thread("render");
     static const bool late = getenv("NICECRASH_RACECHECK") != nullptr;
     std::vector<u8> carry;  // a command cut off at the end of a run waits here for the rest
     for (;;) {

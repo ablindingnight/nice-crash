@@ -33,8 +33,12 @@ own exit hotkey does not reach the game. (Select on its own is the Wii HOME butt
 - **Laptops with two graphics chips** (Intel plus NVIDIA or AMD): the package's `autorun.cmd` has `ENV=DRI_PRIME=0`,
   which keeps the game on the main chip. Without it, one test laptop (Intel UHD 620 + GTX 1050) rendered on the
   open-source NVIDIA driver: very choppy, with crackling sound. To use the other chip, remove that line.
-- **Sound arriving late**: the package's `autorun.cmd` has `ENV=PULSE_LATENCY_MSEC=60`. Without it, button sounds came
-  about a second late on the test laptop.
+- **Sound arriving late**: the package's `autorun.cmd` also sets `PULSE_LATENCY_MSEC=60`. Versions up to 0.4.3 wrote it
+  on a second `ENV=` line, which Batocera ignores (it reads only the first `ENV=` line), so it never took effect there;
+  whether it changes the delay is not measured yet. Batocera's Wine plays through ALSA into PipeWire, where this
+  PulseAudio variable may not apply.
+- **Your own variables**: put them on the same single `ENV=` line, separated by spaces, e.g.
+  `ENV=DRI_PRIME=0 PULSE_LATENCY_MSEC=60 mesa_glthread=true`. A second `ENV=` line is ignored.
 - **No sound on a TV**: set Batocera's **Audio output** to HDMI. The HDMI device may be listed under the TV's name.
 - **HDMI is not in the Audio output list** (only "auto" and "Built-in Audio Analog Stereo"): the sound card is in its
   analog-only profile. Over SSH, `pactl list cards short` names the card, and this switched the test laptop to HDMI

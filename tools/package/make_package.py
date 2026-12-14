@@ -203,7 +203,8 @@ def top_files(prebuilt=False):
     # (nouveau: very choppy, crackling sound); this keeps the main one.
     # PULSE_LATENCY_MSEC=60: without it winepulse / PipeWire buffering put a button sound about 1 s late.
     with open(os.path.join(PKG, 'autorun.cmd'), 'w', newline='\n') as f:
-        f.write('DIR=build\nCMD=NiceCrash.exe --play\nENV=DRI_PRIME=0\nENV=PULSE_LATENCY_MSEC=60\n')
+        # Batocera reads only the first ENV= line (batocera-wine: grep ^ENV= | head -1, then eval): one line, all variables.
+        f.write('DIR=build\nCMD=NiceCrash.exe --play\nENV=DRI_PRIME=0 PULSE_LATENCY_MSEC=60\n')
     for f in glob.glob(os.path.join(PORT, 'assets', 'fonts', 'OFL-*.txt')):
         shutil.copy2(f, os.path.join(PKG, 'LICENSES', 'fonts-' + os.path.basename(f)))
 
