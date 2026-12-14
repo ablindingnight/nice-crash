@@ -22,9 +22,17 @@ void sdk_prof_thread(const char* name);  // sdk/prof.cpp: NICECRASH_PROFILE
 
 extern "C" {
 
+void OSReport(const char* fmt, ...);
+void PPCHalt(void);
+
 void OSInit(void) {
     sdk_log("OSInit");
     sdk_prof_thread("game");
+    if (getenv("NICECRASH_HALTTEST")) {  // test: a report, then the halt path (see PPCHalt)
+        OSReport("halt test: line %d\n", 1);
+        OSReport("halt test: %s\n", "the reason would be here");
+        PPCHalt();
+    }
 }
 
 void* OSGetMEM1ArenaLo(void) { return s_mem1Lo; }
@@ -40,17 +48,72 @@ void* OSGetArenaHi(void) { return s_mem1Hi; }
 void OSSetArenaLo(void* p) { s_mem1Lo = p; }
 void OSSetArenaHi(void* p) { s_mem1Hi = p; }
 
+// The last few KB of OSReport text, kept so a halt can say why: the game's reports go to stdout, which the launcher's
+// log doesn't keep (issue 2: a HOME-menu library check stopped the game and its message was lost).
+static char s_tail[4096];
+static size_t s_tailPos;  // total bytes written; the ring holds the last sizeof s_tail
+static SRWLOCK s_tailLock = SRWLOCK_INIT;
+
+static void TailAdd(const char* fmt, va_list ap) {
+    char b[1024];
+    int n = vsnprintf(b, sizeof b, fmt, ap);
+    if (n <= 0) return;
+    if (n >= (int)sizeof b) n = sizeof b - 1;
+    AcquireSRWLockExclusive(&s_tailLock);
+    for (int i = 0; i < n; i++) s_tail[s_tailPos++ % sizeof s_tail] = b[i];
+    ReleaseSRWLockExclusive(&s_tailLock);
+}
+
+void OSVReport(const char* fmt, va_list ap);
+
 void OSReport(const char* fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
-    vfprintf(stdout, fmt, ap);
+    OSVReport(fmt, ap);
     va_end(ap);
-    fflush(stdout);
 }
 
 void OSVReport(const char* fmt, va_list ap) {
+    va_list ap2;
+    va_copy(ap2, ap);
     vfprintf(stdout, fmt, ap);
     fflush(stdout);
+    TailAdd(fmt, ap2);
+    va_end(ap2);
+}
+
+// The Wii's "stop the CPU": reached through a library's own fatal check (nw4hbm's Panic in the HOME menu, the
+// debugger hooks). Says so in the log with the last reports, then ends like OSFatal (the launcher: "the game reported
+// a fatal error").
+void PPCHalt(void) {
+    static volatile LONG once;
+    if (InterlockedExchange(&once, 1)) {
+        for (;;) Sleep(1000);  // a second thread halting: the first one is ending the process
+    }
+    char copy[sizeof s_tail + 1];
+    size_t n;
+    AcquireSRWLockExclusive(&s_tailLock);
+    n = s_tailPos < sizeof s_tail ? s_tailPos : sizeof s_tail;
+    for (size_t i = 0; i < n; i++) copy[i] = s_tail[(s_tailPos - n + i) % sizeof s_tail];
+    ReleaseSRWLockExclusive(&s_tailLock);
+    copy[n] = 0;
+    fprintf(stderr, "[halt] the game stopped itself (PPCHalt). Its last reports:\n");
+    // The last 12 lines, each prefixed.
+    const char* start = copy;
+    int lines = 0;
+    for (const char* q = copy + n; q > copy; q--)
+        if (q[-1] == '\n' && q != copy + n && ++lines == 12) {
+            start = q;
+            break;
+        }
+    for (const char* q = start; *q;) {
+        const char* e = strchr(q, '\n');
+        size_t len = e ? (size_t)(e - q) : strlen(q);
+        if (len) fprintf(stderr, "[halt]   %.*s\n", (int)len, q);
+        q += len + (e ? 1 : 0);
+    }
+    fflush(stderr);
+    exit(96);
 }
 
 void OSPanic(const char* file, int line, const char* fmt, ...) {
