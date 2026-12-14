@@ -28,6 +28,8 @@ extern "C" void port_trace(const char* what, unsigned a, unsigned b);  // runtim
 void sdk_cpu_release();
 void sdk_cpu_acquire();
 void sdk_ax_tick();
+void sdk_ax_skipped(int n);
+void gxt_active_texture(int unit);  // sdk/gxtev.cpp
 void gxr_drawlog_dump(const char* path);  // sdk/gxrender.cpp (NICECRASH_FLASHDRAWS)
 
 typedef void (*VIRetraceCallback)(u32 retraceCount);
@@ -712,6 +714,12 @@ static void PresentPicture() {
         // (Before this, every third race frame came out black: presented while a TEV program and logic op were live.)
         gxr_end_batch();
         glDisable(GL_COLOR_LOGIC_OP);
+        // Also face culling (the shadow volumes' passes turn it on, front faces clockwise: the quad below is
+        // counter-clockwise, so a retrace right after a shadow pass culled it, a single black frame) and the texture
+        // unit (the quad's texture goes on unit 0).
+        glDisable(GL_CULL_FACE);
+        glDisable(GL_STENCIL_TEST);
+        gxt_active_texture(0);
         u32 addr = g_nextFb ? (u32)(uintptr_t)g_nextFb : gxi_last_copy_dst();
         port_trace("present", addr, g_retrace);
         HeapCheck();
@@ -803,6 +811,15 @@ bool sdk_vi_due(long long now) {
 
 // The VI retrace interrupt: every 1/59.94 s. Called from OSGetTime (polled by every wait in the game) and
 // VIWaitForRetrace, on the thread that holds the Wii CPU, like an interrupt arriving between instructions.
+// Retraces that are due but not delivered yet (the game is busy or waiting): sdk_ax_pump mixes their sound early.
+int sdk_vi_overdue() {
+    if (!g_hwnd) return 0;
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    double frame = (double)g_freq.QuadPart * (host_cfg().frame60 ? 1000.0 : 1001.0) / 60000.0;
+    double since = (double)(now.QuadPart - g_last.QuadPart);
+    return since < frame ? 0 : (int)(since / frame);
+}
 void sdk_vi_poll() {
     static bool inside;
     if (!g_hwnd || inside) return;
@@ -817,6 +834,7 @@ void sdk_vi_poll() {
         g_pacePoll = now.QuadPart;
         g_hPoll.add(PaceMs(g_paceDue, now.QuadPart));
     }
+    if (since > 4 * frame) sdk_ax_skipped((int)(since / frame) - 1);  // dropped retraces: no sound owed for them
     g_last.QuadPart = since > 4 * frame ? now.QuadPart : g_last.QuadPart + (LONGLONG)frame;
     // The retrace can land on any game thread (whichever holds the Wii CPU), but only the window's thread receives its
     // messages: pumping, the focus pause and the menu wait for that thread's next retrace. (A pause entered on another

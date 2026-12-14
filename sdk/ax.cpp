@@ -752,8 +752,28 @@ std::string sdk_ax_output_name() {
 
 double sdk_ax_seconds() { return g_produced / kRate; }  // audio mixed so far (NICECRASH_SPEEDLOG)
 
+// Retraces whose sound was mixed ahead of them (sdk_ax_pump): their sdk_ax_tick only counts them off.
+static int g_ahead;
+static void Tick();
 // Called on every emulated retrace (59.94 Hz): run AX frames until the mix has caught up with that much time.
 void sdk_ax_tick() {
+    if (g_ahead > 0) {
+        g_ahead--;
+        return;
+    }
+    Tick();
+}
+// While the game waits on the render thread (rt_call), `due` retraces have fallen due without being delivered: mix
+// their sound now, as the Wii's audio interrupt would keep going, so the music doesn't stop during loads.
+void sdk_ax_pump(int due) {
+    while (g_ahead < due) {
+        g_ahead++;
+        Tick();
+    }
+}
+// The video skipped `n` overdue retraces (a long stall): those were never delivered, so their sound is not owed again.
+void sdk_ax_skipped(int n) { g_ahead = n >= g_ahead ? 0 : g_ahead - n; }
+static void Tick() {
     OpenOutput();
     g_ticks++;
     double target = g_ticks * (double)kRate / (host_cfg().frame60 ? 60.0 : 60000.0 / 1001.0);  // display.frame_rate

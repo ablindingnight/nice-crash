@@ -11,6 +11,8 @@ void sdk_prof_thread(const char* name);  // sdk/prof.cpp: NICECRASH_PROFILE
 
 extern "C" void sdk_vi_poll();// sdk/vi.cpp: the retrace, when due
 bool sdk_cpu_held();            // sdk/thread.cpp: this thread holds the Wii CPU
+extern "C" int sdk_vi_overdue();// sdk/vi.cpp: retraces due but not delivered yet
+void sdk_ax_pump(int due);      // sdk/ax.cpp: mix sound for those retraces ahead of them
 extern "C" void sdk_vi_present_job();// sdk/vi.cpp: show the latest picture (OpenGL)
 void gxi_job_done();         // sdk/gxinterp.cpp: after a run of commands
 
@@ -143,7 +145,9 @@ bool Idle() {
 
 // The game's thread made the window: it must answer messages the render thread's calls send it (a window resized from
 // the in-game menu), or both would wait for ever. Posted messages (keys) stay in the queue.
-void WaitIdle(bool poll) {
+// poll: the whole retrace may come during the wait (rt_wait, at the end of a frame). audio: only the sound mix keeps
+// up with the retraces that fall due (rt_call).
+void WaitIdle(bool poll, bool audio = false) {
     sdk_tl("g.waitidle", poll);
     LARGE_INTEGER w0, w1;
     QueryPerformanceCounter(&w0);
@@ -153,6 +157,7 @@ void WaitIdle(bool poll) {
     WakeConditionVariable(&g_work);
     for (int spin = 0; !Idle(); spin++) {
         if (poll) sdk_vi_poll();
+        else if (audio) sdk_ax_pump(sdk_vi_overdue());
         if (spin < 50) {
             YieldProcessor();
             continue;
@@ -198,10 +203,11 @@ void rt_call(void (*fn)(void*), void* arg) {
     j.arg = arg;
     Push(std::move(j));
     // While the render thread works through the queue (at a race load: new textures and shaders, 0.1-0.5 s), the
-    // retrace still comes on the thread that holds the Wii CPU, as the Wii's interrupt would: the sound mix follows
-    // the retrace (sdk_ax_tick), so without it the music dropped out at every load. Not on other threads (no game
-    // code runs there).
-    WaitIdle(sdk_cpu_held());
+    // sound keeps going: on the Wii the audio interrupt is separate from the video one. Only the sound runs here
+    // (sdk_ax_pump), not the whole retrace: a retrace in the middle of GXDrawDone showed pictures the render thread
+    // had not finished copying (single black frames, v0.4.5). Only on the thread that holds the Wii CPU (the AX
+    // callback is game code).
+    WaitIdle(false, sdk_cpu_held());
 }
 void rt_submit(const u8* p, size_t n) {
     sdk_tl("g.submit", (int)n);
