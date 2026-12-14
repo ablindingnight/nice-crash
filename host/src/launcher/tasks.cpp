@@ -1270,6 +1270,24 @@ static long long FileBytes(const std::string& p) {
 bool HaveEnhancedVideo() { return FileBytes(EnhancedDir() + "\\uisingle.mp4") > 0; }
 long long EnhancedBytes() { return FileBytes(EnhancedDir() + "\\uisingle.mp4"); }
 
+// enhance.exe's plain-named work folders for data folders the upscaler cannot write to (tools/enhance); it removes
+// them itself, except after a cancel or a failure.
+static void DeleteUpscaleTemp() {
+    const char* pd = getenv("ProgramData");
+    if (!pd) return;
+    std::string base = std::string(pd) + "\\NiceCrash";
+    DWORD at = GetFileAttributesA(base.c_str());
+    if (at == INVALID_FILE_ATTRIBUTES || (at & FILE_ATTRIBUTE_REPARSE_POINT)) return;
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA((base + "\\upscale-*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do  // ProgramData is shared by every Windows user: a link there is never followed
+        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+            RemoveTree(base + "\\" + fd.cFileName);
+    while (FindNextFileA(h, &fd));
+    FindClose(h);
+}
+
 static void DeleteFrames() {
     WIN32_FIND_DATAA fd;
     std::string dir = FramesDir();
@@ -1284,6 +1302,11 @@ static void DeleteFrames() {
     }
     RemoveDirectoryA((dir + "\\up").c_str());
     RemoveDirectoryA(dir.c_str());
+    // enhance.exe's batch folders, left by a cancelled or failed upscale (hundreds of MB).
+    RemoveTree(dir + "_in");
+    RemoveTree(dir + "_up");
+    DeleteFileA((dir + "_upscaler.log").c_str());
+    DeleteUpscaleTemp();
 }
 
 bool RemoveEnhanced() {
@@ -1436,7 +1459,7 @@ static DWORD WINAPI EnhanceThread(void*) {
     DeleteFrames();
     SetStep(CLEAN, DONE);
 out:
-    if (s_cancel) DeleteFrames();
+    if (s_cancel || Snapshot().failed) DeleteFrames();  // ~1.7 GB; "Try again" dumps them afresh
     Lk lk;
     s_check.running = false;
     s_check.finished = !s_check.failed && !s_cancel;
@@ -1573,6 +1596,7 @@ static DWORD WINAPI EnhanceUiThread(void*) {
     SetStep(CLEAN, DONE);
 out:
     RemoveTree(dump);
+    DeleteUpscaleTemp();
     Lk lk;
     s_check.running = false;
     s_check.finished = !s_check.failed && !s_cancel;

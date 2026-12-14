@@ -55,6 +55,15 @@ twice, which is smooth. At 144 Hz they can look slightly uneven; G-Sync or FreeS
 **The frame counter shows about 30 over Remote Desktop.**
 That's Remote Desktop's own limit. Turn V-sync off to see the real number, or play on the PC's own screen.
 
+**Enhance my game: "Menus and HUD" fails at *Upscale* with "enhance.exe failed (exit code 5)" (v0.4.4 and earlier).**
+A folder for the new textures is missing. Open your game data folder (Settings > **Game files** > *Game data folder*
+shows where it is), make a folder named `textures` there if there is none, a folder named `REXE01` inside it, then
+press *Try again*. Fixed in v0.4.5.
+
+**Enhance my game fails and your Windows user name or game data folder has non-English letters (Пример, Łukasz, 名前).**
+The AI upscaler can't write into such a folder. Fixed in v0.4.5. With an older version, move the game data folder to a
+plain one, like `C:\Games\NiceCrash data` (Settings > **Game files** > *Game data folder*), then try again.
+
 **The picture has black bars.**
 The game is drawn at its real 16:9 (or 4:3) shape, so a 21:9 or 16:10 screen shows bars at the sides or top. Nothing
 is cut off or stretched.

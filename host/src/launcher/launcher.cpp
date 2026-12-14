@@ -1500,7 +1500,7 @@ void PageGraphics() {
         bool have = tasks::HaveEnhancedVideo();
         float cy;
         std::wstring help = have ? L"Enhanced on this PC (" + tasks::FormatBytes(tasks::EnhancedBytes()) +
-                                       L"). Menus, HUD and truck paint come later."
+                                       L")."
                                  : L"Sharpens your own intro on this PC with AI (see AI model below for the time). Your files are never changed.";
         Row(L"Intro video", help, nullptr, 48, &cy);
         g.focusCount--;  // the button shares the row's focus slot
@@ -2685,10 +2685,12 @@ int LauncherJudgeTest(const char* path) {
     return c.kind;
 }
 
-// --enhance: runs "Enhance my game" without the window and prints each step as it changes (testing).
+// --enhance [menus]: runs "Enhance my game" (the intro video, or the menus and HUD) without the window and prints each
+// step as it changes (testing).
 static int FollowChecklist(bool progressLines);
-int LauncherEnhanceTest() {
-    tasks::StartEnhance();
+int LauncherEnhanceTest(bool menus) {
+    if (menus) tasks::StartEnhanceUi();
+    else tasks::StartEnhance();
     // NICECRASH_ENHANCE_PLAYTEST=<seconds>: once upscaling runs, start the game for that long, then stop it, printing
     // the upscale progress and the paused flag every second (checks the pause-while-playing path).
     if (const char* pt = getenv("NICECRASH_ENHANCE_PLAYTEST")) {

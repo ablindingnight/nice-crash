@@ -83,23 +83,74 @@ static bool Load(IWICImagingFactory* f, const std::string& path, UINT w, UINT h,
     return SUCCEEDED(hr);
 }
 
-// Runs the upscaler from its own folder (it finds models\ there); prints progress from the PNGs it has written.
-static int RunUpscaler(const std::string& cmd, const std::string& cwd, const std::string& outDir,
-                       const std::string& name, size_t total, size_t before) {
+// Every missing level of a full path (CreateDirectory makes only the last one).
+static bool MakeDirs(const std::string& dir) {
+    for (size_t i = dir.find_first_of("\\/", 3); i != std::string::npos; i = dir.find_first_of("\\/", i + 1))
+        CreateDirectoryA(dir.substr(0, i).c_str(), nullptr);
+    CreateDirectoryA(dir.c_str(), nullptr);
+    DWORD a = GetFileAttributesA(dir.c_str());
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+// Real-ESRGAN (ncnn) crashes when its output folder has characters beyond Latin-1 (a Cyrillic, Polish or Japanese user
+// name, say). Then it writes into a plain-named folder under ProgramData instead (one per wanted folder, so a run
+// that was cancelled is cleared by the next one).
+static bool PlainPath(const std::string& p) {  // UTF-8: lead bytes from C4 up are code points above U+00FF
+    for (unsigned char c : p)
+        if (c >= 0xC4) return false;
+    return true;
+}
+static std::string UpscalerOutDir(const std::string& want) {
+    if (PlainPath(want)) return want;
+    const char* pd = getenv("ProgramData");
+    if (!pd || !PlainPath(pd)) return want;
+    unsigned long long h = 0xCBF29CE484222325ull;  // FNV-1a
+    for (unsigned char c : want) h = (h ^ c) * 0x100000001B3ull;
+    char leaf[40];
+    snprintf(leaf, sizeof leaf, "\\NiceCrash\\upscale-%016llx", h);
+    std::string dir = pd + std::string(leaf);
+    return MakeDirs(dir) ? dir : want;
+}
+
+// What the upscaler said when it failed: its last lines, without the percentages and the GPU feature list.
+static void PrintUpscalerLog(const std::string& log) {
+    FILE* f = fopen(log.c_str(), "rb");
+    if (!f) return;
+    std::vector<std::string> last;
+    char b[1024];
+    while (fgets(b, sizeof b, f)) {
+        std::string l = b;
+        while (!l.empty() && (l.back() == '\n' || l.back() == '\r')) l.pop_back();
+        if (l.empty() || l.back() == '%' || l.find("queueC=") != std::string::npos ||
+            l.find("fp16-") != std::string::npos || l.find("subgroup=") != std::string::npos ||
+            l.find("bugsbn1=") != std::string::npos)
+            continue;
+        last.push_back(l);
+        if (last.size() > 6) last.erase(last.begin());
+    }
+    fclose(f);
+    for (const std::string& l : last) fprintf(stderr, "enhance: upscaler said: %s\n", l.c_str());
+}
+
+// Runs the upscaler from its own folder (it finds models\ there), its output in <log>; calls tick twice a second.
+// Returns its exit code, or -2 when it could not be started.
+template <class F>
+static int RunUpscaler(const std::string& cmd, const std::string& cwd, const std::string& log, F tick) {
+    SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
+    HANDLE out = CreateFileA(log.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL,
+                             nullptr);
     STARTUPINFOA si{sizeof si};
+    if (out != INVALID_HANDLE_VALUE) {
+        si.dwFlags = STARTF_USESTDHANDLES;
+        si.hStdOutput = si.hStdError = out;
+    }
     PROCESS_INFORMATION pi{};
     std::string c = cmd;
-    if (!CreateProcessA(nullptr, &c[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, cwd.c_str(), &si, &pi))
-        return -1;
-    size_t last = (size_t)-1;
-    while (WaitForSingleObject(pi.hProcess, 1000) == WAIT_TIMEOUT) {
-        size_t n = Frames(outDir, name, "png").size();
-        if (n != last) {
-            printf("progress %zu %zu upscale\n", before + n, total);
-            fflush(stdout);
-            last = n;
-        }
-    }
+    BOOL ok = CreateProcessA(nullptr, &c[0], nullptr, nullptr, out != INVALID_HANDLE_VALUE, CREATE_NO_WINDOW, nullptr,
+                             cwd.c_str(), &si, &pi);
+    if (out != INVALID_HANDLE_VALUE) CloseHandle(out);
+    if (!ok) return -2;
+    while (WaitForSingleObject(pi.hProcess, 500) == WAIT_TIMEOUT) tick();
     DWORD code = 1;
     GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hProcess);
@@ -182,7 +233,11 @@ static int Textures(const std::string& dump, const std::string& out, const std::
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     IWICImagingFactory* wic = nullptr;
     if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)))) return 6;
-    CreateDirectoryA(out.c_str(), nullptr);
+    // A fresh install has no textures\REXE01 folder yet.
+    if (!MakeDirs(out)) {
+        fprintf(stderr, "enhance: cannot create the folder %s (error %lu)\n", out.c_str(), GetLastError());
+        return 9;
+    }
     std::vector<std::string> have = Pngs(out), todo[2];  // [0] 4x, [1] 2x
     for (const std::string& leaf : Pngs(dump)) {
         int k = TextureScale(leaf);
@@ -196,11 +251,20 @@ static int Textures(const std::string& dump, const std::string& out, const std::
     // text and outlines faithful.
     if (model.empty() || model == "realesrgan-x4plus") model = "realesr-animevideov3";
     std::string updir = upscaler.substr(0, upscaler.find_last_of("\\/") + 1);
-    std::string bin = out + "\\_in", bout = out + "\\_up";
+    // Work folders beside the dump, not inside the pack: the game loads every .png under the pack's folder, so what a
+    // cancelled run leaves must not be there (earlier versions worked in <pack>\_in and _up: cleared here).
+    for (const std::string& d : {out + "\\_in", out + "\\_up"}) {
+        for (auto& f : Pngs(d)) DeleteFileA((d + "\\" + f).c_str());
+        RemoveDirectoryA(d.c_str());
+    }
+    std::string bin = dump + "\\_in", bout = UpscalerOutDir(dump + "\\_up"), log = dump + "\\_upscaler.log";
     int failed = 0;
+    size_t before = 0;  // textures of the groups already finished
     for (int g = 0; g < 2; g++) {
         if (todo[g].empty()) continue;
         int k = g ? 2 : 4;
+        // A texture is half done once the AI has written it, done once it is in the pack (so the count never goes back).
+        size_t count = todo[g].size(), at = 0;
         for (const std::string& d : {bin, bout}) {
             for (auto& f : Pngs(d)) DeleteFileA((d + "\\" + f).c_str());
             CreateDirectoryA(d.c_str(), nullptr);
@@ -213,26 +277,24 @@ static int Textures(const std::string& dump, const std::string& out, const std::
         if (!upscaler.empty()) {
             std::string cmd = "\"" + upscaler + "\" -i \"" + bin + "\" -o \"" + bout + "\" -s " + std::to_string(run) +
                               " -n " + model + (x4only ? "" : "-x" + std::to_string(run)) + " -f png";
-            STARTUPINFOA si{sizeof si};
-            PROCESS_INFORMATION pi{};
-            std::string c = cmd;
-            if (!CreateProcessA(nullptr, &c[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, updir.c_str(), &si,
-                                &pi)) {
+            size_t last = (size_t)-1;
+            int code = RunUpscaler(cmd, updir, log, [&] {
+                size_t n = Pngs(bout).size();
+                if (n != last) printf("progress %zu %zu upscale\n", before + n / 2, total), fflush(stdout), last = n;
+            });
+            if (code == -2) {
                 fprintf(stderr, "enhance: cannot start %s\n", cmd.c_str());
                 return 4;
             }
-            size_t last = (size_t)-1;
-            while (WaitForSingleObject(pi.hProcess, 500) == WAIT_TIMEOUT) {
-                size_t n = Pngs(bout).size();
-                if (n != last) printf("progress %zu %zu upscale\n", done + n, total), fflush(stdout), last = n;
+            if (code) {
+                fprintf(stderr, "enhance: the upscaler exited %lu: %s\n", (unsigned long)code, cmd.c_str());
+                PrintUpscalerLog(log);
             }
-            DWORD code = 1;
-            GetExitCodeProcess(pi.hProcess, &code);
-            CloseHandle(pi.hProcess);
-            CloseHandle(pi.hThread);
-            if (code) fprintf(stderr, "enhance: the upscaler exited %lu: %s\n", code, cmd.c_str());
         }
         for (const std::string& leaf : todo[g]) {
+            at++;
+            printf("progress %zu %zu upscale\n", before + (upscaler.empty() ? at : (count + at) / 2), total);
+            fflush(stdout);
             std::vector<BYTE> src, dst;
             UINT sw = 0, sh = 0;
             std::string up = bout + "\\" + leaf;
@@ -259,14 +321,14 @@ static int Textures(const std::string& dump, const std::string& out, const std::
                 continue;
             }
             done++;
-            printf("progress %zu %zu upscale\n", done, total);
-            fflush(stdout);
         }
+        before += count;
     }
     for (const std::string& d : {bin, bout}) {
         for (auto& f : Pngs(d)) DeleteFileA((d + "\\" + f).c_str());
         RemoveDirectoryA(d.c_str());
     }
+    DeleteFileA(log.c_str());
     wic->Release();
     printf("wrote %zu textures to %s (%d failed)\n", done, out.c_str(), failed);
     return failed && !done ? 5 : 0;
@@ -380,7 +442,7 @@ int main(int argc, char** argv) {
         return 10;
     }
     LONGLONG dur = (LONGLONG)(10000000.0 * fd / fn);
-    std::string bin = frames + "_in", bout = frames + "_up";
+    std::string bin = frames + "_in", bout = UpscalerOutDir(frames + "_up"), log = frames + "_upscaler.log";
     int upScale = model.find("x4plus") != std::string::npos ? 4 : scale;  // x4plus only works at 4x
     std::string updir = upscaler.substr(0, upscaler.find_last_of("\\/") + 1);
     std::vector<std::string> src;  // the current batch's images, in frame order
@@ -403,11 +465,16 @@ int main(int argc, char** argv) {
                 }
                 std::string cmd = "\"" + upscaler + "\" -i \"" + bin + "\" -o \"" + bout + "\" -s " +
                                   std::to_string(upScale) + " -n " + model + " -f png";
-                int rc = RunUpscaler(cmd, updir, bout, name, in.size(), i);
+                size_t last = (size_t)-1;
+                int rc = RunUpscaler(cmd, updir, log, [&] {
+                    size_t done = Frames(bout, name, "png").size();
+                    if (done != last) printf("progress %zu %zu upscale\n", i + done, in.size()), fflush(stdout), last = done;
+                });
                 src = Frames(bout, name, "png");
                 if (rc != 0 || src.size() != n) {
                     fprintf(stderr, "enhance: the upscaler failed (exit %d, %zu of %zu frames): %s\n", rc, src.size(),
                             n, cmd.c_str());
+                    PrintUpscalerLog(log);
                     return 4;
                 }
             }
@@ -450,6 +517,7 @@ int main(int argc, char** argv) {
             for (auto& f : Frames(d, name, d == bin ? "bmp" : "png")) DeleteFileA(f.c_str());
             RemoveDirectoryA(d.c_str());
         }
+        DeleteFileA(log.c_str());
     }
     if (FAILED(hr)) return 13;
     printf("wrote %s (%ux%u, %zu frames, %d Mbit/s%s%s)\n", out.c_str(), w, h, in.size(), mbit,
