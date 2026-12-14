@@ -112,15 +112,20 @@ static std::string UpscalerOutDir(const std::string& want) {
     return MakeDirs(dir) ? dir : want;
 }
 
-// What the upscaler said when it failed: its last lines, without the percentages and the GPU feature list.
-static void PrintUpscalerLog(const std::string& log) {
+// What the upscaler said when it failed: its last lines, without the percentages and the GPU feature list. True when it
+// found no Vulkan driver to run on (exit code kNoVulkan then: the launcher explains that one).
+static const int kNoVulkan = 14;
+static bool PrintUpscalerLog(const std::string& log) {
     FILE* f = fopen(log.c_str(), "rb");
-    if (!f) return;
+    if (!f) return false;
+    bool noVulkan = false;
     std::vector<std::string> last;
     char b[1024];
     while (fgets(b, sizeof b, f)) {
         std::string l = b;
         while (!l.empty() && (l.back() == '\n' || l.back() == '\r')) l.pop_back();
+        if (l.find("vkCreateInstance failed") != std::string::npos || l.find("invalid gpu device") != std::string::npos)
+            noVulkan = true;
         if (l.empty() || l.back() == '%' || l.find("queueC=") != std::string::npos ||
             l.find("fp16-") != std::string::npos || l.find("subgroup=") != std::string::npos ||
             l.find("bugsbn1=") != std::string::npos)
@@ -130,6 +135,7 @@ static void PrintUpscalerLog(const std::string& log) {
     }
     fclose(f);
     for (const std::string& l : last) fprintf(stderr, "enhance: upscaler said: %s\n", l.c_str());
+    return noVulkan;
 }
 
 // Runs the upscaler from its own folder (it finds models\ there), its output in <log>; calls tick twice a second.
@@ -259,6 +265,7 @@ static int Textures(const std::string& dump, const std::string& out, const std::
     }
     std::string bin = dump + "\\_in", bout = UpscalerOutDir(dump + "\\_up"), log = dump + "\\_upscaler.log";
     int failed = 0;
+    bool noVulkan = false;
     size_t before = 0;  // textures of the groups already finished
     for (int g = 0; g < 2; g++) {
         if (todo[g].empty()) continue;
@@ -286,9 +293,12 @@ static int Textures(const std::string& dump, const std::string& out, const std::
                 fprintf(stderr, "enhance: cannot start %s\n", cmd.c_str());
                 return 4;
             }
-            if (code) {
-                fprintf(stderr, "enhance: the upscaler exited %lu: %s\n", (unsigned long)code, cmd.c_str());
-                PrintUpscalerLog(log);
+            // It can exit 0 having written nothing (images it cannot read), so count what it made too.
+            size_t made = Pngs(bout).size();
+            if (code || made < count) {
+                fprintf(stderr, "enhance: the upscaler exited %lu with %zu of %zu images: %s\n", (unsigned long)code, made,
+                        count, cmd.c_str());
+                noVulkan |= PrintUpscalerLog(log);
             }
         }
         for (const std::string& leaf : todo[g]) {
@@ -331,7 +341,7 @@ static int Textures(const std::string& dump, const std::string& out, const std::
     DeleteFileA(log.c_str());
     wic->Release();
     printf("wrote %zu textures to %s (%d failed)\n", done, out.c_str(), failed);
-    return failed && !done ? 5 : 0;
+    return failed && !done ? (noVulkan ? kNoVulkan : 5) : 0;
 }
 
 int main(int argc, char** argv) {
@@ -474,8 +484,7 @@ int main(int argc, char** argv) {
                 if (rc != 0 || src.size() != n) {
                     fprintf(stderr, "enhance: the upscaler failed (exit %d, %zu of %zu frames): %s\n", rc, src.size(),
                             n, cmd.c_str());
-                    PrintUpscalerLog(log);
-                    return 4;
+                    return PrintUpscalerLog(log) ? kNoVulkan : 4;
                 }
             }
         }

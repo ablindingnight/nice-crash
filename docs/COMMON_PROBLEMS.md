@@ -64,6 +64,10 @@ press *Try again*. Fixed in v0.4.5.
 The AI upscaler can't write into such a folder. Fixed in v0.4.5. With an older version, move the game data folder to a
 plain one, like `C:\Games\NiceCrash data` (Settings > **Game files** > *Game data folder*), then try again.
 
+**Batocera: Enhance my game fails with "found no graphics driver it can use (Vulkan)" or exit code 4 or 5.**
+Open `autorun.cmd` in the game's folder and add `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d` to the end of the `ENV=`
+line (one space before it), then start it from Batocera again. The package has this from v0.4.5.
+
 **The picture has black bars.**
 The game is drawn at its real 16:9 (or 4:3) shape, so a 21:9 or 16:10 screen shows bars at the sides or top. Nothing
 is cut off or stretched.
