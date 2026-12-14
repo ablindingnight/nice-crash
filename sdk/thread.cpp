@@ -42,11 +42,16 @@ static int g_nmutexes;
 // Time the Wii CPU is held (the game working, as opposed to waiting): NICECRASH_FRAMETIME in sdk/gxrender.cpp.
 static LARGE_INTEGER g_cpuSince;
 static long long g_cpuBusy;
+static thread_local bool t_holdsCpu;
 void sdk_cpu_acquire() {
     AcquireSRWLockExclusive(&g_cpu);
+    t_holdsCpu = true;
     QueryPerformanceCounter(&g_cpuSince);
 }
+// True on the thread that holds the Wii CPU: where the retrace "interrupt" may run (sdk_vi_poll).
+bool sdk_cpu_held() { return t_holdsCpu; }
 void sdk_cpu_release() {
+    t_holdsCpu = false;
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
     g_cpuBusy += now.QuadPart - g_cpuSince.QuadPart;
