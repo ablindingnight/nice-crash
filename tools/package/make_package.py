@@ -203,9 +203,12 @@ def top_files(prebuilt=False):
     # DRI_PRIME=0: on a hybrid laptop Batocera exports PRIME variables and Mesa then renders on the discrete GPU
     # (nouveau: very choppy, crackling sound); this keeps the main one.
     # PULSE_LATENCY_MSEC=60: without it winepulse / PipeWire buffering put a button sound about 1 s late.
+    # VK_ICD_FILENAMES: on laptops with an NVIDIA chip Batocera points Vulkan at NVIDIA's own driver even when the
+    # open one is in use, and the AI upscaler (Enhance my game) then finds no driver; the standard folder has them all.
     with open(os.path.join(PKG, 'autorun.cmd'), 'w', newline='\n') as f:
         # Batocera reads only the first ENV= line (batocera-wine: grep ^ENV= | head -1, then eval): one line, all variables.
-        f.write('DIR=build\nCMD=NiceCrash.exe --play\nENV=DRI_PRIME=0 PULSE_LATENCY_MSEC=60\n')
+        f.write('DIR=build\nCMD=NiceCrash.exe --play\nENV=DRI_PRIME=0 PULSE_LATENCY_MSEC=60 '
+                'VK_ICD_FILENAMES=/usr/share/vulkan/icd.d\n')
     # Game launchers (Quiver Launcher, RecompLauncher) read it at the top of the release: which program to start, the
     # player's disc, and the setup step (NiceCrash.exe --prepare --game <disc>).
     shutil.copy2(os.path.join(PORT, 'recomplauncher.json'), os.path.join(PKG, 'recomplauncher.json'))

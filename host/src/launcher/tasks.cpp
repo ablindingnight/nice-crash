@@ -1061,8 +1061,15 @@ static void AddLog(const std::string& line) {
 static void Fail(int i, const std::wstring& why) {
     SetStep(i, FAILED, why);
     LogLine("[launcher] %s: %s", A(s_check.steps[i].title).c_str(), A(why).c_str());
-    Lk lk;
-    s_check.failed = true;
+    std::vector<std::string> tail;
+    {
+        Lk lk;
+        s_check.failed = true;
+        for (size_t k = s_check.log.size(); k-- && tail.size() < 30;)
+            if (s_check.log[k].rfind("progress ", 0) != 0) tail.insert(tail.begin(), s_check.log[k]);
+    }
+    // What led up to it (the tool's own messages): the player's report carries the log file, not the screen.
+    for (const std::string& l : tail) LogLine("    %s", l.c_str());
 }
 
 struct CheckArgs {
@@ -1369,6 +1376,12 @@ static DWORD WINAPI PauseWatch(void*) {
     }
 }
 
+static std::wstring EnhanceFailure(int code) {
+    if (code == 14)  // tools/enhance: kNoVulkan
+        return L"The AI upscaler found no graphics driver it can use (Vulkan). See Common problems.";
+    return L"enhance.exe failed (exit code " + std::to_wstring(code) + L").";
+}
+
 static DWORD WINAPI EnhanceThread(void*) {
     enum { SPACE, FRAMES, SCALE, SWITCH, CLEAN };
     std::string frames = FramesDir(), out = EnhancedDir();
@@ -1448,7 +1461,7 @@ static DWORD WINAPI EnhanceThread(void*) {
             }
         }
         if (s_cancel) { Cancelled(SCALE); goto out; }
-        if (code != 0 || !HaveEnhancedVideo()) { Fail(SCALE, L"enhance.exe failed (exit code " + std::to_wstring(code) + L")."); goto out; }
+        if (code != 0 || !HaveEnhancedVideo()) { Fail(SCALE, EnhanceFailure(code)); goto out; }
         SetStep(SCALE, DONE, FormatBytes(EnhancedBytes()), 1);
     }
     SetStep(SWITCH, ACTIVE);
@@ -1584,7 +1597,7 @@ static DWORD WINAPI EnhanceUiThread(void*) {
                 SetStep(SCALE, ACTIVE, std::to_wstring(a) + L" of " + std::to_wstring(b) + L" textures", (float)a / b);
         });
         if (s_cancel) { Cancelled(SCALE); goto out; }
-        if (code != 0 || !HaveEnhancedUi()) { Fail(SCALE, L"enhance.exe failed (exit code " + std::to_wstring(code) + L")."); goto out; }
+        if (code != 0 || !HaveEnhancedUi()) { Fail(SCALE, EnhanceFailure(code)); goto out; }
         SetStep(SCALE, DONE, FormatBytes(EnhancedUiBytes()), 1);
     }
     SetStep(SWITCH, ACTIVE);

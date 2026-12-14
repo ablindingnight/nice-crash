@@ -37,6 +37,9 @@ own exit hotkey does not reach the game. (Select on its own is the Wii HOME butt
   on a second `ENV=` line, which Batocera ignores (it reads only the first `ENV=` line), so it never took effect there;
   whether it changes the delay is not measured yet. Batocera's Wine plays through ALSA into PipeWire, where this
   PulseAudio variable may not apply.
+- **Enhance my game** needs Vulkan. On a laptop with an NVIDIA chip running the open-source driver, Batocera still
+  points Vulkan at NVIDIA's own driver files, which are not there; the package's `autorun.cmd` undoes that with
+  `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d`.
 - **Your own variables**: put them on the same single `ENV=` line, separated by spaces, e.g.
   `ENV=DRI_PRIME=0 PULSE_LATENCY_MSEC=60 mesa_glthread=true`. A second `ENV=` line is ignored.
 - **No sound on a TV**: set Batocera's **Audio output** to HDMI. The HDMI device may be listed under the TV's name.
