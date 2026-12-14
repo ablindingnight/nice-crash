@@ -1996,10 +1996,19 @@ void gxr_copy(u32 bp52) {
                 fprintf(stderr, "[ft] textures per frame: %u bound, %u checksummed (%zu KB), %u decoded+uploaded (%zu KB)\n",
                         g_nTexBind / n, g_nTexSum / n, g_texSumBytes / n / 1024, g_nTexUp / n, g_texUpBytes / n / 1024);
                 g_nTexBind = g_nTexSum = g_nTexUp = 0;
+                fprintf(stderr, "[ft] vertices on worker threads %u, on the render thread %u per frame\n",
+                        fastv::g_nDeferred / n, fastv::g_nInline / n);
+                fastv::g_nDeferred = fastv::g_nInline = 0;
                 g_texSumBytes = g_texUpBytes = 0;
                 vx = vn = 0;
                 gxc = g_gxCycles;
                 fl = ap = dr = 0;
+                {
+                    void rt_take_times(double*, double*);
+                    double rb, gw;
+                    rt_take_times(&rb, &gw);
+                    fprintf(stderr, "[ft] render thread busy %.1f ms/frame; game waiting for it %.1f ms/frame\n", rb / n, gw / n);
+                }
                 fprintf(stderr, "[ft] retrace %u: work %.1f ms/frame; <16.7 ms %d, <33.3 ms %d, more %d\n",
                         sdk_vi_retrace_count(), sum / n, under16, under33, over);
                 n = under16 = under33 = over = 0;

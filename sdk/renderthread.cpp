@@ -29,6 +29,8 @@ HANDLE g_idle;                // auto-reset: set whenever the last job ends
 DWORD g_tid;
 volatile LONG g_presentDue;
 std::vector<int> g_callbacks;
+LARGE_INTEGER g_qpf;
+volatile LONG64 g_busyTicks, g_waitTicks;  // NICECRASH_FRAMETIME: render thread working; the game waiting for it
 
 DWORD WINAPI Main(void*) {
     sdk_prof_thread("render");
@@ -46,8 +48,14 @@ DWORD WINAPI Main(void*) {
             g_busy = true;
         }
         ReleaseSRWLockExclusive(&g_lock);
+        LARGE_INTEGER t0, t1;
+        QueryPerformanceCounter(&t0);
         if (g_presentDue) rt_present_now();
-        if (!have) continue;
+        if (!have) {
+            QueryPerformanceCounter(&t1);
+            InterlockedAdd64(&g_busyTicks, t1.QuadPart - t0.QuadPart);
+            continue;
+        }
         if (j.fn) {
             j.fn(j.arg);
         } else {
@@ -60,6 +68,8 @@ DWORD WINAPI Main(void*) {
             carry.erase(carry.begin(), carry.begin() + used);
             gxi_job_done();
         }
+        QueryPerformanceCounter(&t1);
+        InterlockedAdd64(&g_busyTicks, t1.QuadPart - t0.QuadPart);
         AcquireSRWLockExclusive(&g_lock);
         g_busy = false;
         if (g_jobs.empty()) SetEvent(g_idle);
@@ -87,6 +97,8 @@ bool Idle() {
 // The game's thread made the window: it must answer messages the render thread's calls send it (a window resized from
 // the in-game menu), or both would wait for ever. Posted messages (keys) stay in the queue.
 void WaitIdle(bool poll) {
+    LARGE_INTEGER w0, w1;
+    QueryPerformanceCounter(&w0);
     AcquireSRWLockExclusive(&g_lock);
     g_waiters++;
     ReleaseSRWLockExclusive(&g_lock);
@@ -105,6 +117,8 @@ void WaitIdle(bool poll) {
     AcquireSRWLockExclusive(&g_lock);
     g_waiters--;
     ReleaseSRWLockExclusive(&g_lock);
+    QueryPerformanceCounter(&w1);
+    InterlockedAdd64(&g_waitTicks, w1.QuadPart - w0.QuadPart);
 }
 
 }  // namespace
@@ -168,4 +182,12 @@ void rt_wait() {
     cb.swap(g_callbacks);
     ReleaseSRWLockExclusive(&g_lock);
     for (int t : cb) gxi_callback(t);
+}
+
+// Milliseconds since the last call: the render thread working, and the game thread waiting for it.
+void rt_take_times(double* busy, double* wait) {
+    if (!g_qpf.QuadPart) QueryPerformanceFrequency(&g_qpf);
+    LONG64 b = InterlockedExchange64(&g_busyTicks, 0), w = InterlockedExchange64(&g_waitTicks, 0);
+    *busy = b * 1000.0 / g_qpf.QuadPart;
+    *wait = w * 1000.0 / g_qpf.QuadPart;
 }

@@ -312,8 +312,7 @@ inline void VtxDefaults(Vtx& v, int pn) {
     memset(v.tex, 0, sizeof v.tex);
 }
 
-// ---- Vertex worker threads (NICECRASH_VTXTHREADS=<n>, 0 = off; default: the cores beyond the game and render
-// threads, at most 3) ----
+// ---- Vertex worker threads (NICECRASH_VTXTHREADS=<n>, 0 = off; default: see On()) ----
 // A draw whose vertices all use the format's default matrices (no per-vertex matrix indices) becomes a record: the
 // matrices, the XF setup and the FIFO bytes it needs are copied, the batch slots of its new vertices are decided here
 // (vertex reuse stays on this thread, in order), and a worker does the arithmetic into those slots while this thread
@@ -333,6 +332,8 @@ struct Rec {
     Attr act[12];
 };
 const bool g_threadCheck = NC_ENV("NICECRASH_VTXTHREADCHECK") != nullptr;
+unsigned g_nDeferred, g_nInline;  // vertices computed by the workers / on the render thread (NICECRASH_FRAMETIME)
+int g_spin = NC_ENV("NICECRASH_VTXSPIN") ? atoi(NC_ENV("NICECRASH_VTXSPIN")) : 20000;
 
 namespace vpool {
 typedef BOOL(WINAPI* WaitOnAddress_t)(volatile void*, void*, SIZE_T, DWORD);
@@ -341,7 +342,9 @@ WaitOnAddress_t p_wait;
 WakeByAddressAll_t p_wake;
 const LONG kRing = 1 << 16;
 Rec* g_ring[kRing];
-alignas(64) volatile LONG g_pushed, g_next, g_done, g_sleepers;
+alignas(64) volatile LONG g_pushed;  // written by the render thread
+alignas(64) volatile LONG g_next, g_done;  // written by the workers (apart: no cache line shared with g_pushed)
+alignas(64) volatile LONG g_sleepers;
 int g_workers = -1;
 // Records and their copies live in an arena emptied when everything pushed is done.
 u8* g_arena;
@@ -379,7 +382,7 @@ DWORD WINAPI Worker(void*) {
     for (;;) {
         if (TakeOne()) continue;
         bool got = false;
-        for (int k = 0; k < 20000 && !got; k++) {  // a short spin: draws come every few microseconds in a frame
+        for (int k = 0; k < g_spin && !got; k++) {  // a short spin: draws come every few microseconds in a frame
             _mm_pause();
             got = g_next < g_pushed;
         }
@@ -395,7 +398,9 @@ bool On() {
     g_workers = 0;
     SYSTEM_INFO si;
     GetSystemInfo(&si);
-    int n = (int)si.dwNumberOfProcessors - 2;
+    // Cores left after the game and render threads, keeping one for the rest (Wine, sound, the driver): on a
+    // four-core N100-class PC one worker (two made the pacing uneven there), at most three.
+    int cores = (int)si.dwNumberOfProcessors, n = cores <= 2 ? 0 : cores <= 4 ? 1 : cores - 3;
     n = n > 3 ? 3 : n;
     if (const char* e = NC_ENV("NICECRASH_VTXTHREADS")) n = atoi(e);
     if (NC_ENV("NICECRASH_VTXCHECK")) n = 0;  // the check compares each draw at once
@@ -595,6 +600,7 @@ int Vertices(int vat, int count, const u8* data, u8* out, int stride, bool tev, 
             vpool::Push(R);
         }
     }
+    (defer ? g_nDeferred : g_nInline) += written;
     return written;
 }
 

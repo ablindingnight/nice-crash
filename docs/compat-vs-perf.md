@@ -74,3 +74,17 @@ the N100 report: Low preset (480 lines, no MSAA, game filters).
   work, but GX changes matrices between most of those 22-37k draws: done naively it would split the batches (Dolphin
   itself flushes on matrix writes). It needs matrices streamed per vertex. The other route is spreading the vertex
   work over the idle cores (the N100 has four; two are mostly idle).
+
+### Vertex worker threads (perf/gpu-vertex, NICECRASH_VTXTHREADS)
+
+- The game waits for the render thread almost all of its busy time each frame (render thread busy 22-39 ms a race
+  frame on the stand-in, the game waiting 20-36 ms of it): the render thread is the limit.
+- Vertex arithmetic for draws with default matrices (85% of computed vertices) moved to a worker; vertex reuse and
+  batch slots stay on the render thread, in order. NICECRASH_VTXTHREADCHECK=1 compares every worker result with the
+  single-thread result: 99.5 million vertices equal, 0 different over a race.
+- Stand-in (4 cores, 2 GHz): render thread busy 26.1 -> 23.2 ms a race frame, Vertices on the render thread 51 -> 28
+  million TSC cycles a frame, average 53.2 -> 54.3 fps, slowest 1% 23.4 -> 25-27 fps.
+- Open: the even-pacing figure varies a lot between runs with the worker (30-88%; without it 82-89%). Four cores are
+  full with the game, render, Mesa driver and worker threads; two workers were clearly worse. Needs play-testing.
+- What is left on the render thread per draw: the record (copies of matrices and FIFO bytes, ~420 cycles), vertex
+  reuse hashing, and the inline draws with per-vertex matrices (skinned meshes, ~17k vertices a frame).
