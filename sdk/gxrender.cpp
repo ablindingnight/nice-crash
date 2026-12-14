@@ -1139,8 +1139,10 @@ static bool GpuTL() {
     static int on = -1;
     if (on >= 0) return on;
     on = 0;
+    // On by default; NICECRASH_GPUTL=0 keeps transform and lighting on the CPU. Without uniform buffers, persistent
+    // mapping or a vertex shader that compiles (gxt_gpu_probe), the CPU path is used.
     const char* e = NC_ENV("NICECRASH_GPUTL");
-    if (e && *e == '1') {
+    if (!e || *e != '0') {
         int n = gxt_gpu_probe();
         if (n) {
             fastv::gpu::g_palMax = n;

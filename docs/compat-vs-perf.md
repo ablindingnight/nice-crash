@@ -96,14 +96,14 @@ Stand-in (four cores at 2 GHz, Radeon 660M, Mesa radeonsi under Wine), race fram
 | Build | Render busy | Race work | Average | Slowest 1% |
 |---|---|---|---|---|
 | Before (old breakpoint, copy and encode paths) | 23.6 ms | 25.1 ms | 54.0 fps | 26.0 fps |
-| New defaults (CPU vertex path) | 22.7 ms | 22.2 ms | 54.4 fps | 26.3 fps |
-| New defaults + NICECRASH_GPUTL=1 | 21.6 ms | 21.1 ms | 55.3 fps | 27.7 fps |
+| Same, NICECRASH_GPUTL=0 (CPU vertex path) | 22.7 ms | 22.2 ms | 54.4 fps | 26.3 fps |
+| New defaults (GPU transform and lighting) | 21.6 ms | 21.1 ms | 55.3 fps | 27.7 fps |
 
 - Skinned meshes on the worker (draws with per-vertex matrices, rows copied per draw): no gain with one worker, so
   only on with two or more workers (NICECRASH_VTXROWS=1/0 overrides). Checked: 127 million vertices equal.
 - Vertex decode by a function per attribute format (Dolphin's vertex loader idea, without a JIT): render thread
   -1.4 ms. NICECRASH_VTXCHECK: 300 million vertices equal.
-- GPU transform and lighting (NICECRASH_GPUTL=1, opt-in): an uber vertex shader with the lighting setup and a
+- GPU transform and lighting (on by default, NICECRASH_GPUTL=0 turns it off): an uber vertex shader with the lighting setup and a
   matrix palette in uniform buffers (a persistent mapped ring). Vertices carry raw position, normal, colors, texture
   coordinates and the index of their palette block, so matrix changes between GX draws no longer split the batch.
   The setup block ends a batch only when its bytes change. Lines and points stay on the CPU path.
@@ -124,3 +124,8 @@ Stand-in (four cores at 2 GHz, Radeon 660M, Mesa radeonsi under Wine), race fram
   hashing, writing the stream), state 3.4 ms, draw calls 2.5 ms, texture binds 0.9 ms, copies 0.9 ms, resolves
   0.3 ms. The Radeon is ~31% busy: the limit stays the render thread's CPU time.
 - Other things tried: no vertex reuse (worse), vsync off (no change), no flush after the readback (no change).
+- GPU transform and lighting became the default after checks on three drivers: NVIDIA (Windows), Radeon 660M
+  (Mesa radeonsi under Wine): GPUTLCHECK 319 million vertices the same, statecheck and racecheck clean. Not yet
+  tried on Intel graphics; without uniform buffers, persistent mapping or a compiling vertex program it falls back
+  to the CPU by itself, and the [gputl] log line names the graphics chip. NucBox at full speed, default preset:
+  render thread 15.0 ms (CPU path) -> 13.9-14.5 ms, average 59 fps both, slowest 1% 20-22 fps both (loading hitches).

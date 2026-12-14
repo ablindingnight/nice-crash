@@ -989,7 +989,9 @@ int gxt_gpu_probe() {
         fprintf(stderr, "[gputl] the vertex program does not compile: transform and lighting on the CPU\n");
         return 0;
     }
-    fprintf(stderr, "[gputl] transform and lighting on the GPU (palette %d, uniform alignment %d)\n", palN, (int)s_uboAlign);
+    const char* ren = (const char*)glGetString(GL_RENDERER);
+    fprintf(stderr, "[gputl] transform and lighting on the GPU (palette %d, uniform alignment %d, %s)\n", palN,
+            (int)s_uboAlign, ren ? ren : "?");
     done = palN;
     return done;
 }
