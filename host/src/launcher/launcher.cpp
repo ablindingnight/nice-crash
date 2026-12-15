@@ -2022,8 +2022,12 @@ void SettingsScreen() {
     const int doneIdx = g.focusCount;
     if (Button2(L"Done", doneX, fy, &bw)) Go(HOME);
     Text(L"Changes save to settings.ini as you make them.", F_BODY, 13, kMainX, fy + 3, col::dim);
-    Text(std::wstring(L"\u2193  Next: ") + (A.page + 1 < P_COUNT ? titles[A.page + 1] : L"Back to home"), F_BODY_SEMI, 14,
-         kMainX, fy + 22, col::fg);
+    // The arrow is drawn: the bundled fonts have none, and Wine's substitute drew the whole line in another font.
+    Line(kMainX + 5, fy + 25, kMainX + 5, fy + 37, col::fg, 1.8f);
+    Line(kMainX + 0.5f, fy + 32.5f, kMainX + 5, fy + 37, col::fg, 1.8f);
+    Line(kMainX + 9.5f, fy + 32.5f, kMainX + 5, fy + 37, col::fg, 1.8f);
+    Text(std::wstring(L"Next: ") + (A.page + 1 < P_COUNT ? titles[A.page + 1] : L"Back to home"), F_BODY_SEMI, 14,
+         kMainX + 18, fy + 22, col::fg);
 
     // Up/Down stops on this page (SettingsFlow). Done is left out when there is another stop: B and "Back to home" do
     // the same, and Down there would only be one more press before the next page.
