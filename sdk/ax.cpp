@@ -28,6 +28,8 @@ bool sdk_vi_has_focus();
 typedef void (*AXCallback)(void);
 typedef void (*AXVoiceCallback)(void* vpb);
 
+void sdk_tl(const char* what, int v);  // sdk/renderthread.cpp (NICECRASH_STALLLOG)
+void sdk_tl_stall(double lateMs);
 namespace {
 
 const int kRate = 32000, kFrame = 96;
@@ -387,6 +389,14 @@ bool Fill(WAVEHDR* h) {  // false: the device no longer takes buffers
         static int logged;
         if (logged++ < 40)
             fprintf(stderr, "[ax] underrun: %d of %d frames missing (retrace %u)\n", missing, g_bufFrames, sdk_vi_retrace_count());
+        sdk_tl("f.missing", missing);
+    }
+    // NICECRASH_STALLLOG: what the threads did up to the end of a gap of two buffers or more.
+    static int run;
+    if (missing >= g_bufFrames / 2) run++;
+    else {
+        if (run >= 2) sdk_tl_stall(350);
+        run = 0;
     }
     // The test chime: two notes (E5, A5), 0.35 s each, at a fixed level over whatever plays (the menu has the focus).
     if (InterlockedExchange(&g_chimeReq, 0)) g_chimePos = 0;
@@ -515,7 +525,9 @@ DWORD WINAPI Feeder(void*) {
         for (int i = 0; i < kNBuf && !lost; i++)
             if (g_hdr[i].dwFlags & WHDR_DONE) {
                 lastDone = GetTickCount();
+                sdk_tl("f.fill", i);
                 lost = !Fill(&g_hdr[i]);
+                sdk_tl("f.filled", i);
                 played++;
                 winPlayed++;
                 if (sinceReopen >= 0 && ++sinceReopen == 100) {
@@ -856,6 +868,7 @@ void sdk_ax_skipped(int n) { g_ahead = n >= g_ahead ? 0 : g_ahead - n; }
 static void Tick() {
     OpenOutput();
     g_ticks++;
+    sdk_tl("a.mix", (int)g_ticks);
     double target = g_ticks * (double)kRate / (host_cfg().frame60 ? 60.0 : 60000.0 / 1001.0);  // display.frame_rate
     while (g_produced + kFrame <= target) {
         if (g_frameCb) g_frameCb();
@@ -864,6 +877,7 @@ static void Tick() {
         Push(acc, kFrame);
         g_produced += kFrame;
     }
+    sdk_tl("a.mixed", 0);
 }
 
 extern "C" {

@@ -14,6 +14,7 @@
 #include "project.h"
 #include "sdk.h"
 void sdk_tl(const char* what, int v);  // sdk/renderthread.cpp (NICECRASH_TIMELINE)
+void sdk_tl_stall(double lateMs);      // sdk/renderthread.cpp (NICECRASH_STALLLOG)
 #include "hostcfg.h"
 #include <shlobj.h>
 #include <mmsystem.h>
@@ -844,6 +845,8 @@ void sdk_vi_poll() {
     double since = (double)(now.QuadPart - g_last.QuadPart);
     if (since < frame) return;
     inside = true;
+    sdk_tl_stall((since - frame) * 1000.0 / (double)g_freq.QuadPart);
+    sdk_tl("v.retrace", (int)g_retrace);
     if (g_paceLog && since <= 4 * frame) {
         g_paceDue = g_last.QuadPart + (LONGLONG)frame;
         g_pacePoll = now.QuadPart;
@@ -863,6 +866,7 @@ void sdk_vi_poll() {
                 GetCurrentThreadId());
     }
     if (windowThread) Pump();
+    sdk_tl("v.pumped", windowThread);
     // game.pause_unfocused (launched runs): the game stops while another window has the focus.
     if (windowThread) LogFocus(FocusedNow());
     if (windowThread && host_cfg().pauseUnfocused && (!FocusedNow() || IsIconic(g_hwnd))) {
@@ -964,10 +968,15 @@ void sdk_vi_poll() {
     }
     g_copiesSinceRetrace = 0;
     g_copyCallsSinceRetrace = 0;
+    sdk_tl("v.pre", 0);
     if (g_pre) g_pre(g_retrace);
+    sdk_tl("v.present", 0);
     Present();
+    sdk_tl("v.ax", 0);
     sdk_ax_tick();
+    sdk_tl("v.post", 0);
     if (g_post) g_post(g_retrace);
+    sdk_tl("v.done", 0);
     inside = false;
 }
 
@@ -984,6 +993,19 @@ static HANDLE RetraceTimer() {
     return t;
 }
 
+// Under Wine a waitable timer is kept by the wineserver, another process: when that is busy (the first pictures of a
+// race, AMD mini PC under Batocera, 2026-12-15) the timer came late or not at all, and the game slept out the wait's
+// 100 ms limit: no retrace, a gap in the sound. NtDelayExecution sleeps inside this process there, to well under 1 ms.
+// NICECRASH_WINETIMER=1: the timer, as on Windows (testing).
+typedef LONG(NTAPI* DelayFn)(BOOLEAN, LARGE_INTEGER*);
+static DelayFn WineDelay() {
+    static DelayFn f = [] {
+        if (!sdk_vi_quiet_wine() || getenv("NICECRASH_WINETIMER")) return (DelayFn) nullptr;
+        return (DelayFn)(void*)GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtDelayExecution");
+    }();
+    return f;
+}
+
 void VIWaitForRetrace(void) {
     if (!g_hwnd) CreateGameWindow();
     u32 start = g_retrace;
@@ -996,16 +1018,27 @@ void VIWaitForRetrace(void) {
         double left = (double)(g_last.QuadPart - now.QuadPart) + frame;  // QPC ticks until the retrace is due
         // Give the Wii CPU to other game threads while this one is blocked on the retrace.
         sdk_cpu_release();
-        if (timer && left > 0) {
+        if (left > 0 && WineDelay()) {
+            LARGE_INTEGER due;
+            due.QuadPart = -(LONGLONG)((left < frame ? left : frame) * 1e7 / (double)g_freq.QuadPart) - 1;
+            WineDelay()(FALSE, &due);
+            sdk_tl("w.slept", 0);
+        } else if (timer && left > 0) {
             LARGE_INTEGER due;
             double hns = (left < frame ? left : frame) * 1e7 / (double)g_freq.QuadPart;  // in 100 ns, relative
             due.QuadPart = -(LONGLONG)(hns > 1 ? hns : 1);
-            if (SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) WaitForSingleObject(timer, 100);
+            sdk_tl("w.settimer", (int)(-due.QuadPart / 10));
+            BOOL set = SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE);
+            sdk_tl("w.wait", set);
+            DWORD r = 0;
+            if (set) r = WaitForSingleObject(timer, 100);
             else Sleep(1);
+            sdk_tl("w.waited", (int)r);
         }
         else if (timer) SwitchToThread();  // due now: only let a waiting thread in, then poll
         else Sleep(1);
         sdk_cpu_acquire();
+        sdk_tl("w.cpu", 0);
         sdk_vi_poll();
     }
     sdk_tl("g.vwaited", (int)g_retrace);

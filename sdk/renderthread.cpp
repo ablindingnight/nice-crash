@@ -47,9 +47,54 @@ struct TlEv {
 };
 TlEv g_tl[6000];
 volatile LONG g_tlN = -1;
+// NICECRASH_STALLLOG=<ms>: the last events are always kept, and when a retrace is delivered that late, the log says
+// what each thread did meanwhile: every step of 2 ms or more (sdk_tl_stall, from sdk_vi_poll).
+int StallMs() {
+    static const int ms = getenv("NICECRASH_STALLLOG") ? atoi(getenv("NICECRASH_STALLLOG")) : 0;
+    return ms;
+}
+TlEv g_ev[16384];
+volatile LONG g_evN;
 }  // namespace
 u32 sdk_vi_retrace_count();
+void sdk_tl_stall(double lateMs) {
+    if (!StallMs() || lateMs < StallMs()) return;
+    static int left = 40;
+    if (left <= 0) return;
+    left--;
+    LARGE_INTEGER now, f;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&f);
+    const LONG end = g_evN, n = end < 16384 ? end : 16384;
+    fprintf(stderr, "[stall] retrace %u: %.0f ms late, at %.3f s; steps of 2 ms or more in the last %.0f ms:\n",
+            sdk_vi_retrace_count(), lateMs, (double)now.QuadPart / f.QuadPart, lateMs + 50);
+    struct Last { DWORD tid; TlEv e; } last[32];
+    int nl = 0;
+    const LONG64 from = now.QuadPart - (LONG64)((lateMs + 50) / 1000 * f.QuadPart);
+    auto step = [&](const TlEv& a, LONG64 t, const char* to) {
+        double ms = (t - a.t) * 1000.0 / f.QuadPart;
+        if ((ms >= 2 || a.what[0] == 'f' || (a.what[0] == 'a' && a.what[2] == 'm')) && t >= from)
+            fprintf(stderr, "[stall]   thread %04x  -%6.1f ms  %6.1f ms  %s(%d) -> %s\n", (unsigned)a.tid,
+                    (now.QuadPart - a.t) * 1000.0 / f.QuadPart, ms, a.what, a.v, to);
+    };
+    for (LONG k = end - n; k < end; k++) {
+        const TlEv e = g_ev[k & 16383];
+        if (!e.what) continue;
+        int i = 0;
+        while (i < nl && last[i].tid != e.tid) i++;
+        if (i < nl) step(last[i].e, e.t, e.what);
+        else if (nl < 32) nl++;
+        else continue;
+        last[i] = {e.tid, e};
+    }
+    for (int i = 0; i < nl; i++) step(last[i].e, now.QuadPart, "(still)");
+}
 void sdk_tl(const char* what, int v) {
+    if (StallMs()) {
+        LARGE_INTEGER t;
+        QueryPerformanceCounter(&t);
+        g_ev[(InterlockedIncrement(&g_evN) - 1) & 16383] = {t.QuadPart, what, v, GetCurrentThreadId()};
+    }
     static const int from = getenv("NICECRASH_TIMELINE") ? atoi(getenv("NICECRASH_TIMELINE")) : -1;
     if (from < 0 || g_tlN >= 6000) return;
     if (g_tlN < 0) {
@@ -168,6 +213,7 @@ void WaitIdle(bool poll, bool audio = false) {
     for (int spin = 0; !Idle(); spin++) {
         if (poll) sdk_vi_poll();
         else if (audio) sdk_ax_pump(sdk_vi_overdue());
+        if (spin >= 50) sdk_tl("g.waiting", audio ? 2 : poll);
         if (spin < 50) {
             YieldProcessor();
             continue;
