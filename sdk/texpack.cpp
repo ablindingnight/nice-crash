@@ -292,7 +292,9 @@ std::unordered_map<unsigned long long, PackP> g_packs;  // every one queued, bei
 size_t g_held;  // bytes of finished images waiting for their upload
 int g_now;      // display frame of the last call
 const size_t kHeld = 96u << 20;        // the workers wait above this (the game is a 32-bit program)
-const size_t kPerPicture = 6u << 20;   // bytes uploaded a picture
+// Bytes uploaded a picture. With 4 workers and 6 MB the laptop's first seconds of a race had 45 pictures over 30 ms; with
+// 2 and 2 MB they have 13, and the images are complete no later.
+const size_t kPerPicture = 2u << 20;
 const int kStale = 180;                // pictures without a draw of it: not worth its memory
 
 void Forget(const PackP& p) {  // under g_lock; its GL texture is the render thread's to delete
@@ -340,7 +342,7 @@ void StartWorkers() {
     SYSTEM_INFO si;
     GetSystemInfo(&si);
     int n = (int)si.dwNumberOfProcessors / 2;
-    n = n < 1 ? 1 : n > 4 ? 4 : n;
+    n = n < 1 ? 1 : n > 2 ? 2 : n;
     for (int i = 0; i < n; i++)
         if (HANDLE h = CreateThread(nullptr, 512 << 10, PackWorker, nullptr, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr)) {
             SetThreadPriority(h, THREAD_PRIORITY_BELOW_NORMAL);  // the game and its sound come first
