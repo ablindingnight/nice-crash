@@ -118,7 +118,7 @@ entry, that's the one it found. Choosing your TV's HDMI entry in Settings > Audi
 **A short crackle while a race loads.**
 The game makes its sound on the same thread that loads the race, so a long load leaves a gap of about a tenth of a
 second. From v0.4.5 the gap fades in and out instead of clicking, and from v0.4.5.1 the sound keeps going while a race
-loads. v0.4.6 also closes the gap that was left on Linux and Batocera.
+loads. On Linux and Batocera a short gap can still happen just before a race; v0.4.6 makes it shorter and rarer.
 
 **Sound stopped when I switched off my headset.**
 From v0.4 the game picks the sound back up within a few seconds, on the headset when it is back or on Windows'
