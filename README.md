@@ -36,7 +36,7 @@ Bring your own disc: **no game files are included**. Everything is read from you
 5. When it says **Ready to race**, press **PLAY**.
 
 **Controls** (keyboard, Wii Remote held sideways): `2` accelerate, `1` brake, Left/Right or A/D steer, Up turbo,
-Shift+Up/Down lean, Space = A, Enter = HOME menu. A gamepad works too, and everything can be changed in Settings.
+Shift+Up/Down lean, `E` + Left/Right air spin (v0.4.8), Space = A, Enter = HOME menu. A gamepad works too, and everything can be changed in Settings.
 
 **Tilt steering** (from v0.4): with a PlayStation 4 pad or a Switch 2 Pro Controller, set Controls > *Steer with* to **Tilt the
 pad** and steer by tilting it like a steering wheel, as with the Wii Remote (its front up or down leans the truck in

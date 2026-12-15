@@ -23,6 +23,7 @@
 #include "settings.h"
 #include "winraise.h"
 #include "motion.h"
+#include "wheel.h"
 
 typedef void (*WPADConnectCallback)(s32 chan, s32 result);
 typedef void (*WPADInfoCallback)(s32 chan, s32 result);
@@ -168,10 +169,10 @@ struct Binds {
 static const Binds& TheBinds() {
     static const Binds b = [] {
         Binds r{};
+        const auto keys = bind::Load(false, Settings_Get), pads = bind::Load(true, Settings_Get);
         for (int a = 0; a < bind::COUNT; a++) {
-            r.key[a] = bind::Parse(false, Settings_Get(bind::SettingKey(false, a).c_str()));
-            if (!bind::Of(a).fixedPad)
-                for (unsigned c : bind::Parse(true, Settings_Get(bind::SettingKey(true, a).c_str()))) r.pad[a] |= c;
+            r.key[a] = keys[a];
+            for (unsigned c : pads[a]) r.pad[a] |= c;
         }
         return r;
     }();
@@ -202,6 +203,13 @@ struct XVibration {
 };
 typedef DWORD(WINAPI* XGetState)(DWORD, XState*);
 typedef DWORD(WINAPI* XSetState)(DWORD, XVibration*);
+struct XCaps {
+    BYTE type, subType;  // subType 2 = a steering wheel
+    WORD flags;
+    BYTE rest[16];  // XINPUT_GAMEPAD, XINPUT_VIBRATION
+};
+typedef DWORD(WINAPI* XGetCaps)(DWORD, DWORD, XCaps*);
+static XGetCaps p_XInputGetCapabilities;
 static XGetState p_XInputGetState;
 static XSetState p_XInputSetState;
 enum : WORD { XDUP = 0x1, XDDOWN = 0x2, XDLEFT = 0x4, XDRIGHT = 0x8, XSTART = 0x10, XBACK = 0x20, XLB = 0x100,
@@ -214,6 +222,7 @@ static bool LoadXInput() {
     if (!m) m = LoadLibraryA("xinput9_1_0.dll");
     if (m) {
         p_XInputGetState = (XGetState)(void*)GetProcAddress(m, "XInputGetState");
+        p_XInputGetCapabilities = (XGetCaps)(void*)GetProcAddress(m, "XInputGetCapabilities");
         p_XInputSetState = (XSetState)(void*)GetProcAddress(m, "XInputSetState");
     }
     ok = p_XInputGetState != nullptr;
@@ -255,6 +264,8 @@ struct DiPad {
     DWORD product;  // DIDEVICEINSTANCE guidProduct.Data1: product id << 16 | vendor id
     char name[64];  // the product name Windows gives it (the Controllers list)
     bool bt;        // connected over Bluetooth (its device path names the Bluetooth HID service)
+    bool isWheel;   // a steering wheel (sdk/wheel.h)
+    wheel::State wheel;
 };
 static DiPad g_diPads[4];
 static bool IsDs4Product(DWORD pr) { return pr == 0x05C4054C || pr == 0x09CC054C || pr == 0x0BA0054C; }
@@ -324,7 +335,16 @@ static BOOL CALLBACK EnumPad(LPCDIDEVICEINSTANCEA inst, LPVOID) {
             bt = wcsstr(gp.wszPath, L"00001124-0000-1000-8000-00805f9b34fb") || wcsstr(gp.wszPath, L"bth");
         }
     }
-    g_diPads[g_nDi] = {d, inst->guidInstance, false, inst->guidProduct.Data1, {}, bt};
+    const bool isWheel = GET_DIDEVICE_TYPE(inst->dwDevType) == DI8DEVTYPE_DRIVING;
+    g_diPads[g_nDi] = {d, inst->guidInstance, false, inst->guidProduct.Data1, {}, bt, isWheel, {}};
+    if (isWheel) {
+        DIDEVCAPS caps{};
+        caps.dwSize = sizeof caps;
+        d->GetCapabilities(&caps);
+        g_diPads[g_nDi].wheel.Init(inst->guidProduct.Data1, (int)caps.dwAxes);
+        sdk_log("steering wheel %04X:%04X: %u axes, %u buttons", (unsigned)(inst->guidProduct.Data1 & 0xFFFF),
+                (unsigned)(inst->guidProduct.Data1 >> 16), (unsigned)caps.dwAxes, (unsigned)caps.dwButtons);
+    }
     snprintf(g_diPads[g_nDi].name, sizeof g_diPads[g_nDi].name, "%s", inst->tszProductName);
     g_nDi++;
     LeaveCriticalSection(&g_devLock);
@@ -345,7 +365,32 @@ static void LoadDiMap() {
     }
 }
 
-static bool DiRead(int i, XState* x) {
+// A wheel's pedals and steering, beside its pad-like state (which keeps only the buttons).
+struct WheelRead {
+    bool on;
+    bool gas, brake;
+    f32 steer;  // -1..1 of the wheel's whole turn
+};
+static void WheelFrom(wheel::State& w, const DIJOYSTATE& js, XState* x, WheelRead* r) {
+    LONG ax[wheel::AXES] = {js.lX, js.lY, js.lZ, js.lRx, js.lRy, js.lRz, js.rglSlider[0], js.rglSlider[1]};
+    f32 gas, brake;
+    w.Pedals(ax, host_cfg().wheelPedals, &gas, &brake);
+    r->on = true;
+    r->gas = gas > 0.15f;
+    r->brake = brake > 0.15f;
+    r->steer = (f32)js.lX / 32767.0f;
+    x->lx = x->ly = x->rx = x->ry = 0;
+    // The first presses go to the log by number: a report then tells which button is which on that wheel.
+    static u32 was;
+    static int told;
+    u32 now = 0;
+    for (int b = 0; b < 32; b++) now |= (js.rgbButtons[b] & 0x80) ? 1u << b : 0;
+    for (int b = 0; b < 32 && told < 60; b++)
+        if (now & ~was & (1u << b)) told++, sdk_log("wheel button %d", b);
+    was = now;
+}
+
+static bool DiRead(int i, XState* x, WheelRead* wr) {
     DiPad& p = g_diPads[i];
     DIJOYSTATE js;
     p.dev->Poll();
@@ -362,7 +407,7 @@ static bool DiRead(int i, XState* x) {
     memset(x, 0, sizeof *x);
     static const WORD bits[10] = {XA, XB, XX, XY, XLB, XRB, 0, 0, XBACK, XSTART};
     for (int k = 0; k < 10; k++) {
-        int b = g_diMap[k];
+        int b = p.isWheel ? p.wheel.map[k] : g_diMap[k];
         if (b < 0 || b >= 32 || !(js.rgbButtons[b] & 0x80)) continue;
         if (k == 6) x->lt = 255;
         else if (k == 7) x->rt = 255;
@@ -380,6 +425,7 @@ static bool DiRead(int i, XState* x) {
     x->ly = clampS(-js.lY);  // DirectInput Y grows downwards
     x->rx = clampS(js.lZ);   // the right stick is Z/Rz on most DirectInput pads
     x->ry = clampS(-js.lRz);
+    if (p.isWheel) WheelFrom(p.wheel, js, x, wr);
     return true;
 }
 
@@ -395,6 +441,7 @@ static Slot g_slotsPub[4];          // published copy (under g_padLock)
 static XState g_padState[4];        // latest states (under g_padLock)
 static XState g_padLatch[4];        // buttons pressed / triggers pulled since the last read (under g_padLock)
 static bool g_padOn[4];
+static WheelRead g_padWheel[4], g_wheelLatch[4];  // steering wheels: latest, and pedals pressed since the last read
 static CRITICAL_SECTION g_padLock;
 
 // Runs on the scanner thread (ScanThread). The slow parts (probing absent XInput pads, DirectInput enumeration:
@@ -475,6 +522,13 @@ static void RefreshSlots() {
         // one PlayStation pad twice (a virtual Xbox pad plus the real one), which would drive two remotes.
         bool hide = g_hideDoubles && n > 0 && ids[0].kind == 1;
         EnterCriticalSection(&g_devLock);
+        // Steering wheels come first: with a pad plugged in too, the wheel drives player 1.
+        for (int i = g_nDi - 1; i >= 0; i--) {
+            if (!g_diPads[i].isWheel || n >= 4) continue;
+            for (int k = n++; k > 0; k--) ids[k] = ids[k - 1], slots[k] = slots[k - 1];
+            ids[0] = {2, 0, g_diPads[i].inst};
+            slots[0] = {2, i};
+        }
         // A PS4 pad on Bluetooth is read by sdk/motionhid.cpp (slot kind 3 above): its DirectInput device stops
         // moving once the pad sends full reports, so it would only be a dead second remote.
         bool hidDs4 = sdk_hid_reads_ds4();
@@ -484,6 +538,7 @@ static void RefreshSlots() {
         bool usbDs4 = false;
         for (int i = 0; i < g_nDi; i++) usbDs4 |= IsDs4Product(g_diPads[i].product) && !g_diPads[i].bt;
         for (int i = 0; i < g_nDi && n < 4 && !hide; i++) {
+            if (g_diPads[i].isWheel) continue;
             DWORD pr = g_diPads[i].product;
             if (IsDs4Product(pr) && (hidDs4 || (usbDs4 && g_diPads[i].bt))) continue;
             ids[n] = {2, 0, g_diPads[i].inst};
@@ -620,9 +675,11 @@ static DWORD WINAPI PadThread(LPVOID) {
     sdk_motion_start();  // finds a PS4 pad's motion sensor and starts a Switch 2 Pro Controller
     InitializeCriticalSection(&g_devLock);
     if (HANDLE h = CreateThread(nullptr, 0, ScanThread, nullptr, 0, nullptr)) CloseHandle(h);
+    wheel::Fake fake;  // NICECRASH_FAKEWHEEL (testing)
     for (;;) {
         XState st[4];
         bool on[4];
+        WheelRead wr[4] = {};
         bool rescan = false;
         EnterCriticalSection(&g_devLock);
         for (int c = 0; c < 4; c++) {
@@ -631,8 +688,22 @@ static DWORD WINAPI PadThread(LPVOID) {
             if (g_slots[c].kind == 1) {
                 on[c] = p_XInputGetState((DWORD)g_slots[c].index, &st[c]) == 0;
                 if (!on[c]) rescan = true;  // unplugged: renumber now
+                static DWORD capsAt[4];
+                static bool xWheel[4];
+                const int u = g_slots[c].index & 3;
+                if (p_XInputGetCapabilities && (!capsAt[u] || GetTickCount() - capsAt[u] > 3000)) {
+                    XCaps caps{};
+                    capsAt[u] = GetTickCount() | 1;
+                    xWheel[u] = p_XInputGetCapabilities((DWORD)u, 0, &caps) == 0 && caps.subType == 2;
+                }
+                if (on[c] && xWheel[u]) {  // an Xbox-type wheel: the pedals are its triggers
+                    const bool swap = host_cfg().wheelPedals == 1;
+                    wr[c] = {true, (swap ? st[c].lt : st[c].rt) > 38, (swap ? st[c].rt : st[c].lt) > 38, st[c].lx / 32767.0f};
+                    st[c].lt = st[c].rt = 0;
+                    st[c].lx = st[c].ly = st[c].rx = st[c].ry = 0;
+                }
             } else if (g_slots[c].kind == 2) {
-                on[c] = DiRead(g_slots[c].index, &st[c]);
+                on[c] = DiRead(g_slots[c].index, &st[c], &wr[c]);
                 if (!on[c]) rescan = true;
             } else if (g_slots[c].kind == 3) {
                 PadReport r;
@@ -653,7 +724,18 @@ static DWORD WINAPI PadThread(LPVOID) {
         Slot slotsNow[4];
         memcpy(slotsNow, g_slots, sizeof g_slots);
         LeaveCriticalSection(&g_devLock);
+        DIJOYSTATE fjs{};
+        if (fake.Read(sdk_vi_retrace_count(), &fjs)) {
+            on[0] = true;
+            memset(&st[0], 0, sizeof st[0]);
+            WheelFrom(fake.state, fjs, &st[0], &wr[0]);
+        }
         EnterCriticalSection(&g_padLock);
+        for (int c = 0; c < 4; c++) {
+            g_wheelLatch[c].gas |= wr[c].gas;
+            g_wheelLatch[c].brake |= wr[c].brake;
+        }
+        memcpy(g_padWheel, wr, sizeof wr);
         // Presses since the game last read the pad (PadState with consume): the game samples the remote once per
         // game frame (33 ms in 30 fps screens), so a quick tap between two reads would never be seen.
         for (int c = 0; c < 4; c++) {
@@ -672,7 +754,7 @@ static DWORD WINAPI PadThread(LPVOID) {
     return 0;
 }
 
-static bool PadState(int chan, XState* s, bool consume = false) {
+static bool PadState(int chan, XState* s, bool consume = false, WheelRead* w = nullptr) {
     static bool started;
     if (!started) {
         started = true;
@@ -685,6 +767,7 @@ static bool PadState(int chan, XState* s, bool consume = false) {
         InterlockedExchange(&g_hideDoubles, Settings_Get("controls.hide_doubles")[0] == '1');
     }
     memset(s, 0, sizeof *s);
+    if (w) *w = WheelRead{};
     if (chan < 0 || chan > 3) return false;
     EnterCriticalSection(&g_padLock);
     bool on = g_padOn[chan];
@@ -694,7 +777,13 @@ static bool PadState(int chan, XState* s, bool consume = false) {
         if (g_padLatch[chan].lt > s->lt) s->lt = g_padLatch[chan].lt;
         if (g_padLatch[chan].rt > s->rt) s->rt = g_padLatch[chan].rt;
     }
+    if (w && on) {
+        *w = g_padWheel[chan];
+        w->gas |= g_wheelLatch[chan].gas;
+        w->brake |= g_wheelLatch[chan].brake;
+    }
     if (consume) memset(&g_padLatch[chan], 0, sizeof g_padLatch[chan]);
+    if (consume) g_wheelLatch[chan] = WheelRead{};
     LeaveCriticalSection(&g_padLock);
     return on;
 }
@@ -730,11 +819,82 @@ void sdk_input_exit_combo(int slot, unsigned buttons) {
     else if (GetTickCount() - since[slot] >= NICECRASH_EXIT_HOLD_MS) sdk_menu_exit_all();
 }
 
+static bool g_swallowPedals[4];  // the Nice Crash menu just closed (sdk_input_swallow_held)
+
+// ---- Trucks in the air (patches/air-spin) ----
+// Which remote drives which truck, and its jump: the air spin button and a wheel's lean act only there, so neither
+// brakes nor moves a menu's cursor on the ground.
+static inline float CarF(const u8* car, int o) { float v; memcpy(&v, car + o, 4); return v; }
+struct Air {
+    volatile u32 when;       // retrace of the driver's last frame (menus run none)
+    volatile float time;     // seconds in the air (car 0x2618)
+    volatile bool spinning;  // an air spin is on (car 0x2638)
+};
+static Air g_air[4];
+extern "C" void port_player_air(int pad, const u8* car) {
+    if (pad < 0 || pad > 3) return;
+    int spin;
+    memcpy(&spin, car + 0x2638, 4);
+    float t;
+    memcpy(&t, car + 0x2618, 4);
+    static const bool log = getenv("NICECRASH_SPINLOG") != nullptr;
+    // A truck parked behind a menu is off the ground too (speed ~0.5): not a jump.
+    g_air[pad].time = CarF(car, 0x25D4) > 5.0f ? t : 0;
+    static float was[4];
+    if (log && (spin != 0) != g_air[pad].spinning)
+        fprintf(stderr, "[spin] retrace %u remote %d: %.2f s into the jump, %s\n", sdk_vi_retrace_count(), pad + 1, t,
+                spin == 0 ? "done" : spin == 1 ? "left" : "right");
+    if (log && was[pad] > 0.5f && t < 0.1f)
+        fprintf(stderr, "[spin] retrace %u remote %d: landed after %.2f s\n", sdk_vi_retrace_count(), pad + 1, was[pad]);
+    was[pad] = t;
+    g_air[pad].spinning = spin != 0;
+    g_air[pad].when = sdk_vi_retrace_count();
+}
+static bool InAir(int chan) { return g_air[chan].time > 0.1f && sdk_vi_retrace_count() - g_air[chan].when <= 4; }
+
+// The game starts an air spin with 1 and the D-pad held and the remote swung from one side to the other, after 0.5 s
+// in the air (carbody.cpp). The air spin button holds both, and a push of the stick to one side becomes the swing: a
+// moment the other way, then that way. One spin per push, as one swing is on the Wii.
+static u32 AirSpin(int chan, bool button, f32* steer) {
+    struct S {
+        bool armed;
+        f32 dir;    // the swing under way: -1, 1, or 0
+        u32 start;  // its first retrace
+    };
+    static S all[4];
+    S& s = all[chan];
+    const u32 now = sdk_vi_retrace_count();
+    if (!button || !InAir(chan)) {
+        s = {true, 0, 0};
+        return 0;
+    }
+    const f32 push = *steer > 0.5f ? 1.0f : *steer < -0.5f ? -1.0f : 0.0f;
+    if (push == 0 && s.dir == 0) s.armed = true;
+    if (push != 0 && s.armed && s.dir == 0 && g_air[chan].time > 0.55f && !g_air[chan].spinning) {
+        s.armed = false;
+        s.dir = push;
+        s.start = now;
+    }
+    // Until the swing 1 and the D-pad stay up: with them held, the game would count a stick already pushed over as the
+    // swing's first half and the moment the other way as its second, and take only that direction for this jump.
+    if (s.dir == 0) return 0;
+    const u32 t = now - s.start;
+    if (t >= 24) {  // the game didn't take it (too slow, or still turning the other way): let go, then again
+        if (t >= 30) s.dir = 0, s.armed = true;
+        return 0;
+    }
+    *steer = t < 6 ? -s.dir : s.dir;
+    if (t >= 6 && g_air[chan].spinning) s.dir = 0;
+    return BTN_1 | BTN_RIGHT;
+}
+
 // Buttons and the stick of pad `chan` as remote bits and a tilt (steer: -1..1 right; lean: -1..1 back/forward).
-static u32 PadHold(int chan, f32* steer, f32* lean) {  // lean: +1 = back (remote nose up), -1 = forward
+static u32 PadHold(int chan, f32* steer, f32* lean, bool* spin, bool* isWheel) {  // lean: +1 = back (remote nose up), -1 = forward
     XState s{};
     *steer = *lean = 0;
-    const bool have = PadState(chan, &s, true);
+    WheelRead w{};
+    const bool have = PadState(chan, &s, true, &w);
+    *isWheel = w.on;
     sdk_input_exit_combo(chan, have ? s.buttons : 0);  // before the latch: held from inside the menu counts too
     if (!have && !(chan == 0 && g_scriptPad)) return 0;
     // Release latch (after the Nice Crash menu): triggers count as bits 0x400 (LT) and 0x800 (RT) here.
@@ -774,24 +934,41 @@ static u32 PadHold(int chan, f32* steer, f32* lean) {  // lean: +1 = back (remot
     if (b & m.pad[bind::GAS]) hold |= BTN_2;  // gas / OK
     if (b & m.pad[bind::BRAKE]) hold |= BTN_1;
     if (b & m.pad[bind::UP]) hold |= BTN_RIGHT;  // turbo
+    *spin = (b & m.pad[bind::SPIN]) != 0;
     if (b & m.pad[bind::RA]) hold |= BTN_A;
     if (b & m.pad[bind::RB]) hold |= BTN_B;
     if (b & m.pad[bind::PLUS]) hold |= BTN_PLUS;
     if (b & m.pad[bind::MINUS]) hold |= BTN_MINUS;
     if (b & m.pad[bind::HOME]) hold |= BTN_HOME;
+    if (w.on) {  // a steering wheel: the pedals are 2 and 1, and in the air the D-pad's up / down lean the truck
+        static bool held[4][2];  // a pedal held when the Nice Crash menu closed waits until it is let go
+        if (g_swallowPedals[chan]) held[chan][0] = w.gas, held[chan][1] = w.brake, g_swallowPedals[chan] = false;
+        held[chan][0] &= w.gas;
+        held[chan][1] &= w.brake;
+        if (w.gas && !held[chan][0]) hold |= BTN_2;
+        if (w.brake && !held[chan][1]) hold |= BTN_1;
+        if (InAir(chan) && (b & (DUP | DDOWN))) {
+            *lean = b & DUP ? -1.0f : 1.0f;
+            b &= ~(u32)(DUP | DDOWN);
+        }
+    }
     // The remote is held sideways: screen-up is the pad's Right (as for the keyboard's arrows).
     if (b & DUP) hold |= BTN_RIGHT;
     if (b & DDOWN) hold |= BTN_LEFT;
     if (b & DLEFT) hold |= BTN_UP;
     if (b & DRIGHT) hold |= BTN_DOWN;
     *steer = Axis(s.lx, 7849);
+    if (w.on) {
+        const f32 a = fabsf(w.steer), t = a < 0.005f ? 0 : fminf(1.0f, a / host_cfg().wheelLock);
+        *steer = w.steer < 0 ? -t : t;
+    }
     if (host_cfg().steerCurve == 2)  // controls.steer_curve sharp: more turn from small stick movements
         *steer = *steer < 0 ? -powf(-*steer, 0.6f) : powf(*steer, 0.6f);
     if (host_cfg().invertSteer) *steer = -*steer;  // controls.invert_steer
     // Lean (tilting the remote forward/back): the right stick, or the left stick's forward/back, whichever is
     // pushed further.
     f32 ll = Axis(s.ly, 7849), rl = Axis(s.ry, 8689);
-    *lean = -(fabsf(rl) > fabsf(ll) ? rl : ll);  // stick up = lean forward (nose down), like pushing a flight stick
+    if (!w.on) *lean = -(fabsf(rl) > fabsf(ll) ? rl : ll);  // stick up = lean forward (nose down), like pushing a flight stick
     return hold;
 }
 
@@ -819,6 +996,7 @@ void sdk_input_swallow_held() {
     for (int c = 0; c < 4; c++) {
         XState s;
         g_swallowPad[c] = 0;
+        g_swallowPedals[c] = true;
         if (PadState(c, &s, true))  // consume: presses made inside the menu are dropped
             g_swallowPad[c] = s.buttons | (s.lt > 64 ? 0x400 : 0) | (s.rt > 64 ? 0x800 : 0);
     }
@@ -845,7 +1023,6 @@ static int AutopilotMode() {
 static volatile float g_apHeat, g_apOverheat;  // car 0x25A0 (0..1) and its overheat timer 0x2588 (turbo locked out)
 static volatile float g_apPitch;  // see port_autopilot_air
 static volatile float g_apSpeed;  // car 0x25D4
-static inline float CarF(const u8* car, int o) { float v; memcpy(&v, car + o, 4); return v; }
 
 // The remote's tilt this frame came from the pad's motion sensor (controls.steer_source = motion), not a stick or
 // key: menus then ignore it (patches/pad-stick-menus), so holding the pad tilted doesn't scroll them.
@@ -931,7 +1108,9 @@ static bool AutopilotTurboNow() {
     return g_apFrames >= 2 && g_apFrames <= 10;  // mode 1, in the air: just after takeoff
 }
 
+static bool g_keySpin;  // the air spin key is down (as of the last CurrentHold)
 static u32 CurrentHold(f32* tilt, f32* keyLean) {
+    g_keySpin = false;
     if (g_nscript < 0) LoadScript();
     u32 hold = 0;
     u32 now = sdk_vi_retrace_count();
@@ -955,6 +1134,7 @@ static u32 CurrentHold(f32* tilt, f32* keyLean) {
         // (All of these are the defaults: lib/bindings.h.)
         if (KeyFor(bind::GAS)) hold |= BTN_2;
         if (KeyFor(bind::BRAKE)) hold |= BTN_1;
+        g_keySpin = KeyFor(bind::SPIN);
         if (KeyFor(bind::RA)) hold |= BTN_A;
         if (KeyFor(bind::RB)) hold |= BTN_B;
         if (KeyFor(bind::PLUS)) hold |= BTN_PLUS;
@@ -1062,7 +1242,9 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
     }
     if (chan == 1 && Remote2Scripted()) hold |= Script2Hold();
     f32 ps, pl;
-    if (sdk_vi_has_focus() || chan != 0 || g_scriptPad) hold |= PadHold(chan, &ps, &pl);
+    bool spinPad = false, isWheel = false;
+    static const bool fakeWheel = getenv("NICECRASH_FAKEWHEEL") != nullptr;
+    if (sdk_vi_has_focus() || chan != 0 || g_scriptPad || fakeWheel) hold |= PadHold(chan, &ps, &pl, &spinPad, &isWheel);
     else ps = pl = 0;
     if (ps != 0) steer = ps;
     // controls.steer_source = motion: the pad's own tilt (sdk/motion.cpp), as the remote's. A deflected stick or a
@@ -1080,18 +1262,24 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
     if (keyLean != 0) lean = keyLean;  // Shift + Up/Down (W/S)
     // Menus read the remote's tilt as arrows (patches/pad-stick-menus, for the pad's stick); a tilt that came from
     // the pad's motion sensor must not scroll them (port_tilt_is_motion, read by joy.cpp).
-    if (chan >= 0 && chan < 4) g_tiltIsMotion[chan] = motionSteer || motionLean;
+    if (chan >= 0 && chan < 4) g_tiltIsMotion[chan] = motionSteer || motionLean || isWheel;
     // Scripted stick (NICECRASH_INPUT STICKUP/STICKDOWN/STICKLEFT/STICKRIGHT): full deflection, for tests.
     if (hold & STICK_UP) lean = -1;
     if (hold & STICK_DOWN) lean = 1;
     if (hold & STICK_LEFT) steer = -1;
     if (hold & STICK_RIGHT) steer = 1;
     hold &= ~(u32)(STICK_UP | STICK_DOWN | STICK_LEFT | STICK_RIGHT);
+    f32 spinSteer = steer;
+    const u32 spinHold = AirSpin(chan, spinPad || (chan == 0 && g_keySpin), &spinSteer);
     // The autopilot in the air (patches/autopilot: the player's driver has the truck): gas held, turbo tapped just
     // after takeoff (a turbo jump), and NICECRASH_AUTOPILOT_LEAN=up|down leans the truck back or forward.
     if (chan == 0 && AutopilotAirborne(&lean, &steer)) {
         hold |= BTN_2;
         if (AutopilotTurboNow()) hold |= BTN_RIGHT;  // the remote's up: turbo
+    }
+    if (spinHold) {
+        hold |= spinHold;
+        steer = spinSteer;
     }
     // The pointer (the HOME menu points and presses A). Each pad's right stick moves its remote's pointer; on
     // remote 1 the mouse does too, and whichever moved last wins. A left click is A; in the HOME menu the pad's A

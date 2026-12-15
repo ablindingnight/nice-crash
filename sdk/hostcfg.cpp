@@ -39,6 +39,11 @@ static HostCfg Load() {
     c.tiltSens = Settings_GetInt("controls.tilt_sensitivity") / 100.0f;
     if (c.tiltSens < 0) c.tiltSens = 0;
     if (c.tiltSens > 2) c.tiltSens = 2;
+    c.wheelLock = Settings_GetInt("controls.wheel_lock") / 100.0f;
+    if (!(c.wheelLock >= 0.1f)) c.wheelLock = 0.1f;
+    if (c.wheelLock > 1) c.wheelLock = 1;
+    const char* wp = Settings_Get("controls.wheel_pedals");
+    c.wheelPedals = !strcmp(wp, "swap") ? 1 : !strcmp(wp, "one") ? 2 : 0;
     c.msaa = Settings_GetInt("graphics.msaa");
     if (c.msaa != 2 && c.msaa != 4 && c.msaa != 8) c.msaa = 0;
     const char* is = Settings_Get("graphics.internal_scale");

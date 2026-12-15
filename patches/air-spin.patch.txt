@@ -1,0 +1,8 @@
+@@@ playcar.cpp | PORT-ONLY: the player driver tells the input code (sdk/input.cpp port_player_air) which remote drives a truck and how long it has been in the air, so that the air spin button (controls.*_spin) and a steering wheel's D-pad (lean) only act there
+<<<
+    SetCarPitchInput(body, input->Pitch());
+===
+    SetCarPitchInput(body, input->Pitch());
+    extern void port_player_air(int pad, const u8* car);  // sdk/input.cpp
+    port_player_air(padIndex, (const u8*)body);
+>>>

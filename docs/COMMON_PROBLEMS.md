@@ -104,6 +104,17 @@ pad like a steering wheel. Press both sticks in at once (L3 + R3) to make the wa
 you sit back; the top-left corner says "Tilt level set". Forward and back lean reach full at about 35 degrees. If left and
 right are swapped, turn on **Invert steering**.
 
+**How do I do an air spin?** The Wii way: in the air, hold brake and turbo (or the D-pad) and swing the stick from one
+side to the other. From v0.4.8 there is one button for it: hold **Y** (the top button; `E` on the keyboard) in the air and
+push the stick, or Left/Right, to the side you want to spin. Let the stick go back and push again for another spin. Change
+the button in Controls > *Air spin*. If you had already given Y another job, it keeps that job.
+
+**Steering wheels (v0.4.8).** A wheel steers, its pedals accelerate and brake, and in the air the D-pad's up and down lean
+the truck. If the brake accelerates, set Controls > Steering wheel > **Pedals** to *Swapped*; if an old wheel's two pedals
+do nothing or fight, try *One axis*. **Full steering at** sets how far you turn it. No force feedback yet. Buttons differ
+between makes: if some are in odd places, open an issue with the wheel's name and the report from the **Logs** page (the
+log lists the number of each button you press).
+
 ## Sound
 
 **No sound.**

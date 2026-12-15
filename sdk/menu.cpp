@@ -437,6 +437,12 @@ void BuildRows() {
                               {"sharp", "Sharp", "Small stick movements turn more; the keys turn at once."}}});
     controls.rows.push_back({"Tilt sensitivity", "controls.tilt_sensitivity", kSlider,
                              "How far the truck turns for the same stick or key. 100% is the original.", {}, 0, 200, 10});
+    controls.rows.push_back({"Wheel: full steering at", "controls.wheel_lock", kSlider,
+                             "Steering wheels: how much of the wheel's turn steers fully. Lower: smaller movements turn more.", {}, 10, 100, 5});
+    controls.rows.push_back({"Wheel: pedals", "controls.wheel_pedals", kChoice, "Steering wheels: which pedal does what.",
+                             {{"auto", "Auto", "The wheel's usual accelerator and brake."},
+                              {"swap", "Swapped", "If the brake pedal accelerates."},
+                              {"one", "One axis", "Older wheels whose two pedals share an axis."}}});
     Tab game{"Game", {}};
     game.rows.push_back({"Pause in the background", "game.pause_unfocused", kToggle,
                          "The game stops while another window is in front (games started from the launcher).", {}});
@@ -856,7 +862,7 @@ void DrawValue(Row& r, float x, float y, float w, float h, bool sel) {
         Rect(x, y + h / 2 - 4, bw * frac, 8, sel ? kGold : kTilt);
         Rect(x + bw * frac - 5, y + h / 2 - 12, 10, 24, kFg);
         char buf[16];
-        snprintf(buf, sizeof buf, r.key && strstr(r.key, "deadzone") ? "%d%%" : "%d", v);
+        snprintf(buf, sizeof buf, r.key && (strstr(r.key, "deadzone") || strstr(r.key, "wheel_lock")) ? "%d%%" : "%d", v);
         Text(fRow, buf, x + w - TextW(fRow, buf), cy, kFg);
     }
 }

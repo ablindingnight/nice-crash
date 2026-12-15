@@ -63,6 +63,8 @@ const Def kDefs[] = {
     {"controls.nintendo_layout", "0", 0, nullptr},
     {"controls.hide_doubles", "0", 0, nullptr},  // with an Xbox-type pad connected, ignore other pads (DS4Windows, Steam)  // Switch 2 Pro: buttons by their letters, not position
     // Button mappings (lib/bindings.h).
+    {"controls.wheel_lock", "30", 0, nullptr},       // a steering wheel: full steering at this percent of its turn
+    {"controls.wheel_pedals", "auto", 0, nullptr},   // auto | swap (accelerator and brake) | one (both on one axis)
     {"controls.key_gas", "2,Num2,Slash", kRestart, nullptr},
     {"controls.key_brake", "1,Num1,Period", kRestart, nullptr},
     {"controls.key_up", "Up,W", kRestart, nullptr},
@@ -70,6 +72,7 @@ const Def kDefs[] = {
     {"controls.key_left", "Left,A", kRestart, nullptr},
     {"controls.key_right", "Right,D", kRestart, nullptr},
     {"controls.key_lean", "Shift", kRestart, nullptr},
+    {"controls.key_spin", "E", kRestart, nullptr},
     {"controls.key_a", "Space", kRestart, nullptr},
     {"controls.key_b", "B", kRestart, nullptr},
     {"controls.key_plus", "Equals,NumPlus", kRestart, nullptr},
@@ -78,6 +81,7 @@ const Def kDefs[] = {
     {"controls.pad_gas", "A", kRestart, nullptr},
     {"controls.pad_brake", "B,LT", kRestart, nullptr},
     {"controls.pad_up", "X,RB,RT", kRestart, nullptr},
+    {"controls.pad_spin", "Y", kRestart, nullptr},
     {"controls.pad_a", "none", kRestart, nullptr},
     {"controls.pad_b", "none", kRestart, nullptr},
     {"controls.pad_plus", "Start", kRestart, nullptr},

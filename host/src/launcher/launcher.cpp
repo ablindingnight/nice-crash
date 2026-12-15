@@ -1636,9 +1636,7 @@ void BindButton(unsigned code) {
         return;  // keep waiting
     }
     g_cap.on = false;
-    std::vector<std::vector<unsigned>> all(bind::COUNT);
-    for (int i = 0; i < bind::COUNT; i++)
-        if (!(pad && bind::Of(i).fixedPad)) all[i] = bind::Parse(pad, Settings_Get(bind::SettingKey(pad, i).c_str()));
+    std::vector<std::vector<unsigned>> all = bind::Load(pad, Settings_Get);
     std::vector<std::vector<unsigned>> was = all;
     bind::Assign(pad, all, a, code);
     std::wstring others;
@@ -1670,7 +1668,7 @@ void BindRow(int a) {
         bool waiting = g_cap.on && g_cap.action == a && g_cap.pad == pad;
         std::wstring s = waiting ? (pad ? L"Press a button\u2026" : (g_padLast ? L"Press a key\u2026 (B cancels)" : L"Press a key\u2026"))
                          : lock  ? std::wstring(bind::Of(a).fixedPad)
-                                 : bind::Label(pad, bind::Parse(pad, Settings_Get(bind::SettingKey(pad, a).c_str())));
+                                 : bind::Label(pad, bind::Load(pad, Settings_Get)[a]);
         if (!lock) {
             FillRound(x, cy, w, h, 4, Alpha(col::hill, 0.6f));
             StrokeRound(x, cy, w, h, 4, waiting ? col::boost : hov ? Alpha(col::gold, 0.6f) : col::faint, waiting ? 2.f : 1.f);
@@ -1707,6 +1705,11 @@ void PageControls() {
               L"Switch 2 Pro: the button printed A acts as A. Off: by position, like an Xbox pad.");
     ToggleRow(L"Hide doubled pads", "controls.hide_doubles",
               L"One pad drives two players? (DS4Windows, Steam.) On: other pads are ignored while an Xbox-type pad is connected.");
+    SubHead(L"Steering wheel");
+    SliderRow(L"Full steering at", "controls.wheel_lock", 10, 100, 5, L"%",
+              L"How much of the wheel's turn steers fully. Lower: smaller movements turn more.");
+    SegRow(L"Pedals", "controls.wheel_pedals", {{"auto", L"Auto"}, {"swap", L"Swapped"}, {"one", L"One axis"}},
+           L"Swapped: if the brake accelerates. One axis: older wheels whose two pedals share an axis.");
     SubHead(L"Buttons");
     Text(L"KEYBOARD", F_DISPLAY_CAPS, 12, kCtlX + 92, g_rowY - 22, col::dim, CENTER, 0.24f);
     Text(L"GAMEPAD", F_DISPLAY_CAPS, 12, kCtlX + 292, g_rowY - 22, col::dim, CENTER, 0.24f);
