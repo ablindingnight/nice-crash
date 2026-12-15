@@ -122,7 +122,7 @@ void Write() {
     fprintf(f, "  MSAA:           %s\n", c.msaa ? (std::to_string(c.msaa) + "x").c_str() : "off");
     fprintf(f, "  Resolution:     %s\n", c.internalScale ? (std::to_string(480 * c.internalScale) + " lines").c_str() : "window size");
     fprintf(f, "  Textures:       %s;  UI %s\n",
-            c.texFilter == 0 ? "game" : c.texFilter == 1 ? "bilinear" : c.texFilter == 2 ? "trilinear" : "anisotropic 16x",
+            c.texFilter == 0 ? "game" : c.texFilter == 1 ? "bilinear" : c.texFilter == 2 ? "trilinear" : c.texFilter == 4 ? "anisotropic 4x" : "anisotropic 16x",
             c.uiFilter == 0 ? "game" : c.uiFilter == 1 ? "smooth" : "sharp");
     fprintf(f, "\n");
     fprintf(f, "FPS EACH SECOND\n ");
