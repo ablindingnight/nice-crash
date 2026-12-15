@@ -785,6 +785,8 @@ static void Present() {
     else PresentPicture();
 }
 
+const int kRefill = 8;  // after a pause: more retraces of sound than the queue holds, so it is filled to its slack at once
+
 static void RunMenu() {
     sdk_menu_begin();
     LARGE_INTEGER t;
@@ -838,8 +840,11 @@ bool sdk_vi_due(long long now) {
 // The VI retrace interrupt: every 1/59.94 s. Called from OSGetTime (polled by every wait in the game) and
 // VIWaitForRetrace, on the thread that holds the Wii CPU, like an interrupt arriving between instructions.
 // Retraces that are due but not delivered yet (the game is busy or waiting): sdk_ax_pump mixes their sound early.
+// None while the menu or the focus pause holds the game: that time is given back afterwards. (The menu's waits on the
+// render thread mixed sound for it too, and then nothing was mixed until the game had caught up: silence after the
+// menu, for as long as it had been open. 2026-12-15)
 int sdk_vi_overdue() {
-    if (!g_hwnd) return 0;
+    if (!g_hwnd || g_holding) return 0;
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
     double frame = (double)g_freq.QuadPart * (host_cfg().frame60 ? 1000.0 : 1001.0) / 60000.0;
@@ -906,6 +911,7 @@ void sdk_vi_poll() {
         g_holding = false;
         sdk_input_motors_hold(false);
         QueryPerformanceCounter(&g_last);  // no catch-up burst afterwards
+        sdk_ax_skipped(kRefill);
         sdk_fps_restart();
         sdk_time_add_pause(g_last.QuadPart - p0.QuadPart);
     }
@@ -952,6 +958,7 @@ void sdk_vi_poll() {
         sdk_input_motors_hold(false);
         QueryPerformanceCounter(&now);
         g_last = now;
+        sdk_ax_skipped(kRefill);
         sdk_time_add_pause(now.QuadPart - p0.QuadPart);
     }
     g_retrace++;

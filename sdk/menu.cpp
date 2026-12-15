@@ -75,6 +75,53 @@ void LoadGL() {
 
 // ---- text: a GDI-rendered glyph atlas per font ----
 const unsigned kExtra[] = {0x2605, 0x00B7, 0x2190, 0x2191, 0x2192, 0x2193, 0x2039, 0x203A, 0x2026, 0x00D7, 0x25C0, 0x25B6};
+// The arrows and the star are drawn here, not taken from a font: Wine's fonts don't have them all and show empty boxes.
+// Corners in ems around the middle of a capital letter, y down.
+struct P2 {
+    float x, y;
+};
+struct Symbol {
+    float advance;
+    std::vector<P2> pts;
+};
+bool SymbolFor(unsigned cp, Symbol& s) {
+    const std::vector<P2> tri{{-0.30f, -0.36f}, {0.32f, 0}, {-0.30f, 0.36f}};
+    const std::vector<P2> arrow{{-0.40f, -0.045f}, {0.10f, -0.045f}, {0.10f, -0.22f}, {0.40f, 0},
+                                {0.10f, 0.22f},    {0.10f, 0.045f},  {-0.40f, 0.045f}};
+    s.pts.clear();
+    switch (cp) {
+    case 0x25B6:
+    case 0x25C0:
+        s.advance = 0.78f;
+        for (P2 p : tri) s.pts.push_back({cp == 0x25C0 ? -p.x : p.x, p.y});
+        return true;
+    case 0x2190:
+    case 0x2192:
+        s.advance = 1.0f;
+        for (P2 p : arrow) s.pts.push_back({cp == 0x2190 ? -p.x : p.x, p.y});
+        return true;
+    case 0x2191:
+    case 0x2193:
+        s.advance = 0.6f;
+        for (P2 p : arrow) s.pts.push_back({p.y, cp == 0x2191 ? -p.x : p.x});
+        return true;
+    case 0x2605:
+        s.advance = 0.95f;
+        for (int i = 0; i < 10; i++) {
+            float r = i & 1 ? 0.18f : 0.46f, t = i * 3.14159265f / 5;
+            s.pts.push_back({r * sinf(t), -r * cosf(t)});
+        }
+        return true;
+    }
+    return false;
+}
+bool Inside(const std::vector<P2>& v, float x, float y) {
+    bool in = false;
+    for (size_t i = 0, j = v.size() - 1; i < v.size(); j = i++)
+        if ((v[i].y > y) != (v[j].y > y) && x < (v[j].x - v[i].x) * (y - v[i].y) / (v[j].y - v[i].y) + v[i].x) in = !in;
+    return in;
+}
+
 struct Glyph {
     float u0, v0, u1, v1;
     int w;  // advance in pixels
@@ -115,7 +162,9 @@ struct Font {
         for (size_t i = 0; i < cps.size(); i++) {
             wchar_t ch = (wchar_t)cps[i];
             SIZE sz{};
-            GetTextExtentPoint32W(dc, &ch, 1, &sz);
+            Symbol sym;
+            if (SymbolFor(cps[i], sym)) sz.cx = (int)(sym.advance * px + 0.5f);
+            else GetTextExtentPoint32W(dc, &ch, 1, &sz);
             int cell = sz.cx + 2 * pad;
             if (x + cell > atlasW) {
                 x = 0;
@@ -141,6 +190,8 @@ struct Font {
         SetTextColor(dc, RGB(255, 255, 255));
         for (size_t i = 0; i < cps.size(); i++) {
             wchar_t ch = (wchar_t)cps[i];
+            Symbol sym;
+            if (SymbolFor(cps[i], sym)) continue;
             TextOutW(dc, gx[i] + pad, gy[i], &ch, 1);
         }
         GdiFlush();
@@ -150,6 +201,18 @@ struct Font {
             unsigned c = src[i];
             unsigned a = ((c >> 16 & 255) + (c >> 8 & 255) + (c & 255)) / 3;
             rgba[i] = (a << 24) | 0xFFFFFF;
+        }
+        for (size_t i = 0; i < cps.size(); i++) {
+            Symbol sym;
+            if (!SymbolFor(cps[i], sym)) continue;
+            float cx = pad + gw[i] * 0.5f, cy = tm.tmAscent - 0.35f * px;
+            for (int yy = 0; yy < h; yy++)
+                for (int xx = 0; xx < gw[i] + 2 * pad; xx++) {
+                    int hit = 0;  // 8 x 8 samples a pixel
+                    for (int k = 0; k < 64; k++)
+                        hit += Inside(sym.pts, (xx + (k % 8 + 0.5f) / 8 - cx) / px, (yy + (k / 8 + 0.5f) / 8 - cy) / px);
+                    rgba[(size_t)(gy[i] + yy) * atlasW + gx[i] + xx] = ((unsigned)(hit * 255 / 64) << 24) | 0xFFFFFF;
+                }
         }
         for (size_t i = 0; i < cps.size(); i++) {
             int k = cps[i] < 127 ? (int)cps[i] : 128 + (int)(i - 95);
