@@ -675,8 +675,8 @@ void HomeScreen() {
             case update::AVAILABLE: {
                 float w = Text(L"Nice Crash " + up.tag, F_BODY, 18, vx, vy, col::fg);
                 Badge(stopped ? L"Not updated" : L"New", vx + w + 10, vy + 1, stopped ? col::warn : col::gold, false);
-                const std::wstring d = stopped ? ip.text : L"A newer version is out. You have " + update::OurVersion() + L".";
-                Text(d, F_BODY, FitSize(d, F_BODY, 14, 400), vx, vy + 26, col::dim);
+                if (stopped) TextWrap(ip.text, F_BODY, 13, vx, vy + 25, 400, col::dim, 1.3f);
+                else Text(L"A newer version is out. You have " + update::OurVersion() + L".", F_BODY, 14, vx, vy + 26, col::dim);
                 break;
             }
             case update::UP_TO_DATE: {
@@ -700,7 +700,7 @@ void HomeScreen() {
         } else if (avail) {
             if (update::CanInstall(up)) {
                 if (Link(stopped ? L"Try again" : L"Update", 734, ry + 18, 15, col::tilt, true, nullptr, RIGHT)) update::Install(up);
-                if (Link(L"What's new", 734, ry + 44, 15, col::tilt, true, nullptr, RIGHT)) OpenReleasePage(up);
+                if (!stopped && Link(L"What's new", 734, ry + 44, 15, col::tilt, true, nullptr, RIGHT)) OpenReleasePage(up);
             } else if (Link(L"Get it", 734, ry + 18, 15, col::tilt, true, nullptr, RIGHT)) {
                 OpenReleasePage(up);
             }
