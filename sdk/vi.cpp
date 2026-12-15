@@ -207,7 +207,7 @@ static void SaveScreenshot(int w, int h) {
 }
 
 static LARGE_INTEGER g_modalSince;  // in Windows' move/size or menu loop since (0 = not)
-static bool g_holding;              // the menu or the focus pause already holds the game (and counts the time)
+static volatile bool g_holding;     // the menu or the focus pause already holds the game (and counts the time)
 void sdk_input_shutdown();          // sdk/input.cpp: every motor off before the process ends
 static LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
     sdk_tl("p.proc", (int)msg);
@@ -1139,6 +1139,7 @@ bool sdk_vi_pointer(float* x, float* y) {
 }
 bool sdk_vi_mouse_button() { return FocusedNow() && (GetAsyncKeyState(VK_LBUTTON) & 0x8000); }
 bool sdk_vi_has_focus() { return FocusedNow(); }
+bool sdk_vi_holding() { return g_holding; }
 void* sdk_vi_hwnd() { return g_hwnd; }
 
 // Direct EFB pixel access. The Wii maps the EFB at 0x08000000 (uncached) for these; the host EFB is an OpenGL

@@ -24,6 +24,7 @@
 u32 sdk_vi_retrace_count();  // sdk/vi.cpp
 #include <vector>
 bool sdk_vi_has_focus();
+bool sdk_vi_holding();  // the menu or the focus pause holds the game
 
 typedef void (*AXCallback)(void);
 typedef void (*AXVoiceCallback)(void* vpb);
@@ -394,7 +395,7 @@ bool Fill(WAVEHDR* h) {  // false: the device no longer takes buffers
             fflush(wavOut);
         }
     }
-    if (missing) {
+    if (missing && !sdk_vi_holding()) {  // (silence in a pause is meant, and would use up the lines)
         static int logged;
         if (logged++ < 40)
             fprintf(stderr, "[ax] underrun: %d of %d frames missing (retrace %u)\n", missing, g_bufFrames, sdk_vi_retrace_count());
