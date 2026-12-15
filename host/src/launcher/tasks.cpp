@@ -1,6 +1,7 @@
 // Nice Crash launcher work (see tasks.h). Windows only: CreateProcess, job objects, the shell.
 #define WIN32_LEAN_AND_MEAN
 #include "tasks.h"
+#include "update.h"
 #include <windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
@@ -1233,6 +1234,8 @@ out: {
 }
 
 void StartChecklist(const std::string& dumpPath, bool rebuild) {
+    const update::Hold hold;
+    if (!hold) return;
     {
         Lk lk;
         if (s_check.running) return;
@@ -1624,6 +1627,8 @@ void RetryEnhance() {
 }
 
 void StartEnhanceUi() {
+    const update::Hold hold;
+    if (!hold) return;
     {
         Lk lk;
         if (s_check.running) return;
@@ -1650,6 +1655,8 @@ void StartEnhanceUi() {
 }
 
 void StartEnhance() {
+    const update::Hold hold;
+    if (!hold) return;
     if (!s_check.running) s_lastUi = false;
     {
         Lk lk;
@@ -1823,6 +1830,8 @@ static DWORD WINAPI WaitThread(void* p) {
 
 bool StartGame(std::string& err) {
     if (GameRunning()) { err = "The game is already running."; return false; }
+    const update::Hold hold;
+    if (!hold) { err = "The new version is being put in place. One moment."; return false; }
     std::string exe = GameExe();
     if (!IsFile(exe)) { err = "NiceCrashGame.exe isn't built yet."; return false; }
     Settings_Flush();

@@ -58,7 +58,7 @@ own exit hotkey does not reach the game. (Select on its own is the Wii HOME butt
 - In the game, press **Esc** or hold **Start** for the Nice Crash menu.
 - Settings, saves, logs and the unpacked disc are in `NiceCrash.pc/userdata/`, so changing the Wine or Proton runner
   keeps them. Back that folder up.
-- To update, copy the new release's files over the old ones. Keep `userdata`.
+- To update, copy the new release's files over the old ones. Keep `userdata`. (The launcher's own Update button is for Windows.)
 - Coming from an earlier version that ran from another folder: the first start copies your settings and saves from the
   Wine profile it finds, if it is the same one. The disc is imported again.
 - The same "everything beside the game" behaviour can be turned on anywhere with an empty `portable.txt` next to

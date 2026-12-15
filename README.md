@@ -81,6 +81,9 @@ the importer, builds the game when needed, holds the settings, and PLAY starts `
   start (`build/NiceCrash.exe --play`) and the setup step, `NiceCrash --prepare --game <disc image>` (no window,
   `progress <0..1> <step>` lines, exit 0 when ready to play). With `RECOMPLAUNCHER_DATA` set, settings, saves, logs and
   the unpacked disc go in that folder; with `RECOMPLAUNCHER=1` the launcher leaves updates to the game launcher.
+- Updates: the launcher asks GitHub for the newest release and, when the player presses Update, installs it
+  (`host/src/launcher/update.h`). It needs the release's zip to be named `NiceCrash-<tag>-windows-x64.zip`, with everything in
+  one `NiceCrash` folder, as `tools/package/make_package.py` makes it. `NiceCrash --update` does the same without the window.
 - Debugging: `NiceCrash --ui-shot <home|disc|firstrun|settings:<page>> out.bmp [w h]` renders a screen;
   `NiceCrash --launch-game [s]` starts the game as PLAY does; `NICECRASH_GAME_EXE` and `NICECRASH_SETTINGS_FILE`
   point at another game exe or settings file.

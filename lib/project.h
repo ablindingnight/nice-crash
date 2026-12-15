@@ -24,7 +24,8 @@
 #define LAUNCHER_VERSION "0.4.9"
 #define NICECRASH_VERSION "0.4.9"
 // "preview" for preview releases (tag vX.Y-preview), "" for the final one: the update check then offers vX.Y to
-// players of vX.Y-preview, the same numbers without the label. Set it with the version at each release.
+// players of vX.Y-preview, the same numbers without the label. Number the later ones ("preview2"), as in the tag: a
+// player of one is told about the next. Set it with the version at each release.
 #define NICECRASH_VERSION_LABEL ""
 
 // Flip to 1 at the first release known to work end to end. Until then "Save error logs" (launcher.error_log)

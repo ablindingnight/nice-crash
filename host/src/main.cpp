@@ -7,6 +7,8 @@
 //   NiceCrash --setup <disc> [--rebuild]         the first-run checklist (import + build) without the window
 //   NiceCrash --prepare --game <disc>            the same for a game launcher (recomplauncher.json): progress lines
 //   NiceCrash --launch-game [seconds]            start the game as PLAY does, end it after N s, print the run
+//   NiceCrash --update                           check for a newer version and install it, without the window
+//   NiceCrash --after-update <pid>               how an update starts the new launcher (launcher/update.h)
 //   NiceCrash --viewer [--disc ...] [--tex ...]   the phase-0 viewer; --disc, --tex, --dol, --scan and
 //                                               --screenshot also select it
 //
@@ -70,6 +72,11 @@ int main(int argc, char** argv) {
     }
     // Options a game launcher adds after --play (its player's own) are let through.
     if (argc >= 2 && std::string(argv[1]) == "--play") return LauncherMain(true);
+    if (argc >= 3 && std::string(argv[1]) == "--after-update") return LauncherMain(false, strtoul(argv[2], nullptr, 10));
+    if (argc >= 2 && std::string(argv[1]) == "--update") {
+        AttachParentConsole();
+        return LauncherUpdate();
+    }
     if (argc > 1) {
         AttachParentConsole();
         return ViewerMain(argc, argv);

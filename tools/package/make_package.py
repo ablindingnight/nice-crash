@@ -103,6 +103,30 @@ def build_launcher():
     log('launcher           NiceCrash.exe, import.exe, enhance.exe, NiceCrashStart.exe')
 
 
+def check_update_rules(zp):
+    """What the launchers players already have accept as an update (host/src/launcher/selfupdate.cpp, SafePath and Unpack):
+    anything else would be refused by every one of them."""
+    own = {'userdata', 'recompdata', 'portable.txt', 'settings.ini', 'nand', 'update.old', 'update.new', 'update.lock'}
+    with zipfile.ZipFile(zp) as z:
+        infos = [i for i in z.infolist() if not i.filename.endswith('/')]
+    bad = []
+    for i in infos:
+        top, _, rel = i.filename.partition('/')
+        parts = rel.split('/')
+        if (top != 'NiceCrash' or len(rel) > 150 or parts[0].lower() in own or
+                any(not re.fullmatch(r'[A-Za-z0-9._+() -]+', p) or p[0] == ' ' or p[-1] in '. ' for p in parts)):
+            bad.append(i.filename)
+    names = {i.filename for i in infos}
+    bad += ['missing: ' + n for n in ('NiceCrash.exe', 'build/NiceCrash.exe', 'build/NiceCrashGame.exe', 'build/build_info.txt')
+            if 'NiceCrash/' + n not in names]
+    size, full = os.path.getsize(zp), sum(i.file_size for i in infos)
+    if len(infos) > 2000 or size > 500e6 or full > 1 << 30:
+        bad.append('%d files, %d MB, %d MB unpacked' % (len(infos), size >> 20, full >> 20))
+    if bad:
+        os.remove(zp)
+        sys.exit('make_package: the launcher could not install this as an update:\n  ' + '\n  '.join(bad))
+
+
 def find_zig_dir():
     sys.path.insert(0, os.path.join(PORT, 'tools', 'gametrial'))
     import trial
@@ -279,6 +303,7 @@ def main():
                 for f in fs:
                     p = os.path.join(r, f)
                     z.write(p, os.path.relpath(p, OUT))
+        check_update_rules(zp)
         log('zip                %s, %.0f MB' % (zp, os.path.getsize(zp) / 1048576))
 
 

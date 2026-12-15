@@ -13,6 +13,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     std::wstring dir(self, n);
     dir.resize(dir.find_last_of(L"\\/") + 1);
     std::wstring build = dir + L"build\\", launcher = build + L"NiceCrash.exe";
+    if (GetFileAttributesW(launcher.c_str()) == INVALID_FILE_ATTRIBUTES)  // an update cut off at the worst moment
+        MoveFileW((dir + L"update.old\\build\\NiceCrash.exe").c_str(), launcher.c_str());
     if (GetFileAttributesW(launcher.c_str()) == INVALID_FILE_ATTRIBUTES) {
         MessageBoxW(nullptr, (L"build\\NiceCrash.exe is missing next to this program:\n" + dir +
                               L"\n\nUnzip the whole download again, keeping its folders.").c_str(),

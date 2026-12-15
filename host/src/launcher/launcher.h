@@ -4,7 +4,8 @@
 #include "ui.h"
 
 // play: start the game straight away if it is set up, without showing the window (the --play switch).
-int LauncherMain(bool play = false);
+int LauncherMain(bool play = false, unsigned long afterUpdate = 0);
+int LauncherUpdate();
 // Renders one screen offscreen to a .bmp: home, disc, firstrun, settings:<files|display|graphics|audio|controls|
 // language|builds|logs|about>.
 // Starts the game as PLAY does, ends it after `seconds`, prints the recorded run.

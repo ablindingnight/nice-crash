@@ -10,8 +10,8 @@ report leaves out your Windows user name, and nothing is ever sent anywhere by N
 Nice Crash isn't signed by a company, so SmartScreen doesn't know it yet. Click *More info* > *Run anyway*.
 
 **The launcher says my disc isn't the right one.**
-Only the **USA** disc (game ID **REXE01**) works so far. European and Japanese discs have a different game file inside
-and aren't supported yet. Check the ID in Dolphin's game list.
+It has to be a retail Excite Truck disc: USA (game ID **REXE01**), Europe (**REXP01**) or Japan (**REXJ01**). Check the ID
+in Dolphin's game list.
 
 **"This NKit image can't be read".**
 Convert it in Dolphin: right-click the game > *Convert File* > ISO or RVZ, then pick the new file.
@@ -29,6 +29,23 @@ From v0.4.5 there is no `.cmd`: the top of the release holds `NiceCrash.exe`, a 
 and `NiceCrashGame.exe` started on its own before setup opens the launcher instead of stopping. The release also carries
 `recomplauncher.json`, the setup file Quiver Launcher and RecompLauncher read: they
 ask for your disc image, set it up and start the launcher by themselves, and keep your saves in the app's folder.
+
+## Updating
+
+**How do I update?** From v0.4.9 on, the launcher does it: when a newer version is out, press **Update** on its first page
+(or in Settings > *Builds*, where **Check now** looks again). It downloads the new version from this project's GitHub page,
+checks that it arrived undamaged, backs up your save, and opens again as the new version. Settings, saves and your unpacked
+disc stay as they are. Nothing is downloaded before you press it. Close the game first.
+
+**"The new version didn't start", "Another program is using…", "The download broke off".** The version you had is back in
+place, so you can go on playing. Try again later; if an antivirus program blocks it every time, update by hand.
+
+**By hand** (v0.4.8 and older, or when the launcher says *Get it*): close the game and the launcher, download the zip from the
+[releases page](https://github.com/ablindingnight/nice-crash/releases/latest), and unzip it over the old folder. Keep
+`userdata` and `portable.txt` if you have them.
+
+**There is no Update button.** On Linux and Batocera copy the new files over the old ones
+([how](BATOCERA.md#settings-saves-and-updates)). If Quiver Launcher or RecompLauncher started Nice Crash, update it there.
 
 ## Picture and speed
 

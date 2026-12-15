@@ -95,6 +95,7 @@ struct App {
 } A;
 
 const UINT WM_GAME_EXIT = WM_APP + 1;
+const UINT WM_UPDATED = WM_APP + 9;  // the new version runs: leave
 
 double Now() { return (GetTickCount64() - A.t0) / 1000.0; }
 
@@ -137,10 +138,17 @@ void AdvanceAnimation() {
     }
 }
 
+bool OwnPicker();
 void Toast(const std::wstring& s) {
     A.toast = s;
     A.toastUntil = Now() + 3.5;
 }
+
+void OpenReleasePage(const update::Result& r) {
+    if (OwnPicker()) Toast(r.url);  // no browser there
+    else ShellExecuteW(nullptr, L"open", r.url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+std::wstring NoV(const std::wstring& tag) { return !tag.empty() && tag[0] == L'v' ? tag.substr(1) : tag; }
 
 void Go(Screen s) {
     A.screen = s;
@@ -372,6 +380,11 @@ void ApplyPicked(const tasks::Candidate& c, const std::string& path);
 
 void AddPickedFolder(const std::string& path) {
     if (path.empty() || g_disc.state.load() != 0) return;
+    const update::Hold hold;
+    if (!hold) {
+        Toast(L"The new version is being put in place. One moment.");
+        return;
+    }
     if (tasks::IsDiscImage(path)) {
         g_disc.move = false;
         g_disc.path = path;
@@ -411,6 +424,11 @@ void FinishDiscJob() {
 // Settings > Game files > Change: the move on a worker thread, behind the same panel.
 void StartDataMove(const std::string& to) {
     if (to.empty() || g_disc.state.load() != 0) return;
+    const update::Hold hold;
+    if (!hold) {
+        Toast(L"The new version is being put in place. One moment.");
+        return;
+    }
     g_disc.move = true;
     g_disc.path = to;
     g_disc.err.clear();
@@ -640,42 +658,54 @@ void HomeScreen() {
         if (Link(L"Details", 734, ry + 18, 15, col::tilt, true, nullptr, RIGHT)) Go(FIRSTRUN);
     } else {
         update::Start();
-        update::Result up = update::Get();
-        bool avail = up.state == update::AVAILABLE;
-        HomeRow(ry, rowH, avail ? col::gold : col::dim, L"Newest version", [&](float vx, float vy) {
+        const update::Result up = update::Get();
+        const update::Progress ip = update::InstallProgress();
+        const bool avail = up.state == update::AVAILABLE, stopped = ip.phase == update::STOPPED && !ip.text.empty();
+        HomeRow(ry, rowH, stopped ? col::warn : avail ? col::gold : col::dim, L"Newest version", [&](float vx, float vy) {
+            auto two = [&](const std::wstring& a, const std::wstring& b) {
+                Text(a, F_BODY, 18, vx, vy, col::fg);
+                Text(b, F_BODY, FitSize(b, F_BODY, 14, 400), vx, vy + 26, col::dim);
+            };
+            if (ip.Busy() || ip.phase == update::HANDED_OVER) {
+                two(L"Updating to " + ip.tag, ip.text);
+                if (ip.part >= 0) Meter(vx + 230, vy + 33, 170, 6, ip.part);
+                return;
+            }
             switch (up.state) {
             case update::AVAILABLE: {
                 float w = Text(L"Nice Crash " + up.tag, F_BODY, 18, vx, vy, col::fg);
-                Badge(L"New", vx + w + 10, vy + 1, col::gold, false);
-                Text(L"A newer version is out. You have " NICECRASH_VERSION L".", F_BODY, 14, vx, vy + 26, col::dim);
+                Badge(stopped ? L"Not updated" : L"New", vx + w + 10, vy + 1, stopped ? col::warn : col::gold, false);
+                const std::wstring d = stopped ? ip.text : L"A newer version is out. You have " + update::OurVersion() + L".";
+                Text(d, F_BODY, FitSize(d, F_BODY, 14, 400), vx, vy + 26, col::dim);
                 break;
             }
             case update::UP_TO_DATE: {
-                float w = Text(L"Nice Crash " NICECRASH_VERSION, F_BODY, 18, vx, vy, col::fg);
+                float w = Text(L"Nice Crash " + update::OurVersion(), F_BODY, 18, vx, vy, col::fg);
                 Badge(L"Up to date", vx + w + 10, vy + 1, col::ok, true);
-                Text(L"The newest release on GitHub is " + up.tag + L".", F_BODY, 14, vx, vy + 26, col::dim);
+                Text(L"The newest release on GitHub is " + NoV(up.tag) + L".", F_BODY, 14, vx, vy + 26, col::dim);
                 break;
             }
-            case update::CHECKING:
-                Text(L"Checking GitHub…", F_BODY, 18, vx, vy, col::fg);
-                Text(L"Looking for a newer release.", F_BODY, 14, vx, vy + 26, col::dim);
-                break;
-            case update::FAILED:
-                Text(L"Couldn't check", F_BODY, 18, vx, vy, col::fg);
-                Text(L"GitHub didn't answer. The launcher tries again next time.", F_BODY, 14, vx, vy + 26, col::dim);
-                break;
+            case update::CHECKING: two(L"Checking GitHub…", L"Looking for a newer release."); break;
+            case update::FAILED: two(L"Couldn't check", update::Describe(up.why)); break;
             default:
-                Text(L"Update check is off", F_BODY, 18, vx, vy, col::fg);
-                Text(L"Turn it on in Settings > Builds.", F_BODY, 14, vx, vy + 26, col::dim);
+                if (update::Managed()) two(L"Updates", L"They come from the game launcher that started Nice Crash.");
+                else two(L"Update check is off", L"Turn it on in Settings > Builds.");
                 break;
             }
         });
-        if (avail) {
-            if (Link(L"Get it", 734, ry + 18, 15, col::tilt, true, nullptr, RIGHT))
-                {
-                    if (OwnPicker()) Toast(up.url);
-                    else ShellExecuteW(nullptr, L"open", up.url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-                }
+        if (ip.Busy()) {
+            if (!ip.Final() && Link(L"Cancel", 734, ry + 18, 15, ip.CancelReady() ? col::tilt : col::dim, true, nullptr, RIGHT) &&
+                ip.CancelReady())
+                update::CancelInstall();
+        } else if (avail) {
+            if (update::CanInstall(up)) {
+                if (Link(stopped ? L"Try again" : L"Update", 734, ry + 18, 15, col::tilt, true, nullptr, RIGHT)) update::Install(up);
+                if (Link(L"What's new", 734, ry + 44, 15, col::tilt, true, nullptr, RIGHT)) OpenReleasePage(up);
+            } else if (Link(L"Get it", 734, ry + 18, 15, col::tilt, true, nullptr, RIGHT)) {
+                OpenReleasePage(up);
+            }
+        } else if (up.state == update::FAILED) {
+            if (Link(L"Check now", 734, ry + 18, 15, col::tilt, true, nullptr, RIGHT)) update::CheckNow();
         } else if (Link(L"Builds", 734, ry + 18, 15, col::tilt, true, nullptr, RIGHT)) {
             GoPage(P_BUILDS);
         }
@@ -683,7 +713,8 @@ void HomeScreen() {
         static bool toldNew;
         if (avail && !toldNew) {
             toldNew = true;
-            Toast(L"Nice Crash " + up.tag + L" is out. \"Get it\" opens its page on GitHub.");
+            Toast(L"Nice Crash " + up.tag + (update::CanInstall(up) ? L" is out. \"Update\" downloads and installs it."
+                                                                     : L" is out. \"Get it\" opens its page on GitHub."));
         }
     }
     // Finished in the background: say so once.
@@ -1429,7 +1460,10 @@ void PageFiles() {
             if (Link(sure ? L"Replace my save with this one?" : L"Restore", kMainX + kMainW, g_rowY - 1, 14,
                      sure ? col::warn : col::tilt, false, nullptr, RIGHT)) {
                 std::string err;
-                if (tasks::GameRunning()) {
+                const update::Hold hold;
+                if (!hold) {
+                    Toast(L"The new version is being put in place. One moment.");
+                } else if (tasks::GameRunning()) {
                     Toast(L"Close the game first.");
                 } else if (!sure) {
                     asked = n;
@@ -1772,9 +1806,9 @@ void PageBuilds() {
         Text(s.built ? L"Nice Crash " NICECRASH_VERSION : L"Not built yet", F_BODY_SEMI, 15, kCtlX, cy, s.built ? col::fg : col::warn);
         std::wstring d = s.built ? (s.decompRef.empty() ? L"" : L"decomp " + ui::W(s.decompRef) + L" \u00B7 ") + L"built " + ui::W(s.builtWhen)
                                  : L"It takes about two minutes.";
-        Text(d, F_BODY, 13, kCtlX, cy + 22, col::dim);
         const wchar_t* act = s.prebuilt ? L"Check again" : s.built ? L"Rebuild" : L"Build";
         float bw = TextWidth(s.prebuilt ? L"CHECK AGAIN" : s.built ? L"REBUILD" : L"BUILD", F_DISPLAY, 17, 0.12f) + 52;
+        Text(d, F_BODY, FitSize(d, F_BODY, 13, kMainW - (kCtlX - kMainX) - bw - 16), kCtlX, cy + 22, col::dim);
         g.focusCount--;
         if (Button2(act, kMainX + kMainW - bw, cy, nullptr, s.dump.verified) ||
             (Focused(idx) && g.in.accept && !g.consumed && s.dump.verified)) {
@@ -1790,22 +1824,56 @@ void PageBuilds() {
         Text(n < 0 ? L"Measuring…" : tasks::FormatBytes(n), F_BODY_SEMI, 15, kCtlX, cy + 2, n < 0 ? col::dim : col::fg);
     }
     {
-        Row(L"Updates", L"The launcher only tells you about a new version. Download it from GitHub yourself; "
-                        L"nothing is installed for you.",
-            nullptr, 22, &cy);
         update::Start();
-        update::Result up = update::Get();
-        std::wstring t = up.state == update::AVAILABLE    ? up.tag + L" is out"
-                         : up.state == update::UP_TO_DATE ? L"Up to date (" + up.tag + L")"
-                         : up.state == update::CHECKING   ? L"Checking…"
-                         : up.state == update::FAILED     ? L"Couldn't reach GitHub"
-                                                          : L"Not checked";
-        Text(t, F_BODY_SEMI, 15, kCtlX, cy + 2, up.state == update::AVAILABLE ? col::gold : col::fg);
+        const update::Result up = update::Get();
+        const update::Progress ip = update::InstallProgress();
+        const bool can = update::CanInstall(up), avail = up.state == update::AVAILABLE;
+        const bool stopped = ip.phase == update::STOPPED && !ip.text.empty() && avail;
+        const std::wstring help =
+            update::Managed() ? L"Nice Crash was started by a game launcher that looks after updates."
+            : ip.Busy()       ? L"Nice Crash closes and opens again when it's done. Your settings and saves stay as they are."
+            : stopped         ? ip.text
+            : can             ? L"Downloads it from GitHub, backs up your save, then restarts Nice Crash. Settings and saves stay."
+            : avail           ? L"Download it from its page on GitHub and unzip it over this folder. Settings and saves stay."
+            : up.state == update::FAILED ? update::Describe(up.why)
+                                         : L"Nothing is downloaded until you press Update.";
+        const int idx = Row(L"Updates", help, nullptr, 44, &cy);
+        std::wstring t = update::Managed()                  ? L"From your game launcher"
+                         : ip.Busy() || ip.phase == update::HANDED_OVER ? ip.text
+                         : stopped                          ? L"Not updated to " + up.tag
+                         : avail                            ? up.tag + L" is out"
+                         : up.state == update::UP_TO_DATE   ? L"Up to date (" + NoV(up.tag) + L")"
+                         : up.state == update::CHECKING     ? L"Checking…"
+                         : up.state == update::FAILED       ? L"Couldn't check"
+                                                            : L"The check is off";
+        const wchar_t* act = ip.Busy()                    ? (ip.Final() ? nullptr : L"Cancel")
+                             : ip.phase == update::HANDED_OVER || up.state == update::OFF || up.state == update::CHECKING ? nullptr
+                             : avail                      ? (can ? (stopped ? L"Try again" : L"Update") : L"Get it")
+                                                          : L"Check now";
+        Text(t, F_BODY_SEMI, 15, kCtlX, cy + 11, avail ? col::gold : col::fg);
+        if (ip.Busy() && ip.part >= 0) Meter(kCtlX, cy + 36, 200, 6, ip.part);
+        if (act) {
+            const float bw = TextWidth(Up(act), F_DISPLAY, 17, 0.12f) + 52;
+            g.focusCount--;
+            if (Button2(act, kMainX + kMainW - bw, cy, nullptr, !ip.Busy() || ip.CancelReady()) || (Focused(idx) && g.in.accept && !g.consumed)) {
+                g.consumed = true;
+                if (ip.Busy()) { if (ip.CancelReady()) update::CancelInstall(); }
+                else if (can) update::Install(up);
+                else if (avail) OpenReleasePage(up);
+                else update::CheckNow();
+            }
+        }
     }
-    ToggleRow(L"Check for updates", "launcher.check_updates",
-              L"Asks GitHub for the newest release when the launcher opens. Nothing about you or your PC is sent.");
-    SegRow(L"Channel", "launcher.channel", {{"stable", L"Stable"}, {"nightly", L"Nightly"}},
-           Settings_Get("launcher.channel") == std::string("nightly") ? L"Untested. Back up your saves first." : L"");
+    if (update::Managed()) {  // nothing here can turn the check on
+        Row(L"Check for updates", L"Off: updates come from your game launcher.", nullptr, 24, &cy);
+        Text(L"Off", F_BODY_SEMI, 15, kCtlX, cy + 2, col::dim);
+    } else {
+        ToggleRow(L"Check for updates", "launcher.check_updates",
+                  L"Asks GitHub for the newest release when the launcher opens. Nothing about you or your PC is sent.");
+        SegRow(L"Channel", "launcher.channel", {{"stable", L"Stable"}, {"nightly", L"Nightly"}},
+               Settings_Get("launcher.channel") == std::string("nightly")
+                   ? L"Offers previews too. Those are less tested: back up your saves first." : L"");
+    }
     SegRow(L"When the game starts", "launcher.close_on_play", {{"1", L"Close the launcher"}, {"0", L"Minimise it"}},
            L"Minimise brings the launcher back when the game exits.");
     SubHead(L"Advanced");
@@ -1910,9 +1978,9 @@ void PageAbout() {
                      L"sounds and music come from your own disc and stay Nintendo's."},
         {L"Fonts", fonts},
         {L"What Nice Crash connects to", L"Only GitHub, once each time the launcher opens, to read the newest release's "
-                                         L"version number. Nothing about you, your PC or your game is sent, and nothing "
-                                         L"is downloaded. GitHub sees the visit like any web page. Turn it off in "
-                                         L"Settings > Builds (Check for updates)."},
+                                         L"version number, and to download a new version when you press Update. Nothing "
+                                         L"about you, your PC or your game is sent. GitHub sees the visit like any web "
+                                         L"page. Turn the check off in Settings > Builds."},
     };
     for (auto& p : paras) {
         Text(Up(p.head), F_DISPLAY_CAPS, 12, kMainX, y, col::dim, LEFT, 0.24f);
@@ -2261,6 +2329,7 @@ bool ContinuousFull() {
         tasks::Checklist c = tasks::Snapshot();
         if (c.kind == 1 && c.running) return true;
     }
+    if (update::InstallProgress().Busy() || update::Get().state == update::CHECKING) return true;
     if (A.screen == DISC && tasks::DiscScanRunning()) return true;
     if (!A.toast.empty() && Now() < A.toastUntil + 0.1) return true;
     if (A.screen == SETTINGS && A.page == P_BUILDS && tasks::BuildDiskUse() < 0) return true;
@@ -2623,7 +2692,7 @@ void PadInput(const PadSnap& s, float dt) {
         exitSince = GetTickCount64();
     } else if (GetTickCount64() - exitSince >= NICECRASH_EXIT_HOLD_MS) {
         tasks::LogLine("[launcher] Select + Start held: closing");
-        PostQuitMessage(0);
+        if (update::MayClose()) PostQuitMessage(0);
     }
     if (exitHeld) edge &= ~XINPUT_GAMEPAD_START;  // not a press of PLAY
     // The triggers, for remapping only.
@@ -2862,14 +2931,14 @@ LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
         A.directPlay = false;
         if (A.exitAsked) {  // the run is recorded: close the launcher too
             tasks::LogLine("[launcher] Select + Start held in the game: closing");
-            PostQuitMessage(0);
+            if (update::MayClose()) PostQuitMessage(0);
             return 0;
         }
         const bool asked = A.showAsked;
         A.showAsked = false;
         if (!showFailure && !asked && (!IsWindowVisible(hw) || Settings_GetInt("launcher.close_on_play"))) {
             // "Close the launcher": the run is recorded, so leave now.
-            PostQuitMessage(0);
+            if (update::MayClose()) PostQuitMessage(0);
             return 0;
         }
         Settings_Reload();  // the in-game menu may have changed settings
@@ -2879,7 +2948,11 @@ LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
         if (wp != 0) Toast(L"The game stopped unexpectedly. See Last run.");
         return 0;
     }
+    case WM_UPDATED:
+        DestroyWindow(hw);
+        return 0;
     case WM_CLOSE:
+        if (!update::MayClose()) return 0;  // files are being swapped: a few seconds
         DestroyWindow(hw);
         return 0;
     case WM_DESTROY:
@@ -2931,6 +3004,11 @@ int LauncherShot(const std::string& which, const std::string& out, int w, int h)
     if (getenv("NICECRASH_UISHOT_UPDATE")) update::Allow();
     update::Start();
     for (int i = 0; i < 80 && update::Get().state == update::CHECKING; i++) Sleep(100);
+    // NICECRASH_UISHOT_INSTALL=<ms>, with NICECRASH_UPDATE_TEST only: that long after "Update" was pressed.
+    if (const char* t = getenv("NICECRASH_UPDATE_TEST") ? getenv("NICECRASH_UISHOT_INSTALL") : nullptr) {
+        update::Install(update::Get());
+        Sleep((DWORD)atoi(t));
+    }
     // NICECRASH_TRUCKRUN_T=<seconds>: run the Home truck run that far first (e.g. 9.4 is mid-flip over the pines).
     if (const char* t = getenv("NICECRASH_TRUCKRUN_T")) {
         float secs = (float)atof(t);
@@ -3168,17 +3246,72 @@ static int FollowChecklist(bool progressLines) {
     }
 }
 
-int LauncherMain(bool play) {
+// The first launcher may run as administrator: its mutex can't even be opened then.
+static bool AlreadyOpen(HANDLE one) {
+    const DWORD e = GetLastError();
+    return one ? e == ERROR_ALREADY_EXISTS : e == ERROR_ACCESS_DENIED;
+}
+
+// Checks for a newer version and installs it as the window's "Update" does: prints what it is doing. 0: installed (the new
+// launcher is open) or nothing newer. NICECRASH_UPDATE_CANCEL=<0..1>: cancelled when that much is downloaded (testing).
+int LauncherUpdate() {
+    HANDLE one = CreateMutexA(nullptr, FALSE, "NiceCrashLauncherOpen");
+    if (AlreadyOpen(one)) {
+        printf("the launcher is open: update there\n");
+        return 1;
+    }
+    if (update::TidyUp(false)) return 0;
+    update::Allow();
+    update::CheckNow();
+    while (update::Get().state == update::CHECKING) Sleep(50);
+    const update::Result r = update::Get();
+    printf("this is %ls; state %d, newest %ls, %ls\n", update::OurVersion().c_str(), r.state, r.tag.c_str(),
+           update::Describe(r.why).c_str());
+    if (r.state != update::AVAILABLE) return r.state == update::UP_TO_DATE ? 0 : 1;
+    if (!update::CanInstall(r)) {
+        printf("can't be installed from here: %ls\n", r.url.c_str());
+        return 1;
+    }
+    ui::Init(FontDir());  // has the font files open, as the window does
+    const char* e = getenv("NICECRASH_UPDATE_CANCEL");
+    update::Install(r);
+    int last = -1;
+    for (;; Sleep(20)) {
+        const update::Progress p = update::InstallProgress();
+        if (e && p.phase == update::DOWNLOADING && p.part >= atof(e)) update::CancelInstall();
+        if (p.phase != last) printf("phase %d: %ls\n", last = p.phase, p.text.c_str());
+        if (p.phase == update::HANDED_OVER) return 0;
+        if (p.phase == update::STOPPED) return 1;
+    }
+}
+
+int LauncherMain(bool play, unsigned long afterUpdate) {
+    // Testing updates: NICECRASH_UPDATE_TEST_CHILD=fail|hang|exit, what a new launcher does without opening its window.
+    const char* child = afterUpdate ? getenv("NICECRASH_UPDATE_TEST_CHILD") : nullptr;
+    if (child && !strcmp(child, "fail")) return 1;
+    if (child && !strcmp(child, "hang")) Sleep(120000);
+    bool updated = false;
+    if (afterUpdate) {
+        if (!ui::Init(FontDir())) return 1;
+        ui::Shutdown();
+        tasks::Refresh();  // reads the settings and the disc, as the first page does
+        updated = update::ReportRunning(afterUpdate);
+    }
     // One launcher at a time: a second one (the shortcut clicked again while the first is hidden behind the game)
     // would unpack the disc and write the settings at the same time. Bring the game or the first launcher forward.
     HANDLE one = CreateMutexA(nullptr, FALSE, "NiceCrashLauncherOpen");
-    if (one && GetLastError() == ERROR_ALREADY_EXISTS) {
+    if (AlreadyOpen(one)) {
         HWND w = FindWindowW(L"NiceCrashGame", nullptr);
         if (!w) w = FindWindowW(L"NiceCrashLauncher", nullptr);
         if (w) {
             ShowWindow(w, IsIconic(w) ? SW_RESTORE : SW_SHOW);
             SetForegroundWindow(w);
         }
+        return 0;
+    }
+    if (update::TidyUp(afterUpdate != 0)) return 0;
+    if (child) {
+        Sleep(3000);
         return 0;
     }
     MakeDpiAware();
@@ -3223,6 +3356,9 @@ int LauncherMain(bool play) {
                              WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU, x, y, w, h,
                              nullptr, nullptr, wc.hInstance, nullptr);
     tasks::SetGameExitWindow(A.hwnd, WM_GAME_EXIT);
+    update::SetDoneWindow(A.hwnd, WM_UPDATED);
+    update::SetBusyCheck([] { return g_disc.state.load() != 0 || tasks::Snapshot().running; });
+    if (updated) Toast(L"Updated. This is Nice Crash " + update::OurVersion() + L".");
     update::Allow();
     if (play && CurrentAction() == ACT_PLAY) {
         A.directPlay = true;
