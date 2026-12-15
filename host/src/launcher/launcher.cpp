@@ -714,7 +714,8 @@ void HomeScreen() {
         if (avail && !toldNew) {
             toldNew = true;
             Toast(L"Nice Crash " + up.tag + (update::CanInstall(up) ? L" is out. \"Update\" downloads and installs it."
-                                                                     : L" is out. \"Get it\" opens its page on GitHub."));
+                                                                     : OwnPicker() ? L" is out. \"Get it\" shows its address."
+                                                                   : L" is out. \"Get it\" opens its page on GitHub."));
         }
     }
     // Finished in the background: say so once.
