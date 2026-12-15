@@ -182,6 +182,7 @@ struct GLTex {
     u32 params = ~0u;       // wrap and filter settings last given to GL
     bool mips = false;      // with the game's own mip levels (UploadGameMips)
     int changes = 0;        // content changes at this address: > 3 = a moving picture (movie planes), not packed
+    bool scaling = false;   // a bigger image of it is being made (uiscale_take)
 };
 std::unordered_map<unsigned long long, GLTex> g_texCache;
 
@@ -479,6 +480,17 @@ bool BindTexMap(int m) {
             t.mips = false;
         }
     }
+    if (t.scaling && t.id && t.sum == sum) {  // the bigger image replaces the plain one when it is ready
+        glBindTexture(GL_TEXTURE_2D, t.id);
+        const int got = uiscale_take(key, sum, g_frameNo);
+        if (got) t.scaling = false;
+        if (got > 0) {
+            t.replaced = true;
+            t.params = ~0u;
+        } else if (got < 0) {
+            t.sum = ~sum;  // made, but dropped before it was drawn: again
+        }
+    }
     if (!t.id || t.sum != sum) {
         std::vector<u8> rgba;
         if (ci) DecodeCI(fmt, src, w, h, g_tmem + tlutOff, (int)tlutFmt, rgba);
@@ -517,7 +529,8 @@ bool BindTexMap(int m) {
         glBindTexture(GL_TEXTURE_2D, t.id);
         PlainLevels();
         // graphics.ui_filter (sdk/uiscale.cpp): 2D art uploaded bigger and smoothed, with mip levels.
-        bool upscaled = t.changes <= 3 && uiscale_upload(rgba.data(), w, h, mode0, fmt);
+        t.scaling = false;
+        bool upscaled = t.changes <= 3 && uiscale_upload(rgba, w, h, mode0, fmt, key, sum, &t.scaling);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
         if (!upscaled) glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
         // Mip levels where the game uses them (the 3D world): without them the distant ground and plants sparkle.
@@ -2492,6 +2505,26 @@ static void CopyImpl(u32 bp52) {
             (d < 16.7 ? under16 : d < 33.3 ? under33 : over)++;
             static const bool each = NC_ENV("NICECRASH_FRAMETIME")[0] == '2';  // =2: one line per frame
             if (each) fprintf(stderr, "[ft1] retrace %u work %.1f\n", sdk_vi_retrace_count(), d);
+            if (each) {  // a picture over 30 ms: its render time by part, and what was new in it
+                static LARGE_INTEGER q0, f;
+                static unsigned long long c0, sec0[6];
+                static unsigned tex0;
+                static size_t kb0;
+                LARGE_INTEGER q1;
+                QueryPerformanceCounter(&q1);
+                unsigned long long c1 = __builtin_ia32_rdtsc();
+                if (!f.QuadPart) QueryPerformanceFrequency(&f);
+                const double ms = q0.QuadPart ? (q1.QuadPart - q0.QuadPart) * 1000.0 / f.QuadPart : 0;
+                if (ms > 30) {
+                    const double k1 = ms / (double)(c1 - c0);
+                    auto part = [&](int i) { return (g_sec[i] - (g_sec[i] >= sec0[i] ? sec0[i] : 0)) * k1; };
+                    fprintf(stderr, "[ftslow] retrace %u: %.0f ms; draw calls %.0f, texture binds %.0f (%u new, %zu KB), vertices %.0f, state %.0f, copies %.0f, resolves %.0f\n",
+                            sdk_vi_retrace_count(), ms, part(0), part(1), g_nTexUp - (g_nTexUp >= tex0 ? tex0 : 0),
+                            (g_texUpBytes - (g_texUpBytes >= kb0 ? kb0 : 0)) / 1024, part(2), part(3), part(4), part(5));
+                }
+                q0 = q1, c0 = c1, tex0 = g_nTexUp, kb0 = g_texUpBytes;
+                memcpy(sec0, g_sec, sizeof sec0);
+            }
             if (++n == 120) {
                 fprintf(stderr, "[ft] per frame: %u draws, %u state applies, %u GL batches (%u of them repeats, %u vertices)\n",
                         dr / n, ap / n, fl / n, rep::g_nRepeat / n, rep::g_nRepeatV / n);
