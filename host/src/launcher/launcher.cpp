@@ -10,6 +10,7 @@
 #include <mmsystem.h>
 #include <xinput.h>
 #include <cmath>
+#include <cstdarg>
 #include <cstdio>
 #include <cstring>
 #include <functional>
@@ -2135,7 +2136,21 @@ std::vector<int> g_nav;
 bool g_navLock;
 int g_lockX, g_lockY, g_mouseX, g_mouseY;
 const int kMouseWake = 40;
+// NICECRASH_NAVLOG=<file>: every change of the pad, every press handed to a screen and every slow frame, with times.
+void NavLog(const char* fmt, ...) {
+    static FILE* f = getenv("NICECRASH_NAVLOG") ? fopen(getenv("NICECRASH_NAVLOG"), "w") : nullptr;
+    if (!f) return;
+    fprintf(f, "%.3f ", Now());
+    va_list a;
+    va_start(a, fmt);
+    vfprintf(f, fmt, a);
+    va_end(a);
+    fputc('\n', f);
+    fflush(f);
+}
 void PushNav(int n) {
+    NavLog("push %d%s (queued %d)", n & ~N_HELD, n & N_HELD ? " held" : "", (int)g_nav.size());
+    if ((n & N_HELD) && !g_nav.empty()) return;  // slower to draw than to repeat: nothing left over after the release
     if (g_nav.size() < 16) g_nav.push_back(n);
     g_navLock = true;
     g_lockX = g_mouseX;
@@ -2197,6 +2212,7 @@ bool SettleOrNav(Input& in) {
         int n = g_nav.front();
         g_nav.erase(g_nav.begin());
         ApplyNav(in, n & ~N_HELD);
+        NavLog("nav %d: page %d focus %d of %d%s", n & ~N_HELD, A.page, g.focus, g.focusCount, in.moved ? " MOUSE" : "");
         settling = SettingsFlow(in, (n & N_HELD) != 0);
     }
     return settling;
@@ -2247,8 +2263,9 @@ void Render(HWND hw, bool full = true) {
     GetClientRect(hw, &rc);
     int w = std::max(1, (int)rc.right), h = std::max(1, (int)rc.bottom);
     HDC wdc = GetDC(hw);
-    if (BB.w != w || BB.h != h) full = true;
+    if (BB.w != w || BB.h != h || A.resetFocus || A.pendingFocus || !g_nav.empty()) full = true;
     BB.Ensure(wdc, w, h);
+    bool acted = false;  // this frame had a press or a click: what it changed may only show in the next one
     std::vector<RECT> dirty;
     if (!full) dirty = MovingAreas();  // where things were
     AdvanceAnimation();
@@ -2256,11 +2273,28 @@ void Render(HWND hw, bool full = true) {
         std::vector<RECT> now = MovingAreas();  // where they are now
         dirty.insert(dirty.end(), now.begin(), now.end());
     }
-    {
+    // A page that just opened is drawn once unseen, to find its rows and put the highlight on the right one, and then
+    // for real. (It used to be shown as it was, with the highlight where the old page had it, until the next repaint
+    // up to 2 s later: Down then seemed to go up, or to skip the first row.)
+    for (int pass = 0; pass < 4; pass++) {
         Input in = g_in;
+        if (pass) {  // the mouse's events were handed over in the first pass
+            in = Input();
+            in.mx = g_in.mx, in.my = g_in.my, in.down = g_in.down;
+        }
         // Applied at frame start, so the rest of the old screen's frame can't take the new screen's focus.
         bool settling = SettleOrNav(in);
+        acted |= in.up || in.dn || in.left || in.right || in.accept || in.back || in.start || in.settings || in.prevTab ||
+                 in.nextTab || in.reset || in.pressed || in.released || in.rclick || in.wheel != 0;
         Gdiplus::Graphics gr(BB.dc);
+        if (settling && pass < 3) {
+            Gdiplus::Region none;
+            none.MakeEmpty();
+            gr.SetClip(&none);
+            Frame(&gr, w, h, in);
+            A.resetFocus = false;  // even if the screen had nothing to focus
+            continue;
+        }
         if (!full) {
             Gdiplus::Region clip;
             clip.MakeEmpty();
@@ -2287,7 +2321,8 @@ void Render(HWND hw, bool full = true) {
                 }
             }
         }
-        if (settling) A.resetFocus = false;  // even if the screen had nothing to focus
+        if (settling) A.resetFocus = false;
+        break;
     }
     if (full) {
         BitBlt(wdc, 0, 0, w, h, BB.dc, 0, 0, SRCCOPY);
@@ -2300,7 +2335,7 @@ void Render(HWND hw, bool full = true) {
         }
     }
     ReleaseDC(hw, wdc);
-    g_dirty = false;
+    g_dirty = acted || A.pendingFocus || A.resetFocus;
     // Clear the one-frame events.
     Input keep;
     keep.mx = g_in.mx;
@@ -2315,6 +2350,7 @@ XInputGetStateFn g_xget = nullptr;
 WORD g_padPrev = 0;
 float g_stickRepeat = 0;
 int g_stickDir = 0;
+int PadDir(const XINPUT_STATE& s);
 
 // The pad drives the launcher only while it has the focus. In a Batocera run under Wine (lib/kiosk.h) Wine may never
 // report our window as foreground: there it also counts when no window or Wine's desktop window is foreground, or until
@@ -2338,32 +2374,88 @@ void ShowLauncher() {
     g_dirty = true;
     // Buttons still held from the game's menu are not presses here (A would start the game again).
     XINPUT_STATE s{};
-    if (g_xget && g_xget(0, &s) == ERROR_SUCCESS) g_padPrev = s.Gamepad.wButtons;
+    if (g_xget && g_xget(0, &s) == ERROR_SUCCESS) g_padPrev = s.Gamepad.wButtons, g_stickDir = PadDir(s);
     A.raiseTries++;
     A.raiseNext = GetTickCount64() + 300;
     tasks::LogLine("[launcher] window shown/raised (try %d): %s", A.raiseTries, front ? "in front" : "not in front");
     if (front || !portcfg::UnderWine() || A.raiseTries >= 8) A.raiseTries = 0;
 }
 
+// A thread reads the pad every few ms and queues each change, so a quick tap during a slow frame (65 ms on a mini PC
+// under Wine) is not missed. It rests while the launcher is hidden (the game reads the pad then).
+CRITICAL_SECTION g_padLock;
+std::vector<XINPUT_STATE> g_padQueue;
+std::atomic<bool> g_padWatch{false}, g_padThere{false};
+HANDLE g_padEvent;
+int PadDir(const XINPUT_STATE& s) {  // D-pad or stick: 1 up, 2 down, 3 left, 4 right
+    WORD b = s.Gamepad.wButtons;
+    short lx = s.Gamepad.sThumbLX, ly = s.Gamepad.sThumbLY;
+    if ((b & XINPUT_GAMEPAD_DPAD_UP) || ly > 16000) return 1;
+    if ((b & XINPUT_GAMEPAD_DPAD_DOWN) || ly < -16000) return 2;
+    if ((b & XINPUT_GAMEPAD_DPAD_LEFT) || lx < -16000) return 3;
+    if ((b & XINPUT_GAMEPAD_DPAD_RIGHT) || lx > 16000) return 4;
+    return 0;
+}
+DWORD WINAPI PadReader(void*) {
+    XINPUT_STATE last{};
+    for (;;) {
+        if (!g_padWatch) {
+            Sleep(50);
+            continue;
+        }
+        XINPUT_STATE s{};
+        bool there = g_xget(0, &s) == ERROR_SUCCESS;
+        if (!there) s = XINPUT_STATE{};
+        auto trig = [](const XINPUT_STATE& x) {
+            return (x.Gamepad.bLeftTrigger > 64 ? 1 : 0) | (x.Gamepad.bRightTrigger > 64 ? 2 : 0);
+        };
+        if (there != g_padThere || s.Gamepad.wButtons != last.Gamepad.wButtons || PadDir(s) != PadDir(last) ||
+            trig(s) != trig(last)) {
+            EnterCriticalSection(&g_padLock);
+            if (g_padQueue.size() < 64) g_padQueue.push_back(s);
+            LeaveCriticalSection(&g_padLock);
+            g_padThere = there;
+            last = s;
+            SetEvent(g_padEvent);
+        }
+        Sleep(there ? 5 : 500);
+    }
+}
+void PadInput(const XINPUT_STATE& s, float dt);
 void PollPad(float dt) {
     if (g_cap.on && (Now() > g_cap.until || A.screen != SETTINGS || A.page != P_CONTROLS)) {
         g_cap.on = false;
         g_dirty = true;
     }
     if (!g_xget) return;
-    XINPUT_STATE s{};
-    if (g_xget(0, &s) != ERROR_SUCCESS) { g_padPrev = 0; return; }
+    if (!g_padEvent) {
+        InitializeCriticalSection(&g_padLock);
+        g_padEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        CloseHandle(CreateThread(nullptr, 0, PadReader, nullptr, 0, nullptr));
+    }
+    g_padWatch = true;
+    std::vector<XINPUT_STATE> q;
+    EnterCriticalSection(&g_padLock);
+    q.swap(g_padQueue);
+    LeaveCriticalSection(&g_padLock);
+    static XINPUT_STATE now{};
+    for (auto& s : q) PadInput(now = s, 0);
+    if (g_padThere) PadInput(now, q.empty() ? dt : 0);  // what is held: repeats, Select + Start
+}
+
+void PadInput(const XINPUT_STATE& s, float dt) {
     // The stick and the D-pad, with repeat. While another window or a waiting button row has the pad, what is held
     // counts as seen: it is not a new press afterwards.
-    int dir = 0;
-    short lx = s.Gamepad.sThumbLX, ly = s.Gamepad.sThumbLY;
-    WORD b = s.Gamepad.wButtons;
-    if ((b & XINPUT_GAMEPAD_DPAD_UP) || ly > 16000) dir = 1;
-    else if ((b & XINPUT_GAMEPAD_DPAD_DOWN) || ly < -16000) dir = 2;
-    else if ((b & XINPUT_GAMEPAD_DPAD_LEFT) || lx < -16000) dir = 3;
-    else if ((b & XINPUT_GAMEPAD_DPAD_RIGHT) || lx > 16000) dir = 4;
+    const int dir = PadDir(s);
+    const short lx = s.Gamepad.sThumbLX, ly = s.Gamepad.sThumbLY;
+    const WORD b = s.Gamepad.wButtons;
+    static unsigned logB;
+    static int logD;
+    if (b != logB || dir != logD) NavLog("pad %04x stick %d %d dir %d dt %.3f", b, lx, ly, dir, dt);
+    logB = b;
+    logD = dir;
     static bool padSeen;
-    if (!padSeen) padSeen = g_padLast = g_dirty = true;  // a pad is there: show its buttons until a key is pressed
+    if (!padSeen && g_padThere) padSeen = g_padLast = g_dirty = true;  // a pad is there: show its buttons until a key is pressed
     if (!PadFocus()) { g_padPrev = b; g_stickDir = dir; g_stickRepeat = 0.4f; return; }
     WORD edge = b & ~g_padPrev;
     g_padPrev = b;
@@ -3003,13 +3095,19 @@ int LauncherMain(bool play) {
             bool full = g_dirty || !g_nav.empty() || ContinuousFull() || t >= g_nextFull;
             bool moving = A.screen == HOME && AnimationOn() && !tasks::GameRunning();
             if (full) {
+                int f0 = g.focus, p0 = A.page;
+                bool mouse = g_in.moved;
                 Render(A.hwnd, true);
+                NavLog("frame %.0f ms: page %d focus %d -> page %d focus %d%s", (Now() - t) * 1000, p0, f0, A.page, g.focus,
+                       mouse ? " mouse moved" : "");
                 g_nextFull = t + 2;
             } else if (moving) {
                 Render(A.hwnd, false);
             }
-            MsgWaitForMultipleObjects(0, nullptr, FALSE, 30, QS_ALLINPUT);
+            if (!g_dirty && g_nav.empty())
+                MsgWaitForMultipleObjects(g_padEvent ? 1 : 0, &g_padEvent, FALSE, 30, QS_ALLINPUT);
         } else {
+            g_padWatch = false;
             MsgWaitForMultipleObjects(0, nullptr, FALSE, 200, QS_ALLINPUT);
         }
     }
