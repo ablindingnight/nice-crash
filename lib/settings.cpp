@@ -84,7 +84,7 @@ const Def kDefs[] = {
     {"controls.pad_minus", "LB", kRestart, nullptr},
     {"controls.pad_home", "Back", kRestart, nullptr},
     {"game.skip_intro", "0", kRestart, nullptr},
-    {"game.language", "en", kRestart, nullptr},
+    {"game.language", "auto", kRestart, nullptr},  // auto (Windows' language, else English) | a lib/language.h code
     {"game.pause_unfocused", "1", 0, nullptr},
     {"game.ignore_focus", "0", 0, nullptr},  // 1: act as focused always (Wine with no window manager; sdk/vi.cpp)
     {"game.screenshot_key", "F12", 0, nullptr},

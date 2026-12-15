@@ -9,7 +9,8 @@ WHAT YOU NEED
   - Your own Excite Truck disc (USA REXE01, Europe REXP01 or Japan REXJ01), dumped from your Wii to a disc
     image (.iso, .rvz, .wbfs, .wia, .gcz, .ciso or a plain .nkit.iso) or extracted with Dolphin (Right-click >
     Properties > Filesystem > Extract Entire Disc). Dump it with your Wii and CleanRip or similar. The game's text
-    is English on every disc for now.
+    comes from your disc: English on a USA disc; European and Japanese discs also have French, German,
+    Italian, Spanish and Japanese (Language page in the launcher).
   - Windows 10 or 11, 64-bit, with any graphics card or laptop graphics from the last ten years (OpenGL 3.0),
     with its driver installed.
   - About 1 GB of free disk space for the unpacked game files (more for "Enhance my game").

@@ -27,6 +27,7 @@
 #include "bindings.h"
 #include "presets.h"
 #include "kiosk.h"
+#include "language.h"
 #include "savebackup.h"
 #include "ui.h"
 #include "audiodev.h"
@@ -1722,9 +1723,26 @@ void PageControls() {
 }
 
 void PageLanguage() {
-    PickerRow(L"Language", "game.language", {"en"}, {L"English (from your disc)"},
-              L"Nice Crash runs the USA version's game code, so text is English on every disc for now (European and "
-              L"Japanese discs carry more languages; those may come later).");
+    // Offer what the disc in use has (lib/language.h); the USA disc has only English.
+    auto onDisc = [](const char* res) {
+        return !A.st.dump.files.empty() &&
+               GetFileAttributesA((A.st.dump.files + "\\" + res).c_str()) != INVALID_FILE_ATTRIBUTES;
+    };
+    const lang::Language& autoPick = lang::Pick("auto", onDisc);
+    std::vector<std::string> values = {"auto"};
+    std::vector<std::wstring> labels = {std::wstring(L"Automatic (") + autoPick.label + L")"};
+    std::string cur = Settings_Get("game.language");
+    for (const lang::Language& l : lang::kAll) {
+        bool has = onDisc(l.res);
+        if (!has && &l != lang::kAll && cur != l.code) continue;
+        values.push_back(l.code);
+        labels.push_back(has || &l == lang::kAll ? l.label : std::wstring(l.label) + L" (not on this disc)");
+    }
+    bool more = onDisc("french.res");
+    PickerRow(L"Language", "game.language", values, labels,
+              more ? L"Automatic follows Windows' language, or English when your disc doesn't have it."
+                   : L"Your disc has English only. European and Japanese discs carry French, German, Italian, Spanish "
+                     L"and Japanese too.");
     SubHead(L"Game");
     ToggleRow(L"Pause in background", "game.pause_unfocused", L"Opens the Nice Crash menu when the game loses focus.");
     ToggleRow(L"Open menu with Tab", "game.menu_on_tab", L"Esc always opens it.");
@@ -1733,8 +1751,9 @@ void PageLanguage() {
            L"Saves a PNG in Pictures\\Nice Crash.");
     EndRows();
     AsideTitle(L"Language", kTop);
-    TextWrap(L"The game's text comes from your disc. Changes here apply the next time the game starts.", F_BODY, 13,
-             kAsideX, kTop + 26, kAsideW, col::dim, 1.5f);
+    TextWrap(L"The game's text comes from your disc. The Nice Crash menu and this launcher are in English. Changes "
+             L"here apply the next time the game starts.",
+             F_BODY, 13, kAsideX, kTop + 26, kAsideW, col::dim, 1.5f);
 }
 
 void PageBuilds() {
