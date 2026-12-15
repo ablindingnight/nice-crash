@@ -17,7 +17,7 @@ inline const Key& Of(int i) {
     static const Key k[KEYS] = {
         {"graphics.internal_scale", "1", "window"},
         {"graphics.msaa", "0", "4"},
-        {"graphics.texture_filter", "game", "aniso16"},
+        {"graphics.texture_filter", "game", "auto"},
         {"graphics.ui_filter", "game", "sharp"},
         {"graphics.video_sharpen", "0", "1"},
     };

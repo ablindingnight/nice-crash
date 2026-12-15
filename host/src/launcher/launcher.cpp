@@ -1205,7 +1205,7 @@ void SegRow(const wchar_t* label, const char* key, const std::vector<Opt>& opts,
     for (auto& o : opts) labels.push_back(o.label);
     int sel = IndexOf(opts, Settings_Get(key));
     if (sel < 0) sel = std::max(0, IndexOf(opts, Settings_Default(key)));
-    if (Seg(labels, &sel, kCtlX, cy, idx)) Settings_Set(key, opts[sel].value);
+    if (Seg(labels, &sel, kCtlX, cy, idx, 34, kMainX + kMainW - 4 - kCtlX)) Settings_Set(key, opts[sel].value);
 }
 
 void ToggleRow(const wchar_t* label, const char* key, const std::wstring& help = L"") {
@@ -1496,8 +1496,8 @@ void PageGraphics() {
     SegRow(L"Anti-aliasing", "graphics.msaa", {{"0", L"Off"}, {"2", L"2\u00D7"}, {"4", L"4\u00D7"}, {"8", L"8\u00D7"}},
            L"Smooths jagged edges. Higher costs more GPU time.");
     SegRow(L"Texture filtering", "graphics.texture_filter",
-           {{"game", L"Game"}, {"bilinear", L"Bilinear"}, {"trilinear", L"Trilinear"}, {"aniso4", L"4\u00D7"}, {"aniso16", L"16\u00D7"}},
-           L"4\u00D7 and 16\u00D7 (anisotropic) keep the ground ahead sharp; 4\u00D7 is faster. Game keeps the original.");
+           {{"auto", L"Auto"}, {"game", L"Game"}, {"bilinear", L"Bilinear"}, {"trilinear", L"Trilinear"}, {"aniso4", L"4\u00D7"}, {"aniso16", L"16\u00D7"}},
+           L"4\u00D7 and 16\u00D7 (anisotropic) keep the ground ahead sharp. Auto: 4\u00D7 on Intel's built-in graphics, else 16\u00D7.");
     SegRow(L"Menu and HUD art", "graphics.ui_filter", {{"game", L"Game"}, {"smooth", L"Smooth"}, {"sharp", L"Sharp"}},
            L"Menus, HUD and text upscaled live for big windows. Sharp keeps text and outlines crisp.");
     ToggleRow(L"Sharpen videos", "graphics.video_sharpen",

@@ -121,8 +121,10 @@ void Write() {
     fprintf(f, "  V-sync:         %s;  frame rate %s\n", c.vsync ? "on" : "off", c.frame60 ? "60 Hz" : "59.94 Hz (the Wii's)");
     fprintf(f, "  MSAA:           %s\n", c.msaa ? (std::to_string(c.msaa) + "x").c_str() : "off");
     fprintf(f, "  Resolution:     %s\n", c.internalScale ? (std::to_string(480 * c.internalScale) + " lines").c_str() : "window size");
-    fprintf(f, "  Textures:       %s;  UI %s\n",
-            c.texFilter == 0 ? "game" : c.texFilter == 1 ? "bilinear" : c.texFilter == 2 ? "trilinear" : c.texFilter == 4 ? "anisotropic 4x" : "anisotropic 16x",
+    const int tf = host_tex_filter();
+    fprintf(f, "  Textures:       %s%s;  UI %s\n",
+            tf == 0 ? "game" : tf == 1 ? "bilinear" : tf == 2 ? "trilinear" : tf == 4 ? "anisotropic 4x" : "anisotropic 16x",
+            c.texFilter == 5 ? " (auto)" : "",
             c.uiFilter == 0 ? "game" : c.uiFilter == 1 ? "smooth" : "sharp");
     fprintf(f, "\n");
     fprintf(f, "FPS EACH SECOND\n ");

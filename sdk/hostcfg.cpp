@@ -45,7 +45,7 @@ static HostCfg Load() {
     c.internalScale = !strcmp(is, "window") ? 0 : atoi(is);
     if (c.internalScale < 0 || c.internalScale > 4) c.internalScale = 0;
     const char* tf = Settings_Get("graphics.texture_filter");
-    c.texFilter = !strcmp(tf, "bilinear") ? 1 : !strcmp(tf, "trilinear") ? 2 : !strcmp(tf, "aniso16") ? 3 : !strcmp(tf, "aniso4") ? 4 : 0;
+    c.texFilter = !strcmp(tf, "bilinear") ? 1 : !strcmp(tf, "trilinear") ? 2 : !strcmp(tf, "aniso16") ? 3 : !strcmp(tf, "aniso4") ? 4 : !strcmp(tf, "auto") ? 5 : 0;
     c.menuOnTab = Settings_GetInt("game.menu_on_tab") != 0;
     c.videoSharpen = Settings_GetInt("graphics.video_sharpen") != 0;
     const char* uf = Settings_Get("graphics.ui_filter");

@@ -136,7 +136,8 @@ void Meter(float x, float y, float w, float h, float frac);
 
 // Settings controls (value widgets). They draw at (x, y) with the given width/height and return true on change.
 // focusIdx: the row's focus index (Left/Right change the value while the row is focused).
-bool Seg(const std::vector<std::wstring>& labels, int* sel, float x, float y, int focusIdx, float h = 34);
+bool Seg(const std::vector<std::wstring>& labels, int* sel, float x, float y, int focusIdx, float h = 34,
+         float maxW = 0);  // wider than maxW (0 = any width): less space around each label
 bool Toggle(bool* on, float x, float y, int focusIdx);
 bool Slider(int* v, int lo, int hi, int step, float x, float y, float w, int focusIdx, const wchar_t* unit);
 bool Picker(const std::vector<std::wstring>& labels, int* sel, float x, float y, float w, int focusIdx);

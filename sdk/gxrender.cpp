@@ -539,7 +539,7 @@ bool BindTexMap(int m) {
         if (!packName.empty()) texpack_dump(packName, rgba, w, h);
     }
     glBindTexture(GL_TEXTURE_2D, t.id);
-    u32 params = (mode0 & 0x1F) | (u32)host_cfg().texFilter << 8 | (u32)t.replaced << 16 | (u32)t.mips << 17 |
+    u32 params = (mode0 & 0x1F) | (u32)host_tex_filter() << 8 | (u32)t.replaced << 16 | (u32)t.mips << 17 |
                  (u32)wantMips << 18;
     if (params == t.params) return true;
     t.params = params;
@@ -549,11 +549,11 @@ bool BindTexMap(int m) {
     GLint mag = (mode0 >> 4) & 1 && !NC_ENV("NICECRASH_NEAREST") ? GL_LINEAR : GL_NEAREST;
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, mag);
     // graphics.texture_filter: game = the game's filter, with its mip levels; bilinear takes the nearest mip level,
-    // trilinear blends two, aniso16 adds 16x anisotropy (the ground at an angle), aniso4 only 4x:
+    // trilinear blends two, aniso16 adds 16x anisotropy (the ground at an angle), aniso4 only 4x (auto: host_tex_filter):
     // at 1080p on an Intel UHD 620 16x is the race's largest single GPU cost. Magnification stays the game's (pixel
     // art in menus keeps its crisp edges).
     // A pack replacement always uses its mip levels (a 4K image minified without them would shimmer).
-    int tf = host_cfg().texFilter;
+    int tf = host_tex_filter();
     if (t.replaced && tf < 2) tf = 2;
     const bool levels = t.replaced || (t.mips && wantMips);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
@@ -2574,4 +2574,20 @@ static void CopyImpl(u32 bp52) {
         glDisable(GL_SCISSOR_TEST);
         gxr_state_dirty();  // masks and scissor changed under the batch state
     }
+}
+
+// graphics.texture_filter = auto, the default: 16x anisotropic filtering, but 4x on Intel's built-in graphics, where 16x
+// is the largest single GPU cost of a race (UHD 620 at 1080p: 46 against 51 fps) and 4x looks nearly the same. Arc has
+// the power for 16x. NICECRASH_FAKE_GPU=<name>: choose as if the graphics card had this name (testing).
+int host_tex_filter() {
+    const int tf = host_cfg().texFilter;
+    if (tf != 5) return tf;
+    static const int pick = [] {
+        const char* ren = getenv("NICECRASH_FAKE_GPU");
+        if (!ren) ren = (const char*)glGetString(GL_RENDERER);
+        const bool weak = ren && strstr(ren, "Intel") && !strstr(ren, "Arc");
+        fprintf(stderr, "[gx] texture filtering auto: anisotropic %s (%s)\n", weak ? "4x" : "16x", ren ? ren : "?");
+        return weak ? 4 : 3;
+    }();
+    return pick;
 }

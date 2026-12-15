@@ -738,10 +738,14 @@ static bool StepValue(int idx, int* sel, int n, bool wrap) {
     return true;
 }
 
-bool Seg(const std::vector<std::wstring>& labels, int* sel, float x, float y, int idx, float h) {
+bool Seg(const std::vector<std::wstring>& labels, int* sel, float x, float y, int idx, float h, float maxW) {
     std::vector<float> ws;
     float total = 0;
     for (auto& l : labels) { ws.push_back(TextWidth(l, F_BODY_SEMI, 14) + 32); total += ws.back(); }
+    if (maxW > 0 && total > maxW) {
+        for (auto& w : ws) w -= (total - maxW) / ws.size();
+        total = maxW;
+    }
     FillRound(x, y, total, h, 4, Alpha(col::hill, 0.5f));
     bool changed = StepValue(idx, sel, (int)labels.size(), false);
     float bx = x;
