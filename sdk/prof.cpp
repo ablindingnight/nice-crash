@@ -2,6 +2,8 @@
 // suspends the game thread (the one that ran OSInit) and the render thread about every millisecond, records where
 // each was (EIP), and every 10 s rewrites <file> with the hottest addresses: for the game's own code as RVAs (match
 // them with the link map, build/.../NiceCrashGame.map), elsewhere by module name. Works the same under Wine.
+// With NICECRASH_FRAMETIME=2 as well, a picture that took over 60 ms gets its own samples, one line each with the call
+// chain, in <file>.slow (sdk_prof_slow): what happened in that one picture.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <psapi.h>
@@ -27,6 +29,13 @@ struct Target {
     unsigned total = 0;
 };
 std::vector<Target*> g_targets;
+struct Sample {
+    LONGLONG at;
+    int thread;
+    DWORD eip, chain[10];  // return addresses into the exe, nearest first
+};
+Sample g_recent[8192];
+unsigned g_nRecent;
 CRITICAL_SECTION g_lock;
 std::string g_file;
 HMODULE g_exe;
@@ -94,6 +103,23 @@ DWORD WINAPI Sampler(void*) {
             // the driver is charged to the GL entry point and, here, to our caller. First the frame-pointer chain
             // (the exe keeps frame pointers), else the first return address into the exe found on the stack.
             DWORD caller = 0;
+            Sample& smp = g_recent[g_nRecent % 8192];
+            memset(&smp, 0, sizeof smp);
+            if (ok && t->stackHi) {
+                DWORD fp = c.Ebp;
+                int n = 0;
+                for (int k = 0; k < 40 && n < 10 && fp >= t->stackLo && fp + 8 <= t->stackHi; k++) {
+                    DWORD ret = ((const DWORD*)(UINT_PTR)fp)[1], next = ((const DWORD*)(UINT_PTR)fp)[0];
+                    if (ret >= g_textLo && ret < g_textHi) smp.chain[n++] = ret;
+                    if (next <= fp) break;
+                    fp = next;
+                }
+                if (!n && c.Esp >= t->stackLo && c.Esp < t->stackHi) {  // frames lost in the driver: what looks like one
+                    const DWORD* sp = (const DWORD*)(UINT_PTR)c.Esp;
+                    for (int k = 0; k < 2048 && n < 10 && (DWORD)(UINT_PTR)(sp + k + 1) <= t->stackHi; k++)
+                        if (sp[k] >= g_textLo && sp[k] < g_textHi) smp.chain[n++] = sp[k];
+                }
+            }
             bool outside = ok && !(c.Eip >= g_exeLo && c.Eip < g_exeHi);
             if (outside && t->stackHi) {
                 DWORD fp = c.Ebp;
@@ -112,6 +138,13 @@ DWORD WINAPI Sampler(void*) {
             ResumeThread(t->h);
             if (ok) {
                 DWORD eip = c.Eip;
+                LARGE_INTEGER now;
+                QueryPerformanceCounter(&now);
+                smp.at = now.QuadPart;
+                smp.eip = eip;
+                smp.thread = 0;
+                while (g_targets[smp.thread] != t) smp.thread++;
+                g_nRecent++;
                 t->total++;
                 if (!outside) t->exeHits[eip - g_exeLo]++;
                 else {
@@ -129,6 +162,31 @@ DWORD WINAPI Sampler(void*) {
 }
 
 }  // namespace
+
+void sdk_prof_slow(double ms, unsigned retrace) {
+    static const char* file = getenv("NICECRASH_PROFILE");
+    if (!file || !*file || ms < 60 || g_targets.empty()) return;
+    LARGE_INTEGER now, f;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&f);
+    EnterCriticalSection(&g_lock);
+    if (FILE* o = fopen((g_file + ".slow").c_str(), "a")) {
+        fprintf(o, "== retrace %u %.0f ms\n", retrace, ms);
+        for (unsigned i = g_nRecent > 8192 ? g_nRecent - 8192 : 0; i < g_nRecent; i++) {
+            const Sample& s = g_recent[i % 8192];
+            const double ago = (double)(now.QuadPart - s.at) * 1000.0 / (double)f.QuadPart;
+            if (ago > ms) continue;
+            const bool in = s.eip >= g_exeLo && s.eip < g_exeHi;
+            fprintf(o, "%.1f %s %s %lx", ms - ago, g_targets[s.thread]->name, in ? "exe" : ModuleOf(s.eip).c_str(),
+                    (unsigned long)(in ? s.eip - g_exeLo : s.eip));
+            for (DWORD r : s.chain)
+                if (r) fprintf(o, " %lx", (unsigned long)(r - g_exeLo));
+            fputc('\n', o);
+        }
+        fclose(o);
+    }
+    LeaveCriticalSection(&g_lock);
+}
 
 // Adds the calling thread (the game thread from OSInit, the render thread from its start). No-op without the env var.
 void sdk_prof_thread(const char* name) {

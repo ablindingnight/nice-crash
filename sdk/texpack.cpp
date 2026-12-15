@@ -18,6 +18,8 @@
 #include <wincodec.h>
 #include <cstdio>
 #include <cstring>
+#include <deque>
+#include <memory>
 #include <utility>
 #include <string>
 #include <unordered_map>
@@ -266,43 +268,214 @@ bool texpack_active() {
     return !g_index.empty() || dump;
 }
 
-bool texpack_replace(const std::string& name, int fmt) {
+// The images are read and unpacked on worker threads and uploaded a few rows at a time: a 2048 x 2048 one takes 50-150 ms
+// to unpack, and a race start brings dozens at once (the picture stood still for 3.7 s on the Intel laptop, and for
+// 0.2-0.4 s in mid-race; 2026-12-15). Until its image is complete a texture shows the game's own picture.
+// NICECRASH_TEXPACK_SYNC=1 (testing): all at once, as it was.
+namespace {
+
+struct Pack {
+    unsigned long long key;
+    u32 sum;
+    std::string name, path;
+    int seen;  // display frame it was last asked for
+    bool dead = false, done = false, failed = false;
+    std::vector<u8> px;
+    u32 w = 0, h = 0, row = 0;  // rows uploaded so far
+    GLuint id = 0;
+};
+typedef std::shared_ptr<Pack> PackP;
+SRWLOCK g_lock = SRWLOCK_INIT;
+CONDITION_VARIABLE g_work = CONDITION_VARIABLE_INIT;
+std::deque<PackP> g_queue;
+std::unordered_map<unsigned long long, PackP> g_packs;  // every one queued, being made or not uploaded yet
+size_t g_held;  // bytes of finished images waiting for their upload
+int g_now;      // display frame of the last call
+const size_t kHeld = 96u << 20;        // the workers wait above this (the game is a 32-bit program)
+const size_t kPerPicture = 6u << 20;   // bytes uploaded a picture
+const int kStale = 180;                // pictures without a draw of it: not worth its memory
+
+void Forget(const PackP& p) {  // under g_lock; its GL texture is the render thread's to delete
+    p->dead = true;
+    if (p->done) g_held -= p->px.size();
+    std::vector<u8>().swap(p->px);
+}
+
+DWORD WINAPI PackWorker(void*) {
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    for (;;) {
+        AcquireSRWLockExclusive(&g_lock);
+        while (g_queue.empty() || g_held > kHeld) {
+            if (g_held > kHeld)
+                for (auto& kv : g_packs)
+                    if (kv.second->done && !kv.second->dead && g_now - kv.second->seen > kStale) Forget(kv.second);
+            SleepConditionVariableSRW(&g_work, &g_lock, g_held > kHeld ? 20 : INFINITE, 0);
+        }
+        PackP p = g_queue.front();
+        g_queue.pop_front();
+        if (!p->dead && g_now - p->seen > kStale) Forget(p);
+        const bool dead = p->dead;
+        ReleaseSRWLockExclusive(&g_lock);
+        if (dead) continue;
+        std::vector<u8> px;
+        u32 w = 0, h = 0;
+        const bool ok = LoadPng(p->path, px, &w, &h);
+        AcquireSRWLockExclusive(&g_lock);
+        if (!p->dead) {
+            p->failed = !ok;
+            p->px.swap(px);
+            p->w = w, p->h = h;
+            p->done = true;
+            g_held += p->px.size();
+        }
+        ReleaseSRWLockExclusive(&g_lock);
+    }
+}
+
+void StartWorkers() {
+    static bool started;
+    if (started) return;
+    started = true;
+    Wic();  // made once, here
+    SYSTEM_INFO si;
+    GetSystemInfo(&si);
+    int n = (int)si.dwNumberOfProcessors / 2;
+    n = n < 1 ? 1 : n > 4 ? 4 : n;
+    for (int i = 0; i < n; i++)
+        if (HANDLE h = CreateThread(nullptr, 512 << 10, PackWorker, nullptr, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr)) {
+            SetThreadPriority(h, THREAD_PRIORITY_BELOW_NORMAL);  // the game and its sound come first
+            CloseHandle(h);
+        }
+}
+
+const std::string* Find(const std::string& name, int fmt, std::string* key) {
     Index();
-    if (g_index.empty()) return false;
-    std::string key = Lower(name);
-    auto it = g_index.find(key);
+    if (g_index.empty()) return nullptr;
+    *key = Lower(name);
+    auto it = g_index.find(*key);
     if (it == g_index.end() && fmt >= 8 && fmt <= 10) {  // palette wildcard: tex1_WxH_hash_$_fmt
-        size_t last = key.rfind('_'), prev = key.rfind('_', last - 1);
+        size_t last = key->rfind('_'), prev = key->rfind('_', last - 1);
         if (prev != std::string::npos && last - prev == 17)
-            it = g_index.find(key.substr(0, prev) + "_$" + key.substr(last));
+            it = g_index.find(key->substr(0, prev) + "_$" + key->substr(last));
     }
-    if (it == g_index.end()) return false;
-    std::vector<u8> rgba;
-    u32 w = 0, h = 0;
-    if (!LoadPng(it->second, rgba, &w, &h)) {
-        fprintf(stderr, "[texpack] cannot read %s\n", it->second.c_str());
-        g_index.erase(it);
-        return false;
-    }
+    if (it == g_index.end()) return nullptr;
+    *key = it->first;
+    return &it->second;
+}
+
+// Storage for a w x h image in the bound texture; false when the driver is out of room (no more replacements then).
+bool Reserve(u32 w, u32 h, const u8* px) {
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     while (glGetError() != GL_NO_ERROR) {
     }
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
-    if (glGetError() == GL_OUT_OF_MEMORY) {  // the graphics driver is out of room: no more replacements this run
-        fprintf(stderr, "[texpack] the graphics driver is out of memory: texture pack off for this run\n");
-        g_index.clear();
-        return false;
-    }
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    if (glGetError() != GL_OUT_OF_MEMORY) return true;
+    fprintf(stderr, "[texpack] the graphics driver is out of memory: texture pack off for this run\n");
+    g_index.clear();
+    return false;
+}
+
+void Finish(const std::string& key, u32 w, u32 h) {
     typedef void(APIENTRY * GenMip_t)(GLenum);
     static GenMip_t genMip = (GenMip_t)(void*)wglGetProcAddress("glGenerateMipmap");
     if (genMip) genMip(GL_TEXTURE_2D);
     // 2D art (no "_m": menus, HUD, fonts) is often drawn smaller than an enhanced image: favour the sharpest mip.
     if (key.find("_m_") == std::string::npos) glTexParameterf(GL_TEXTURE_2D, 0x8501 /* GL_TEXTURE_LOD_BIAS */, -0.5f);
     static int told;
-    if (told++ < 20) fprintf(stderr, "[texpack] %s -> %ux%u\n", name.c_str(), w, h);
-    return true;
+    if (told++ < 20) fprintf(stderr, "[texpack] %s -> %ux%u\n", key.c_str(), w, h);
 }
 
+}  // namespace
+
+int texpack_replace(const std::string& name, int fmt, unsigned long long id, u32 sum, int frame) {
+    std::string key;
+    const std::string* path = Find(name, fmt, &key);
+    if (!path) return 0;
+    static const bool sync = NC_ENV("NICECRASH_TEXPACK_SYNC") != nullptr;
+    if (!sync) {
+        StartWorkers();
+        PackP p = std::make_shared<Pack>();
+        p->key = id, p->sum = sum, p->name = key, p->path = *path, p->seen = frame;
+        AcquireSRWLockExclusive(&g_lock);
+        g_now = frame;
+        PackP& at = g_packs[id];
+        const GLuint old = at ? at->id : 0;
+        if (at && !at->dead) Forget(at);
+        at = p;
+        g_queue.push_back(p);
+        ReleaseSRWLockExclusive(&g_lock);
+        if (old) glDeleteTextures(1, &old);
+        WakeConditionVariable(&g_work);
+        return -1;
+    }
+    std::vector<u8> rgba;
+    u32 w = 0, h = 0;
+    if (!LoadPng(*path, rgba, &w, &h)) {
+        fprintf(stderr, "[texpack] cannot read %s\n", path->c_str());
+        g_index.erase(key);
+        return 0;
+    }
+    if (!Reserve(w, h, rgba.data())) return 0;
+    Finish(key, w, h);
+    return 1;
+}
+
+int texpack_take(unsigned long long id, u32 sum, int frame, unsigned* tex) {
+    static int at = -1;
+    static size_t bytes;
+    if (at != frame) at = frame, bytes = 0;
+    AcquireSRWLockExclusive(&g_lock);
+    g_now = frame;
+    auto f = g_packs.find(id);
+    PackP p = f == g_packs.end() ? nullptr : f->second;
+    if (p) p->seen = frame;
+    const bool gone = !p || p->dead || p->sum != sum, ready = !gone && p->done;
+    ReleaseSRWLockExclusive(&g_lock);
+    if (!gone && !ready) return 0;
+    bool bad = gone;
+    if (ready && p->failed) {
+        fprintf(stderr, "[texpack] cannot read %s\n", p->path.c_str());
+        g_index.erase(p->name);
+        bad = true;
+    }
+    // Finished: its pixels are this thread's now, but for a worker dropping it as stale (`seen` was just set).
+    if (!bad && bytes < kPerPicture) {
+        if (!p->id) {
+            glGenTextures(1, &p->id);
+            glBindTexture(GL_TEXTURE_2D, p->id);
+            bad = !Reserve(p->w, p->h, nullptr);
+        } else {
+            glBindTexture(GL_TEXTURE_2D, p->id);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        }
+        const size_t line = (size_t)p->w * 4;
+        u32 rows = (u32)((kPerPicture - bytes + line - 1) / line);
+        if (rows > p->h - p->row) rows = p->h - p->row;
+        if (!bad) {
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, p->row, p->w, rows, GL_RGBA, GL_UNSIGNED_BYTE, p->px.data() + line * p->row);
+            p->row += rows;
+            bytes += line * rows;
+        }
+    }
+    if (!bad && p->row < p->h) return 0;
+    GLuint left = 0;
+    AcquireSRWLockExclusive(&g_lock);
+    if (p && !p->dead) Forget(p);
+    if (p) {
+        left = p->id;
+        p->id = 0;
+        g_packs.erase(id);
+    }
+    ReleaseSRWLockExclusive(&g_lock);
+    WakeConditionVariable(&g_work);
+    if (bad) {
+        if (left) glDeleteTextures(1, &left);
+        return -1;
+    }
+    Finish(p->name, p->w, p->h);
+    *tex = left;
+    return 1;
+}
 
 void texpack_dump(const std::string& name, const std::vector<u8>& rgba, int w, int h) {
     static const bool dump = NC_ENV("NICECRASH_TEXPACK_DUMP") != nullptr;

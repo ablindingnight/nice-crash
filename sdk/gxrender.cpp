@@ -183,6 +183,7 @@ struct GLTex {
     bool mips = false;      // with the game's own mip levels (UploadGameMips)
     int changes = 0;        // content changes at this address: > 3 = a moving picture (movie planes), not packed
     bool scaling = false;   // a bigger image of it is being made (uiscale_take)
+    bool packing = false;   // its texture pack image is being loaded (texpack_take)
 };
 std::unordered_map<unsigned long long, GLTex> g_texCache;
 
@@ -420,6 +421,7 @@ int UploadGameMips(int fmt, const u8* src, size_t bytes, int w, int h, u32 mode1
 // Bind texture map `m` (0-7) from the BP registers. Returns false when there is nothing usable.
 static unsigned g_nTexUp, g_nTexSum, g_nTexBind;  // textures decoded and uploaded, checksummed, bound (the same)
 static size_t g_texUpBytes, g_texSumBytes;  // per display frame (NICECRASH_FRAMETIME)
+std::vector<GLuint> g_swapped;  // textures a pack image took the place of
 bool BindTexMap(int m) {
     u32 img0 = g_gx.bp[(m < 4 ? 0x88 : 0xA8) + (m & 3)];
     u32 img3 = g_gx.bp[(m < 4 ? 0x94 : 0xB4) + (m & 3)];
@@ -465,14 +467,30 @@ bool BindTexMap(int m) {
     }
     // Texture packs (sdk/texpack.cpp): a replacement found by the texture's content is uploaded instead.
     std::string packName;
-    if (t.id && t.sum != sum) t.changes++;
+    if (t.id && t.sum != sum) t.changes++, t.packing = false;
+    if (t.packing && t.id && t.sum == sum) {  // the pack's image replaces the game's picture when it is complete
+        GLuint big = 0;
+        const int got = texpack_take(key, sum, g_frameNo, &big);
+        if (got) t.packing = false;
+        if (got > 0) {
+            g_swapped.push_back(t.id);  // another texture unit may still have it bound: deleted at the next set-up
+            t.id = big;
+            t.replaced = true;
+            t.mips = false;
+            t.params = ~0u;
+        } else if (got < 0) {
+            t.sum = ~sum;  // asked for again below, unless its file is bad
+        }
+    }
     if ((!t.id || t.sum != sum) && t.changes <= 3 && (g_cmpMode < 0 || (g_cmpMode & 2)) && texpack_active()) {
         packName = texpack_name(fmt, w, h, ((mode0 >> 5) & 3) != 0, src, bytes, ci ? g_tmem + tlutOff : nullptr);
         if (!t.id) glGenTextures(1, &t.id);
         glBindTexture(GL_TEXTURE_2D, t.id);
         t.params = ~0u;
         PlainLevels();
-        if (texpack_replace(packName, fmt)) {
+        const int got = texpack_replace(packName, fmt, key, sum, g_frameNo);
+        t.packing = got < 0;
+        if (got > 0) {
             t.sum = sum;
             t.w = w;
             t.h = h;
@@ -530,7 +548,7 @@ bool BindTexMap(int m) {
         PlainLevels();
         // graphics.ui_filter (sdk/uiscale.cpp): 2D art uploaded bigger and smoothed, with mip levels.
         t.scaling = false;
-        bool upscaled = t.changes <= 3 && uiscale_upload(rgba, w, h, mode0, fmt, key, sum, &t.scaling);
+        bool upscaled = !t.packing && t.changes <= 3 && uiscale_upload(rgba, w, h, mode0, fmt, key, sum, &t.scaling);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
         if (!upscaled) glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
         // Mip levels where the game uses them (the 3D world): without them the distant ground and plants sparkle.
@@ -549,7 +567,7 @@ bool BindTexMap(int m) {
         t.w = w;
         t.h = h;
         t.replaced = upscaled;  // a bigger image: drawn with its mip levels, as a pack replacement
-        if (!packName.empty()) texpack_dump(packName, rgba, w, h);
+        if (!packName.empty() && !t.packing) texpack_dump(packName, rgba, w, h);
     }
     glBindTexture(GL_TEXTURE_2D, t.id);
     u32 params = (mode0 & 0x1F) | (u32)host_tex_filter() << 8 | (u32)t.replaced << 16 | (u32)t.mips << 17 |
@@ -1588,7 +1606,11 @@ void gxr_draw(int prim, int vat, int count, const u8* data) {
         bool texOk[8] = {};
         bool tried[8] = {};
         // Texture maps whose registers are as they were when they were bound stay bound (unit m = map m).
-        if (g_glUnknown || fullState) memset(bound, 0, sizeof bound);
+        if (g_glUnknown || fullState || !g_swapped.empty()) memset(bound, 0, sizeof bound);
+        if (!g_swapped.empty()) {
+            glDeleteTextures((GLsizei)g_swapped.size(), g_swapped.data());
+            g_swapped.clear();
+        }
         auto bind = [&](int m) {
             int k = (m < 4 ? 0x80 : 0xA0) + (m & 3);
             u32 r[4] = {g_gx.bp[k], g_gx.bp[k + 8], g_gx.bp[k + 0x14], g_gx.bp[k + 0x18]};
@@ -2521,6 +2543,9 @@ static void CopyImpl(u32 bp52) {
                     fprintf(stderr, "[ftslow] retrace %u: %.0f ms; draw calls %.0f, texture binds %.0f (%u new, %zu KB), vertices %.0f, state %.0f, copies %.0f, resolves %.0f\n",
                             sdk_vi_retrace_count(), ms, part(0), part(1), g_nTexUp - (g_nTexUp >= tex0 ? tex0 : 0),
                             (g_texUpBytes - (g_texUpBytes >= kb0 ? kb0 : 0)) / 1024, part(2), part(3), part(4), part(5));
+                    void sdk_prof_slow(double ms, unsigned retrace);  // sdk/prof.cpp (NICECRASH_PROFILE)
+                    sdk_prof_slow(ms, sdk_vi_retrace_count());
+                    QueryPerformanceCounter(&q1);  // not the time that took
                 }
                 q0 = q1, c0 = c1, tex0 = g_nTexUp, kb0 = g_texUpBytes;
                 memcpy(sec0, g_sec, sizeof sec0);
