@@ -50,6 +50,10 @@ struct App {
     bool resetFocus = true;     // put focus on the screen's default widget this frame
     bool pendingFocus = false;  // a screen change: settle focus at the start of the next frame
     int wantFocus = -1;
+    // Settings is one long list: past a page's last row comes the next page. Focus indexes of the page drawn last:
+    // "Back to home", the first and last stop for Up/Down, and the last row (where Up from the next page lands).
+    int flowBack = -1, flowFirst = -1, flowLast = -1, flowRow = -1;
+    bool flowEnd = false;       // the page opens from below: focus its last row
     // disc picker
     std::vector<tasks::Candidate> cands, extra;   // extra: folders the player picked or dropped
     int candSel = 0;
@@ -146,6 +150,7 @@ void GoPage(int p) {
     A.screen = SETTINGS;
     A.page = (p + P_COUNT) % P_COUNT;
     A.pendingFocus = true;
+    A.flowEnd = false;
     A.scroll = 0;
 }
 
@@ -1903,6 +1908,8 @@ void PageAbout() {
 
 const char* kPageSection[P_COUNT] = {nullptr, "display", "graphics", "audio", "controls", "game", nullptr, nullptr, nullptr};
 
+bool g_dirty = true;  // something changed (input, size, a message): the next frame repaints everything
+
 void SettingsScreen() {
     // Navigation.
     FillRect(g.viewL, 52, 248 - g.viewL, 668, Alpha(col::hill, 0.55f));
@@ -1933,6 +1940,7 @@ void SettingsScreen() {
         if (Clicked(0, ny, 248, 38) && !g.consumed) { g.consumed = true; GoPage(items[i].page); }
         ny += 38;
     }
+    A.flowBack = g.focusCount;
     if (Link(L"Back to home", 28, 720 - 48, 15, col::tilt, false)) Go(HOME);
     Icon("back", 12, 720 - 44, 12, col::tilt, 2.4f);
 
@@ -1946,10 +1954,12 @@ void SettingsScreen() {
         const wchar_t* k2 = g_padLast ? L"RB" : L"E";
         float w2 = std::max(24.f, TextWidth(k2, F_DISPLAY_CAPS, 12, 0.06f) + 12);
         float w1 = std::max(24.f, TextWidth(k1, F_DISPLAY_CAPS, 12, 0.06f) + 12);
+        const wchar_t* what = L"Change page";
+        float tw = TextWidth(what, F_BODY_SEMI, 15);
         float kx = kMainX + kMainW, kw;
         Key(k2, kx - w2, 52 + 26 + 22, &kw);
-        Key(k1, kx - w2 - 4 - w1, 52 + 26 + 22, &kw);
-        Text(L"page", F_BODY_SEMI, 12, kx - w2 - 4 - w1 - 12, 52 + 26 + 25, col::dim, RIGHT);
+        Text(what, F_BODY_SEMI, 15, kx - w2 - 10 - tw, 52 + 26 + 23, col::fg);
+        Key(k1, kx - w2 - 10 - tw - 10 - w1, 52 + 26 + 22, &kw);
     }
 
     // Rows (scrolling).
@@ -1972,7 +1982,9 @@ void SettingsScreen() {
     case P_ABOUT: PageAbout(); break;
     }
     EndRows();
-    if (g.focusCount > firstIdx) DefaultFocus(firstIdx);
+    const int rowLast = g.focusCount - 1;
+    const bool hasRows = rowLast >= firstIdx;
+    if (hasRows && !A.flowEnd) DefaultFocus(firstIdx);
     float contentH = g_rowY + A.scroll - kTop;
     float maxScroll = std::max(0.f, contentH - (kBottom - kTop));
     // Keep the focused row visible; the wheel scrolls (it never changes a value).
@@ -1983,6 +1995,8 @@ void SettingsScreen() {
                 if (ry < A.scroll) A.scroll = ry;
                 if (ry + rh > A.scroll + (kBottom - kTop)) A.scroll = ry + rh - (kBottom - kTop);
             }
+    // About is text with one button under it (not a row): show the button when it has the focus.
+    if (g.focusVisible && A.page == P_ABOUT && hasRows && g.focus == rowLast && !g.in.wheel) A.scroll = maxScroll;
     if (g.in.wheel != 0 && g.mx > 248) A.scroll -= g.in.wheel * 60;
     A.scroll = std::max(0.f, std::min(maxScroll, A.scroll));
     if (maxScroll > 0) {
@@ -1995,15 +2009,31 @@ void SettingsScreen() {
     float fy = 720 - 26 - 44, bw;
     float doneW = TextWidth(L"DONE", F_DISPLAY, 17, 0.12f) + 52;
     float doneX = 1280 - 56 - doneW;
+    int resetIdx = -1;
     if (kPageSection[A.page]) {
+        resetIdx = g.focusCount;
         if (Link(L"Reset this page", doneX - 24, fy + 10, 15, col::tilt, false, nullptr, RIGHT)) {
             Settings_ResetSection(kPageSection[A.page]);
             if (A.page == P_LANGUAGE) Settings_Reset("game.language");
             Toast(L"Back to the defaults for this page.");
         }
     }
+    const int doneIdx = g.focusCount;
     if (Button2(L"Done", doneX, fy, &bw)) Go(HOME);
-    Text(L"Changes save to settings.ini as you make them.", F_BODY, 13, kMainX, fy + 13, col::dim);
+    Text(L"Changes save to settings.ini as you make them.", F_BODY, 13, kMainX, fy + 3, col::dim);
+    Text(std::wstring(L"\u2193  Next: ") + (A.page + 1 < P_COUNT ? titles[A.page + 1] : L"Back to home"), F_BODY_SEMI, 14,
+         kMainX, fy + 22, col::fg);
+
+    // Up/Down stops on this page (SettingsFlow). Done is left out when there is another stop: B and "Back to home" do
+    // the same, and Down there would only be one more press before the next page.
+    A.flowFirst = hasRows ? firstIdx : resetIdx >= 0 ? resetIdx : doneIdx;
+    A.flowLast = resetIdx >= 0 ? resetIdx : hasRows ? rowLast : doneIdx;
+    A.flowRow = hasRows ? rowLast : A.flowLast;
+    if (A.resetFocus) {
+        DefaultFocus(A.flowEnd ? A.flowRow : A.flowFirst);
+        A.flowEnd = false;
+        g_dirty = true;  // its highlight, and the scroll to it, come with the next frame
+    }
 
     if (g.in.prevTab && !g.consumed) { g.consumed = true; GoPage(A.page - 1); }
     if (g.in.nextTab && !g.consumed) { g.consumed = true; GoPage(A.page + 1); }
@@ -2097,6 +2127,7 @@ bool g_mouseTracked = false;
 // Keyboard and pad presses are queued and handed to the UI one per frame, so presses that arrive during a slow
 // frame stay separate and in order.
 enum Nav { N_UP, N_DN, N_LEFT, N_RIGHT, N_ACCEPT, N_BACK, N_START, N_SETTINGS, N_RESET, N_PREV, N_NEXT };
+const int N_HELD = 0x100;  // a repeat of a key, D-pad or stick still held, not a new press
 std::vector<int> g_nav;
 // After a pad or key press, the mouse must really move (kMouseWake pixels from where it was) before hovering takes the
 // highlight back: an unused mouse or air-mouse remote that drifts by a pixel (seen on a Batocera box, whose pointer is
@@ -2126,7 +2157,51 @@ void ApplyNav(Input& in, int n) {
     }
 }
 
-bool g_dirty = true;  // something changed (input, size, a message): the next frame repaints everything
+// Settings, Up/Down past the ends of a page: on to the next or previous page. A held key stops at the end, and a new
+// press goes on. "Back to home" sits between the last page and the first. True: the page turned.
+bool SettingsFlow(Input& in, bool held) {
+    if (A.screen != SETTINGS || A.flowFirst < 0 || in.up == in.dn) return false;
+    const int f = g.focus, last = P_COUNT - 1;
+    auto turn = [&](int p, bool end) {
+        in.up = in.dn = false;
+        g.focusVisible = true;
+        GoPage(p);
+        A.flowEnd = end;
+        A.pendingFocus = false;
+        A.resetFocus = true;  // this frame already draws the new page
+        return true;
+    };
+    auto stay = [&](int focus) {
+        in.up = in.dn = false;
+        g.focusVisible = true;
+        g.focus = focus;
+        return false;
+    };
+    if (in.dn) {
+        if (f >= A.flowLast) return held ? stay(f) : A.page < last ? turn(A.page + 1, false) : stay(A.flowBack);
+        if (f == A.flowBack) return A.page == last ? turn(0, false) : stay(A.flowFirst);
+        return false;
+    }
+    if (f == A.flowFirst) return held ? stay(f) : A.page > 0 ? turn(A.page - 1, true) : stay(A.flowBack);
+    if (f == A.flowBack) return A.page == last ? stay(A.flowRow) : turn(A.page > 0 ? A.page - 1 : last, true);
+    return false;
+}
+
+// Before each frame: a screen that just opened gets one frame without key input to put its default focus in place;
+// otherwise the next queued press goes in. True: this frame settles the focus.
+bool SettleOrNav(Input& in) {
+    bool settling = A.resetFocus || A.pendingFocus;
+    A.resetFocus = settling;
+    A.pendingFocus = false;
+    if (!settling && !g_nav.empty()) {
+        int n = g_nav.front();
+        g_nav.erase(g_nav.begin());
+        ApplyNav(in, n & ~N_HELD);
+        settling = SettingsFlow(in, (n & N_HELD) != 0);
+    }
+    return settling;
+}
+
 double g_nextFull = 0;
 
 // Screens that change on their own every frame (spinners, timers, a fading toast) repaint fully while they do.
@@ -2183,15 +2258,8 @@ void Render(HWND hw, bool full = true) {
     }
     {
         Input in = g_in;
-        // A screen that just opened gets one frame without key input to put its default focus in place.
         // Applied at frame start, so the rest of the old screen's frame can't take the new screen's focus.
-        bool settling = A.resetFocus || A.pendingFocus;
-        A.resetFocus = settling;
-        A.pendingFocus = false;
-        if (!settling && !g_nav.empty()) {
-            ApplyNav(in, g_nav.front());
-            g_nav.erase(g_nav.begin());
-        }
+        bool settling = SettleOrNav(in);
         Gdiplus::Graphics gr(BB.dc);
         if (!full) {
             Gdiplus::Region clip;
@@ -2285,8 +2353,19 @@ void PollPad(float dt) {
     if (!g_xget) return;
     XINPUT_STATE s{};
     if (g_xget(0, &s) != ERROR_SUCCESS) { g_padPrev = 0; return; }
-    if (!PadFocus()) { g_padPrev = s.Gamepad.wButtons; return; }
-    WORD b = s.Gamepad.wButtons, edge = b & ~g_padPrev;
+    // The stick and the D-pad, with repeat. While another window or a waiting button row has the pad, what is held
+    // counts as seen: it is not a new press afterwards.
+    int dir = 0;
+    short lx = s.Gamepad.sThumbLX, ly = s.Gamepad.sThumbLY;
+    WORD b = s.Gamepad.wButtons;
+    if ((b & XINPUT_GAMEPAD_DPAD_UP) || ly > 16000) dir = 1;
+    else if ((b & XINPUT_GAMEPAD_DPAD_DOWN) || ly < -16000) dir = 2;
+    else if ((b & XINPUT_GAMEPAD_DPAD_LEFT) || lx < -16000) dir = 3;
+    else if ((b & XINPUT_GAMEPAD_DPAD_RIGHT) || lx > 16000) dir = 4;
+    static bool padSeen;
+    if (!padSeen) padSeen = g_padLast = g_dirty = true;  // a pad is there: show its buttons until a key is pressed
+    if (!PadFocus()) { g_padPrev = b; g_stickDir = dir; g_stickRepeat = 0.4f; return; }
+    WORD edge = b & ~g_padPrev;
     g_padPrev = b;
     // Started with --play: Select + Start held here closes the launcher too (the game's: sdk/input.cpp).
     static ULONGLONG exitSince;
@@ -2306,6 +2385,8 @@ void PollPad(float dt) {
     unsigned trigEdge = trig & ~trigPrev;
     trigPrev = trig;
     if (g_cap.on) {
+        g_stickDir = dir;
+        g_stickRepeat = 0.4f;
         if (g_cap.pad) {
             for (auto& n : bind::PadNames())
                 if ((edge | trigEdge) & n.code) {
@@ -2320,10 +2401,6 @@ void PollPad(float dt) {
         return;
     }
     if (edge) g_padLast = true;
-    if (edge & XINPUT_GAMEPAD_DPAD_UP) PushNav(N_UP);
-    if (edge & XINPUT_GAMEPAD_DPAD_DOWN) PushNav(N_DN);
-    if (edge & XINPUT_GAMEPAD_DPAD_LEFT) PushNav(N_LEFT);
-    if (edge & XINPUT_GAMEPAD_DPAD_RIGHT) PushNav(N_RIGHT);
     if (edge & XINPUT_GAMEPAD_A) PushNav(N_ACCEPT);
     if (edge & XINPUT_GAMEPAD_B) PushNav(N_BACK);
     if (edge & XINPUT_GAMEPAD_START) PushNav(N_START);
@@ -2331,22 +2408,19 @@ void PollPad(float dt) {
     if (edge & XINPUT_GAMEPAD_X) PushNav(N_RESET);
     if (edge & XINPUT_GAMEPAD_LEFT_SHOULDER) PushNav(N_PREV);
     if (edge & XINPUT_GAMEPAD_RIGHT_SHOULDER) PushNav(N_NEXT);
-    // The stick works like the D-pad, with repeat.
-    int dir = 0;
-    short lx = s.Gamepad.sThumbLX, ly = s.Gamepad.sThumbLY;
-    if (ly > 16000) dir = 1;
-    else if (ly < -16000) dir = 2;
-    else if (lx < -16000) dir = 3;
-    else if (lx > 16000) dir = 4;
-    if (dir != g_stickDir) { g_stickDir = dir; g_stickRepeat = 0.4f; if (dir) goto fire; }
-    else if (dir && (g_stickRepeat -= dt) <= 0) { g_stickRepeat = 0.12f; goto fire; }
-    return;
-fire:
+    int held = 0;
+    if (dir != g_stickDir) {
+        g_stickDir = dir;
+        g_stickRepeat = 0.4f;
+    } else {
+        if (!dir || (g_stickRepeat -= dt) > 0) return;
+        g_stickRepeat = 0.12f;
+        held = N_HELD;
+    }
+    if (!dir) return;
     g_padLast = true;
-    if (dir == 1) PushNav(N_UP);
-    if (dir == 2) PushNav(N_DN);
-    if (dir == 3) PushNav(N_LEFT);
-    if (dir == 4) PushNav(N_RIGHT);
+    const int navs[] = {N_UP, N_DN, N_LEFT, N_RIGHT};
+    PushNav(navs[dir - 1] | held);
 }
 
 // Per-monitor DPI (Windows 10 1703+), looked up at run time so older systems just get bitmap scaling.
@@ -2497,9 +2571,9 @@ LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         switch (wp) {
-        case VK_UP: PushNav(N_UP); break;
-        case VK_DOWN: PushNav(N_DN); break;
-        case VK_TAB: PushNav(GetKeyState(VK_SHIFT) < 0 ? N_UP : N_DN); break;
+        case VK_UP: PushNav(N_UP | (lp & (1 << 30) ? N_HELD : 0)); break;
+        case VK_DOWN: PushNav(N_DN | (lp & (1 << 30) ? N_HELD : 0)); break;
+        case VK_TAB: PushNav((GetKeyState(VK_SHIFT) < 0 ? N_UP : N_DN) | (lp & (1 << 30) ? N_HELD : 0)); break;
         case VK_LEFT: PushNav(N_LEFT); break;
         case VK_RIGHT: PushNav(N_RIGHT); break;
         case VK_RETURN: case VK_SPACE: PushNav(N_ACCEPT); break;
@@ -2639,22 +2713,29 @@ int LauncherShot(const std::string& which, const std::string& out, int w, int h)
             g_cap.until = Now() + 60;
         }
     }
-    if (const char* e = getenv("NICECRASH_UISHOT_KEY")) WndProc(nullptr, WM_KEYDOWN, strtoul(e, nullptr, 16), 1);
-    for (int i = 0; i < 40; i++) {  // a few frames, so async work (the disc search) can land
+    // Several keys: a comma list, one per frame; an "h" after one means it is still held (a repeat).
+    const char* keys = getenv("NICECRASH_UISHOT_KEY");
+    const bool asPad = getenv("NICECRASH_UISHOT_PAD") != nullptr;  // show the pad's buttons
+    g_padLast = asPad;
+    for (int i = 0; i < 400; i++) {  // a few frames, so async work (the disc search) can land
         Gdiplus::Graphics gr(BB.dc);
-        // The key above reaches the screen as the window's loop hands it over: after the screen's settling frame.
-        Input fin = in;
-        bool settling = A.resetFocus || A.pendingFocus;
-        A.resetFocus = settling;
-        A.pendingFocus = false;
-        if (!settling && !g_nav.empty()) {
-            ApplyNav(fin, g_nav.front());
-            g_nav.erase(g_nav.begin());
+        if (keys && *keys && g_nav.empty() && !A.resetFocus && !A.pendingFocus && i) {
+            char* end;
+            WPARAM k = strtoul(keys, &end, 16);
+            WndProc(nullptr, WM_KEYDOWN, k, *end == 'h' ? 1 | 1 << 30 : 1);
+            if (*end == 'h') end++;
+            keys = *end == ',' ? end + 1 : "";
+            g_padLast = asPad;
         }
+        // The key reaches the screen as the window's loop hands it over: after the screen's settling frame.
+        Input fin = in;
+        SettleOrNav(fin);
         Frame(&gr, w, h, fin);
         if (A.screen == DISC && tasks::DiscScanRunning()) Sleep(100);
-        else if (i > 2) break;
+        else if (i > 2 && !(keys && *keys) && g_nav.empty() && !A.resetFocus && !A.pendingFocus && !g_dirty) break;
+        if (A.screen != DISC) g_dirty = false;
     }
+    printf("page %d, focus %d of %d\n", A.page, g.focus, g.focusCount);
     bool ok = SaveBmp(out);
     Settings_Flush();
     printf("%s %s (fonts: %ls / %ls / %ls)\n", ok ? "saved" : "could not write", out.c_str(), FontName(F_DISPLAY),
