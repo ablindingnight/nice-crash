@@ -210,6 +210,7 @@ static LARGE_INTEGER g_modalSince;  // in Windows' move/size or menu loop since 
 static bool g_holding;              // the menu or the focus pause already holds the game (and counts the time)
 void sdk_input_shutdown();          // sdk/input.cpp: every motor off before the process ends
 static LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
+    sdk_tl("p.proc", (int)msg);
     switch (msg) {
     case WM_KEYUP:  // Print Screen arrives only as a key-up
         if (wp == VK_SNAPSHOT && ShotKey() == VK_SNAPSHOT) g_shotWanted = true;
@@ -494,16 +495,25 @@ static void ApplyWindowMode(bool windowed) {
 bool g_quietWait;
 static DWORD g_pumpAt;
 const DWORD kQuietMs = 250;
-extern "C" bool sdk_vi_quiet_wine() {
+bool sdk_vi_wine() {
     static const bool wine = WineVersion() != nullptr;
     return wine;
+}
+// On Windows too (NVIDIA, 2026-12-15): while the driver was busy with a picture for 130 ms, a 1 ms wait that also
+// looked at the window's messages took as long. NICECRASH_LOUDWAIT=1 (testing): as it was, Wine only.
+extern "C" bool sdk_vi_quiet() {
+    static const bool quiet = sdk_vi_wine() || !getenv("NICECRASH_LOUDWAIT");
+    return quiet;
 }
 static void Pump() {
     g_pumpAt = GetTickCount();
     MSG m;
+    sdk_tl("p.peek", 0);
     while (PeekMessageA(&m, nullptr, 0, 0, PM_REMOVE)) {
+        sdk_tl("p.msg", (int)m.message);
         TranslateMessage(&m);
         DispatchMessageA(&m);
+        sdk_tl("p.peek", 1);
     }
 }
 
@@ -853,7 +863,13 @@ void sdk_vi_poll() {
         g_hPoll.add(PaceMs(g_paceDue, now.QuadPart));
     }
     if (since > 4 * frame) sdk_ax_skipped((int)(since / frame) - 1);  // dropped retraces: no sound owed for them
-    g_last.QuadPart = since > 4 * frame ? now.QuadPart : g_last.QuadPart + (LONGLONG)frame;
+    // Dropped retraces leave the schedule where it was: starting it again from now lost the part of a retrace that had
+    // passed, up to 16 ms of sound that nothing made up (small skips after every load, 2026-12-15).
+    // NICECRASH_OLDSTALL=1 (testing): as it was.
+    static const bool oldStall = getenv("NICECRASH_OLDSTALL") != nullptr;
+    if (since <= 4 * frame) g_last.QuadPart += (LONGLONG)frame;
+    else if (oldStall) g_last.QuadPart = now.QuadPart;
+    else g_last.QuadPart += (LONGLONG)((int)(since / frame) * frame);
     // The retrace can land on any game thread (whichever holds the Wii CPU), but only the window's thread receives its
     // messages: pumping, the focus pause and the menu wait for that thread's next retrace. (A pause entered on another
     // thread could never end: the window thread, blocked on the CPU, would stop answering and Windows would ghost it.)
@@ -1000,7 +1016,7 @@ static HANDLE RetraceTimer() {
 typedef LONG(NTAPI* DelayFn)(BOOLEAN, LARGE_INTEGER*);
 static DelayFn WineDelay() {
     static DelayFn f = [] {
-        if (!sdk_vi_quiet_wine() || getenv("NICECRASH_WINETIMER")) return (DelayFn) nullptr;
+        if (!WineVersion() || getenv("NICECRASH_WINETIMER")) return (DelayFn) nullptr;
         return (DelayFn)(void*)GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtDelayExecution");
     }();
     return f;

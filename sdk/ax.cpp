@@ -230,7 +230,10 @@ const int kSkipEvery = 128;
 // 42 ms in a 60 s race on the Batocera laptop). So the least slack of each half second is measured, and what is
 // above kSlack is dropped the same gradual way. NICECRASH_AXSLACK=<ms> changes the margin (-1: off).
 int kSlack = kRate * 16 / 1000;
-long long g_minSlack = LLONG_MAX, g_dropLeft;
+// The other way round, a slack under kLeast (a load, or a card a little faster than the clock) is built up again by
+// playing one frame in kSkipEvery twice, before it runs out. Nothing did that before: each skip had to come first.
+int kLeast = kRate * 6 / 1000;
+long long g_minSlack = LLONG_MAX, g_dropLeft, g_addLeft;
 DWORD g_slackAt;
 bool g_trimming;
 int g_trims;
@@ -299,12 +302,14 @@ bool Fill(WAVEHDR* h) {  // false: the device no longer takes buffers
         g_rd = g_wr - kLow;
         queued = kLow;
     }
+    static const bool oldStall = getenv("NICECRASH_OLDSTALL") != nullptr;  // testing (sdk/vi.cpp)
     if (kSlack >= 0) {
         if (queued - kBuf < g_minSlack) g_minSlack = queued - kBuf;
         DWORD now = GetTickCount();
         if (!g_slackAt) g_slackAt = now;
         if (now - g_slackAt >= 500) {
             g_dropLeft = g_minSlack > kSlack ? g_minSlack - kSlack : 0;
+            g_addLeft = !oldStall && g_minSlack < kLeast ? std::min<long long>(kLeast + kRate * 2 / 1000 - g_minSlack, kSlack) : 0;
             g_minSlack = LLONG_MAX;
             g_slackAt = now;
         }
@@ -332,9 +337,13 @@ bool Fill(WAVEHDR* h) {  // false: the device no longer takes buffers
                 l += (int)((long long)(g_ring[b * 2] - l) * g_frac >> 16);
                 r += (int)((long long)(g_ring[b * 2 + 1] - r) * g_frac >> 16);
             }
-            g_frac += g_step;
-            g_rd += g_frac >> 16;
-            g_frac &= 0xFFFF;
+            if (g_addLeft > 0 && i % kSkipEvery == kSkipEvery / 2) {  // play this one again
+                g_addLeft--;
+            } else {
+                g_frac += g_step;
+                g_rd += g_frac >> 16;
+                g_frac &= 0xFFFF;
+            }
         } else {  // underrun: the game made no sound yet (it stalls while loading)
             missing++;
         }
@@ -864,7 +873,20 @@ void sdk_ax_pump(int due) {
     }
 }
 // The video skipped `n` overdue retraces (a long stall): those were never delivered, so their sound is not owed again.
-void sdk_ax_skipped(int n) { g_ahead = n >= g_ahead ? 0 : g_ahead - n; }
+// Without a pump (the game itself was busy), the sound that ran out meanwhile is gone, but the queue is filled up to
+// its usual slack again: otherwise the next short wait would be a skip too.
+void sdk_ax_skipped(int n) {
+    int owed = n - g_ahead;
+    g_ahead = n >= g_ahead ? 0 : g_ahead - n;
+    static const bool oldStall = getenv("NICECRASH_OLDSTALL") != nullptr;  // testing (sdk/vi.cpp)
+    while (!oldStall && g_outOn && owed-- > 0) {
+        EnterCriticalSection(&g_cs);
+        const bool low = g_wr - g_rd < kBuf + kSlack;
+        LeaveCriticalSection(&g_cs);
+        if (!low) break;
+        Tick();
+    }
+}
 static void Tick() {
     OpenOutput();
     g_ticks++;
