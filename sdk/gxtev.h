@@ -1,5 +1,6 @@
 // GX TEV emulation with generated GLSL programs (sdk/gxtev.cpp).
 #pragma once
+#include <cstdint>
 #include "sdk.h"
 
 // Binds the program for the current TEV state. texOk[m]: texture map m is bound on texture unit m. Returns false
@@ -15,6 +16,12 @@ void gxt_color1(const u8 c[4]);
 void gxt_draw_arrays(unsigned mode, const void* base, int stride, int n, int nTex, const unsigned* idx = nullptr,
                      int nIdx = 0);
 void gxt_arrays_reset();  // leaves the vertex arrays off (other code draws next)
+// The last indexed gxt_draw_arrays went to the streaming ring at these byte offsets (false: not streamed). They stay
+// there until the ring comes round again, so the same triangles can be drawn again without copying them.
+bool gxt_last_stream(intptr_t* vAt, intptr_t* iAt);
+void gxt_redraw_stream(unsigned mode, intptr_t vAt, intptr_t iAt, int stride, int n, int nTex, int nIdx);
+const unsigned char* gxt_ring_vertices();  // the mapped rings (write-combined memory: slow to read; checks only)
+const unsigned char* gxt_ring_indices();
 // GPU transform and lighting (sdk/gxvertex.inc): gxt_gpu_probe returns the palette size in vec4s (0 = unavailable);
 // gxt_want_gpu picks the vertex program gxt_begin binds next; gxt_bound_gpu says whether it bound that kind.
 int gxt_gpu_probe();

@@ -417,7 +417,15 @@ static std::string ProfName(HANDLE proc, DWORD64 pc) {
     std::string name = SymFromAddr(proc, pc, &disp, si) ? si->Name : "?";
     IMAGEHLP_MODULE64 mi{};
     mi.SizeOfStruct = sizeof mi;
-    if (SymGetModuleInfo64(proc, pc, &mi)) name = std::string(mi.ModuleName) + "!" + name;
+    if (SymGetModuleInfo64(proc, pc, &mi)) {
+        // Code of the exe without a symbol in the .pdb: its address (RVA, to 256 bytes), to look up in the link map.
+        if (name == "?" && (HMODULE)(uintptr_t)mi.BaseOfImage == GetModuleHandleA(nullptr)) {
+            char at[24];
+            snprintf(at, sizeof at, "?rva_%06llx", (unsigned long long)((pc - mi.BaseOfImage) & ~0xFFull));
+            name = at;
+        }
+        name = std::string(mi.ModuleName) + "!" + name;
+    }
     return name.size() > 110 ? name.substr(0, 110) : name;
 }
 static DWORD WINAPI Profiler(void*) {

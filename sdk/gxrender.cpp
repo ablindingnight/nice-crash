@@ -8,6 +8,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <GL/gl.h>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -1063,30 +1064,256 @@ static void ReadDrawRegs(DrawRegs& d) {
     memcpy(d.tev, g_gx.tevReg, 32);
     memcpy(d.tev + 8, g_gx.tevKonst, 32);
 }
+// NICECRASH_BREAKLOG=1: which registers end draw batches (per changed register, every 600 display frames).
+static const bool g_breakLog = getenv("NICECRASH_BREAKLOG") != nullptr;
+static unsigned g_breakHist[160], g_breakOther[4];  // [0..127] BP list slots, 128.. TEV reg/konst; other: unknown, window
+static void BreakLogDump() {
+    static u8 list[128];
+    static int n;
+    if (!n) {
+        auto add = [](int a, int b) { for (int r = a; r <= b; r++) list[n++] = (u8)r; };
+        add(0x00, 0x00); add(0x06, 0x0E); add(0x10, 0x1F); add(0x20, 0x21); add(0x25, 0x2F); add(0x40, 0x43);
+        add(0x80, 0x83); add(0x88, 0x8B); add(0x94, 0x9B); add(0xA0, 0xA3); add(0xA8, 0xAB); add(0xB4, 0xBB);
+        add(0xC0, 0xDF); add(0xEE, 0xF3); add(0xF6, 0xFD);
+    }
+    fprintf(stderr, "[break] frame %d: gl state unknown %u, no batch %u, window %u; changed registers:", g_frameNo,
+            g_breakOther[0], g_breakOther[1], g_breakOther[2]);
+    for (int k = 0; k < 24; k++) {
+        int best = -1;
+        for (int i = 0; i < 160; i++)
+            if (g_breakHist[i] && (best < 0 || g_breakHist[i] > g_breakHist[best])) best = i;
+        if (best < 0) break;
+        if (best < 128) fprintf(stderr, " bp%02x:%u", best < n ? list[best] : 0xFF, g_breakHist[best]);
+        else fprintf(stderr, " %s%d:%u", best < 136 ? "tevreg" : "konst", (best - 128) & 7, g_breakHist[best]);
+        g_breakHist[best] = 0;
+    }
+    fprintf(stderr, "\n");
+    memset(g_breakHist, 0, sizeof g_breakHist);
+    memset(g_breakOther, 0, sizeof g_breakOther);
+}
 static bool SameDrawRegs() {
     DrawRegs now;
     ReadDrawRegs(now);
     if (!memcmp(&now, &g_drawRegs, sizeof now)) return true;
+    if (g_breakLog) {
+        for (int i = 0; i < 128; i++) g_breakHist[i] += now.bp[i] != g_drawRegs.bp[i];
+        for (int i = 0; i < 16; i++) g_breakHist[128 + i] += now.tev[i] != g_drawRegs.tev[i];
+    }
     g_drawRegs = now;
     return false;
 }
+
+// NICECRASH_GPUTIME=1: GPU timestamps at the EFB copies and the presentation; every 300 display copies, the GPU time
+// between consecutive marks (the time from one to the next on the GPU's clock, so idle gaps count when the GPU waits
+// for commands), per display copy.
+namespace gputime {
+const bool g_on = getenv("NICECRASH_GPUTIME") != nullptr;
+typedef void(APIENTRY* GenQ_t)(GLsizei, GLuint*);
+typedef void(APIENTRY* QCounter_t)(GLuint, GLenum);
+typedef void(APIENTRY* GetQi_t)(GLuint, GLenum, GLint*);
+typedef void(APIENTRY* GetQu64_t)(GLuint, GLenum, unsigned long long*);
+GenQ_t genQ;
+QCounter_t counter;
+GetQi_t getQi;
+GetQu64_t getQu64;
+struct Mark { GLuint q; std::string label; };
+std::vector<Mark> g_pending;  // in issue order
+std::vector<GLuint> g_free;
+std::string g_lastLabel;
+unsigned long long g_lastT;
+std::unordered_map<std::string, std::pair<double, unsigned>> g_sum;  // "from -> to": ms, count
+unsigned g_frames;
+void Collect() {
+    size_t done = 0;
+    for (; done < g_pending.size(); done++) {
+        GLint avail = 0;
+        getQi(g_pending[done].q, 0x8867 /* GL_QUERY_RESULT_AVAILABLE */, &avail);
+        if (!avail) break;
+        unsigned long long t = 0;
+        getQu64(g_pending[done].q, 0x8866 /* GL_QUERY_RESULT */, &t);
+        if (g_lastT) {
+            static const bool perBatch = getenv("NICECRASH_GPUTIME")[0] == '2';
+            auto& e = g_sum[perBatch ? g_pending[done].label : g_lastLabel + " -> " + g_pending[done].label];
+            e.first += (t - g_lastT) / 1e6;
+            e.second++;
+        }
+        g_lastT = t;
+        g_lastLabel = g_pending[done].label;
+        g_free.push_back(g_pending[done].q);
+    }
+    g_pending.erase(g_pending.begin(), g_pending.begin() + (ptrdiff_t)done);
+}
+void MarkAt(const std::string& label) {
+    if (!g_on) return;
+    if (!genQ) {
+        genQ = (GenQ_t)(void*)wglGetProcAddress("glGenQueries");
+        counter = (QCounter_t)(void*)wglGetProcAddress("glQueryCounter");
+        getQi = (GetQi_t)(void*)wglGetProcAddress("glGetQueryObjectiv");
+        getQu64 = (GetQu64_t)(void*)wglGetProcAddress("glGetQueryObjectui64v");
+        if (!genQ || !counter || !getQi || !getQu64) {
+            fprintf(stderr, "[gputime] no timer queries\n");
+            genQ = nullptr;
+            return;
+        }
+    }
+    if (!counter) return;
+    if (g_pending.size() > 32) Collect();
+    GLuint q;
+    if (g_free.empty()) genQ(1, &q);
+    else q = g_free.back(), g_free.pop_back();
+    counter(q, 0x8E28 /* GL_TIMESTAMP */);
+    g_pending.push_back({q, label});
+}
+void FrameDone() {
+    if (!g_on || ++g_frames < 300) return;
+    std::vector<std::pair<double, std::string>> rows;
+    double total = 0;
+    for (auto& kv : g_sum) {
+        rows.push_back({kv.second.first / g_frames, kv.first + " (x" + std::to_string(kv.second.second / g_frames) + ")"});
+        total += kv.second.first / g_frames;
+    }
+    std::sort(rows.rbegin(), rows.rend());
+    fprintf(stderr, "[gputime] per display copy: %.2f ms in all\n", total);
+    static const int nRows = getenv("NICECRASH_GPUTIME")[0] == '2' ? 40 : 14;
+    for (size_t i = 0; i < rows.size() && (int)i < nRows; i++) fprintf(stderr, "[gputime]   %6.2f ms  %s\n", rows[i].first, rows[i].second.c_str());
+    g_sum.clear();
+    g_frames = 0;
+}
+void BatchMark() {
+    static const bool perBatch = g_on && getenv("NICECRASH_GPUTIME")[0] == '2';
+    if (!perBatch) return;
+    char b[96];
+    u32 o = g_gx.bp[0x28];
+    int m = o & 7;
+    snprintf(b, sizeof b, "batch img %06x blend %06x z %02x", (o >> 6) & 1 ? g_gx.bp[(m < 4 ? 0x94 : 0xB4) + (m & 3)] & 0xFFFFFF : 0,
+             g_gx.bp[0x41] & 0xFFFFFF, g_gx.bp[0x40] & 0x1F);
+    MarkAt(b);
+}
+}  // namespace gputime
+void gxr_gpu_mark(const char* label) { gputime::MarkAt(label); }
+
+// ---- Repeated batches (CPU vertex path) ----
+// The game draws many models twice in a row with only the alpha compare and the depth write changed in between
+// (SetAlphaPassState: the two passes of alpha-tested ground pieces and trees, ~900 a race frame). Those BP registers
+// end the batch, but the second batch's vertices come out exactly as the first's: the same vertex bytes, formats and
+// arrays (no CP write), the same matrices and lights (no XF write), the same vertex-program inputs. So each batch's
+// draws are recorded, and a batch whose draws match the previous batch's one for one skips the vertex work and draws
+// the previous batch's vertices and indices again from the streaming ring. When a draw stops matching, the matched
+// part is still in g_batch (nothing has written there since) and is taken up again. NICECRASH_NOREPEAT=1: off;
+// NICECRASH_REPEATCHECK=1: computes every repeated batch anyway and compares it with the ring's copy.
+namespace rep {
+struct Draw {
+    u32 key;  // prim, vat, vertex-program inputs, stride
+    int count;
+    size_t off, bytes;  // the draw's vertex bytes in Batch::data
+    size_t vEnd, iEnd;  // the batch's vertices and indices after this draw
+};
+struct Batch {
+    std::vector<Draw> d;
+    std::vector<u8> data;
+    u32 cp, xf, xfs;
+    bool ok = true;  // every draw a CPU-path triangle draw, with the same CP and XF state
+    intptr_t vAt = -1, iAt = -1;  // in the streaming ring, once drawn
+    int stride, nTex;
+    size_t nV, nI;
+    void Clear() {
+        d.clear();
+        data.clear();
+        ok = true;
+        vAt = iAt = -1;
+    }
+};
+Batch g_cur, g_prev;
+int g_matched = -1;  // draws of g_prev the current batch has matched so far (it has none of its own yet); -1 = not
+const bool g_off = getenv("NICECRASH_NOREPEAT") != nullptr;
+const bool g_check = getenv("NICECRASH_REPEATCHECK") != nullptr;
+unsigned g_nRepeat, g_nRepeatV;  // per display frame (NICECRASH_FRAMETIME)
+int VertexBytes(int vat) {
+    static u32 ver[8];
+    static int size[8];
+    if (ver[vat] != g_cpVer) {
+        ver[vat] = g_cpVer;
+        size[vat] = gxr_vertex_size(vat);
+    }
+    return size[vat];
+}
+// The current batch takes up the first k draws of g_prev, whose vertices and indices are still in g_batch.
+void TakePrefix(int k) {
+    g_cur.Clear();
+    g_cur.cp = g_prev.cp, g_cur.xf = g_prev.xf, g_cur.xfs = g_prev.xfs;
+    if (k > 0) {
+        const Draw& last = g_prev.d[k - 1];
+        g_cur.d.assign(g_prev.d.begin(), g_prev.d.begin() + k);
+        g_cur.data.assign(g_prev.data.begin(), g_prev.data.begin() + (ptrdiff_t)(last.off + last.bytes));
+        g_batchN = last.vEnd;
+        g_batch.n = g_batchN * g_prev.stride;
+        g_batchIdx.n = last.iEnd;
+    }
+    g_matched = -1;
+}
+}  // namespace rep
 
 namespace fastv { void vpool_drain(); }  // gxvertex.inc: the vertex workers' pending draws, finished
 static void DrawGpuBatch();  // after gxvertex.inc
 void gxr_flush_batch() {
     fastv::vpool_drain();
     g_reuse++;
+    if (rep::g_matched > 0 && !rep::g_check) {
+        if (rep::g_matched == (int)rep::g_prev.d.size()) {  // all of it: the previous batch's triangles again
+            rep::g_matched = -1;
+            rep::g_cur.Clear();
+            port_trace("draw", (unsigned)rep::g_prev.nV, (unsigned)rep::g_prev.nI);
+            g_nFlush++;
+            rep::g_nRepeat++;
+            rep::g_nRepeatV += (unsigned)rep::g_prev.nV;
+            SecTimer st(0);
+            gxt_redraw_stream(GL_TRIANGLES, rep::g_prev.vAt, rep::g_prev.iAt, rep::g_prev.stride, (int)rep::g_prev.nV,
+                              rep::g_prev.nTex, (int)rep::g_prev.nI);
+            gputime::BatchMark();
+            return;
+        }
+        rep::TakePrefix(rep::g_matched);  // the batch ended part way: draw the matched part as a batch of its own
+    }
+    if (rep::g_check && rep::g_matched == (int)rep::g_prev.d.size() && rep::g_matched > 0 && g_batchN == rep::g_prev.nV &&
+        g_batchIdx.n == rep::g_prev.nI) {
+        static unsigned long long same, diff;
+        const size_t vb = g_batchN * rep::g_prev.stride;
+        bool eq = !memcmp(g_batch.p, gxt_ring_vertices() + rep::g_prev.vAt, vb) &&
+                  !memcmp(g_batchIdx.p, gxt_ring_indices() + rep::g_prev.iAt, g_batchIdx.n * 4);
+        (eq ? same : diff)++;
+        if (!eq && diff <= 10) fprintf(stderr, "[repeat] frame %d: a repeated batch came out different (%zu vertices)\n", g_frameNo, g_batchN);
+        static int at;
+        if (g_frameNo / 600 != at) {
+            at = g_frameNo / 600;
+            fprintf(stderr, "[repeat] frame %d: %llu repeated batches the same, %llu different\n", g_frameNo, same, diff);
+        }
+    }
+    rep::g_matched = -1;
     if (!g_batchN) {
         if (g_bGpu) DrawGpuBatch();  // empties the palette
+        rep::g_cur.Clear();
         return;
     }
     port_trace("draw", (unsigned)g_batchN, (unsigned)g_batchIdx.n);
     g_nFlush++;
+    bool streamed = false;
     if (g_bGpu) DrawGpuBatch();
     else if (g_batchIdx.n) {
         SecTimer st(0);
         gxt_draw_arrays(GL_TRIANGLES, g_batch.p, BvStride(g_bNTex), (int)g_batchN, g_bNTex, g_batchIdx.p, (int)g_batchIdx.n);
+        streamed = gxt_last_stream(&rep::g_cur.vAt, &rep::g_cur.iAt);
     }
+    // NICECRASH_GPUTIME=2: a mark after each batch, named by its stage-0 texture, blend and depth mode (the segment
+    // that ends at it is mostly this batch's GPU time when the GPU is the limit).
+    gputime::BatchMark();
+    // This batch is the one the next may repeat.
+    std::swap(rep::g_prev, rep::g_cur);
+    rep::g_prev.ok = rep::g_prev.ok && streamed && !rep::g_prev.d.empty();
+    rep::g_prev.stride = BvStride(g_bNTex);
+    rep::g_prev.nTex = g_bNTex;
+    rep::g_prev.nV = g_batchN;
+    rep::g_prev.nI = g_batchIdx.n;
+    rep::g_cur.Clear();
     g_batch.n = 0;
     g_batchN = 0;
     g_batchIdx.n = 0;
@@ -1335,6 +1562,7 @@ void gxr_draw(int prim, int vat, int count, const u8* data) {
             g_checkNow = true;
         }
     }
+    if (g_breakLog && g_stateDirty) g_breakOther[g_glUnknown ? 0 : !g_batchValid ? 1 : !sameWindow ? 2 : 3]++;
     // Lines and points take the CPU path (their own arrays): a GPU batch's program is set up again for them.
     if (g_bGpu && !triKind) g_stateDirty = g_glUnknown = true;
   setUp:
@@ -1483,6 +1711,43 @@ void gxr_draw(int prim, int vat, int count, const u8* data) {
     bool tri = kind <= 4;
     static std::vector<u8> lineV;
     SecTimer stVtx(2);
+    // Repeated batches (rep, above): this draw against the previous batch's draw at the same place.
+    const bool repOk = !rep::g_off && tri && !g_bGpu && !refPath;
+    const u32 repKey = (u32)(prim & 0xF8) | (u32)vat | (u32)tev << 8 | (u32)texOn << 9 | (u32)texCoord << 10 |
+                       (u32)g_bNTex << 13 | (u32)BvStride(g_bNTex) << 17;
+    const size_t repBytes = repOk ? (size_t)count * rep::VertexBytes(vat) : 0;
+    if (repOk && rep::g_matched < 0 && g_batchN == 0 && rep::g_cur.d.empty() && rep::g_prev.ok &&
+        rep::g_prev.cp == g_cpVer && rep::g_prev.xf == g_xfVer && rep::g_prev.xfs == g_xfSetVer)
+        rep::g_matched = 0;  // a new batch, with the previous one still drawable again
+    if (rep::g_matched >= 0) {
+        const int k = rep::g_matched;
+        const rep::Draw* d = k < (int)rep::g_prev.d.size() ? &rep::g_prev.d[k] : nullptr;
+        if (repOk && d && d->key == repKey && d->count == count && d->bytes == repBytes && g_cpVer == rep::g_prev.cp &&
+            g_xfVer == rep::g_prev.xf && g_xfSetVer == rep::g_prev.xfs &&
+            !memcmp(rep::g_prev.data.data() + d->off, data, repBytes)) {
+            rep::g_matched++;
+            g_nVtx += count;
+            if (!rep::g_check) return;  // the previous batch's vertices stand for this draw's
+        } else if (rep::g_check) {
+            if (k > 0) {  // what TakePrefix would keep, against what was computed for those draws now
+                const rep::Draw& last = rep::g_prev.d[k - 1];
+                static unsigned long long same, diff;
+                bool eq = g_batchN == last.vEnd && g_batchIdx.n == last.iEnd &&
+                          !memcmp(g_batch.p, gxt_ring_vertices() + rep::g_prev.vAt, last.vEnd * rep::g_prev.stride) &&
+                          !memcmp(g_batchIdx.p, gxt_ring_indices() + rep::g_prev.iAt, last.iEnd * 4);
+                (eq ? same : diff)++;
+                if (!eq && diff <= 10) fprintf(stderr, "[repeat] frame %d: a partly repeated batch came out different\n", g_frameNo);
+                static int at;
+                if (g_frameNo / 600 != at) {
+                    at = g_frameNo / 600;
+                    fprintf(stderr, "[repeat] frame %d: %llu partly repeated batches the same, %llu different\n", g_frameNo, same, diff);
+                }
+            }
+            rep::g_matched = -1;  // the batch was computed all along
+        } else {
+            rep::TakePrefix(k);  // no longer the same: carry on from the matched part
+        }
+    }
     if (g_bGpu) fastv::GpuPrepare(vat, count, data, tev, texOn, texCoord, g_bNTex);  // may end the batch
     g_bStride = g_bGpu ? fastv::GvStride(g_bNTex) : BvStride(g_bNTex);
     const int stride = g_bStride;
@@ -1640,6 +1905,16 @@ void gxr_draw(int prim, int vat, int count, const u8* data) {
         gxt_draw_arrays(kLine[kind - 5], bvBytes, stride, count, g_bNTex);
         break;
     }
+    }
+    if (tri) {  // the draw as the next batch may repeat it
+        rep::Batch& b = rep::g_cur;
+        if (b.d.empty()) b.cp = g_cpVer, b.xf = g_xfVer, b.xfs = g_xfSetVer;
+        if (!repOk || b.cp != g_cpVer || b.xf != g_xfVer || b.xfs != g_xfSetVer) b.ok = false;
+        if (b.ok) {
+            rep::Draw d{repKey, count, b.data.size(), repBytes, g_batchN, g_batchIdx.n};
+            b.data.insert(b.data.end(), data, data + repBytes);
+            b.d.push_back(d);
+        }
     }
     if (g_batchN > 60000) gxr_flush_batch();
 }
@@ -2051,7 +2326,21 @@ static void CopyImpl(u32 bp52);
 void gxr_copy(u32 bp52) {
     sdk_tl("r.copy", (int)(bp52 & 0xFFFFFF));
     SecTimer st(4);
+    std::string what;
+    if (gputime::g_on) {
+        u32 sz = g_gx.bp[0x4A];
+        char b[64];
+        snprintf(b, sizeof b, "%s %dx%d%s", (bp52 >> 14) & 1 ? "display copy" : "copy", (int)(sz & 0x3FF) + 1,
+                 (int)((sz >> 10) & 0x3FF) + 1, (bp52 >> 11) & 1 ? " clear" : "");
+        what = b;
+        gxr_end_batch();
+        gputime::MarkAt("draws before " + what);
+    }
     CopyImpl(bp52);
+    if (gputime::g_on) {
+        gputime::MarkAt(what);
+        if ((bp52 >> 14) & 1) gputime::FrameDone();
+    }
     sdk_tl("r.copied", 0);
 }
 static void CopyImpl(u32 bp52) {
@@ -2203,7 +2492,9 @@ static void CopyImpl(u32 bp52) {
             static const bool each = NC_ENV("NICECRASH_FRAMETIME")[0] == '2';  // =2: one line per frame
             if (each) fprintf(stderr, "[ft1] retrace %u work %.1f\n", sdk_vi_retrace_count(), d);
             if (++n == 120) {
-                fprintf(stderr, "[ft] per frame: %u draws, %u state applies, %u GL batches\n", dr / n, ap / n, fl / n);
+                fprintf(stderr, "[ft] per frame: %u draws, %u state applies, %u GL batches (%u of them repeats, %u vertices)\n",
+                        dr / n, ap / n, fl / n, rep::g_nRepeat / n, rep::g_nRepeatV / n);
+                rep::g_nRepeat = rep::g_nRepeatV = 0;
                 fprintf(stderr, "[ft] rendering %.2f million CPU cycles per frame, %u vertices, %u computed\n", (g_gxCycles - gxc) / 1e6 / n, vx / n, vn / n);
                 fprintf(stderr, "[ft] textures per frame: %u bound, %u checksummed (%zu KB), %u decoded+uploaded (%zu KB)\n",
                         g_nTexBind / n, g_nTexSum / n, g_texSumBytes / n / 1024, g_nTexUp / n, g_texUpBytes / n / 1024);
@@ -2261,6 +2552,7 @@ static void CopyImpl(u32 bp52) {
             sdk_vi_present_now();
         }
         g_frameNo++;
+        if (g_breakLog && g_frameNo % 600 == 0) BreakLogDump();
     }
     if (clear) {
         xfb_bind_efb(ww, wh);
