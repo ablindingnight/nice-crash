@@ -1496,8 +1496,8 @@ void PageGraphics() {
     SegRow(L"Anti-aliasing", "graphics.msaa", {{"0", L"Off"}, {"2", L"2\u00D7"}, {"4", L"4\u00D7"}, {"8", L"8\u00D7"}},
            L"Smooths jagged edges. Higher costs more GPU time.");
     SegRow(L"Texture filtering", "graphics.texture_filter",
-           {{"game", L"Game"}, {"bilinear", L"Bilinear"}, {"trilinear", L"Trilinear"}, {"aniso4", L"Aniso 4\u00D7"}, {"aniso16", L"Aniso 16\u00D7"}},
-           L"Game keeps the original. The others sharpen angled textures.");
+           {{"game", L"Game"}, {"bilinear", L"Bilinear"}, {"trilinear", L"Trilinear"}, {"aniso4", L"4\u00D7"}, {"aniso16", L"16\u00D7"}},
+           L"4\u00D7 and 16\u00D7 (anisotropic) keep the ground ahead sharp; 4\u00D7 is faster. Game keeps the original.");
     SegRow(L"Menu and HUD art", "graphics.ui_filter", {{"game", L"Game"}, {"smooth", L"Smooth"}, {"sharp", L"Sharp"}},
            L"Menus, HUD and text upscaled live for big windows. Sharp keeps text and outlines crisp.");
     ToggleRow(L"Sharpen videos", "graphics.video_sharpen",
