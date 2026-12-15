@@ -1,0 +1,24 @@
+@@@ locale.cpp | PORT-ONLY (not for the decomp), the disc's other languages (sdk/language.cpp): the archive loaded for "usenglish.res" is the player's choice
+<<<
+void UnloadCurrentLanguage(void) {
+    if (s_lang.cur >= 0 && s_lang.cur < sizeof(gLanguages) / sizeof(gLanguages[0])) {
+        fn_8012BF24(gLanguages[s_lang.cur].res);
+===
+const char* port_language_res(const char* usaRes);
+
+void UnloadCurrentLanguage(void) {
+    if (s_lang.cur >= 0 && s_lang.cur < sizeof(gLanguages) / sizeof(gLanguages[0])) {
+        fn_8012BF24(port_language_res(gLanguages[s_lang.cur].res));
+>>>
+@@@ locale.cpp | (same): the name queued and waited for at start-up
+<<<
+const char* GetLanguageResName(void) { return gLanguages[gLanguageIndex].res; }
+===
+const char* GetLanguageResName(void) { return port_language_res(gLanguages[gLanguageIndex].res); }
+>>>
+@@@ locale.cpp | (same): the archive lang.lng comes from
+<<<
+        LoadResourceSetNow(gLanguages[lang].res);
+===
+        LoadResourceSetNow(port_language_res(gLanguages[lang].res));
+>>>

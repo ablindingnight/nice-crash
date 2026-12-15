@@ -14,8 +14,8 @@ Bring your own disc: **no game files are included**. Everything is read from you
 - your own **Excite Truck disc** (USA REXE01, Europe REXP01 or Japan REXJ01), dumped from your Wii to a disc image (`.iso`, `.rvz`, `.wbfs`,
   `.wia`, `.gcz`, `.ciso`) or extracted with Dolphin (right-click the game > Properties > Filesystem > Extract Entire Disc).
   A plain `.nkit.iso` works too; if the launcher says an NKit image can't be read, convert it with Dolphin
-  (right-click the game > Convert File > ISO or RVZ) and pick that file. On every disc the game's text is in English
-  for now;
+  (right-click the game > Convert File > ISO or RVZ) and pick that file. The game's text comes from your disc: a USA disc has
+  English; European and Japanese discs also have French, German, Italian, Spanish and Japanese (Language page);
 - Windows 10 or 11 (64-bit) with any graphics card or laptop graphics from the last ten years (OpenGL 3.0),
   or Linux through Wine or Proton, including Batocera ([Nice Crash on Batocera](docs/BATOCERA.md));
 - about 1 GB of free disk space;

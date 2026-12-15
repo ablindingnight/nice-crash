@@ -23,7 +23,7 @@ bool sdk_widescreen() { return host_cfg().widescreen; }
 
 extern "C" {
 
-// SC: the console's settings (sc.h). Values: a US console, 16:9 (NICECRASH_ASPECT=4:3 for 4:3), stereo, no
+// SC: the console's settings (sc.h). Values: a US console in the chosen language, 16:9 (NICECRASH_ASPECT=4:3 for 4:3), stereo, no
 // progressive, rumble on.
 void SCInit(void) { sdk_log("SCInit"); }
 s32 SCCheckStatus(void) { return 0; }  // SC_STATUS_READY
@@ -31,7 +31,7 @@ u8 SCGetAspectRatio(void) { return sdk_widescreen() ? 1 : 0; }  // SC_ASPECT_RAT
 u8 SCGetSoundMode(void) { return 1; }  // SC_SOUND_MODE_STEREO
 u8 SCGetProgressiveMode(void) { return 0; }
 u8 SCGetEuRgb60Mode(void) { return 0; }
-u8 SCGetLanguage(void) { return 1; }  // SC_LANG_ENGLISH
+u8 SCGetLanguage(void) { return port_sc_language(); }  // the game's text language (sdk/language.cpp)
 u8 SCGetScreenSaverMode(void) { return 1; }
 u8 SCGetWpadMotorMode(void) { return 1; }
 u8 SCGetWpadSpeakerVolume(void) { return 0x58; }

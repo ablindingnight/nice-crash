@@ -19,3 +19,6 @@ void sdk_log(const char* fmt, ...);
 
 // 16:9 output (the console's widescreen setting, as in a widescreen Dolphin); NICECRASH_ASPECT=4:3 turns it off.
 bool sdk_widescreen();
+// SC_LANG_* of the game's text language (language.cpp).
+unsigned char port_sc_language();
+extern "C" s32 DVDConvertPathToEntrynum(const char* path);  // dvd.cpp; -1: not on the disc
