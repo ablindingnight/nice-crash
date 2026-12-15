@@ -698,7 +698,15 @@ void Key(const std::wstring& label, float x, float y, float* wOut) {
     float w = std::max(24.f, tw + 12);
     FillRound(x, y, w, 22, 4, col::chip);
     StrokeRound(x, y, w, 22, 4, col::rule, 1);
-    Text(label, F_DISPLAY_CAPS, 12, x + w / 2, y + 4, col::fg, CENTER, 0.06f);
+    if (label == L"\u2191" || label == L"\u2193") {  // drawn: the bundled fonts have no arrows
+        float cx = x + w / 2, tip = label[0] == 0x2191 ? y + 6 : y + 16, tail = label[0] == 0x2191 ? y + 16 : y + 6;
+        float back = tip + (tail - tip) * 0.4f;
+        Line(cx, tail, cx, tip, col::fg, 1.6f);
+        Line(cx - 4, back, cx, tip, col::fg, 1.6f);
+        Line(cx + 4, back, cx, tip, col::fg, 1.6f);
+    } else {
+        Text(label, F_DISPLAY_CAPS, 12, x + w / 2, y + 4, col::fg, CENTER, 0.06f);
+    }
     if (wOut) *wOut = w;
 }
 

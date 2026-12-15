@@ -40,7 +40,9 @@ struct Name {
 // Letters and digits are their own names ("W", "2"); anything else unlisted is "vk<hex>".
 inline const std::vector<Name>& KeyNames() {
     static const std::vector<Name> k = {
-        {"Up", 0x26, L"↑"}, {"Down", 0x28, L"↓"}, {"Left", 0x25, L"←"}, {"Right", 0x27, L"→"},
+        // (no arrow signs: the launcher's fonts have none, and Wine shows a box)
+        {"Up", 0x26, L"Up arrow"}, {"Down", 0x28, L"Down arrow"}, {"Left", 0x25, L"Left arrow"},
+        {"Right", 0x27, L"Right arrow"},
         {"Space", 0x20, nullptr}, {"Enter", 0x0D, nullptr}, {"Backspace", 0x08, nullptr}, {"Shift", 0x10, nullptr},
         {"Ctrl", 0x11, nullptr}, {"Home", 0x24, nullptr}, {"End", 0x23, nullptr}, {"PageUp", 0x21, L"Page Up"},
         {"PageDown", 0x22, L"Page Down"}, {"Insert", 0x2D, nullptr}, {"Delete", 0x2E, nullptr},

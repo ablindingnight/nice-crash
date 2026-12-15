@@ -147,12 +147,15 @@ void Go(Screen s) {
     }
 }
 
+extern int g_bindCol;
+extern bool g_padLast;
 void GoPage(int p) {
     A.screen = SETTINGS;
     A.page = (p + P_COUNT) % P_COUNT;
     A.pendingFocus = true;
     A.flowEnd = false;
     A.scroll = 0;
+    g_bindCol = g_padLast ? 1 : 0;  // Controls: with a pad in hand, its own column first
 }
 
 // Default focus: the first widget that calls this on a frame after a screen change.
@@ -1664,7 +1667,7 @@ void BindRow(int a) {
         bool hov = inside && Hover(x, cy, w, h);
         bool sel = Focused(idx) && g.focusVisible && g_bindCol == c;
         bool waiting = g_cap.on && g_cap.action == a && g_cap.pad == pad;
-        std::wstring s = waiting ? (pad ? L"Press a button\u2026" : L"Press a key\u2026")
+        std::wstring s = waiting ? (pad ? L"Press a button\u2026" : (g_padLast ? L"Press a key\u2026 (B cancels)" : L"Press a key\u2026"))
                          : lock  ? std::wstring(bind::Of(a).fixedPad)
                                  : bind::Label(pad, bind::Parse(pad, Settings_Get(bind::SettingKey(pad, a).c_str())));
         if (!lock) {
