@@ -486,7 +486,19 @@ static void ApplyWindowMode(bool windowed) {
     }
 }
 
+// Under Wine, window calls wait for a lock the render thread holds while it shows a picture: at the first frame of a
+// race that takes 0.1-0.2 s, and a retrace that pumped messages then stood still with it: no sound mixed, a gap
+// (AMD mini PC under Batocera, 2026-12-14). So while the game waits on the render thread (WaitIdle sets g_quietWait) the retrace leaves the
+// window alone, unless its last turn was kQuietMs ago.
+bool g_quietWait;
+static DWORD g_pumpAt;
+const DWORD kQuietMs = 250;
+extern "C" bool sdk_vi_quiet_wine() {
+    static const bool wine = WineVersion() != nullptr;
+    return wine;
+}
 static void Pump() {
+    g_pumpAt = GetTickCount();
     MSG m;
     while (PeekMessageA(&m, nullptr, 0, 0, PM_REMOVE)) {
         TranslateMessage(&m);
@@ -842,9 +854,10 @@ void sdk_vi_poll() {
     // The retrace can land on any game thread (whichever holds the Wii CPU), but only the window's thread receives its
     // messages: pumping, the focus pause and the menu wait for that thread's next retrace. (A pause entered on another
     // thread could never end: the window thread, blocked on the CPU, would stop answering and Windows would ghost it.)
-    const bool windowThread = GetCurrentThreadId() == g_windowThread;
+    const bool quiet = g_quietWait && GetTickCount() - g_pumpAt < kQuietMs;
+    const bool windowThread = GetCurrentThreadId() == g_windowThread && !quiet;
     static bool told;
-    if (!windowThread && !told) {
+    if (!windowThread && !quiet && !told) {
         told = true;
         fprintf(stderr, "[vi] a retrace on another game thread (%lu): window work waits for the window thread\n",
                 GetCurrentThreadId());

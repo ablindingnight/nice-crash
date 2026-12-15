@@ -407,7 +407,10 @@ extern "C" void port_fptrap_rearm() {
 #include <string>
 #include <unordered_map>
 #include <vector>
-struct ProfSample { DWORD tid; DWORD pc; DWORD exe; };
+// NICECRASH_PROFSTALL=<ms>: only while a retrace is that late (the game stalled: no sound mixed, no picture), and by
+// call chain (up to 6 frames inside the game exe) instead of the first one.
+struct ProfSample { DWORD tid; DWORD pc; DWORD exe; DWORD chain[5]; };
+extern "C" int sdk_vi_overdue();  // sdk/vi.cpp
 static std::string ProfName(HANDLE proc, DWORD64 pc) {
     char buf[sizeof(SYMBOL_INFO) + 256];
     SYMBOL_INFO* si = (SYMBOL_INFO*)buf;
@@ -441,6 +444,7 @@ static DWORD WINAPI Profiler(void*) {
     IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew);
     DWORD lo = (DWORD)(uintptr_t)base, hi = lo + nt->OptionalHeader.SizeOfImage;
     timeBeginPeriod(1);
+    const int stall = getenv("NICECRASH_PROFSTALL") ? atoi(getenv("NICECRASH_PROFSTALL")) : 0;
     std::vector<ProfSample> samples;
     samples.reserve((size_t)dur * 1000 * 16);  // no reallocation while a thread is suspended
     std::vector<std::pair<HANDLE, DWORD>> threads;
@@ -461,6 +465,10 @@ static DWORD WINAPI Profiler(void*) {
             CloseHandle(snap);
             refresh = GetTickCount() + 500;
         }
+        if (stall && sdk_vi_overdue() * 1000 / 60 < stall) {
+            Sleep(1);
+            continue;
+        }
         for (auto& t : threads) {
             if (SuspendThread(t.first) == (DWORD)-1) continue;
             CONTEXT c{};
@@ -470,13 +478,17 @@ static DWORD WINAPI Profiler(void*) {
                 // Frame-pointer chain from EBP (no allocation or locks while the thread is suspended: it may hold
                 // the heap lock). Driver code without frame pointers is skipped up to the nearest caller using EBP.
                 ProfSample s{t.second, c.Eip, 0};
-                if (c.Eip >= lo && c.Eip < hi) {
-                    s.exe = c.Eip;
-                } else {
+                int nc = 0;
+                if (c.Eip >= lo && c.Eip < hi) s.exe = c.Eip;
+                if (!s.exe || stall) {
                     DWORD fp = c.Ebp;
                     for (int k = 0; k < 64 && fp > c.Esp && fp < c.Esp + 0x400000 && !(fp & 3); k++) {
                         DWORD ret = ((DWORD*)(uintptr_t)fp)[1], next = ((DWORD*)(uintptr_t)fp)[0];
-                        if (ret >= lo && ret < hi) { s.exe = ret; break; }
+                        if (ret >= lo && ret < hi) {
+                            if (!s.exe) s.exe = ret;
+                            else if (nc < 5) s.chain[nc++] = ret;
+                            if (!stall || nc == 5) break;
+                        }
                         if (next <= fp) break;
                         fp = next;
                     }
@@ -516,7 +528,10 @@ static DWORD WINAPI Profiler(void*) {
             }
             busy++;
             self_[n]++;
-            incl[s.exe ? nameOf(s.exe) : "(no exe frame)"]++;
+            std::string at = s.exe ? nameOf(s.exe) : "(no exe frame)";
+            for (DWORD c : s.chain)
+                if (c) at += " < " + nameOf(c);
+            incl[at]++;
         }
         if (busy * 20 < pt.second) continue;  // mostly idle thread
         fprintf(stderr, "[prof] thread %lu: %u samples, %u busy (%.0f%%)\n", pt.first, pt.second, busy,

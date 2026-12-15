@@ -11,6 +11,8 @@ void sdk_prof_thread(const char* name);  // sdk/prof.cpp: NICECRASH_PROFILE
 
 extern "C" void sdk_vi_poll();// sdk/vi.cpp: the retrace, when due
 bool sdk_cpu_held();            // sdk/thread.cpp: this thread holds the Wii CPU
+extern bool g_quietWait;       // sdk/vi.cpp: a retrace now leaves the window alone (under Wine)
+extern "C" bool sdk_vi_quiet_wine();
 extern "C" int sdk_vi_overdue();// sdk/vi.cpp: retraces due but not delivered yet
 void sdk_ax_pump(int due);      // sdk/ax.cpp: mix sound for those retraces ahead of them
 extern "C" void sdk_vi_present_job();// sdk/vi.cpp: show the latest picture (OpenGL)
@@ -155,11 +157,23 @@ void WaitIdle(bool poll, bool audio = false) {
     g_waiters++;
     ReleaseSRWLockExclusive(&g_lock);
     WakeConditionVariable(&g_work);
+    // Under Wine the window is left alone for the first 250 ms of the wait (sdk/vi.cpp, g_quietWait).
+    const bool wine = sdk_vi_quiet_wine();
+    const DWORD waitAt = wine ? GetTickCount() : 0;
+    struct Quiet {
+        bool was = g_quietWait;
+        ~Quiet() { g_quietWait = was; }
+    } quietScope;
+    if (wine && poll) g_quietWait = true;
     for (int spin = 0; !Idle(); spin++) {
         if (poll) sdk_vi_poll();
         else if (audio) sdk_ax_pump(sdk_vi_overdue());
         if (spin < 50) {
             YieldProcessor();
+            continue;
+        }
+        if (wine && GetTickCount() - waitAt < 250) {
+            WaitForSingleObject(g_idle, 1);
             continue;
         }
         if (MsgWaitForMultipleObjectsEx(1, &g_idle, 1, QS_SENDMESSAGE, 0) != WAIT_OBJECT_0) {
