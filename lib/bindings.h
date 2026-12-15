@@ -62,6 +62,9 @@ inline const std::vector<Name>& KeyNames() {
 }
 // XInput's button bits; the triggers take two bits it doesn't use.
 enum : unsigned { PAD_START = 0x10, PAD_LT = 0x400, PAD_RT = 0x800 };
+// A steering wheel's buttons that a pad has no name for (lib/wheel.h): "Wheel11" is its 11th, code WHEEL_FIRST + 10.
+enum : unsigned { WHEEL_FIRST = 0x10000, WHEEL_COUNT = 32 };
+inline bool WheelCode(unsigned c) { return c >= WHEEL_FIRST && c < WHEEL_FIRST + WHEEL_COUNT; }
 inline const std::vector<Name>& PadNames() {
     static const std::vector<Name> k = {
         {"A", 0x1000, nullptr}, {"B", 0x2000, nullptr}, {"X", 0x4000, nullptr}, {"Y", 0x8000, nullptr},
@@ -79,7 +82,10 @@ inline const Name* FindName(bool pad, const std::string& s) {
 // 0 = not a button (an unknown name is ignored).
 inline unsigned Code(bool pad, const std::string& s) {
     if (const Name* n = FindName(pad, s)) return n->code;
-    if (pad) return 0;
+    if (pad) {
+        const int n = !_strnicmp(s.c_str(), "Wheel", 5) ? atoi(s.c_str() + 5) : 0;
+        return n >= 1 && n <= (int)WHEEL_COUNT ? WHEEL_FIRST + n - 1 : 0;
+    }
     if (s.size() == 1) {
         char c = s[0];
         if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
@@ -94,7 +100,7 @@ inline unsigned Code(bool pad, const std::string& s) {
 inline std::string NameOf(bool pad, unsigned code) {
     for (auto& n : pad ? PadNames() : KeyNames())
         if (n.code == code) return n.name;
-    if (pad) return "";
+    if (pad) return WheelCode(code) ? "Wheel" + std::to_string(code - WHEEL_FIRST + 1) : "";
     if ((code >= 'A' && code <= 'Z') || (code >= '0' && code <= '9')) return std::string(1, (char)code);
     char b[8];
     snprintf(b, sizeof b, "vk%02X", code & 0xFF);
@@ -144,7 +150,7 @@ inline std::wstring Label(bool pad, const std::vector<unsigned>& v) {
         std::string s = NameOf(pad, c);
         const Name* n = FindName(pad, s);
         if (!r.empty()) r += L",  ";
-        r += n && n->label ? n->label : std::wstring(s.begin(), s.end());
+        r += n && n->label ? n->label : pad && WheelCode(c) ? L"Wheel " + std::to_wstring(c - WHEEL_FIRST + 1) : std::wstring(s.begin(), s.end());
     }
     return r.empty() ? L"—" : r;
 }

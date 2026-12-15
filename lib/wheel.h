@@ -1,4 +1,4 @@
-// Steering wheels on DirectInput (sdk/input.cpp): which axes are the pedals, how far each is pressed, and which
+// Steering wheels on DirectInput (the game, sdk/input.cpp, and the launcher's Controls page): which axes are the pedals, how far each is pressed, and which
 // button is which. A pad's reading would take the pedals for sticks: with no pedal pressed the truck leaned fully.
 #pragma once
 #include <cstdio>
@@ -35,6 +35,28 @@ struct State {
         float t = (rest[axis] > 0 ? 32767.0f - v : v + 32768.0f) / 65535.0f;
         return t < 0 ? 0 : t > 1 ? 1 : t;
     }
+    // What is pressed, as lib/bindings.h's pad bits with the D-pad's (1 up, 2 down, 4 left, 8 right). *own: the
+    // buttons the map has no name for, by number.
+    unsigned Buttons(const DIJOYSTATE& js, unsigned* own) const {
+        static const unsigned bit[10] = {0x1000, 0x2000, 0x4000, 0x8000, 0x100, 0x200, 0x400, 0x800, 0x20, 0x10};
+        unsigned r = 0;
+        *own = 0;
+        for (int b = 0; b < 32; b++) {
+            if (!(js.rgbButtons[b] & 0x80)) continue;
+            int k = 0;
+            while (k < 10 && map[k] != b) k++;
+            if (k < 10) r |= bit[k];
+            else *own |= 1u << b;
+        }
+        const DWORD pov = js.rgdwPOV[0];
+        if (LOWORD(pov) != 0xFFFF) {  // hundredths of a degree, clockwise from up
+            if (pov >= 31500 || pov <= 4500) r |= 1;
+            if (pov >= 4500 && pov <= 13500) r |= 8;
+            if (pov >= 13500 && pov <= 22500) r |= 2;
+            if (pov >= 22500 && pov <= 31500) r |= 4;
+        }
+        return r;
+    }
     void Pedals(const LONG* ax, int mode, float* gas, float* brake) {  // mode: controls.wheel_pedals
         if (mode == 2 || (mode == 0 && oneAxis)) {
             const float v = ax[Y] / 32767.0f;
@@ -52,8 +74,8 @@ struct State {
     }
 };
 
-// NICECRASH_FAKEWHEEL="<retrace>:<X>:<Y>:<Rz>:<D-pad, hundredths of a degree or -1>,...": a Logitech-style wheel that
-// holds each entry's raw values from that retrace on.
+// NICECRASH_FAKEWHEEL="<retrace>:<X>:<Y>:<Rz>:<D-pad, hundredths of a degree or -1>:<button number or -1>,...": a Logitech-style wheel that
+// holds each entry's raw values from that retrace on (the launcher: from that 60th of a second on).
 struct Fake {
     State state;
     bool Read(unsigned now, DIJOYSTATE* js) {
@@ -63,7 +85,10 @@ struct Fake {
         for (const char* p = s; p && *p; p = strchr(p, ','), p = p ? p + 1 : p) {
             unsigned at;
             long x, y, rz, pov = -1;
-            if (sscanf(p, "%u:%ld:%ld:%ld:%ld", &at, &x, &y, &rz, &pov) < 4 || now < at) continue;
+            int btn = -1;
+            if (sscanf(p, "%u:%ld:%ld:%ld:%ld:%d", &at, &x, &y, &rz, &pov, &btn) < 4 || now < at) continue;
+            memset(js->rgbButtons, 0, sizeof js->rgbButtons);
+            if (btn >= 0 && btn < 32) js->rgbButtons[btn] = 0x80;
             js->lX = x, js->lY = y, js->lRz = rz, js->rgdwPOV[0] = (DWORD)pov;
         }
         return true;

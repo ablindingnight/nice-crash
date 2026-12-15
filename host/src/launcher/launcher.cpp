@@ -9,6 +9,8 @@
 #include <shobjidl.h>
 #include <mmsystem.h>
 #include <xinput.h>
+#define DIRECTINPUT_VERSION 0x0800
+#include <dinput.h>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -25,6 +27,8 @@
 #include "truckrun.h"
 #include "update.h"
 #include "bindings.h"
+#include "dijoy.h"
+#include "wheel.h"
 #include "presets.h"
 #include "kiosk.h"
 #include "language.h"
@@ -1712,7 +1716,7 @@ void PageControls() {
            L"Swapped: if the brake accelerates. One axis: older wheels whose two pedals share an axis.");
     SubHead(L"Buttons");
     Text(L"KEYBOARD", F_DISPLAY_CAPS, 12, kCtlX + 92, g_rowY - 22, col::dim, CENTER, 0.24f);
-    Text(L"GAMEPAD", F_DISPLAY_CAPS, 12, kCtlX + 292, g_rowY - 22, col::dim, CENTER, 0.24f);
+    Text(L"PAD OR WHEEL", F_DISPLAY_CAPS, 12, kCtlX + 292, g_rowY - 22, col::dim, CENTER, 0.24f);
     for (int a = 0; a < bind::COUNT; a++) BindRow(a);
     EndRows();
     AsideTitle(L"Changing buttons", kTop);
@@ -1720,7 +1724,8 @@ void PageControls() {
     y += TextWrap(L"Pick a box under Buttons, then press the key or button you want. Esc cancels. Anything else "
                   L"that used it lets go of it, or takes your old one if it has no other.",
                   F_BODY, 13, kAsideX, y, kAsideW, col::dim, 1.5f) + 14;
-    y += TextWrap(L"Always the same: the D-pad and sticks, Esc for the Nice Crash menu, and holding Start for the same menu.",
+    y += TextWrap(L"Always the same: the D-pad and sticks, Esc for the Nice Crash menu, and holding Start for the same menu. "
+                  L"A wheel\u2019s main buttons go by a pad\u2019s names; the rest are Wheel 11, Wheel 12 and so on.",
                   F_BODY, 13, kAsideX, y, kAsideW, col::dim, 1.5f) + 18;
     Note(L"New buttons work the next time the game starts. Reset this page brings the originals back.", y);
 }
@@ -2379,7 +2384,129 @@ XInputGetStateFn g_xget = nullptr;
 WORD g_padPrev = 0;
 float g_stickRepeat = 0;
 int g_stickDir = 0;
+struct PadSnap : XINPUT_STATE {
+    unsigned wheel = 0;  // a steering wheel's own buttons, by number (bind::WHEEL_FIRST)
+    PadSnap() : XINPUT_STATE{} {}
+};
 int PadDir(const XINPUT_STATE& s);
+
+// Steering wheels on DirectInput (the game reads them in sdk/input.cpp): their buttons and D-pad work here like a
+// pad's, and any button can be picked on the Controls page. Finding one is slow, so it has a thread of its own. The
+// wheel's turn and the pedals do nothing here.
+std::atomic<bool> g_padWatch{false}, g_wheelThere{false};
+std::atomic<unsigned> g_wheelBits{0}, g_wheelOwn{0};
+std::atomic<bool> g_uiTest{false};  // --ui-shot: no window, no focus
+struct WheelFind {
+    IDirectInput8A* di;
+    IDirectInputDevice8A* dev;
+    wheel::State state;
+};
+BOOL CALLBACK FoundWheel(LPCDIDEVICEINSTANCEA inst, LPVOID arg) {
+    WheelFind& f = *(WheelFind*)arg;
+    if (GET_DIDEVICE_TYPE(inst->dwDevType) != DI8DEVTYPE_DRIVING) return DIENUM_CONTINUE;
+    IDirectInputDevice8A* d = nullptr;
+    if (FAILED(f.di->CreateDevice(inst->guidInstance, &d, nullptr))) return DIENUM_CONTINUE;
+    if (IsXInputDevice(d) || FAILED(d->SetDataFormat(&g_joyFormat))) {  // an Xbox-type one is read as a pad
+        d->Release();
+        return DIENUM_CONTINUE;
+    }
+    d->SetCooperativeLevel(A.hwnd, DISCL_BACKGROUND | DISCL_NONEXCLUSIVE);
+    DIDEVCAPS caps{};
+    caps.dwSize = sizeof caps;
+    d->GetCapabilities(&caps);
+    f.state = wheel::State{};
+    f.state.Init(inst->guidProduct.Data1, (int)caps.dwAxes);
+    d->Acquire();
+    f.dev = d;
+    tasks::LogLine("[launcher] steering wheel %04X:%04X, %u buttons", (unsigned)(inst->guidProduct.Data1 & 0xFFFF),
+                   (unsigned)(inst->guidProduct.Data1 >> 16), (unsigned)caps.dwButtons);
+    return DIENUM_STOP;
+}
+DWORD WINAPI WheelReader(void*) {
+    WheelFind f{};
+    wheel::Fake fake;  // NICECRASH_FAKEWHEEL (testing)
+    const bool faking = getenv("NICECRASH_FAKEWHEEL") != nullptr;
+    const ULONGLONG t0 = GetTickCount64();
+    if (!faking) {
+        HMODULE m = LoadLibraryA("dinput8.dll");
+        typedef HRESULT(WINAPI * Create_t)(HINSTANCE, DWORD, REFIID, LPVOID*, LPUNKNOWN);
+        Create_t create = m ? (Create_t)(void*)GetProcAddress(m, "DirectInput8Create") : nullptr;
+        if (!create || FAILED(create(GetModuleHandleA(nullptr), DIRECTINPUT_VERSION, kIID_IDirectInput8A, (void**)&f.di, nullptr)))
+            return 0;
+        BuildJoyFormat();
+    }
+    UINT devices = ~0u;
+    for (;;) {
+        DIJOYSTATE js{};
+        bool there = false;
+        if (faking) {
+            there = fake.Read((unsigned)((GetTickCount64() - t0) * 60 / 1000), &js);
+        } else {
+            if (!f.dev) {  // look only when something was plugged in or out
+                UINT n = 0;
+                GetRawInputDeviceList(nullptr, &n, sizeof(RAWINPUTDEVICELIST));
+                if (g_padWatch && n != devices) {
+                    devices = n;
+                    f.di->EnumDevices(DI8DEVCLASS_GAMECTRL, FoundWheel, &f, DIEDFL_ATTACHEDONLY);
+                }
+            }
+            if (f.dev) {
+                f.dev->Poll();
+                HRESULT hr = f.dev->GetDeviceState(sizeof js, &js);
+                if (hr == DIERR_INPUTLOST || hr == DIERR_NOTACQUIRED) {
+                    f.dev->Acquire();
+                    hr = f.dev->GetDeviceState(sizeof js, &js);
+                }
+                there = SUCCEEDED(hr);
+                if (!there) {  // unplugged
+                    f.dev->Release();
+                    f.dev = nullptr;
+                    devices = ~0u;
+                    g_wheelThere = false;
+                    g_wheelBits = g_wheelOwn = 0;
+                    Sleep(1000);
+                }
+            }
+        }
+        if (there) {
+            unsigned own;
+            g_wheelBits = (faking ? fake.state : f.state).Buttons(js, &own);
+            g_wheelOwn = own;
+            g_wheelThere = true;
+        }
+        Sleep(there ? (g_padWatch ? 5 : 50) : 1000);  // the game has the wheel while the launcher is hidden
+    }
+}
+// Pad 1 with the wheel's buttons added.
+bool ReadPads(PadSnap* s) {
+    *s = PadSnap();
+    bool there = g_xget && g_xget(0, s) == ERROR_SUCCESS;
+    if (!there) *s = PadSnap();
+    if (there) {  // an Xbox-type wheel: steering and pedals are its stick and triggers, and the game keeps them
+        static DWORD capsAt;
+        static bool xWheel;
+        static auto caps = (DWORD(WINAPI*)(DWORD, DWORD, XINPUT_CAPABILITIES*))(void*)GetProcAddress(GetModuleHandleA("xinput1_4.dll"), "XInputGetCapabilities");
+        if (caps && (!capsAt || GetTickCount() - capsAt > 3000)) {
+            XINPUT_CAPABILITIES c{};
+            capsAt = GetTickCount() | 1;
+            xWheel = caps(0, 0, &c) == ERROR_SUCCESS && c.SubType == XINPUT_DEVSUBTYPE_WHEEL;
+        }
+        if (xWheel) {
+            const WORD b = s->Gamepad.wButtons;
+            s->Gamepad = {};
+            s->Gamepad.wButtons = b;
+        }
+    }
+    if (g_wheelThere) {
+        there = true;
+        const unsigned b = g_wheelBits;
+        s->Gamepad.wButtons |= (WORD)(b & ~(bind::PAD_LT | bind::PAD_RT));
+        if (b & bind::PAD_LT) s->Gamepad.bLeftTrigger = 255;
+        if (b & bind::PAD_RT) s->Gamepad.bRightTrigger = 255;
+        s->wheel = g_wheelOwn;
+    }
+    return there;
+}
 
 // The pad drives the launcher only while it has the focus. In a Batocera run under Wine (lib/kiosk.h) Wine may never
 // report our window as foreground: there it also counts when no window or Wine's desktop window is foreground, or until
@@ -2388,7 +2515,7 @@ int PadDir(const XINPUT_STATE& s);
 bool PadFocus() {
     HWND fg = GetForegroundWindow();
     static bool everFg;
-    if (fg == A.hwnd) return everFg = true;
+    if (fg == A.hwnd || g_uiTest) return everFg = true;
     if (A.gameRunning || !IsWindowVisible(A.hwnd) || IsIconic(A.hwnd)) return false;
     if (Settings_GetInt("game.ignore_focus")) return true;
     // A Batocera run only (lib/kiosk.h): on a Linux desktop the launcher follows the focus as on Windows.
@@ -2402,8 +2529,8 @@ void ShowLauncher() {
     bool front = RaiseWindowToFront(A.hwnd);
     g_dirty = true;
     // Buttons still held from the game's menu are not presses here (A would start the game again).
-    XINPUT_STATE s{};
-    if (g_xget && g_xget(0, &s) == ERROR_SUCCESS) g_padPrev = s.Gamepad.wButtons, g_stickDir = PadDir(s);
+    PadSnap s;
+    if (ReadPads(&s)) g_padPrev = s.Gamepad.wButtons, g_stickDir = PadDir(s);
     A.raiseTries++;
     A.raiseNext = GetTickCount64() + 300;
     tasks::LogLine("[launcher] window shown/raised (try %d): %s", A.raiseTries, front ? "in front" : "not in front");
@@ -2413,8 +2540,8 @@ void ShowLauncher() {
 // A thread reads the pad every few ms and queues each change, so a quick tap during a slow frame (65 ms on a mini PC
 // under Wine) is not missed. It rests while the launcher is hidden (the game reads the pad then).
 CRITICAL_SECTION g_padLock;
-std::vector<XINPUT_STATE> g_padQueue;
-std::atomic<bool> g_padWatch{false}, g_padThere{false};
+std::vector<PadSnap> g_padQueue;
+std::atomic<bool> g_padThere{false};
 HANDLE g_padEvent;
 int PadDir(const XINPUT_STATE& s) {  // D-pad or stick: 1 up, 2 down, 3 left, 4 right
     WORD b = s.Gamepad.wButtons;
@@ -2426,20 +2553,19 @@ int PadDir(const XINPUT_STATE& s) {  // D-pad or stick: 1 up, 2 down, 3 left, 4 
     return 0;
 }
 DWORD WINAPI PadReader(void*) {
-    XINPUT_STATE last{};
+    PadSnap last;
     for (;;) {
         if (!g_padWatch) {
             Sleep(50);
             continue;
         }
-        XINPUT_STATE s{};
-        bool there = g_xget(0, &s) == ERROR_SUCCESS;
-        if (!there) s = XINPUT_STATE{};
+        PadSnap s;
+        const bool there = ReadPads(&s);
         auto trig = [](const XINPUT_STATE& x) {
             return (x.Gamepad.bLeftTrigger > 64 ? 1 : 0) | (x.Gamepad.bRightTrigger > 64 ? 2 : 0);
         };
         if (there != g_padThere || s.Gamepad.wButtons != last.Gamepad.wButtons || PadDir(s) != PadDir(last) ||
-            trig(s) != trig(last)) {
+            trig(s) != trig(last) || s.wheel != last.wheel) {
             EnterCriticalSection(&g_padLock);
             if (g_padQueue.size() < 64) g_padQueue.push_back(s);
             LeaveCriticalSection(&g_padLock);
@@ -2450,29 +2576,29 @@ DWORD WINAPI PadReader(void*) {
         Sleep(there ? 5 : 500);
     }
 }
-void PadInput(const XINPUT_STATE& s, float dt);
+void PadInput(const PadSnap& s, float dt);
 void PollPad(float dt) {
     if (g_cap.on && (Now() > g_cap.until || A.screen != SETTINGS || A.page != P_CONTROLS)) {
         g_cap.on = false;
         g_dirty = true;
     }
-    if (!g_xget) return;
     if (!g_padEvent) {
         InitializeCriticalSection(&g_padLock);
         g_padEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         CloseHandle(CreateThread(nullptr, 0, PadReader, nullptr, 0, nullptr));
+        CloseHandle(CreateThread(nullptr, 0, WheelReader, nullptr, 0, nullptr));
     }
     g_padWatch = true;
-    std::vector<XINPUT_STATE> q;
+    std::vector<PadSnap> q;
     EnterCriticalSection(&g_padLock);
     q.swap(g_padQueue);
     LeaveCriticalSection(&g_padLock);
-    static XINPUT_STATE now{};
+    static PadSnap now;
     for (auto& s : q) PadInput(now = s, 0);
     if (g_padThere) PadInput(now, q.empty() ? dt : 0);  // what is held: repeats, Select + Start
 }
 
-void PadInput(const XINPUT_STATE& s, float dt) {
+void PadInput(const PadSnap& s, float dt) {
     // The stick and the D-pad, with repeat. While another window or a waiting button row has the pad, what is held
     // counts as seen: it is not a new press afterwards.
     const int dir = PadDir(s);
@@ -2505,6 +2631,9 @@ void PadInput(const XINPUT_STATE& s, float dt) {
     unsigned trig = (s.Gamepad.bLeftTrigger > 64 ? bind::PAD_LT : 0) | (s.Gamepad.bRightTrigger > 64 ? bind::PAD_RT : 0);
     unsigned trigEdge = trig & ~trigPrev;
     trigPrev = trig;
+    static unsigned ownPrev;
+    const unsigned ownEdge = s.wheel & ~ownPrev;
+    ownPrev = s.wheel;
     if (g_cap.on) {
         g_stickDir = dir;
         g_stickRepeat = 0.4f;
@@ -2513,7 +2642,13 @@ void PadInput(const XINPUT_STATE& s, float dt) {
                 if ((edge | trigEdge) & n.code) {
                     BindButton(n.code);
                     g_dirty = true;
-                    break;
+                    return;
+                }
+            for (unsigned w = 0; w < bind::WHEEL_COUNT; w++)
+                if (ownEdge & (1u << w)) {
+                    BindButton(bind::WHEEL_FIRST + w);
+                    g_dirty = true;
+                    return;
                 }
         } else if (edge & XINPUT_GAMEPAD_B) {  // waiting for a key: B cancels
             g_cap.on = false;
@@ -2831,6 +2966,7 @@ int LauncherShot(const std::string& which, const std::string& out, int w, int h)
         if (a >= 0 && a < bind::COUNT) {
             g_cap.on = true;
             g_cap.action = a;
+            g_cap.pad = getenv("NICECRASH_UISHOT_PAD") != nullptr;
             g_cap.until = Now() + 60;
         }
     }
@@ -2838,7 +2974,12 @@ int LauncherShot(const std::string& which, const std::string& out, int w, int h)
     const char* keys = getenv("NICECRASH_UISHOT_KEY");
     const bool asPad = getenv("NICECRASH_UISHOT_PAD") != nullptr;  // show the pad's buttons
     g_padLast = asPad;
-    for (int i = 0; i < 400; i++) {  // a few frames, so async work (the disc search) can land
+    // NICECRASH_FAKEWHEEL here too: four seconds of it, through the pad and wheel threads. NICECRASH_UISHOT_POLL=1: the real ones.
+    const ULONGLONG wheelUntil = getenv("NICECRASH_FAKEWHEEL") || getenv("NICECRASH_UISHOT_POLL") ? GetTickCount64() + 4000 : 0;
+    g_uiTest = wheelUntil != 0;
+    for (int i = 0; i < 4000; i++) {  // a few frames, so async work (the disc search) can land
+        const bool polling = GetTickCount64() < wheelUntil;
+        if (polling) PollPad(0.01f), Sleep(5);
         Gdiplus::Graphics gr(BB.dc);
         if (keys && *keys && g_nav.empty() && !A.resetFocus && !A.pendingFocus && i) {
             char* end;
@@ -2853,8 +2994,9 @@ int LauncherShot(const std::string& which, const std::string& out, int w, int h)
         SettleOrNav(fin);
         Frame(&gr, w, h, fin);
         if (A.screen == DISC && tasks::DiscScanRunning()) Sleep(100);
-        else if (i > 2 && !(keys && *keys) && g_nav.empty() && !A.resetFocus && !A.pendingFocus && !g_dirty) break;
+        else if (i > 2 && !polling && !(keys && *keys) && g_nav.empty() && !A.resetFocus && !A.pendingFocus && !g_dirty) break;
         if (A.screen != DISC) g_dirty = false;
+        if (i >= 400 && !wheelUntil) break;
     }
     printf("page %d, focus %d of %d\n", A.page, g.focus, g.focusCount);
     bool ok = SaveBmp(out);

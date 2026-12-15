@@ -112,8 +112,9 @@ the button in Controls > *Air spin*. If you had already given Y another job, it 
 **Steering wheels (v0.4.8).** A wheel steers, its pedals accelerate and brake, and in the air the D-pad's up and down lean
 the truck. If the brake accelerates, set Controls > Steering wheel > **Pedals** to *Swapped*; if an old wheel's two pedals
 do nothing or fight, try *One axis*. **Full steering at** sets how far you turn it. No force feedback yet. Buttons differ
-between makes: if some are in odd places, open an issue with the wheel's name and the report from the **Logs** page (the
-log lists the number of each button you press).
+between makes: if some are in odd places, go to Controls > *Buttons*, pick a box in the pad column and press the button you
+want (after v0.4.8; the extra ones are called *Wheel 11*, *Wheel 12* and so on). If one isn't picked up, open an issue with
+the wheel's name and the report from the **Logs** page (the log names the wheel and numbers each button you press).
 
 ## Sound
 

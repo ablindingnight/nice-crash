@@ -23,6 +23,7 @@
 #include "settings.h"
 #include "winraise.h"
 #include "motion.h"
+#include "dijoy.h"
 #include "wheel.h"
 
 typedef void (*WPADConnectCallback)(s32 chan, s32 result);
@@ -107,7 +108,7 @@ static int ParseScript(const char* s, Scripted* out, int cap) {
         out[n].len = plus ? (u32)atoi(plus + 1) : 6;
         out[n].bits = ButtonBits(c + 1);
         out[n].key = !_strnicmp(c + 1, "KEY_", 4) ? bind::Code(false, c + 5) : 0;
-        out[n].pad = !_strnicmp(c + 1, "PAD_", 4) ? bind::Code(true, c + 5) : 0;
+        out[n].pad = !_strnicmp(c + 1, "PAD_", 4) ? bind::Code(true, c + 5) & 0xFFFF : 0;
         n++;
     }
     return n;
@@ -165,6 +166,7 @@ static bool Key(int vk) {
 struct Binds {
     std::vector<unsigned> key[bind::COUNT];
     u32 pad[bind::COUNT];
+    u32 wheel[bind::COUNT];  // a steering wheel's own buttons ("Wheel11"), by number
 };
 static const Binds& TheBinds() {
     static const Binds b = [] {
@@ -172,7 +174,7 @@ static const Binds& TheBinds() {
         const auto keys = bind::Load(false, Settings_Get), pads = bind::Load(true, Settings_Get);
         for (int a = 0; a < bind::COUNT; a++) {
             r.key[a] = keys[a];
-            for (unsigned c : pads[a]) r.pad[a] |= c;
+            for (unsigned c : pads[a]) (bind::WheelCode(c) ? r.wheel[a] |= 1u << (c - bind::WHEEL_FIRST) : r.pad[a] |= c);
         }
         return r;
     }();
@@ -230,31 +232,7 @@ static bool LoadXInput() {
     return ok;
 }
 
-// DirectInput 8 (dinput8.dll). GUIDs and the joystick data format are spelled out here (no dxguid/dinput8 libs).
-static const GUID kIID_IDirectInput8A = {0xBF798030, 0x483A, 0x4DA2, {0xAA, 0x99, 0x5D, 0x64, 0xED, 0x36, 0x97, 0x00}};
-static const GUID kGuidX = {0xA36D02E0, 0xC9F3, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
-static const GUID kGuidY = {0xA36D02E1, 0xC9F3, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
-static const GUID kGuidZ = {0xA36D02E2, 0xC9F3, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
-static const GUID kGuidRx = {0xA36D02F4, 0xC9F3, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
-static const GUID kGuidRy = {0xA36D02F5, 0xC9F3, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
-static const GUID kGuidRz = {0xA36D02E3, 0xC9F3, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
-static const GUID kGuidSlider = {0xA36D02E4, 0xC9F3, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
-static const GUID kGuidPOV = {0xA36D02F2, 0xC9F3, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
-
-static DIOBJECTDATAFORMAT g_joyObjs[44];
-static DIDATAFORMAT g_joyFormat;
-static void BuildJoyFormat() {  // the layout of c_dfDIJoystick: 6 axes, 2 sliders, 4 POVs, 32 buttons -> DIJOYSTATE
-    const DWORD axis = 0x80000000 | DIDFT_AXIS | DIDFT_ANYINSTANCE;
-    const GUID* axes[8] = {&kGuidX, &kGuidY, &kGuidZ, &kGuidRx, &kGuidRy, &kGuidRz, &kGuidSlider, &kGuidSlider};
-    int n = 0;
-    for (int i = 0; i < 8; i++) g_joyObjs[n++] = {axes[i], (DWORD)(i * 4), axis, DIDOI_ASPECTPOSITION};
-    for (int i = 0; i < 4; i++)
-        g_joyObjs[n++] = {&kGuidPOV, (DWORD)(32 + i * 4), 0x80000000 | DIDFT_POV | DIDFT_ANYINSTANCE, 0};
-    for (int i = 0; i < 32; i++)
-        g_joyObjs[n++] = {nullptr, (DWORD)(48 + i), 0x80000000 | DIDFT_BUTTON | DIDFT_ANYINSTANCE, 0};
-    g_joyFormat = {sizeof(DIDATAFORMAT), sizeof(DIOBJECTDATAFORMAT), DIDF_ABSAXIS, sizeof(DIJOYSTATE), 44, g_joyObjs};
-}
-
+// DirectInput 8 (dinput8.dll; its data format: lib/dijoy.h).
 void* sdk_vi_hwnd();
 static IDirectInput8A* g_di;
 struct DiPad {
@@ -264,7 +242,7 @@ struct DiPad {
     DWORD product;  // DIDEVICEINSTANCE guidProduct.Data1: product id << 16 | vendor id
     char name[64];  // the product name Windows gives it (the Controllers list)
     bool bt;        // connected over Bluetooth (its device path names the Bluetooth HID service)
-    bool isWheel;   // a steering wheel (sdk/wheel.h)
+    bool isWheel;   // a steering wheel (lib/wheel.h)
     wheel::State wheel;
 };
 static DiPad g_diPads[4];
@@ -289,18 +267,6 @@ static bool LoadDInput() {
     }
     sdk_log("DirectInput %s", ok ? "available" : "not found");
     return ok;
-}
-
-// XInput devices also enumerate through DirectInput; their device path carries "IG_".
-static bool IsXInputDevice(IDirectInputDevice8A* d) {
-    DIPROPGUIDANDPATH gp{};
-    gp.diph.dwSize = sizeof gp;
-    gp.diph.dwHeaderSize = sizeof(DIPROPHEADER);
-    gp.diph.dwHow = DIPH_DEVICE;
-    if (FAILED(d->GetProperty(DIPROP_GUIDANDPATH, &gp.diph))) return false;
-    for (const WCHAR* p = gp.wszPath; p[0] && p[1] && p[2]; p++)
-        if ((p[0] == 'I' || p[0] == 'i') && (p[1] == 'G' || p[1] == 'g') && p[2] == '_') return true;
-    return false;
 }
 
 static BOOL CALLBACK EnumPad(LPCDIDEVICEINSTANCEA inst, LPVOID) {
@@ -342,8 +308,8 @@ static BOOL CALLBACK EnumPad(LPCDIDEVICEINSTANCEA inst, LPVOID) {
         caps.dwSize = sizeof caps;
         d->GetCapabilities(&caps);
         g_diPads[g_nDi].wheel.Init(inst->guidProduct.Data1, (int)caps.dwAxes);
-        sdk_log("steering wheel %04X:%04X: %u axes, %u buttons", (unsigned)(inst->guidProduct.Data1 & 0xFFFF),
-                (unsigned)(inst->guidProduct.Data1 >> 16), (unsigned)caps.dwAxes, (unsigned)caps.dwButtons);
+        fprintf(stderr, "[pad] steering wheel %04X:%04X \"%s\": %u axes, %u buttons\n", (unsigned)(inst->guidProduct.Data1 & 0xFFFF),
+                (unsigned)(inst->guidProduct.Data1 >> 16), inst->tszProductName, (unsigned)caps.dwAxes, (unsigned)caps.dwButtons);
     }
     snprintf(g_diPads[g_nDi].name, sizeof g_diPads[g_nDi].name, "%s", inst->tszProductName);
     g_nDi++;
@@ -370,6 +336,7 @@ struct WheelRead {
     bool on;
     bool gas, brake;
     f32 steer;  // -1..1 of the wheel's whole turn
+    u32 own;    // buttons a pad has no name for, by number (bind::WHEEL_FIRST)
 };
 static void WheelFrom(wheel::State& w, const DIJOYSTATE& js, XState* x, WheelRead* r) {
     LONG ax[wheel::AXES] = {js.lX, js.lY, js.lZ, js.lRx, js.lRy, js.lRz, js.rglSlider[0], js.rglSlider[1]};
@@ -379,14 +346,18 @@ static void WheelFrom(wheel::State& w, const DIJOYSTATE& js, XState* x, WheelRea
     r->gas = gas > 0.15f;
     r->brake = brake > 0.15f;
     r->steer = (f32)js.lX / 32767.0f;
-    x->lx = x->ly = x->rx = x->ry = 0;
-    // The first presses go to the log by number: a report then tells which button is which on that wheel.
+    memset(x, 0, sizeof *x);
+    const unsigned b10 = w.Buttons(js, &r->own);
+    x->buttons = (WORD)(b10 & ~(bind::PAD_LT | bind::PAD_RT));
+    x->lt = b10 & bind::PAD_LT ? 255 : 0;
+    x->rt = b10 & bind::PAD_RT ? 255 : 0;
+    // The first presses go to the log by number (from 1, as Windows and the launcher count): a report then tells which button is which on that wheel.
     static u32 was;
     static int told;
     u32 now = 0;
     for (int b = 0; b < 32; b++) now |= (js.rgbButtons[b] & 0x80) ? 1u << b : 0;
     for (int b = 0; b < 32 && told < 60; b++)
-        if (now & ~was & (1u << b)) told++, sdk_log("wheel button %d", b);
+        if (now & ~was & (1u << b)) told++, fprintf(stderr, "[pad] wheel button %d pressed\n", b + 1);
     was = now;
 }
 
@@ -405,9 +376,13 @@ static bool DiRead(int i, XState* x, WheelRead* wr) {
         return false;
     }
     memset(x, 0, sizeof *x);
+    if (p.isWheel) {
+        WheelFrom(p.wheel, js, x, wr);
+        return true;
+    }
     static const WORD bits[10] = {XA, XB, XX, XY, XLB, XRB, 0, 0, XBACK, XSTART};
     for (int k = 0; k < 10; k++) {
-        int b = p.isWheel ? p.wheel.map[k] : g_diMap[k];
+        int b = g_diMap[k];
         if (b < 0 || b >= 32 || !(js.rgbButtons[b] & 0x80)) continue;
         if (k == 6) x->lt = 255;
         else if (k == 7) x->rt = 255;
@@ -425,7 +400,6 @@ static bool DiRead(int i, XState* x, WheelRead* wr) {
     x->ly = clampS(-js.lY);  // DirectInput Y grows downwards
     x->rx = clampS(js.lZ);   // the right stick is Z/Rz on most DirectInput pads
     x->ry = clampS(-js.lRz);
-    if (p.isWheel) WheelFrom(p.wheel, js, x, wr);
     return true;
 }
 
@@ -694,11 +668,13 @@ static DWORD WINAPI PadThread(LPVOID) {
                 if (p_XInputGetCapabilities && (!capsAt[u] || GetTickCount() - capsAt[u] > 3000)) {
                     XCaps caps{};
                     capsAt[u] = GetTickCount() | 1;
+                    const bool was = xWheel[u];
                     xWheel[u] = p_XInputGetCapabilities((DWORD)u, 0, &caps) == 0 && caps.subType == 2;
+                    if (xWheel[u] && !was) fprintf(stderr, "[pad] steering wheel, Xbox type (pad %d)\n", u + 1);
                 }
                 if (on[c] && xWheel[u]) {  // an Xbox-type wheel: the pedals are its triggers
                     const bool swap = host_cfg().wheelPedals == 1;
-                    wr[c] = {true, (swap ? st[c].lt : st[c].rt) > 38, (swap ? st[c].rt : st[c].lt) > 38, st[c].lx / 32767.0f};
+                    wr[c] = {true, (swap ? st[c].lt : st[c].rt) > 38, (swap ? st[c].rt : st[c].lt) > 38, st[c].lx / 32767.0f, 0};
                     st[c].lt = st[c].rt = 0;
                     st[c].lx = st[c].ly = st[c].rx = st[c].ry = 0;
                 }
@@ -734,6 +710,7 @@ static DWORD WINAPI PadThread(LPVOID) {
         for (int c = 0; c < 4; c++) {
             g_wheelLatch[c].gas |= wr[c].gas;
             g_wheelLatch[c].brake |= wr[c].brake;
+            g_wheelLatch[c].own |= wr[c].own;
         }
         memcpy(g_padWheel, wr, sizeof wr);
         // Presses since the game last read the pad (PadState with consume): the game samples the remote once per
@@ -781,6 +758,7 @@ static bool PadState(int chan, XState* s, bool consume = false, WheelRead* w = n
         *w = g_padWheel[chan];
         w->gas |= g_wheelLatch[chan].gas;
         w->brake |= g_wheelLatch[chan].brake;
+        w->own |= g_wheelLatch[chan].own;
     }
     if (consume) memset(&g_padLatch[chan], 0, sizeof g_padLatch[chan]);
     if (consume) g_wheelLatch[chan] = WheelRead{};
@@ -931,15 +909,20 @@ static u32 PadHold(int chan, f32* steer, f32* lean, bool* spin, bool* isWheel) {
     u32 b = (s.buttons & ~(bind::PAD_LT | bind::PAD_RT)) | (s.lt > 64 ? bind::PAD_LT : 0) | (s.rt > 64 ? bind::PAD_RT : 0);
     if (chan == 0) b |= g_scriptPad;
     const Binds& m = TheBinds();  // the same mapping for every pad
-    if (b & m.pad[bind::GAS]) hold |= BTN_2;  // gas / OK
-    if (b & m.pad[bind::BRAKE]) hold |= BTN_1;
-    if (b & m.pad[bind::UP]) hold |= BTN_RIGHT;  // turbo
-    *spin = (b & m.pad[bind::SPIN]) != 0;
-    if (b & m.pad[bind::RA]) hold |= BTN_A;
-    if (b & m.pad[bind::RB]) hold |= BTN_B;
-    if (b & m.pad[bind::PLUS]) hold |= BTN_PLUS;
-    if (b & m.pad[bind::MINUS]) hold |= BTN_MINUS;
-    if (b & m.pad[bind::HOME]) hold |= BTN_HOME;
+    static u32 ownHeld[4];  // a wheel's buttons held when the Nice Crash menu closed wait until they are let go
+    if (g_swallowPedals[chan]) ownHeld[chan] = w.own;
+    ownHeld[chan] &= w.own;
+    const u32 own = w.own & ~ownHeld[chan];
+    auto on = [&](int a) { return (b & m.pad[a]) || (own & m.wheel[a]); };
+    if (on(bind::GAS)) hold |= BTN_2;  // gas / OK
+    if (on(bind::BRAKE)) hold |= BTN_1;
+    if (on(bind::UP)) hold |= BTN_RIGHT;  // turbo
+    *spin = on(bind::SPIN);
+    if (on(bind::RA)) hold |= BTN_A;
+    if (on(bind::RB)) hold |= BTN_B;
+    if (on(bind::PLUS)) hold |= BTN_PLUS;
+    if (on(bind::MINUS)) hold |= BTN_MINUS;
+    if (on(bind::HOME)) hold |= BTN_HOME;
     if (w.on) {  // a steering wheel: the pedals are 2 and 1, and in the air the D-pad's up / down lean the truck
         static bool held[4][2];  // a pedal held when the Nice Crash menu closed waits until it is let go
         if (g_swallowPedals[chan]) held[chan][0] = w.gas, held[chan][1] = w.brake, g_swallowPedals[chan] = false;
