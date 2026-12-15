@@ -358,6 +358,7 @@ void BuildRows() {
                              {{"game", "As the game sets it", "The Wii's own filtering."},
                               {"bilinear", "Bilinear", "Smooth, but the detail changes in visible steps far away."},
                               {"trilinear", "Trilinear", "Smooth, with no steps far away."},
+                              {"aniso4", "Anisotropic 4x", "Nearly as sharp as 16x, and lighter: for graphics built into the processor."},
                               {"aniso16", "Anisotropic 16x", "The sharpest roads and ground at an angle (the default)."}}});
     graphics.rows.push_back({"Menu and HUD art", "graphics.ui_filter", kChoice, "How menus, the HUD and text look in a big window.",
                              {{"game", "As the game draws it", "The Wii's own 480p art, scaled as it is."},

@@ -15,8 +15,28 @@ performance lane (not started; the maintainer decides when). Each branch adds it
 
 - A tester's laptop on Batocera 44 (2026-12-13): on a hybrid Intel + NVIDIA laptop Batocera exports PRIME variables, so
   Mesa rendered on nouveau (very choppy, crackly sound): compat, fixed by `ENV=DRI_PRIME=0` in autorun.cmd
-  (batocera-m1). The fog in the attract intro looks odd on Intel UHD 620 / Mesa 26.2: performance/graphics lane,
-  parked. Idea for later: the launcher's intro-video upscaling on Batocera.
+  (batocera-m1). The fog in the attract intro looked odd on Intel UHD 620 / Mesa 26.2:
+  checked 2026-12-14, not a fault of the port or of Intel (see "Intel laptop, round 2" below). Idea for later: the launcher's intro-video upscaling on Batocera.
+
+## Intel laptop, round 2 (UHD 620, Batocera 44, Wine, 2026-12-14)
+
+- Intro fog: the intro is a disc video (640x448 Bink), not a 3D scene, so the game's fog is not involved
+  (`NICECRASH_NOFOG=1` and `NICECRASH_GPUTL=1` change nothing). The blocks and streaks in its haze and dust are in the
+  decoded video frames themselves, and on Windows with NVIDIA too: the same frame differs by a median of 0.3 of 255
+  between the two. It shows more on a full-screen 1080p panel. Nothing to fix; a smoother picture needs the enhanced
+  intro video.
+- The race is limited by the GPU (99-100% busy). Batocera runs the game full screen, so it renders at 1920x1080 even
+  though the performance report prints the configured 1280x720.
+- The largest single cost is 16x anisotropic filtering, the default. `graphics.texture_filter = aniso4` (in-game menu:
+  "Anisotropic 4x") is new; the default stays 16x. Scripted race, two runs each: master 47.2 / 47.1 fps, this build at
+  16x 46.1 / 45.7 (same GPU cycles per frame, 22.3 / 21.8 against 22.3 / 21.7 million; the GPU clock was 1-2% lower),
+  at 4x 51.2 / 50.7 (19.5 / 20.1 million). Trilinear reached 56.6 in a single run. 4x against 16x on a paused race
+  picture: 0.15% of the pixels differ by more than 8 of 255.
+- Tried, no gain, not kept (GPU clock locked at 800 MHz, as runs otherwise differ by 5%): clearing the whole EFB
+  instead of the copied rectangle plus handing the EFB texture to the XFB instead of copying it; dropping pixels with
+  alpha 0 in the first alpha pass (slower); a depth buffer without stencil; compressed textures. Joining the tree
+  draw pairs that do not overlap on screen (531 of 931 a frame) could save about 4% at most; not built.
+- 60 fps at 1080p needs about 17 million cycles a frame: a lower internal scale, or no anisotropy.
 
 ## Performance measurements on a Batocera 44 mini PC (2026-12-13)
 

@@ -549,7 +549,8 @@ bool BindTexMap(int m) {
     GLint mag = (mode0 >> 4) & 1 && !NC_ENV("NICECRASH_NEAREST") ? GL_LINEAR : GL_NEAREST;
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, mag);
     // graphics.texture_filter: game = the game's filter, with its mip levels; bilinear takes the nearest mip level,
-    // trilinear blends two, aniso16 adds 16x anisotropy (the ground at an angle). Magnification stays the game's (pixel
+    // trilinear blends two, aniso16 adds 16x anisotropy (the ground at an angle), aniso4 only 4x:
+    // at 1080p on an Intel UHD 620 16x is the race's largest single GPU cost. Magnification stays the game's (pixel
     // art in menus keeps its crisp edges).
     // A pack replacement always uses its mip levels (a 4K image minified without them would shimmer).
     int tf = host_cfg().texFilter;
@@ -557,7 +558,7 @@ bool BindTexMap(int m) {
     const bool levels = t.replaced || (t.mips && wantMips);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
                     !levels ? (tf == 0 ? mag : GL_LINEAR) : tf == 1 ? 0x2701 /* LINEAR_MIPMAP_NEAREST */ : 0x2703 /* LINEAR_MIPMAP_LINEAR */);
-    glTexParameterf(GL_TEXTURE_2D, 0x84FE /* MAX_ANISOTROPY */, tf == 3 && levels ? 16.0f : 1.0f);
+    glTexParameterf(GL_TEXTURE_2D, 0x84FE /* MAX_ANISOTROPY */, !levels ? 1.0f : tf == 3 ? 16.0f : tf == 4 ? 4.0f : 1.0f);
     return true;
 }
 
