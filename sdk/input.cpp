@@ -620,7 +620,12 @@ static void NoteSlotChanges(const Slot* now) {
     memcpy(prev, now, sizeof prev);
     first = false;
     if (msg.empty()) return;
-    sdk_log("controllers: %s", msg.c_str());
+    // In the player's log too: which controller is which player, and the way it is read (a report of "my pad does nothing"
+    // needs it). Windows' own name for the model, nothing of the player's.
+    fprintf(stderr, "[pad] %s |", msg.c_str());
+    for (int c = 0; c < 4; c++)
+        if (now[c].kind) fprintf(stderr, " %d: %s %d", c + 1, now[c].kind == 1 ? "XInput" : now[c].kind == 2 ? "DirectInput" : "HID", now[c].index);
+    fputc('\n', stderr);
     AcquireSRWLockExclusive(&g_noteLock);
     g_note = msg;
     g_noteAt = GetTickCount();
@@ -1099,6 +1104,31 @@ void port_driving(int chan) {
 }
 static bool Driving() { return g_driveWhen && sdk_vi_retrace_count() - g_driveWhen <= 20; }
 
+// One log line after each drive (the first 30): which remotes' pads sent gas, brake and turbo meanwhile, and whether the
+// keys did. Remote 1 drives; a pad that is remote 2 shows here as one the truck never heard.
+static void NoteDrive(int chan, u32 padBits, u32 keyBits) {
+    static u32 pad[4], key, from;
+    static int said;
+    const bool on = Driving();
+    pad[chan & 3] |= on ? padBits : 0;
+    key |= on && chan == 0 ? keyBits : 0;
+    if (chan != 0) return;
+    if (on && !from) from = sdk_vi_retrace_count() | 1;
+    if (on || !from) return;
+    const u32 s = (sdk_vi_retrace_count() - from) / 60;
+    from = 0;
+    if (s >= 5 && said++ < 30) {
+        auto names = [](u32 b) { return std::string(b & BTN_2 ? " gas" : "") + (b & BTN_1 ? " brake" : "") + (b & BTN_RIGHT ? " turbo" : ""); };
+        std::string m = "keys:" + (key & (BTN_2 | BTN_1 | BTN_RIGHT) ? names(key) : " none");
+        for (int c = 0; c < 4; c++)
+            if (c == 0 || pad[c]) m += ", pad " + std::to_string(c + 1) + ":" + (pad[c] & (BTN_2 | BTN_1 | BTN_RIGHT) ? names(pad[c]) : " none");
+        fprintf(stderr, "[pad] %u s of driving, pressed: %s\n", s, m.c_str());
+        fflush(stderr);
+    }
+    memset(pad, 0, sizeof pad);
+    key = 0;
+}
+
 static bool g_keySpin;  // the air spin key is down (as of the last CurrentHold)
 static u32 CurrentHold(f32* tilt, f32* keyLean) {
     g_keySpin = false;
@@ -1237,8 +1267,12 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
     f32 ps, pl;
     bool spinPad = false, isWheel = false;
     static const bool fakeWheel = getenv("NICECRASH_FAKEWHEEL") != nullptr;
-    if (sdk_vi_has_focus() || chan != 0 || g_scriptPad || fakeWheel) hold |= PadHold(chan, &ps, &pl, &spinPad, &isWheel);
+    const u32 keyBits = hold;
+    u32 padBits = 0;
+    if (sdk_vi_has_focus() || chan != 0 || g_scriptPad || fakeWheel) padBits = PadHold(chan, &ps, &pl, &spinPad, &isWheel);
     else ps = pl = 0;
+    hold |= padBits;
+    NoteDrive(chan, padBits, keyBits);
     if (ps != 0) steer = ps;
     // controls.steer_source = motion: the pad's own tilt (sdk/motion.cpp), as the remote's. A deflected stick or a
     // steering key still wins, so a player can always fall back to them.
