@@ -1119,10 +1119,10 @@ static bool Driving() { return g_driveWhen && sdk_vi_retrace_count() - g_driveWh
 
 // One log line after each drive (the first 30): which remotes' pads sent gas, brake and turbo meanwhile, and whether the
 // keys did. Remote 1 drives; a pad that is remote 2 shows here as one the truck never heard.
-static void NoteDrive(int chan, u32 padBits, u32 keyBits) {
+static void NoteDrive(int chan, u32 padBits, u32 keyBits, bool ending = false) {
     static u32 pad[4], key, from;
     static int said;
-    const bool on = Driving();
+    const bool on = Driving() && !ending;
     pad[chan & 3] |= on ? padBits : 0;
     key |= on && chan == 0 ? keyBits : 0;
     if (chan != 0) return;
@@ -1419,6 +1419,7 @@ void sdk_input_motors_hold(bool hold) {
 
 // Before the game ends (ExitProcess skips atexit handlers): every motor off now, the PS4 pad's too.
 void sdk_input_shutdown() {
+    NoteDrive(0, 0, 0, true);  // the game is closed in the middle of a race
     InterlockedExchange(&g_motorsHeld, 1);
     StopAllMotors();
     sdk_motion_shutdown();
