@@ -1,0 +1,17 @@
+@@@ drsurf.cpp | the race wall (format 0x17, DrawDistanceFadedSurface) is read by the CPU too: its positions, colours and texture coordinates to host byte order. Read backwards, its fade with the distance, colours and texture were garbage
+<<<
+    case 0x1A:
+        PortHostOrderVerts(s, sizeof(DirVtx), 4, 0, 0);
+        break;
+===
+    case 0x17:
+        PortHostOrderVerts(s, sizeof(V3), 3, 0, 0);
+        for (int i = 0; i < s->nverts * 3; i++) {  // a colour, then u and v for each point
+            u32* w = i < s->nverts ? (u32*)s->attr + i : (u32*)s->uv + (i - s->nverts);
+            *w = __builtin_bswap32(*w);
+        }
+        break;
+    case 0x1A:
+        PortHostOrderVerts(s, sizeof(DirVtx), 4, 0, 0);
+        break;
+>>>
