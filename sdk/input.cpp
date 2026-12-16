@@ -1091,6 +1091,13 @@ static bool AutopilotTurboNow() {
     return g_apFrames >= 2 && g_apFrames <= 10;  // mode 1, in the air: just after takeoff
 }
 
+// Remote 1 drives a truck now (patches/keys-steer, each physics tick of a race; none while it is paused).
+static volatile u32 g_driveWhen = 0;
+void port_driving(int chan) {
+    if (chan == 0) g_driveWhen = sdk_vi_retrace_count();
+}
+static bool Driving() { return g_driveWhen && sdk_vi_retrace_count() - g_driveWhen <= 3; }
+
 static bool g_keySpin;  // the air spin key is down (as of the last CurrentHold)
 static u32 CurrentHold(f32* tilt, f32* keyLean) {
     g_keySpin = false;
@@ -1125,20 +1132,22 @@ static u32 CurrentHold(f32* tilt, f32* keyLean) {
         if (KeyFor(bind::HOME)) hold |= BTN_HOME;
         // Directions: the arrows or WASD (screen directions; the remote is held sideways, so screen up = pad right).
         // With Shift, Up/W and Down/S lean the truck instead (tilting the remote forward/back, as the sticks'
-        // up/down do); without it they are the D-pad (any direction = turbo in a race).
+        // up/down do); without it they are the D-pad. In a race the game takes any of its directions as turbo: there
+        // only Up is sent, or steering and Down would burn turbo too.
+        const bool driving = Driving();
         bool up = KeyFor(bind::UP), down = KeyFor(bind::DOWN);
         if (shift) {
             *keyLean = (down ? 1.0f : 0.0f) - (up ? 1.0f : 0.0f);  // Up = forward, Down = back
         } else {
             if (up) hold |= BTN_RIGHT;  // up = turbo in a race
-            if (down) hold |= BTN_LEFT;
+            if (down && !driving) hold |= BTN_LEFT;
         }
         // Left/Right steer (the remote's tilt; KPADRead doubles *tilt, so 0.5 = full lock) and are also the D-pad
-        // for menus (the races don't use those D-pad directions). The steering ramps in over ~0.15 s and back out,
+        // for menus. The steering ramps in over ~0.15 s and back out,
         // so a tap is a small correction.
         bool l = KeyFor(bind::LEFT), r = KeyFor(bind::RIGHT);
-        if (l) hold |= BTN_UP;
-        if (r) hold |= BTN_DOWN;
+        if (l && !driving) hold |= BTN_UP;
+        if (r && !driving) hold |= BTN_DOWN;
         static f32 steer;
         static u32 lastFrame;
         f32 want = (r ? 1.0f : 0.0f) - (l ? 1.0f : 0.0f);

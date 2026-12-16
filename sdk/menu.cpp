@@ -384,7 +384,9 @@ void BuildRows() {
     Tab display{"Display", {}};
     display.rows.push_back({"Window mode", "display.window_mode", kChoice, "How the game fills your screen. Alt+Enter switches too.",
                             {{"windowed", "Windowed", "A normal window you can move and resize."},
-                             {"borderless", "Borderless full screen", "Covers the whole monitor without changing its mode."}}});
+                             {"borderless", "Borderless full screen", "Covers the whole monitor. Switching to another window is smooth."},
+                             {"fullscreen", "Full screen", "Covers it exactly, so the graphics driver may take the screen over: a "
+                                                           "little less delay, but it can blink when you switch windows."}}});
     display.rows.push_back({"Window size", "", kWinSize, "The window's size in Windowed mode.", {}});
     display.rows.push_back({"Aspect ratio", "display.aspect", kChoice, "The shape of the game's picture.",
                             {{"16:9", "16:9 widescreen", "The game's own widescreen mode."},

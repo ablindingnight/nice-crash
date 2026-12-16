@@ -1,0 +1,10 @@
+@@@ spu.cpp | PORT-ONLY (timing): a sound that is given up stops at once. The game applies stops once a frame (UpdateSpuVoices); on the Wii the disc is slow enough for that, but here the next file can land in the sound's memory before the next frame, and the voice then played track data as sound: a short loud buzz when a menu's OK sound was still going as a track loaded (2026-12-16). The mixer fades the cut out (sdk/ax.cpp)
+<<<
+    v->sample->users -= 1;
+    v->active = 0;
+===
+    AXSetVoiceState(v->vpb, 0);
+    v->wasPlaying = 0;
+    v->sample->users -= 1;
+    v->active = 0;
+>>>

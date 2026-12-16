@@ -31,6 +31,8 @@ typedef void (*AXVoiceCallback)(void* vpb);
 
 void sdk_tl(const char* what, int v);  // sdk/renderthread.cpp (NICECRASH_STALLLOG)
 void sdk_tl_stall(double lateMs);
+int sdk_prio_mask();  // sdk/thread.cpp
+double sdk_ax_seconds();
 namespace {
 
 const int kRate = 32000, kFrame = 96;
@@ -57,8 +59,19 @@ struct Mix {
     double frac;    // position between the two samples (0..1)
     s16 prev, cur;  // linear interpolation pair
     bool primed;
+    s32 lastL, lastR;  // what it last added to the mix
 };
 Mix g_mix[kVoices];
+// A voice cut off mid-wave (stopped, restarted or given up) would leave a step in the sound, a click. The Wii's AX library
+// lets its last value run out over a few milliseconds instead (its "depop"); so does this: kPopKeep/256 of it is left
+// after each sample, about 2 ms to nothing.
+s32 g_popL, g_popR;
+const int kPopKeep = 246;
+void CutOff(Mix& m) {
+    g_popL += m.lastL;
+    g_popR += m.lastR;
+    m.lastL = m.lastR = 0;
+}
 
 // PCM16 byte order in memory: little-endian by default (the host's CPU-built PCM, e.g. the game's MP3 decoder;
 // sample banks stay in the disc's order because the port neutralises the game's byte-swap helpers).
@@ -88,7 +101,14 @@ bool NextSample(u8* v, s16* out) {
             {
                 static unsigned hdrs, bad;
                 hdrs++;
-                if ((*h >> 4) > 7 || (*h & 15) > 12) bad++;
+                if ((*h >> 4) > 7 || (*h & 15) > 12) {
+                    bad++;
+                    static const bool log = getenv("NICECRASH_AXLOG") != nullptr;
+                    static int told;
+                    if (log && told++ < 200)
+                        fprintf(stderr, "[ax] bad adpcm header %02x: voice %d at %08x (loop %08x, end %08x), volume %04x x %04x/%04x, mixed %.3f s\n",
+                                *h, Index(v), cur, loop, end, F16(v, PB_VE), F16(v, PB_MIX), F16(v, PB_MIX + 4), sdk_ax_seconds());
+                }
                 if ((hdrs & 0xFFFF) == 0 && getenv("NICECRASH_AXLOG"))  // getenv per header was 5% of a race frame
                     fprintf(stderr, "[ax] adpcm headers %u, out of range %u\n", hdrs, bad);
             }
@@ -143,13 +163,18 @@ bool NextSample(u8* v, s16* out) {
 
 void MixFrame(s32* acc, int n) {
     for (int i = 0; i < kVoices; i++) {
-        if (!g_used[i]) continue;
-        u8* v = g_vpb[i];
         Mix& m = g_mix[i];
+        if (!g_used[i]) {
+            CutOff(m);
+            continue;
+        }
+        u8* v = g_vpb[i];
         if (F16(v, PB_STATE) != 1) {
+            CutOff(m);
             m.primed = false;
             continue;
         }
+        if (!m.primed) CutOff(m);  // started anew
         double step = (double)Addr32(v, PB_SRC) / 65536.0;  // ratioHi:ratioLo (16.16)
         if (step <= 0) step = 1.0;
         double vol = F16(v, PB_VE) / 32768.0;  // 0x8000 = 1.0
@@ -171,8 +196,8 @@ void MixFrame(s32* acc, int n) {
         }
         for (int k = 0; k < n; k++) {
             double s = m.prev + (m.cur - m.prev) * m.frac;
-            acc[k * 2] += (s32)(s * vl);
-            acc[k * 2 + 1] += (s32)(s * vr);
+            acc[k * 2] += m.lastL = (s32)(s * vl);
+            acc[k * 2 + 1] += m.lastR = (s32)(s * vr);
             m.frac += step;
             bool alive = true;
             while (m.frac >= 1.0 && alive) {
@@ -185,6 +210,14 @@ void MixFrame(s32* acc, int n) {
                 break;
             }
         }
+    }
+    static const bool noDepop = getenv("NICECRASH_AXNODEPOP") != nullptr;  // testing: hard cuts, as before
+    if (noDepop) g_popL = g_popR = 0;
+    for (int k = 0; k < n && (g_popL | g_popR); k++) {
+        g_popL = g_popL * kPopKeep / 256;
+        g_popR = g_popR * kPopKeep / 256;
+        acc[k * 2] += g_popL;
+        acc[k * 2 + 1] += g_popR;
     }
 }
 
@@ -239,6 +272,8 @@ DWORD g_slackAt;
 bool g_trimming;
 int g_trims;
 int g_skips;  // "queued: skipped" events (the device clock check below reports them)
+long long g_missed;  // frames the sound card had to be given as silence, not counting pauses
+int g_gaps;          // buffers that had any
 
 // Settings, read once on the game thread (Settings_Get's pointer is per thread).
 std::string g_wantDev;
@@ -397,6 +432,8 @@ bool Fill(WAVEHDR* h) {  // false: the device no longer takes buffers
     }
     if (missing && !sdk_vi_holding()) {  // (silence in a pause is meant, and would use up the lines)
         static int logged;
+        g_missed += missing;
+        g_gaps++;
         if (logged++ < 40)
             fprintf(stderr, "[ax] underrun: %d of %d frames missing (retrace %u)\n", missing, g_bufFrames, sdk_vi_retrace_count());
         sdk_tl("f.missing", missing);
@@ -456,6 +493,15 @@ void CloseDevice() {
 // back, otherwise the system default), every 2 s until it works, instead of staying silent until a restart. An output
 // that never took a buffer is not reopened as it was: the next format/device on the ladder is tried instead.
 DWORD WINAPI Feeder(void*) {
+    // Ahead of other programs: this thread needs a moment every few milliseconds, whatever else the PC does. Windows'
+    // own service for sound threads, or the highest plain priority where there is none.
+    if (sdk_prio_mask() & 1) {
+        typedef HANDLE(WINAPI * SetMm)(const wchar_t*, DWORD*);
+        DWORD task = 0;
+        HMODULE av = g_wine ? nullptr : LoadLibraryA("avrt.dll");
+        SetMm mm = av ? (SetMm)(void*)GetProcAddress(av, "AvSetMmThreadCharacteristicsW") : nullptr;
+        if (!mm || !mm(L"Pro Audio", &task)) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+    }
     DWORD start = GetTickCount(), lastDone = start, lastTry = 0, openedAt = start;
     // Test hook, NICECRASH_AXLOSE=<seconds>: act as if the device went away then (once).
     static DWORD loseAfter = getenv("NICECRASH_AXLOSE") ? (DWORD)(atof(getenv("NICECRASH_AXLOSE")) * 1000) : 0;
@@ -467,6 +513,8 @@ DWORD WINAPI Feeder(void*) {
     // in bursts (seen under Wine with WSLg's PulseAudio) shows up here with numbers.
     DWORD winStart = start;
     int winPlayed = 0, winSkips = 0, clockLogs = 0;
+    long long winMissed = 0;
+    int winGaps = 0, gapLogs = 0;
     for (;;) {
         if (!g_wo) {
             if (GetTickCount() - lastTry >= 2000) {
@@ -525,8 +573,9 @@ DWORD WINAPI Feeder(void*) {
             }
             if (!latAt) latAt = GetTickCount();
             if (GetTickCount() - latAt >= 5000 && latN) {
-                fprintf(stderr, "[ax] delay %.0f ms average, %.0f ms most, ring %.0f ms (%d x %d ms buffers); device ran dry %d times\n",
-                        latSum / latN, latMax, ringSum / latN, kNBuf, g_bufFrames * 1000 / g_ladder[g_cur].rate, dry);
+                fprintf(stderr, "[ax] delay %.0f ms average, %.0f ms most, ring %.0f ms (%d x %d ms buffers); device ran dry %d times; missing so far %lld ms in %d\n",
+                        latSum / latN, latMax, ringSum / latN, kNBuf, g_bufFrames * 1000 / g_ladder[g_cur].rate, dry,
+                        g_missed * 1000 / g_ladder[g_cur].rate, g_gaps);
                 latAt = GetTickCount();
                 latSum = latMax = ringSum = 0;
                 latN = dry = 0;
@@ -556,6 +605,12 @@ DWORD WINAPI Feeder(void*) {
                 clockLogs++;
                 fprintf(stderr, "[ax] device clock: %.0f Hz over %.0f s (opened at %d Hz), %d skips\n", hz, secs, rate, skips);
             }
+            // The lines for single gaps stop at 40; this goes on telling whether they do.
+            if (g_missed != winMissed && gapLogs++ < 60)
+                fprintf(stderr, "[ax] %lld ms of sound missing in %d buffers over the last %.0f s\n",
+                        (g_missed - winMissed) * 1000 / rate, g_gaps - winGaps, secs);
+            winMissed = g_missed;
+            winGaps = g_gaps;
             winStart = GetTickCount();
             winPlayed = 0;
             winSkips = g_skips;
@@ -921,6 +976,7 @@ void* AXAcquireVoice(u32 prio, AXVoiceCallback cb, u32 context) {
         if (!g_used[i]) {
             g_used[i] = true;
             memset(g_vpb[i], 0, kVpbSize);
+            CutOff(g_mix[i]);
             memset(&g_mix[i], 0, sizeof g_mix[i]);
             *(u32*)(g_vpb[i] + 0x0C) = prio;     // priority
             *(void**)(g_vpb[i] + 0x10) = (void*)cb;

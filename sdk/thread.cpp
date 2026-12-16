@@ -107,8 +107,31 @@ static HostMutex* FindMutex(void* wii, bool create) {
     return m;
 }
 
+// On a busy PC (other programs on every core) threads of the usual priority wait for their turn, and the sound runs out
+// meanwhile: the game's threads go a step above, the one that feeds the sound card far above (sdk/ax.cpp).
+// NICECRASH_PRIO=<sum> (testing) picks them: 1 the sound feeder, 2 the game's threads, 4 no power saving; 0 = as before.
+int sdk_prio_mask() {
+    static const int m = getenv("NICECRASH_PRIO") ? atoi(getenv("NICECRASH_PRIO")) : 7;
+    return m;
+}
+void sdk_game_thread_priority() {  // the calling thread
+    if (sdk_prio_mask() & 2) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+}
+// Windows 11 may slow a program down, and ignore its 1 ms timer (the game's waits then last up to 15.6 ms), while its
+// window is covered or hidden: not this one, the sound goes on.
+void sdk_no_power_saving() {
+    if (!(sdk_prio_mask() & 4)) return;
+    struct { ULONG version, control, state; } off = {1, 1 | 4, 0};  // PROCESS_POWER_THROTTLING: speed, timer resolution
+    typedef BOOL(WINAPI * SetInfo)(HANDLE, int, void*, DWORD);
+    SetInfo set = (SetInfo)(void*)GetProcAddress(GetModuleHandleA("kernel32.dll"), "SetProcessInformation");
+    if (!set || set(GetCurrentProcess(), 4, &off, sizeof off)) return;  // 4: ProcessPowerThrottling
+    off.control = 1;  // Windows 10 doesn't know the timer flag
+    set(GetCurrentProcess(), 4, &off, sizeof off);
+}
+
 static DWORD WINAPI ThreadMain(void* p) {
     HostThread* t = (HostThread*)p;
+    sdk_game_thread_priority();
     sdk_cpu_acquire();
     sdk_log("thread %p (prio %d) starts", t->wii, t->prio);
     t->result = t->fn(t->arg);

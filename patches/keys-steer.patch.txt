@@ -1,0 +1,8 @@
+@@@ physdriver.cpp | PORT-ONLY (keyboard): tells sdk/input.cpp that remote 1 is driving. The game takes any direction of the remote's D-pad as turbo; the keyboard's Left, Right and Down are D-pad directions for the menus, so steering with them burnt turbo and overheated the truck (2026-12-16)
+<<<
+void PhysDriver::Update(f32 dt) {
+===
+void PhysDriver::Update(f32 dt) {
+    extern void port_driving(int chan);  // sdk/input.cpp
+    port_driving(GetPlayerController(car));
+>>>

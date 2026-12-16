@@ -11,6 +11,7 @@ void sdk_prof_thread(const char* name);  // sdk/prof.cpp: NICECRASH_PROFILE
 
 extern "C" void sdk_vi_poll();// sdk/vi.cpp: the retrace, when due
 bool sdk_cpu_held();            // sdk/thread.cpp: this thread holds the Wii CPU
+void sdk_game_thread_priority();  // sdk/thread.cpp
 extern bool g_quietWait;       // sdk/vi.cpp: a retrace now leaves the window alone
 extern "C" bool sdk_vi_quiet();
 bool sdk_vi_wine();
@@ -117,6 +118,7 @@ void sdk_tl(const char* what, int v) {
 }
 namespace {
 DWORD WINAPI Main(void*) {
+    sdk_game_thread_priority();
     sdk_prof_thread("render");
     static const bool late = getenv("NICECRASH_RACECHECK") != nullptr;
     std::vector<u8> carry;  // a command cut off at the end of a run waits here for the rest

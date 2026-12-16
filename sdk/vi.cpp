@@ -28,6 +28,8 @@ extern "C" void port_trace(const char* what, unsigned a, unsigned b);  // runtim
 
 void sdk_cpu_release();
 void sdk_cpu_acquire();
+void sdk_no_power_saving();       // sdk/thread.cpp
+void sdk_game_thread_priority();
 void sdk_ax_tick();
 void sdk_ax_skipped(int n);
 void gxt_active_texture(int unit);  // sdk/gxtev.cpp
@@ -55,6 +57,11 @@ void sdk_input_motors_hold(bool hold);  // sdk/input.cpp: rumble off while the g
 
 static void ApplyWindowMode(bool windowed);
 static bool g_windowed;
+// Borderless: rows of the window above the monitor's top edge. A window that covers the monitor exactly is taken for an
+// exclusive full-screen one by graphics drivers (NVIDIA), and the screen then blinks at every Alt+Tab; one row more and
+// it stays an ordinary window. Above the top, because OpenGL counts rows from the bottom: the picture needs no shift.
+// "Full screen" still covers it exactly. Not under Wine, where the window manager has its own ideas.
+static int g_overTop;
 
 // ---- focus ----
 // Keyboard, player 1's pad, audio.mute_unfocused and game.pause_unfocused all follow "the game window has the focus".
@@ -235,7 +242,7 @@ static LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
         break;
     case WM_SIZE:
         g_w = LOWORD(lp) ? LOWORD(lp) : 1;
-        g_h = HIWORD(lp) ? HIWORD(lp) : 1;
+        g_h = HIWORD(lp) > g_overTop ? HIWORD(lp) - g_overTop : 1;
         return 0;
     case WM_ENTERSIZEMOVE:  // dragging or resizing the window, or its system menu: Windows holds this thread
     case WM_ENTERMENULOOP:  // in its own loop, so the game stands still and its clock must too (as for the menu)
@@ -327,6 +334,8 @@ static void CreateGameWindow() {
     // 15.6 ms timer tick for this process (another program's request no longer counts), and the retrace is noticed
     // late. One request for the whole run; Windows drops it when the process ends.
     timeBeginPeriod(1);
+    sdk_no_power_saving();
+    sdk_game_thread_priority();
     g_windowThread = GetCurrentThreadId();
     if (const char* wv = WineVersion()) {
         g_wine = true;
@@ -472,6 +481,8 @@ static void ApplyWindowMode(bool windowed) {
         return;
     }
     RECT mon = MonitorRect();
+    static const bool exact = getenv("NICECRASH_EXACTWINDOW") != nullptr;  // testing: borderless as before
+    g_overTop = !windowed && host_cfg().windowMode != 2 && !g_wine && !exact ? 1 : 0;
     if (windowed) {
         const HostCfg& c = host_cfg();
         RECT r{0, 0, c.windowW, c.windowH};
@@ -483,7 +494,7 @@ static void ApplyWindowMode(bool windowed) {
         SetWindowPos(g_hwnd, HWND_NOTOPMOST, x, y, w, h, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
     } else {
         SetWindowLongA(g_hwnd, GWL_STYLE, WS_POPUP | WS_VISIBLE);
-        SetWindowPos(g_hwnd, HWND_TOP, mon.left, mon.top, mon.right - mon.left, mon.bottom - mon.top,
+        SetWindowPos(g_hwnd, HWND_TOP, mon.left, mon.top - g_overTop, mon.right - mon.left, mon.bottom - mon.top + g_overTop,
                      SWP_FRAMECHANGED | SWP_SHOWWINDOW);
     }
 }
@@ -1125,6 +1136,7 @@ bool sdk_vi_pointer(float* x, float* y) {
     if (!FocusedNow()) return false;
     POINT p;
     if (!GetCursorPos(&p) || !ScreenToClient(g_hwnd, &p)) return false;
+    p.y -= g_overTop;
     // The picture as xfb_present draws it: 16:9 (or 4:3) centred with black bars outside, and in it the XFB's 448
     // of 480 lines, centred.
     float want = sdk_widescreen() ? 16.0f / 9.0f : 4.0f / 3.0f, have = (float)g_w / (float)(g_h ? g_h : 1);
