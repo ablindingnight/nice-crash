@@ -44,6 +44,11 @@ RULES = [
     # COMDAT; the linker keeps one. (Also written `extern "C" inline`: ball SetRMtxIdentity.)
     ('inline-emit', re.compile(r'(?m)^(\s*(?:extern "C" )?)inline(\s+)(?!namespace)'), r'\1inline __attribute__((used))\2'),
     ('template-cxx-linkage', re.compile(r'(?m)^template\s*<'), 'extern "C++" template <'),
+    # spu.cpp: LoadSpuPackageSample returns nothing, but ForEachResourceInSet stops when its callback answers 0. On the
+    # Wii LoadSpuSampleToCache's answer is still in r3; return it. Matches nothing once the decomp declares it int.
+    ('spu-callback-result',
+     re.compile(r'\bvoid( LoadSpuPackageSample\(char ?\* ?name\)(?:;| \{\s*(?=LoadSpuSampleToCache\(name\);)))'),
+     lambda m: 'int' + m.group(1) + ('' if m.group(1).endswith(';') else 'return ')),
 ]
 
 
