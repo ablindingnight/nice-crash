@@ -345,7 +345,8 @@ def main():
             counts['word-tables'] = counts.get('word-tables', 0) + n
         t, n = neutralise_swaps(t)
         counts['le-swap-helpers'] = counts.get('le-swap-helpers', 0) + n
-        if src.replace(os.sep, '/').find('/src/game/') >= 0:
+        # The game's own headers too: Bink's audio-track word comes from the movie file (include/game/bink_internal.h).
+        if re.search('/(src|include)/game/', src.replace(os.sep, '/')):
             t, n = msb_bitfields(t)
             counts['msb-bitfields'] = counts.get('msb-bitfields', 0) + n
         for pf, fn, why, old, new in patches:
