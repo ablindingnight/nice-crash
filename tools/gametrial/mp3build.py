@@ -19,6 +19,36 @@ import trial  # noqa: E402
 import decomp  # noqa: E402
 ET = decomp.root()
 
+# Changes to the decoder for the PC: (file, old, new), each must match exactly once.
+# A damaged MP3 (or another file renamed to .mp3) can have window switching on with the illegal block type 0. The decoder
+# then treats the block as a normal one but never set its third Huffman table: a stray value from the stack picks the
+# table, which can crash. Such a frame is refused with the decoder's own error 17 (BLOCKTYPE_ERR); sdmp3.cpp's loop logs
+# it and goes on with the next frame, as for the decoder's other errors.
+FIXES = [('mp3decode.c',
+          """                block_type[gr][ch] = MP3_GetBits(d->unk278, buf, 2, &d->unk8);
+""",
+          """                block_type[gr][ch] = MP3_GetBits(d->unk278, buf, 2, &d->unk8);
+                if (block_type[gr][ch] == 0) {
+                    return 17;
+                }
+""")]
+
+
+def prepared(path):
+    """The source to compile: the decomp's file, or a copy in build/mp3src with FIXES applied."""
+    b = os.path.basename(path)
+    t = open(path, encoding='utf-8', newline='').read().replace('\r\n', '\n')
+    todo = [f for f in FIXES if f[0] == b]
+    if not todo:
+        return path
+    for _, old, new in todo:
+        if t.count(old) != 1:
+            sys.exit('mp3build: a fix for %s matches %d times, not once' % (b, t.count(old)))
+        t = t.replace(old, new)
+    out = os.path.join(SRC, b)
+    open(out, 'w', encoding='utf-8', newline='\n').write(t)
+    return out
+
 
 def player_dol():
     dol = os.environ.get('NICECRASH_DOL')
@@ -77,7 +107,7 @@ def main():
         b = os.path.basename(s)
         o = os.path.join(OBJ, 'mp3_' + b + '.o')
         cmd = [zig, 'cc', '-target', 'x86-windows-gnu', *trial.HOST_TRIPLE, '-std=gnu99', '-O2', '-g', '-w',
-               '-fno-sanitize=all', '-fno-strict-aliasing', '-fwrapv', '-c', '-I', src_dir, '-I', inc, s, '-o', o]
+               '-fno-sanitize=all', '-fno-strict-aliasing', '-fwrapv', '-c', '-I', src_dir, '-I', inc, prepared(s), '-o', o]
         p = subprocess.run(cmd, cwd=PORT, capture_output=True, text=True, errors='replace', creationflags=0x08000000,
                            env=dict(os.environ, ZIG_LOCAL_CACHE_DIR=os.path.join(PORT, 'build', 'zigcache')))
         log = p.stdout + p.stderr
