@@ -1496,7 +1496,10 @@ void PageDisplay() {
            {{"windowed", L"Windowed"}, {"borderless", L"Borderless"}, {"fullscreen", L"Fullscreen"}});
     std::string mode = Settings_Get("display.window_mode");
     PickerRow(L"Resolution", "display.resolution", M.values, M.labels,
-              mode == "borderless" ? L"Borderless always uses the desktop size." : L"");
+              mode == "borderless"   ? L"Borderless uses the desktop's size, and switching to another window is smooth."
+              : mode == "fullscreen" ? L"Fullscreen uses the desktop's size too. A little less delay and G-Sync, but the screen "
+                                       L"can blink when you switch windows."
+                                     : L"");
     std::string a = Settings_Get("display.aspect");
     SegRow(L"Aspect ratio", "display.aspect", {{"4:3", L"4:3 Retail"}, {"16:9", L"16:9 Widescreen"}, {"native", L"Match window"}},
            a == "4:3" ? L"4:3 is how the game looks on a standard TV. Takes effect the next time the game starts."

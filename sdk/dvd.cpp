@@ -1,5 +1,5 @@
 // Host SDK: DVD. Serves the disc's file system from the player's own extracted disc (the files/ folder recorded
-// by the dump importer in %LOCALAPPDATA%\NiceCrash\dump.ini). Reads complete synchronously; "async" requests are
+// by the dump importer in %LOCALAPPDATA%\NiceCrash\dump.ini). Reads complete before they return; "async" requests are
 // done by the time they return, so DVDGetCommandBlockStatus always reports DVD_STATE_END (0).
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -10,6 +10,10 @@
 #include "portconfig.h"
 #include "project.h"
 #include "sdk.h"
+int sdk_prio_mask();              // sdk/thread.cpp
+bool sdk_cpu_held();              // sdk/thread.cpp: this thread holds the Wii CPU
+extern "C" int sdk_vi_overdue();  // sdk/vi.cpp: retraces due but not delivered yet
+void sdk_ax_pump(int due);        // sdk/ax.cpp: mix sound for those retraces ahead of them
 
 // The game's view of DVDFileInfo (filecd.cpp, SDK dvd.h): command block 0x30, then start offset and length.
 struct DVDFileInfo {
@@ -67,6 +71,64 @@ static DvdFile* Find(DVDFileInfo* info) {
     for (auto& f : g_files)
         if (f.info == info) return &f;
     return nullptr;
+}
+
+// One read, at its own offset (the handle's position isn't used: a read inside another one would move it).
+static s32 ReadAt(HANDLE h, void* dst, s32 size, s32 offset) {
+    static const int slow = getenv("NICECRASH_SLOWDISC") ? atoi(getenv("NICECRASH_SLOWDISC")) : 0;  // testing: ms per read
+    if (slow) Sleep(slow);
+    OVERLAPPED o{};
+    o.Offset = (DWORD)offset;
+    DWORD got = 0;
+    if (!ReadFile(h, dst, (DWORD)size, &got, &o) && GetLastError() != ERROR_HANDLE_EOF) return -1;
+    return (s32)got;
+}
+// The game's threads take turns with one "CPU", and the sound is mixed by whoever has it. On the Wii the disc works on
+// its own; here a read that takes long (a sleeping hard disk, a USB stick, a virus scanner) held the CPU and the sound ran
+// out. So another thread reads, and this one keeps the sound going meanwhile (sdk_ax_pump, as during waits for the
+// graphics). Quick reads, nearly all of them, end within the short spin. NICECRASH_PLAINDISC=1 (testing): as before.
+static struct Reader {
+    HANDLE go, done;
+    HANDLE h;
+    void* dst;
+    s32 size, offset, got;
+    volatile LONG busy;
+} g_reader;
+static DWORD WINAPI ReaderMain(void*) {
+    for (;;) {
+        WaitForSingleObject(g_reader.go, INFINITE);
+        g_reader.got = ReadAt(g_reader.h, g_reader.dst, g_reader.size, g_reader.offset);
+        InterlockedExchange(&g_reader.busy, 0);
+        SetEvent(g_reader.done);
+    }
+}
+static s32 ReadKeepingSound(HANDLE h, void* dst, s32 size, s32 offset) {
+    static const bool plain = getenv("NICECRASH_PLAINDISC") != nullptr;
+    static thread_local bool inside;  // the sound's own refill reads while we wait for another read
+    static int ready = -1;
+    if (plain || inside || !sdk_cpu_held()) return ReadAt(h, dst, size, offset);
+    if (ready < 0) {
+        g_reader.go = CreateEventA(nullptr, FALSE, FALSE, nullptr);
+        g_reader.done = CreateEventA(nullptr, FALSE, FALSE, nullptr);
+        HANDLE t = g_reader.go && g_reader.done ? CreateThread(nullptr, 256 << 10, ReaderMain, nullptr, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr) : nullptr;
+        if (t) {
+            if (sdk_prio_mask() & 2) SetThreadPriority(t, THREAD_PRIORITY_ABOVE_NORMAL);  // like the game's own threads
+            CloseHandle(t);
+        }
+        ready = t != nullptr;
+    }
+    if (!ready) return ReadAt(h, dst, size, offset);
+    inside = true;
+    g_reader.h = h;
+    g_reader.dst = dst;
+    g_reader.size = size;
+    g_reader.offset = offset;
+    InterlockedExchange(&g_reader.busy, 1);
+    SetEvent(g_reader.go);
+    for (int i = 0; i < 2000 && g_reader.busy; i++) YieldProcessor();
+    while (WaitForSingleObject(g_reader.done, 2) != WAIT_OBJECT_0) sdk_ax_pump(sdk_vi_overdue());
+    inside = false;
+    return g_reader.got;
 }
 
 static void Tag(DVDFileInfo* info, DvdFile* f) {
@@ -145,12 +207,7 @@ int DVDClose(DVDFileInfo* info) {
 s32 DVDReadPrio(DVDFileInfo* info, void* dst, s32 size, s32 offset, s32 prio) {
     DvdFile* f = Find(info);
     if (!f) return -1;
-    LARGE_INTEGER li;
-    li.QuadPart = offset;
-    SetFilePointerEx(f->h, li, nullptr, FILE_BEGIN);
-    DWORD got = 0;
-    if (!ReadFile(f->h, dst, (DWORD)size, &got, nullptr)) return -1;
-    return (s32)got;
+    return ReadKeepingSound(f->h, dst, size, offset);
 }
 
 int DVDReadAsyncPrio(DVDFileInfo* info, void* dst, s32 size, s32 offset, void (*cb)(s32, DVDFileInfo*), s32 prio) {

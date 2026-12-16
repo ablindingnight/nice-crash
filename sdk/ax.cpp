@@ -23,7 +23,7 @@
 #include "audiodev.h"
 u32 sdk_vi_retrace_count();  // sdk/vi.cpp
 #include <vector>
-bool sdk_vi_has_focus();
+bool sdk_vi_player_away();  // another window has been in front for a while
 bool sdk_vi_holding();  // the menu or the focus pause holds the game
 
 typedef void (*AXCallback)(void);
@@ -162,6 +162,7 @@ bool NextSample(u8* v, s16* out) {
 }
 
 void MixFrame(s32* acc, int n) {
+    static const bool noDepop = getenv("NICECRASH_AXNODEPOP") != nullptr;  // testing: hard cuts, as before
     for (int i = 0; i < kVoices; i++) {
         Mix& m = g_mix[i];
         if (!g_used[i]) {
@@ -205,13 +206,18 @@ void MixFrame(s32* acc, int n) {
                 m.prev = m.cur;
                 alive = NextSample(v, &m.cur);
             }
-            if (!alive) {
+            if (!alive) {  // its sound ended here: let the last value run out within this block, not from the next one on
                 m.primed = false;
+                while (++k < n && !noDepop) {
+                    m.lastL = m.lastL * kPopKeep / 256;
+                    m.lastR = m.lastR * kPopKeep / 256;
+                    acc[k * 2] += m.lastL;
+                    acc[k * 2 + 1] += m.lastR;
+                }
                 break;
             }
         }
     }
-    static const bool noDepop = getenv("NICECRASH_AXNODEPOP") != nullptr;  // testing: hard cuts, as before
     if (noDepop) g_popL = g_popR = 0;
     for (int k = 0; k < n && (g_popL | g_popR); k++) {
         g_popL = g_popL * kPopKeep / 256;
@@ -267,13 +273,22 @@ int kSlack = kRate * 16 / 1000;
 // The other way round, a slack under kLeast (a load, or a card a little faster than the clock) is built up again by
 // playing one frame in kSkipEvery twice, before it runs out. Nothing did that before: each skip had to come first.
 int kLeast = kRate * 6 / 1000;
+// A PC that stalls now and then (busy, a slow disc, a driver) needs a thicker cushion than one that doesn't: each time
+// the sound ran out, the slack to keep grows by kGrow, up to kMostSlack, and shrinks by half of that after a minute
+// without. It costs that much more delay, only there. NICECRASH_AXFIXED=1 (testing): always kSlack.
+const int kGrow = kRate * 16 / 1000, kMostSlack = kRate * 64 / 1000;
+int g_extra;         // kept beyond kSlack now
+DWORD g_ranOutAt;    // the last time it ran out (0 = never)
+DWORD g_shrunkAt;    // the last time g_extra shrank
 long long g_minSlack = LLONG_MAX, g_dropLeft, g_addLeft;
 DWORD g_slackAt;
 bool g_trimming;
 int g_trims;
 int g_skips;  // "queued: skipped" events (the device clock check below reports them)
-long long g_missed;  // frames the sound card had to be given as silence, not counting pauses
+long long g_missed;  // frames (at kRate) the sound card had to be given as silence, not counting pauses
 int g_gaps;          // buffers that had any
+int g_reopens;       // the output was lost and opened again
+volatile LONG g_pauses;  // the game paused because another window was in front
 
 // Settings, read once on the game thread (Settings_Get's pointer is per thread).
 std::string g_wantDev;
@@ -322,11 +337,13 @@ bool Fill(WAVEHDR* h) {  // false: the device no longer takes buffers
     // audio.master (0-100), and silence while another window has the focus (audio.mute_unfocused, launched runs).
     const HostCfg& cfg = host_cfg();
     int gain = cfg.master * 256 / 100;
-    bool muted = cfg.muteUnfocused && !sdk_vi_has_focus();
+    bool muted = cfg.muteUnfocused && sdk_vi_player_away();
     if (muted) gain = 0;
+    static int gainNow = gain;  // moves to `gain` within the buffer: no click
+    const int gainFrom = gainNow, gainTo = gainNow = gain;
     if (muted != g_mutedNow) {
         g_mutedNow = muted;
-        if (g_muteChanges++ < 6)
+        if (g_muteChanges++ < 40)
             fprintf(stderr, muted ? "[ax] muted: the game window is not in front (audio.mute_unfocused)\n"
                                   : "[ax] unmuted: the game window is in front\n");
     }
@@ -344,8 +361,17 @@ bool Fill(WAVEHDR* h) {  // false: the device no longer takes buffers
         DWORD now = GetTickCount();
         if (!g_slackAt) g_slackAt = now;
         if (now - g_slackAt >= 500) {
-            g_dropLeft = g_minSlack > kSlack ? g_minSlack - kSlack : 0;
-            g_addLeft = !oldStall && g_minSlack < kLeast ? std::min<long long>(kLeast + kRate * 2 / 1000 - g_minSlack, kSlack) : 0;
+            static const bool fixed = getenv("NICECRASH_AXFIXED") != nullptr;
+            if (fixed) g_extra = 0;
+            if (g_extra && now - g_ranOutAt >= 60000 && now - g_shrunkAt >= 60000) {
+                g_extra -= std::min(g_extra, kGrow / 2);
+                g_shrunkAt = now;
+            }
+            const int want = kSlack + g_extra;
+            g_dropLeft = g_minSlack > want ? g_minSlack - want : 0;
+            g_addLeft = oldStall ? 0
+                      : g_extra && g_minSlack < want - kLeast ? want - g_minSlack
+                      : g_minSlack < kLeast ? std::min<long long>(kLeast + kRate * 2 / 1000 - g_minSlack, kSlack) : 0;
             g_minSlack = LLONG_MAX;
             g_slackAt = now;
         }
@@ -409,10 +435,11 @@ bool Fill(WAVEHDR* h) {  // false: the device no longer takes buffers
         int al = l < 0 ? -l : l, ar = r < 0 ? -r : r;
         if (al > g_peakMix) g_peakMix = al;
         if (ar > g_peakMix) g_peakMix = ar;
-        d[i * 2] = (s16)(l * gain >> 8);
-        d[i * 2 + 1] = (s16)(r * gain >> 8);
-        al = al * gain >> 8;
-        ar = ar * gain >> 8;
+        const int gn = gainTo == gainFrom ? gainTo : gainFrom + (gainTo - gainFrom) * i / g_bufFrames;
+        d[i * 2] = (s16)(l * gn >> 8);
+        d[i * 2 + 1] = (s16)(r * gn >> 8);
+        al = al * gn >> 8;
+        ar = ar * gn >> 8;
         if (al > g_peakOut) g_peakOut = al;
         if (ar > g_peakOut) g_peakOut = ar;
     }
@@ -432,8 +459,18 @@ bool Fill(WAVEHDR* h) {  // false: the device no longer takes buffers
     }
     if (missing && !sdk_vi_holding()) {  // (silence in a pause is meant, and would use up the lines)
         static int logged;
-        g_missed += missing;
+        g_missed += (long long)missing * kRate / g_ladder[g_cur].rate;
         g_gaps++;
+        if (sdk_vi_retrace_count() > 60) {  // (the first second is the start of everything)
+            const DWORD at = GetTickCount();
+            EnterCriticalSection(&g_cs);
+            if (!g_ranOutAt || at - g_ranOutAt >= 500) {  // once per gap, not per buffer
+                g_extra = std::max(0, std::min(g_extra + kGrow, kMostSlack - kSlack));
+                g_slackAt = at - 500;  // build it up from the next buffer on
+            }
+            g_ranOutAt = at ? at : 1;
+            LeaveCriticalSection(&g_cs);
+        }
         if (logged++ < 40)
             fprintf(stderr, "[ax] underrun: %d of %d frames missing (retrace %u)\n", missing, g_bufFrames, sdk_vi_retrace_count());
         sdk_tl("f.missing", missing);
@@ -500,7 +537,8 @@ DWORD WINAPI Feeder(void*) {
         DWORD task = 0;
         HMODULE av = g_wine ? nullptr : LoadLibraryA("avrt.dll");
         SetMm mm = av ? (SetMm)(void*)GetProcAddress(av, "AvSetMmThreadCharacteristicsW") : nullptr;
-        if (!mm || !mm(L"Pro Audio", &task)) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+        if ((!mm || !mm(L"Pro Audio", &task)) && !SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL))
+            fprintf(stderr, "[ax] the sound thread could not be put ahead of other programs (error %lu)\n", GetLastError());
     }
     DWORD start = GetTickCount(), lastDone = start, lastTry = 0, openedAt = start;
     // Test hook, NICECRASH_AXLOSE=<seconds>: act as if the device went away then (once).
@@ -514,7 +552,8 @@ DWORD WINAPI Feeder(void*) {
     DWORD winStart = start;
     int winPlayed = 0, winSkips = 0, clockLogs = 0;
     long long winMissed = 0;
-    int winGaps = 0, gapLogs = 0;
+    int winGaps = 0, gapLogs = 0, winMutes = 0, winReopens = 0;
+    LONG winPauses = 0;
     for (;;) {
         if (!g_wo) {
             if (GetTickCount() - lastTry >= 2000) {
@@ -575,7 +614,7 @@ DWORD WINAPI Feeder(void*) {
             if (GetTickCount() - latAt >= 5000 && latN) {
                 fprintf(stderr, "[ax] delay %.0f ms average, %.0f ms most, ring %.0f ms (%d x %d ms buffers); device ran dry %d times; missing so far %lld ms in %d\n",
                         latSum / latN, latMax, ringSum / latN, kNBuf, g_bufFrames * 1000 / g_ladder[g_cur].rate, dry,
-                        g_missed * 1000 / g_ladder[g_cur].rate, g_gaps);
+                        g_missed * 1000 / kRate, g_gaps);
                 latAt = GetTickCount();
                 latSum = latMax = ringSum = 0;
                 latN = dry = 0;
@@ -605,12 +644,18 @@ DWORD WINAPI Feeder(void*) {
                 clockLogs++;
                 fprintf(stderr, "[ax] device clock: %.0f Hz over %.0f s (opened at %d Hz), %d skips\n", hz, secs, rate, skips);
             }
-            // The lines for single gaps stop at 40; this goes on telling whether they do.
-            if (g_missed != winMissed && gapLogs++ < 60)
-                fprintf(stderr, "[ax] %lld ms of sound missing in %d buffers over the last %.0f s\n",
-                        (g_missed - winMissed) * 1000 / rate, g_gaps - winGaps, secs);
+            // The lines for single gaps and mutes stop after 40; this goes on telling whether they do, and which kind.
+            const LONG pauses = g_pauses;
+            if ((g_gaps != winGaps || g_muteChanges != winMutes || pauses != winPauses || g_reopens != winReopens) && gapLogs++ < 200)
+                fprintf(stderr, "[ax] last %.0f s: %lld ms missing in %d buffers, %d mute changes, %ld pauses, %d reopened; "
+                                "reserve %d ms\n",
+                        secs, (g_missed - winMissed) * 1000 / kRate, g_gaps - winGaps, g_muteChanges - winMutes, pauses - winPauses,
+                        g_reopens - winReopens, (kSlack + g_extra) * 1000 / kRate);
             winMissed = g_missed;
             winGaps = g_gaps;
+            winMutes = g_muteChanges;
+            winPauses = pauses;
+            winReopens = g_reopens;
             winStart = GetTickCount();
             winPlayed = 0;
             winSkips = g_skips;
@@ -640,6 +685,7 @@ DWORD WINAPI Feeder(void*) {
         }
         if (lost) {
             fprintf(stderr, "[ax] sound output lost: reopening\n");
+            g_reopens++;
             CloseDevice();
             if (played > kNBuf) {  // it was working (the device went away): the preferred output again, in 2 s
                 g_next = 0;
@@ -898,6 +944,7 @@ void sdk_ax_set_device(const char* name) {
     LeaveCriticalSection(&g_cs);
     InterlockedExchange(&g_switchReq, 1);
 }
+void sdk_ax_count_pause() { InterlockedIncrement(&g_pauses); }
 void sdk_ax_chime() {
     if (g_outOn) InterlockedExchange(&g_chimeReq, 1);
 }
@@ -937,7 +984,7 @@ void sdk_ax_skipped(int n) {
     static const bool oldStall = getenv("NICECRASH_OLDSTALL") != nullptr;  // testing (sdk/vi.cpp)
     while (!oldStall && g_outOn && owed-- > 0) {
         EnterCriticalSection(&g_cs);
-        const bool low = g_wr - g_rd < kBuf + kSlack;
+        const bool low = g_wr - g_rd < kBuf + kSlack + g_extra;
         LeaveCriticalSection(&g_cs);
         if (!low) break;
         Tick();

@@ -32,6 +32,7 @@ void sdk_no_power_saving();       // sdk/thread.cpp
 void sdk_game_thread_priority();
 void sdk_ax_tick();
 void sdk_ax_skipped(int n);
+void sdk_ax_count_pause();
 void gxt_active_texture(int unit);  // sdk/gxtev.cpp
 void gxr_drawlog_dump(const char* path);  // sdk/gxrender.cpp (NICECRASH_FLASHDRAWS)
 void gxr_gpu_mark(const char* label);  // sdk/gxrender.cpp (NICECRASH_GPUTIME)
@@ -103,6 +104,21 @@ static bool FocusedNow() {
     // 44 (Wine 11.17, openbox) a minute into a run, with nothing else on screen, and the focus pause never ended.
     if (g_kiosk && (!fg || fg == GetDesktopWindow() || !g_everForeground)) return true;
     return false;
+}
+// Has the player left? Windows reports no window at all in front, or an overlay's, for a moment whenever something changes
+// there. Muting and pausing at once made the music stop and start (GitHub issue 6 asks; not confirmed there), so only
+// kAwayMs of it in a row count. The keyboard still follows the focus at once. NICECRASH_AWAYMS=<ms> (testing; 0 = at once).
+static bool PlayerAway() {
+    static const DWORD kAwayMs = getenv("NICECRASH_AWAYMS") ? (DWORD)atoi(getenv("NICECRASH_AWAYMS")) : 400;
+    static std::atomic<DWORD> here{0};
+    const DWORD now = GetTickCount();
+    if (FocusedNow()) {
+        here = now ? now : 1;
+        return false;
+    }
+    const DWORD last = here;
+    // Signed: the feeder and the window's thread both ask, and the other one may have stored a later time meanwhile.
+    return !last || (int)(now - last) >= (int)kAwayMs;  // never in front yet: away
 }
 // Changes of focus in the log (window thread, each retrace): without them a game that hears nothing, plays no sound
 // or stands still in a pause looks like a hang.
@@ -901,11 +917,12 @@ void sdk_vi_poll() {
     sdk_tl("v.pumped", windowThread);
     // game.pause_unfocused (launched runs): the game stops while another window has the focus.
     if (windowThread) LogFocus(FocusedNow());
-    if (windowThread && host_cfg().pauseUnfocused && (!FocusedNow() || IsIconic(g_hwnd))) {
+    if (windowThread && host_cfg().pauseUnfocused && (PlayerAway() || IsIconic(g_hwnd))) {
         LARGE_INTEGER p0;
         QueryPerformanceCounter(&p0);
         sdk_input_motors_hold(true);
         g_holding = true;
+        sdk_ax_count_pause();
         fprintf(stderr, "[vi] paused: the window is in the background%s (game.pause_unfocused)\n",
                 IsIconic(g_hwnd) ? " (minimised)" : "");
         fflush(stderr);
@@ -1151,6 +1168,7 @@ bool sdk_vi_pointer(float* x, float* y) {
 }
 bool sdk_vi_mouse_button() { return FocusedNow() && (GetAsyncKeyState(VK_LBUTTON) & 0x8000); }
 bool sdk_vi_has_focus() { return FocusedNow(); }
+bool sdk_vi_player_away() { return PlayerAway(); }  // sdk/ax.cpp: the mute
 bool sdk_vi_holding() { return g_holding; }
 void* sdk_vi_hwnd() { return g_hwnd; }
 

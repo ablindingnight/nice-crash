@@ -67,7 +67,12 @@ From v0.4 the game turns V-sync off by itself on a display slower than 60 Hz, wh
 older versions, turn V-sync off in Settings > Display.
 
 **120 Hz and 144 Hz screens.** The game shows 60 pictures a second, like the Wii. A 120 Hz screen shows each one
-twice, which is smooth. At 144 Hz they can look slightly uneven; G-Sync or FreeSync, if your screen has it, fixes that.
+twice, which is smooth. At 144 Hz they can look slightly uneven; G-Sync or FreeSync, if your screen has it, fixes that (from v0.5.0, choose
+**Fullscreen** as the window mode for it, unless your driver also allows it for windows).
+
+**The screen blinks when I switch to another window.**
+The graphics driver had taken over the whole screen. From v0.5.0 the **Borderless** window mode (the usual one) avoids that;
+**Fullscreen** still lets the driver do it, for a little less delay. Older versions: choose *Windowed*.
 
 **The frame counter shows about 30 over Remote Desktop.**
 That's Remote Desktop's own limit. Turn V-sync off to see the real number, or play on the PC's own screen.
@@ -138,6 +143,14 @@ the wheel's name and the report from the **Logs** page (the log names the wheel 
 **No sound.**
 Check the launcher's **Audio** page (the output device and the volume) and that the game isn't muted in Windows'
 volume mixer. With *Mute in the background* on, the game is silent while another window is in front.
+
+**The music keeps stopping and starting.**
+Update to v0.5.0 first: it fixes or forgives several causes (another program's window flashing up for a moment, slow disks,
+a busy PC). If it goes on, open an issue with the report from the **Logs** page. Every 30 seconds in which sound was lost, the
+log says how much and why. Switching off *Mute in the background* and *Pause in the background* is worth a try meanwhile.
+
+**A short loud buzz as a race loads (v0.4.9 and earlier).**
+The end of a menu sound was played from memory that already held the track. Fixed in v0.5.0.
 
 **Linux, Batocera or Steam Deck: no sound on "System default", but one HDMI entry works.**
 When Wine can't reach the system's sound server from the game, it lists only the raw outputs. From v0.4.5 the game

@@ -1091,12 +1091,13 @@ static bool AutopilotTurboNow() {
     return g_apFrames >= 2 && g_apFrames <= 10;  // mode 1, in the air: just after takeoff
 }
 
-// Remote 1 drives a truck now (patches/keys-steer, each physics tick of a race; none while it is paused).
+// Remote 1 drives a truck now (patches/keys-steer, each physics tick of a race: a few retraces apart in slow motion, none
+// while the race is paused).
 static volatile u32 g_driveWhen = 0;
 void port_driving(int chan) {
     if (chan == 0) g_driveWhen = sdk_vi_retrace_count();
 }
-static bool Driving() { return g_driveWhen && sdk_vi_retrace_count() - g_driveWhen <= 3; }
+static bool Driving() { return g_driveWhen && sdk_vi_retrace_count() - g_driveWhen <= 20; }
 
 static bool g_keySpin;  // the air spin key is down (as of the last CurrentHold)
 static u32 CurrentHold(f32* tilt, f32* keyLean) {
