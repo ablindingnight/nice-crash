@@ -41,8 +41,8 @@ RULES = [
     # File-scope `inline` functions (the game's weak helpers: Dot, Max, ...): MWCC kept an out-of-line weak copy that
     # units declaring the function (without the body) call; clang emits an inline function only where it is not
     # inlined, so those references went unresolved (stubbed: a float stub returns NaN). `used` emits every copy as
-    # COMDAT; the linker keeps one.
-    ('inline-emit', re.compile(r'(?m)^(\s*)inline(\s+)(?!namespace)'), r'\1inline __attribute__((used))\2'),
+    # COMDAT; the linker keeps one. (Also written `extern "C" inline`: ball SetRMtxIdentity.)
+    ('inline-emit', re.compile(r'(?m)^(\s*(?:extern "C" )?)inline(\s+)(?!namespace)'), r'\1inline __attribute__((used))\2'),
     ('template-cxx-linkage', re.compile(r'(?m)^template\s*<'), 'extern "C++" template <'),
 ]
 
