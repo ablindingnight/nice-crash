@@ -322,9 +322,9 @@ static BOOL CALLBACK EnumPad(LPCDIDEVICEINSTANCEA inst, LPVOID) {
 // (Logitech D mode, DualShock 4, most generic pads: 1/X/Square, 2/A/Cross, 3/B/Circle, 4/Y/Triangle, then L1 R1
 // L2 R2 Select Start). NICECRASH_DIBUTTONS="1,2,0,3,4,5,6,7,8,9" (0-based, in that order) remaps.
 static int g_diMap[10] = {1, 2, 0, 3, 4, 5, 6, 7, 8, 9};
-// Microsoft's own pads (vendor 045E) that only DirectInput shows (a driver or a tool in between hides them from XInput)
-// count their buttons A B X Y LB RB Back Start, with both triggers on Z and the right stick on Rx/Ry. Read in the common
-// order, A was turbo, B the gas and X the brake.
+// Xbox pads (vendor 045E, models from 0200 on: Microsoft's old SideWinder pads come before) that only DirectInput shows,
+// because a driver or a tool hides them from XInput, count their buttons A B X Y LB RB Back Start, with both triggers on
+// Z and the right stick on Rx/Ry. Read in the common order, A was turbo, B the gas and X the brake.
 static const int kXboxDiMap[10] = {0, 1, 2, 3, 4, 5, -1, -1, 6, 7};
 static bool g_diMapSet;  // NICECRASH_DIBUTTONS is given: it holds for every pad
 static void LoadDiMap() {
@@ -387,7 +387,7 @@ static bool DiRead(int i, XState* x, WheelRead* wr) {
         return true;
     }
     static const WORD bits[10] = {XA, XB, XX, XY, XLB, XRB, 0, 0, XBACK, XSTART};
-    const bool xbox = (p.product & 0xFFFF) == 0x045E && !g_diMapSet;
+    const bool xbox = (p.product & 0xFFFF) == 0x045E && p.product >> 16 >= 0x0200 && !g_diMapSet;
     for (int k = 0; k < 10; k++) {
         int b = xbox ? kXboxDiMap[k] : g_diMap[k];
         if (b < 0 || b >= 32 || !(js.rgbButtons[b] & 0x80)) continue;
