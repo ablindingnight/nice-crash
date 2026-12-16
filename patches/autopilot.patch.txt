@@ -65,16 +65,10 @@ int GetTutorialLevelInEvent(void);
 int GetTutorialLevelInEvent(void);
 int port_tutlevel(int level);  // sdk/input.cpp (patches/autopilot)
 >>>
-@@@ aicar.cpp | (same, testing): NICECRASH_AUTOPILOT=3 lets the AI drive the player's truck on the ground but sets its turbo by engine heat (sdk/input.cpp port_ai_turbo); the AI's own turbo waits 4 s at 55% heat, too slow for the timed lessons (Power Item)
-<<<
-void SetCarBoostHeld(void* car, int v);
-===
-void SetCarBoostHeld(void* car, int v);
-int port_ai_turbo(const u8* car, int aiTurbo);  // sdk/input.cpp (patches/autopilot)
->>>
-@@@ aicar.cpp | (same)
+@@@ aicar.cpp | (same, testing): NICECRASH_AUTOPILOT=3 lets the AI drive the player's truck on the ground but sets its turbo by engine heat (sdk/input.cpp port_ai_turbo); the AI's own turbo waits 4 s at 55% heat, too slow for the timed lessons (Power Item). Declared in the function, which sits in an extern "C" block, so no file-scope declaration of the decomp's is needed as an anchor
 <<<
     SetCarBoostHeld(d->body, (d->flags >> 10) & 1);
 ===
-    SetCarBoostHeld(d->body, ::port_ai_turbo((const u8*)d->body, (d->flags >> 10) & 1));
+    extern int port_ai_turbo(const u8* car, int aiTurbo);  // sdk/input.cpp
+    SetCarBoostHeld(d->body, port_ai_turbo((const u8*)d->body, (d->flags >> 10) & 1));
 >>>
