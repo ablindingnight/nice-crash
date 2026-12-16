@@ -520,7 +520,7 @@ void HomeScreen() {
         eyebrow = L"Ready to race";
         head1 = L"Welcome back, ";
         head2 = L"driver.";
-        lede = L"Your disc checks out and your build is current. Press Tab or Esc in game for display, sound and controls.";
+        lede = L"Your disc checks out and your build is current. In game, press Tab or Esc, or hold Start on a controller, for display, sound and controls.";
     } else if (!s.haveDump) {
         eyebrow = L"First run";
         head1 = L"Let's find your ";
@@ -1520,7 +1520,7 @@ void PageDisplay() {
     AspectPreview(kTop);
     TextWrap(L"Black bars fill whatever the picture doesn't cover. Menus and the HUD follow the same shape.", F_BODY, 13,
              kAsideX, kTop + 26 + 169 + 12, kAsideW, col::dim, 1.5f);
-    Note(L"You can change these during a race too: press Tab or Esc.", kTop + 26 + 169 + 70);
+    Note(L"You can change these during a race too: press Tab or Esc, or hold Start on a controller.", kTop + 26 + 169 + 70);
 }
 
 void PageGraphics() {
