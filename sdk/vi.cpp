@@ -28,6 +28,7 @@ extern "C" void port_trace(const char* what, unsigned a, unsigned b);  // runtim
 
 void sdk_cpu_release();
 void sdk_cpu_acquire();
+void sdk_cpu_let_in();
 void sdk_no_power_saving();       // sdk/thread.cpp
 void sdk_game_thread_priority();
 void sdk_ax_tick();
@@ -1136,6 +1137,7 @@ void __sdk_unused_GXCopyDisp(void* dest, u8 clear);  // GXBool
 void GXCopyDisp(void* dest, u8 clear) {
     static const bool pace = getenv("NICECRASH_NOPACE") == nullptr && getenv("NICECRASH_FLUSHPACE") == nullptr;
     if (pace && g_copyCallsSinceRetrace > 0) VIWaitForRetrace();
+    else sdk_cpu_let_in();
     g_copyCallsSinceRetrace++;
     g_speedCopies++;
     static const int slowMs = getenv("NICECRASH_SLOWMS") ? atoi(getenv("NICECRASH_SLOWMS")) : 0;  // testing: a slow PC

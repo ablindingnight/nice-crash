@@ -43,8 +43,24 @@ static int g_nmutexes;
 static LARGE_INTEGER g_cpuSince;
 static long long g_cpuBusy;
 static thread_local bool t_holdsCpu;
+// A thread already waiting goes first: the lock itself isn't fair, and the main thread had the CPU back before the MP3
+// thread had woken. At most 3 ms, in case the waiting thread can't run.
+static volatile LONG g_waiting, g_served;
 void sdk_cpu_acquire() {
+    if (g_waiting > 0) {
+        LARGE_INTEGER f, t0, now;
+        QueryPerformanceFrequency(&f);
+        QueryPerformanceCounter(&t0);
+        const LONG served = g_served;
+        do {
+            SwitchToThread();
+            QueryPerformanceCounter(&now);
+        } while (g_waiting > 0 && g_served == served && (now.QuadPart - t0.QuadPart) * 1000 < 3 * f.QuadPart);
+    }
+    InterlockedIncrement(&g_waiting);
     AcquireSRWLockExclusive(&g_cpu);
+    InterlockedDecrement(&g_waiting);
+    InterlockedIncrement(&g_served);
     t_holdsCpu = true;
     QueryPerformanceCounter(&g_cpuSince);
 }
@@ -56,6 +72,14 @@ void sdk_cpu_release() {
     QueryPerformanceCounter(&now);
     g_cpuBusy += now.QuadPart - g_cpuSince.QuadPart;
     ReleaseSRWLockExclusive(&g_cpu);
+}
+// Once per picture (GXCopyDisp): a game behind its 60 pictures a second has no retrace to wait for, so it never let go,
+// and on a slow PC custom songs stayed silent or weren't even found (issue 8). On the Wii the MP3 thread, of higher
+// priority, simply interrupts the game.
+void sdk_cpu_let_in() {
+    if (g_waiting <= 0) return;
+    sdk_cpu_release();
+    sdk_cpu_acquire();
 }
 // Milliseconds the CPU has been held so far (called by the holder).
 double sdk_cpu_busy_ms() {
