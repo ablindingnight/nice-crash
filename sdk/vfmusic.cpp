@@ -53,11 +53,6 @@ const std::wstring& Root() {
     return g_root;
 }
 
-bool Inserted() {
-    DWORD a = GetFileAttributesW(Root().c_str());
-    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
-}
-
 // Windows opens a path of 260 characters or more only in its "\\?\" form: a song in deep folders with long names was
 // listed, but stayed silent.
 std::wstring LongPath(const std::wstring& p) {
@@ -67,6 +62,11 @@ std::wstring LongPath(const std::wstring& p) {
     if (!n || n >= full.size()) return p;
     full.resize(n);
     return full.compare(0, 2, L"\\\\") == 0 ? L"\\\\?\\UNC\\" + full.substr(2) : L"\\\\?\\" + full;
+}
+
+bool Inserted() {
+    DWORD a = GetFileAttributesW(LongPath(Root()).c_str());
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
 }
 
 // "<dir>/<name>" as the game writes it -> a real path. dir: "" (the root), "EXCITE TRUCK" (case-insensitive on
