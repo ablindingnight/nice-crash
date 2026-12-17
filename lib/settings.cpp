@@ -62,7 +62,7 @@ const Def kDefs[] = {
     {"controls.rumble", "1", 0, nullptr},
     {"controls.nintendo_layout", "0", 0, nullptr},
     {"controls.hide_doubles", "0", 0, nullptr},  // with an Xbox-type pad connected, ignore other pads (DS4Windows, Steam)  // Switch 2 Pro: buttons by their letters, not position
-    {"controls.keyboard_versus", "0", 0, nullptr},  // Versus: the keyboard is player 1, the controller player 2
+    {"controls.keyboard_versus", "0", 0, nullptr},  // Versus: 0 beside the first pad | 1, 2: the keyboard is that player, the pad the other
     // Button mappings (lib/bindings.h).
     {"controls.wheel_lock", "30", 0, nullptr},       // a steering wheel: full steering at this percent of its turn
     {"controls.wheel_pedals", "auto", 0, nullptr},   // auto | swap (accelerator and brake) | one (both on one axis)

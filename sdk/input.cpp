@@ -653,12 +653,13 @@ std::string sdk_input_note() {
     ReleaseSRWLockShared(&g_noteLock);
     return r;
 }
-// controls.keyboard_versus: in Versus the keyboard alone is remote 1 and the first pad is remote 2. Everywhere else that pad
-// stays remote 1 beside the keyboard (only remote 1 works the menus), and remote 2 just counts as connected: the main
-// menu offers Versus only then.
+// controls.keyboard_versus: in Versus the keyboard alone is one remote (1 or 2) and the first pad the other. Everywhere
+// else that pad and the keyboard are both remote 1 (only remote 1 works the menus), and remote 2 just counts as
+// connected: the main menu offers Versus only then.
 static volatile bool g_versus;  // Versus is on, its menus included (patches/versus-seats)
-static volatile bool g_apart;   // ... with the keyboard as a player of its own
-static int PadOf(int chan) { return !g_apart ? chan : chan == 1 ? 0 : -1; }  // the pad behind remote `chan`; -1 none
+static volatile int g_apart;    // ... with the keyboard as a player of its own: 1 or 2; 0 no
+static int KeysChan() { return g_apart == 2 ? 1 : 0; }  // the keyboard's remote
+static int PadOf(int chan) { return !g_apart ? chan : chan == 1 - KeysChan() ? 0 : -1; }  // the pad behind `chan`; -1 none
 
 // The Controllers row: what drives player `chan` ("" = nothing; player 1 always has the keyboard too).
 std::string sdk_pad_name(int chan) {
@@ -1068,7 +1069,7 @@ void sdk_input_swallow_held() {
 // patches/versus-seats: Versus was chosen or left. The press that chose it must not count for the pad's new remote too.
 static void StopAllMotors();
 void port_versus(int on) {
-    const bool apart = on && host_cfg().keyboardVersus;
+    const int apart = on ? host_cfg().keyboardVersus : 0;
     g_versus = on != 0;
     if (apart == g_apart) return;
     StopAllMotors();
@@ -1078,7 +1079,7 @@ void port_versus(int on) {
 // Remote 2 without a pad of its own: a test script's, or the keyboard's opponent before Versus is chosen.
 static bool Remote2Stands() {
     XState s;
-    return Remote2Scripted() || (host_cfg().keyboardVersus && PadState(0, &s));
+    return Remote2Scripted() || g_apart == 2 || (host_cfg().keyboardVersus && PadState(0, &s));
 }
 
 // Autopilot in the air (patches/autopilot): playcar's Hybrid reports each game frame whether the truck is airborne
@@ -1202,7 +1203,7 @@ static void NoteDrive(int chan, u32 padBits, u32 keyBits, bool ending = false) {
     static int said;
     const bool on = Driving() && !ending;
     pad[chan & 3] |= on ? padBits : 0;
-    key |= on && chan == 0 ? keyBits : 0;
+    key |= on && chan == KeysChan() ? keyBits : 0;
     if (chan != 0) return;
     if (on && !from) from = sdk_vi_retrace_count() | 1;
     if (on || !from) return;
@@ -1349,7 +1350,7 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
     f32 steer = 0, lean = 0;
     u32 hold = 0;
     f32 keyLean = 0;
-    if (chan == 0) {  // the keyboard (and the bring-up script) drive remote 1, together with pad 1
+    if (chan == KeysChan()) {  // the keyboard (and the bring-up script): remote 1, together with pad 1, or a player of its own
         f32 tilt;
         hold = CurrentHold(&tilt, &keyLean);
         steer = tilt * 2.0f;
@@ -1388,7 +1389,7 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
     if (hold & STICK_RIGHT) steer = 1;
     hold &= ~(u32)(STICK_UP | STICK_DOWN | STICK_LEFT | STICK_RIGHT);
     f32 spinSteer = steer;
-    const u32 spinHold = AirSpin(chan, spinPad || (chan == 0 && g_keySpin), &spinSteer);
+    const u32 spinHold = AirSpin(chan, spinPad || (chan == KeysChan() && g_keySpin), &spinSteer);
     // The autopilot in the air (patches/autopilot: the player's driver has the truck): gas held, turbo tapped just
     // after takeoff (a turbo jump), and NICECRASH_AUTOPILOT_LEAN=up|down leans the truck back or forward.
     if (chan == 0 && AutopilotAirborne(&lean, &steer)) {
