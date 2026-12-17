@@ -41,6 +41,7 @@ u32 sdk_vi_retrace_count();
 // The Controllers row (sdk/input.cpp, sdk/motionhid.cpp).
 std::string sdk_input_note();   // sdk/input.cpp
 std::string sdk_pad_name(int chan);  // sdk/input.cpp
+int sdk_keys_player();               // the player the keyboard belongs to, from 0
 const char* sdk_hid_pad_name(int i);  // sdk/motionhid.cpp
 
 namespace {
@@ -1020,9 +1021,9 @@ void Draw() {
     if (r.kind == kInfo) {  // the Controllers list
         for (int c = 0; c < 4; c++) {
             std::string n = sdk_pad_name(c);
-            if (c == 0) n = n.empty() ? "Keyboard" : n + " + keyboard";
+            if (c == sdk_keys_player()) n = n.empty() ? "Keyboard" : n + " + keyboard";
             else if (n.empty()) n = "-";
-            yy += TextWrap(fHelp, "Player " + std::to_string(c + 1) + ": " + n, px + 22, yy, pw - 44, c == 0 || n != "-" ? kTilt : kDim) + 4;
+            yy += TextWrap(fHelp, "Player " + std::to_string(c + 1) + ": " + n, px + 22, yy, pw - 44, n != "-" ? kTilt : kDim) + 4;
         }
         const char* m = sdk_hid_pad_name(0);
         yy += 6;

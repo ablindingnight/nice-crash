@@ -655,11 +655,17 @@ std::string sdk_input_note() {
 }
 // controls.keyboard_versus: in Versus the keyboard alone is one remote (1 or 2) and the first pad the other. Everywhere
 // else that pad and the keyboard are both remote 1 (only remote 1 works the menus), and remote 2 just counts as
-// connected: the main menu offers Versus only then.
+// connected: the main menu offers Versus only then. A second pad, once used, joins the keyboard's remote: two players with
+// two pads needn't change the setting, and a spare pad can't push the keyboard out.
 static volatile bool g_versus;  // Versus is on, its menus included (patches/versus-seats)
 static volatile int g_apart;    // ... with the keyboard as a player of its own: 1 or 2; 0 no
 static int KeysChan() { return g_apart == 2 ? 1 : 0; }  // the keyboard's remote
-static int PadOf(int chan) { return !g_apart ? chan : chan == 1 - KeysChan() ? 0 : -1; }  // the pad behind `chan`; -1 none
+static volatile bool g_pad2Used;  // pad 2 has been touched since it came (UntouchedGivesWay)
+static int PadOf(int chan) {  // the pad behind `chan`; -1 none
+    if (!g_apart) return chan;
+    return chan == 1 - KeysChan() ? 0 : chan == KeysChan() && g_pad2Used ? 1 : -1;
+}
+int sdk_keys_player() { return KeysChan(); }  // sdk/menu.cpp: the Controllers list
 
 // The Controllers row: what drives player `chan` ("" = nothing; player 1 always has the keyboard too).
 std::string sdk_pad_name(int chan) {
@@ -707,8 +713,9 @@ static void UntouchedGivesWay(XState* st, bool* on, WheelRead* wr) {
         k.was = b;
         if (used) k.touched = true, k.at = now;
         if (c > 0 && !take && k.touched && on[0] &&
-            (!u[0].touched || (first && wr[c].on && !wr[0].on && now - u[0].at > 3000))) take = c;
+            (!u[0].touched || (first && !g_versus && wr[c].on && !wr[0].on && now - u[0].at > 3000))) take = c;
     }
+    g_pad2Used = u[1].touched;
     if (!take || (g_versus && !g_apart)) return;
     std::swap(g_owner[0], g_owner[take]);
     std::swap(g_goneSince[0], g_goneSince[take]);
@@ -717,6 +724,7 @@ static void UntouchedGivesWay(XState* st, bool* on, WheelRead* wr) {
     std::swap(on[0], on[take]);
     std::swap(wr[0], wr[take]);
     std::swap(u[0], u[take]);
+    g_pad2Used = u[1].touched;
 }
 
 static DWORD WINAPI PadThread(LPVOID) {
