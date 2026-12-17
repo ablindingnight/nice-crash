@@ -163,6 +163,42 @@ inline int BackUp() {
     return 1;
 }
 
+// The game checks its save as below (game/mcsys.cpp) and takes one that fails for none at all, without a word. Only a save
+// that is there can be damaged: no file is a new player.
+inline bool Damaged(const Files& f) {
+    auto it = f.find("foo.bar");
+    if (it == f.end()) return false;
+    const std::string& b = it->second;
+    enum { HEAD = 0x20D0 };
+    unsigned h[5];  // at 0x2040: magic, version, header size, data size, checksum
+    if (b.size() <= HEAD) return true;
+    memcpy(h, b.data() + 0x2040, sizeof h);
+    if (h[0] != 0x4D435348 || h[2] != HEAD || h[3] < 4 || h[3] > b.size() - HEAD) return true;
+    const unsigned char* p = (const unsigned char*)b.data() + HEAD;
+    unsigned crc = ~((unsigned)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]);
+    for (unsigned i = 4; i < h[3]; i++) {  // game/crc.cpp
+        unsigned top = crc & 0xFF000000u;
+        for (int k = 0; k < 8; k++) top = top & 0x80000000u ? top << 1 ^ 0x04C11DB7u : top << 1;
+        crc = (crc << 8 | p[i]) ^ top;
+    }
+    return ~crc != h[4];
+}
+// After AtGameStart: a damaged save gives way to the newest good backup. 0 = the save is fine (or there is none);
+// 1 = *from was put back; -1 = damaged, and no good backup; -2 = damaged, but nothing could be written.
+// Nothing is lost: AtGameStart has put the damaged save among the backups.
+inline int Heal(std::string* from) {
+    Files now, good;
+    if (!Load(SaveDir(), now) || !Damaged(now)) return 0;
+    for (auto& n : List()) {
+        if (!Load(Dir() + "\\" + n, good) || !HasSave(good) || !good.count("foo.bar") || Damaged(good)) continue;
+        for (auto& kv : good)
+            if (!Put(SaveDir() + "\\" + kv.first, kv.second)) return -2;
+        *from = n;
+        return 1;
+    }
+    return -1;
+}
+
 // A restore stopped between its two renames (power cut, crash) leaves the save in <save>_replaced and no save
 // folder: put it back. Called before a restore and when the game starts.
 inline void RecoverInterrupted() {

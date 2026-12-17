@@ -11,6 +11,7 @@
 #include <string>
 #include "portconfig.h"
 #include "project.h"
+#include "kiosk.h"
 #include "savebackup.h"
 #include "sdk.h"
 
@@ -65,15 +66,39 @@ const char* const kTmp = ".nctmp";
     ExitProcess(0);
 }
 
+std::string Home();
+
+// A damaged save: the newest good backup takes its place, and the player is told. No box where a pad can't close it.
+void HealSave() {
+    std::string from;
+    const int r = savebackup::Heal(&from);
+    if (!r) return;
+    std::string m;
+    if (r > 0) {
+        const std::string when = from.substr(0, 10) + " at " + from.substr(11, 2) + ":" + from.substr(14, 2);
+        m = "Your save file was damaged, so your last good save was put back. It is from " + when + ".";
+    } else if (r == -1) {
+        m = "Your save file is damaged, and there is no good backup of it. The game will start a new one.";
+    } else {
+        m = "Your save file is damaged, and a backup couldn't be put back. Close the game, then try Restore in the "
+            "launcher, under Game files.";
+    }
+    fprintf(stderr, "[nand] %s\n", m.c_str());
+    if (getenv("NICECRASH_HIDEWINDOW") || kiosk::Active()) return;
+    if (r != -2) m += "\n\nThe damaged file is kept with your save backups (launcher, Game files).";
+    MessageBoxA(nullptr, m.c_str(), PROJECT_NAME, MB_OK | MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND);
+}
+
 }  // namespace
 
 // Claims the save for this copy of the game (once; also called before the window opens, so a second copy leaves
-// before showing anything).
+// before showing anything, and a message about the save isn't behind the game).
 void sdk_claim_save() {
     static bool claimed;
     if (claimed) return;
     claimed = true;
     if (savebackup::Guarded() && !savebackup::MarkRunning()) AnotherCopyRunning();
+    Home();
 }
 
 namespace {
@@ -104,6 +129,7 @@ std::string Home() {
         }
         int b = savebackup::AtGameStart();
         if (b) sdk_log(b > 0 ? "save backed up to %s" : "the save could not be backed up to %s", savebackup::Dir().c_str());
+        if (savebackup::Guarded() && b >= 0) HealSave();
     }
     return home;
 }
