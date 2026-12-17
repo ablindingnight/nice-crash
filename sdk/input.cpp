@@ -653,8 +653,16 @@ std::string sdk_input_note() {
     ReleaseSRWLockShared(&g_noteLock);
     return r;
 }
+// controls.keyboard_versus: in Versus the keyboard alone is remote 1 and the first pad is remote 2. Everywhere else that pad
+// stays remote 1 beside the keyboard (only remote 1 works the menus), and remote 2 just counts as connected: the main
+// menu offers Versus only then.
+static volatile bool g_versus;  // Versus is on, its menus included (patches/versus-seats)
+static volatile bool g_apart;   // ... with the keyboard as a player of its own
+static int PadOf(int chan) { return !g_apart ? chan : chan == 1 ? 0 : -1; }  // the pad behind remote `chan`; -1 none
+
 // The Controllers row: what drives player `chan` ("" = nothing; player 1 always has the keyboard too).
 std::string sdk_pad_name(int chan) {
+    chan = PadOf(chan);
     if (chan < 0 || chan > 3) return "";
     PadLockInit();
     EnterCriticalSection(&g_padLock);
@@ -663,9 +671,6 @@ std::string sdk_pad_name(int chan) {
     LeaveCriticalSection(&g_padLock);
     return on ? SlotName(sl) : "";
 }
-
-static volatile bool g_versus;  // Versus is on, its menus included (patches/versus-seats)
-void port_versus(int on) { g_versus = on != 0; }
 
 // Only remote 1 works the title screen, the menus and a one-player truck. A controller that Windows lists first but nobody
 // holds (a spare or virtual pad, a wheel on the desk) kept the real one out: so one that hasn't been touched since it came
@@ -703,7 +708,7 @@ static void UntouchedGivesWay(XState* st, bool* on, WheelRead* wr) {
         if (c > 0 && !take && k.touched && on[0] &&
             (!u[0].touched || (first && wr[c].on && !wr[0].on && now - u[0].at > 3000))) take = c;
     }
-    if (!take || g_versus) return;
+    if (!take || (g_versus && !g_apart)) return;
     std::swap(g_owner[0], g_owner[take]);
     std::swap(g_goneSince[0], g_goneSince[take]);
     std::swap(g_slots[0], g_slots[take]);
@@ -941,17 +946,19 @@ static u32 PadHold(int chan, f32* steer, f32* lean, bool* spin, bool* isWheel) {
     XState s{};
     *steer = *lean = 0;
     WheelRead w{};
-    const bool have = PadState(chan, &s, true, &w);
+    const int pad = PadOf(chan);
+    if (pad < 0 && !g_scriptPad) return 0;
+    const bool have = PadState(pad, &s, true, &w);
     *isWheel = w.on;
-    sdk_input_exit_combo(chan, have ? s.buttons : 0);  // before the latch: held from inside the menu counts too
+    if (pad >= 0) sdk_input_exit_combo(pad, have ? s.buttons : 0);  // before the latch: held from inside the menu counts too
     if (!have && !(chan == 0 && g_scriptPad)) return 0;
     // Release latch (after the Nice Crash menu): triggers count as bits 0x400 (LT) and 0x800 (RT) here.
-    if (g_swallowPad[chan]) {
+    if (pad >= 0 && g_swallowPad[pad]) {
         WORD now = s.buttons | (s.lt > 64 ? 0x400 : 0) | (s.rt > 64 ? 0x800 : 0);
-        g_swallowPad[chan] &= now;
-        s.buttons &= ~g_swallowPad[chan];
-        if (g_swallowPad[chan] & 0x400) s.lt = 0;
-        if (g_swallowPad[chan] & 0x800) s.rt = 0;
+        g_swallowPad[pad] &= now;
+        s.buttons &= ~g_swallowPad[pad];
+        if (g_swallowPad[pad] & 0x400) s.lt = 0;
+        if (g_swallowPad[pad] & 0x800) s.rt = 0;
     }
     // Start: a short press is the remote's +; held 0.5 s it opens the Nice Crash menu instead.
     static DWORD startDown[4];
@@ -980,7 +987,7 @@ static u32 PadHold(int chan, f32* steer, f32* lean, bool* spin, bool* isWheel) {
     if (chan == 0) b |= g_scriptPad;
     const Binds& m = TheBinds();  // the same mapping for every pad
     static u32 ownHeld[4];  // a wheel's buttons held when the Nice Crash menu closed wait until they are let go
-    if (g_swallowPedals[chan]) ownHeld[chan] = w.own;
+    if (pad >= 0 && g_swallowPedals[pad]) ownHeld[chan] = w.own;
     ownHeld[chan] &= w.own;
     const u32 own = w.own & ~ownHeld[chan];
     auto on = [&](int a) { return (b & m.pad[a]) || (own & m.wheel[a]); };
@@ -995,7 +1002,7 @@ static u32 PadHold(int chan, f32* steer, f32* lean, bool* spin, bool* isWheel) {
     if (on(bind::HOME)) hold |= BTN_HOME;
     if (w.on) {  // a steering wheel: the pedals are 2 and 1, and in the air the D-pad's up / down lean the truck
         static bool held[4][2];  // a pedal held when the Nice Crash menu closed waits until it is let go
-        if (g_swallowPedals[chan]) held[chan][0] = w.gas, held[chan][1] = w.brake, g_swallowPedals[chan] = false;
+        if (pad >= 0 && g_swallowPedals[pad]) held[chan][0] = w.gas, held[chan][1] = w.brake, g_swallowPedals[pad] = false;
         held[chan][0] &= w.gas;
         held[chan][1] &= w.brake;
         if (w.gas && !held[chan][0]) hold |= BTN_2;
@@ -1042,10 +1049,7 @@ unsigned sdk_input_menu_pad() {
     }
     return r;
 }
-// The menu closed: whatever is still held stays away from the game until released.
-void sdk_input_swallow_held() {
-    for (int vk = 1; vk < 256; vk++) g_swallowKey[vk] = (GetAsyncKeyState(vk) & 0x8000) != 0;
-    memset(g_keyTapped, 0, sizeof g_keyTapped);
+static void SwallowPads() {
     for (int c = 0; c < 4; c++) {
         XState s;
         g_swallowPad[c] = 0;
@@ -1053,6 +1057,28 @@ void sdk_input_swallow_held() {
         if (PadState(c, &s, true))  // consume: presses made inside the menu are dropped
             g_swallowPad[c] = s.buttons | (s.lt > 64 ? 0x400 : 0) | (s.rt > 64 ? 0x800 : 0);
     }
+}
+// The menu closed: whatever is still held stays away from the game until released.
+void sdk_input_swallow_held() {
+    for (int vk = 1; vk < 256; vk++) g_swallowKey[vk] = (GetAsyncKeyState(vk) & 0x8000) != 0;
+    memset(g_keyTapped, 0, sizeof g_keyTapped);
+    SwallowPads();
+}
+
+// patches/versus-seats: Versus was chosen or left. The press that chose it must not count for the pad's new remote too.
+static void StopAllMotors();
+void port_versus(int on) {
+    const bool apart = on && host_cfg().keyboardVersus;
+    g_versus = on != 0;
+    if (apart == g_apart) return;
+    StopAllMotors();
+    g_apart = apart;
+    SwallowPads();
+}
+// Remote 2 without a pad of its own: a test script's, or the keyboard's opponent before Versus is chosen.
+static bool Remote2Stands() {
+    XState s;
+    return Remote2Scripted() || (host_cfg().keyboardVersus && PadState(0, &s));
 }
 
 // Autopilot in the air (patches/autopilot): playcar's Hybrid reports each game frame whether the truck is airborne
@@ -1277,7 +1303,7 @@ WPADConnectCallback WPADSetConnectCallback(s32 chan, WPADConnectCallback cb) {
 
 s32 WPADProbe(s32 chan, s32* type) {
     XState s;
-    bool on = chan == 0 || (chan == 1 && Remote2Scripted()) || (chan > 0 && chan < 4 && PadState(chan, &s));
+    bool on = chan == 0 || (chan == 1 && Remote2Stands()) || (chan > 0 && chan < 4 && PadState(PadOf(chan), &s));
     // Remotes 2-4 come and go with pads: tell the game, as the Wii's connect callback does (rjoy.cpp marks a remote
     // present only from that callback, so without it a second pad never counted and Versus stayed greyed out).
     // rjoy probes every remote each frame on the game thread, so the callback runs where the game expects it.
@@ -1296,7 +1322,7 @@ s32 WPADProbe(s32 chan, s32* type) {
 
 s32 WPADGetInfoAsync(s32 chan, void* info, WPADInfoCallback cb) {
     XState s;
-    if (chan != 0 && !(chan == 1 && Remote2Scripted()) && !(chan > 0 && chan < 4 && PadState(chan, &s))) return WPAD_ERR_NO_CONTROLLER;
+    if (chan != 0 && !(chan == 1 && Remote2Stands()) && !(chan > 0 && chan < 4 && PadState(PadOf(chan), &s))) return WPAD_ERR_NO_CONTROLLER;
     if (info) memset(info, 0, 0x18);  // WPADInfo: no extension, battery etc. zero
     if (info) {  // WPADInfo: battery level 0x14 (4 = full), player LED 0x15
         ((u8*)info)[0x14] = 4;
@@ -1342,7 +1368,7 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
     // controls.steer_source = motion: the pad's own tilt (sdk/motion.cpp), as the remote's. A deflected stick or a
     // steering key still wins, so a player can always fall back to them.
     f32 ms, ml;
-    bool motion = sdk_motion_tilt(chan, &ms, &ml);
+    bool motion = sdk_motion_tilt(PadOf(chan), &ms, &ml);
     if (motion && host_cfg().invertSteer) ms = -ms;  // controls.invert_steer: also for a pad read the other way round
     bool motionSteer = motion && ps == 0 && steer == 0;
     if (motionSteer) steer = ms;
@@ -1382,7 +1408,7 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
     f32 px = 0, py = 0;
     bool pointing = false;
     XState pad;
-    bool havePad = (sdk_vi_has_focus() || chan != 0) && PadState(chan, &pad);
+    bool havePad = (sdk_vi_has_focus() || chan != 0) && PadState(PadOf(chan), &pad);
     if (havePad) {
         // The right stick is the pointer in the HOME menu only (elsewhere it leans the truck, PadHold).
         f32 rx = 0, ry = 0;
@@ -1427,7 +1453,7 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
         pointing = true;
     }
     XState probe;
-    if (chan != 0 && !(chan == 1 && Remote2Scripted()) && !PadState(chan, &probe)) return 0;  // no pad: no remote
+    if (chan != 0 && !(chan == 1 && Remote2Stands()) && !PadState(PadOf(chan), &probe)) return 0;  // no pad: no remote
     static u32 prev[4];
     KStatus* k = (KStatus*)buf;
     memset(k, 0, sizeof *k);
@@ -1478,6 +1504,8 @@ void sdk_input_shutdown() {
 }
 
 static void SetMotor(s32 chan, bool on) {
+    chan = PadOf(chan);
+    if (chan < 0) return;
     PadLockInit();
     EnterCriticalSection(&g_padLock);
     Slot sl = g_slotsPub[chan];
@@ -1502,10 +1530,6 @@ void WPADControlMotor(s32 chan, u32 on) {
     if (g_motorsHeld) on = 0;
     XState unused;
     PadState(chan, &unused);  // starts the pad thread
-    EnterCriticalSection(&g_padLock);
-    Slot sl = g_slotsPub[chan];
-    LeaveCriticalSection(&g_padLock);
-    (void)sl;
     SetMotor(chan, on != 0);
 }
 u8 WPADGetRadioSensitivity(s32) { return 100; }

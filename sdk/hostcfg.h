@@ -21,6 +21,7 @@ struct HostCfg {
     float tiltSens;       // controls.tilt_sensitivity: 0..2 (percent / 100), scales steering
     float wheelLock;      // controls.wheel_lock: 0.1..1, the part of a steering wheel's turn that steers fully
     int wheelPedals;      // controls.wheel_pedals: 0 auto, 1 swapped, 2 both on one axis
+    bool keyboardVersus;  // controls.keyboard_versus: in Versus the keyboard plays against the controller
     bool launched;        // started by the launcher (NICECRASH_LAUNCHED=1)
     int msaa;             // graphics.msaa: 0/1 off, 2, 4, 8 samples
     int internalScale;    // graphics.internal_scale: 0 = the window's size, 1-4 = 480 lines x n

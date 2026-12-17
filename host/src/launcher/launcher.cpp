@@ -1769,6 +1769,8 @@ void PageControls() {
               L"Switch 2 Pro: the button printed A acts as A. Off: by position, like an Xbox pad.");
     ToggleRow(L"Hide doubled pads", "controls.hide_doubles",
               L"One pad drives two players? (DS4Windows, Steam.) On: other pads are ignored while an Xbox-type pad is connected.");
+    ToggleRow(L"Keyboard plays in Versus", "controls.keyboard_versus",
+              L"Two players with one controller: the keyboard is player 1, the controller player 2. Outside Versus both drive the same truck, as always.");
     SubHead(L"Steering wheel");
     SliderRow(L"Full steering at", "controls.wheel_lock", 10, 100, 5, L"%",
               L"How much of the wheel's turn steers fully. Lower: smaller movements turn more.");

@@ -493,6 +493,8 @@ void BuildRows() {
                              "Switch 2 Pro: the button printed A acts as A. Off: by position, like an Xbox pad.", {}});
     controls.rows.push_back({"Hide doubled pads", "controls.hide_doubles", kToggle,
                              "One pad drives two players (DS4Windows, Steam)? On: other pads are ignored while an Xbox-type pad is connected.", {}});
+    controls.rows.push_back({"Keyboard plays in Versus", "controls.keyboard_versus", kToggle,
+                             "Two players with one controller: the keyboard is player 1, the controller player 2. Outside Versus both drive the same truck, as always.", {}});
     controls.rows.push_back({"Stick dead zone", "controls.deadzone", kSlider,
                              "How far the stick moves before the truck steers. Raise it if the truck drifts.", {}, 0, 40, 5});
     controls.rows.push_back({"Invert steering", "controls.invert_steer", kToggle, "Swap left and right on the stick.", {}});
