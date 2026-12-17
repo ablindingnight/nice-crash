@@ -1,0 +1,48 @@
+@@@ fabric.cpp | PORT-ONLY (not for the decomp), small slips of the original game that a PC can crash on when game data is broken or changed: this message prints a name that was never passed
+<<<
+        GamePanic("mesh: table %s is missing corner geometry");
+===
+        GamePanic("mesh: table %s is missing corner geometry", node->GetName());
+>>>
+@@@ popwarn.cpp | (same): prints a value that was never passed
+<<<
+                    GamePanic("MenuDoDemo: bad return value %s from demo menu!");
+===
+                    GamePanic("MenuDoDemo: bad return value from demo menu!");
+>>>
+@@@ animstream.cpp | (same): the file's version was never passed
+<<<
+            GamePanic("anim: %s is wrong version (%x != %x)", r->name, 2);
+===
+            GamePanic("anim: %s is wrong version (%x != %x)", r->name, ver, 2);
+>>>
+@@@ caruimod.cpp | (same): size and value are swapped, so nothing is cleared. Every car on the disc has "at_rest"; one without it would get leftover memory as bone positions
+<<<
+            memset(bones, sizeof(bones), 0);
+===
+            memset(bones, 0, sizeof(bones));
+>>>
+@@@ opsound.cpp | (same): used without the test when there is no sound
+<<<
+    sound->SetVolume(gOptionsSpotterVolume);
+}
+===
+    if (sound) {
+        sound->SetVolume(gOptionsSpotterVolume);
+    }
+}
+>>>
+@@@ escape.cpp | (same): the box may be missing from a changed layout; the text then gets a fixed width
+<<<
+            DrawFormattedText(msg->scale, msg->color, msg->just, x, y, box->w - 34.0f, "%s",
+===
+            DrawFormattedText(msg->scale, msg->color, msg->just, x, y, box ? box->w - 34.0f : 400.0f, "%s",
+>>>
+@@@ tutorial.cpp | (same)
+<<<
+        DrawFormattedText(t->scale, t->color, t->just, x, y, box->w - 34.0f, "%s", msg);
+        DrawLayoutTextF(gChallengeListLayout, "popup_title_elem", "%s", title);
+===
+        DrawFormattedText(t->scale, t->color, t->just, x, y, box ? box->w - 34.0f : 400.0f, "%s", msg);
+        DrawLayoutTextF(gChallengeListLayout, "popup_title_elem", "%s", title);
+>>>
