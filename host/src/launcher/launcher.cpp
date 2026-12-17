@@ -2575,7 +2575,24 @@ DWORD WINAPI WheelReader(void*) {
 // Pad 1 with the wheel's buttons added.
 bool ReadPads(PadSnap* s) {
     *s = PadSnap();
-    bool there = g_xget && g_xget(0, s) == ERROR_SUCCESS;
+    // The pad in use: the first one, until another is pressed while it lies still (a spare or virtual pad may come first).
+    static DWORD use, askAt[4];
+    bool there = false;
+    for (DWORD i = 0; g_xget && i < 4; i++) {
+        if (askAt[i] && GetTickCount() - askAt[i] < 1000) continue;  // asking for a pad that isn't there is slow
+        PadSnap p = PadSnap();
+        if (g_xget(i, &p) != ERROR_SUCCESS) {
+            askAt[i] = GetTickCount() | 1;
+            continue;
+        }
+        askAt[i] = 0;
+        const bool pressed = p.Gamepad.wButtons || p.Gamepad.bLeftTrigger > 128 || p.Gamepad.bRightTrigger > 128 ||
+                             abs(p.Gamepad.sThumbLX) > 20000 || abs(p.Gamepad.sThumbLY) > 20000;
+        const bool still = !s->Gamepad.wButtons && !s->Gamepad.bLeftTrigger && !s->Gamepad.bRightTrigger &&
+                           abs(s->Gamepad.sThumbLX) < 12000 && abs(s->Gamepad.sThumbLY) < 12000;
+        if (!there || (i == use && still) || (pressed && still)) *s = p, use = pressed ? i : use;
+        there = true;
+    }
     if (!there) *s = PadSnap();
     if (there) {  // an Xbox-type wheel: steering and pedals are its stick and triggers, and the game keeps them
         static DWORD capsAt;
@@ -2584,7 +2601,7 @@ bool ReadPads(PadSnap* s) {
         if (caps && (!capsAt || GetTickCount() - capsAt > 3000)) {
             XINPUT_CAPABILITIES c{};
             capsAt = GetTickCount() | 1;
-            xWheel = caps(0, 0, &c) == ERROR_SUCCESS && c.SubType == XINPUT_DEVSUBTYPE_WHEEL;
+            xWheel = caps(use, 0, &c) == ERROR_SUCCESS && c.SubType == XINPUT_DEVSUBTYPE_WHEEL;
         }
         if (xWheel) {
             const WORD b = s->Gamepad.wButtons;

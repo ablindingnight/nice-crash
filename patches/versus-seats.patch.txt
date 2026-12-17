@@ -1,0 +1,11 @@
+@@@ gamedo.cpp | PORT-ONLY (controllers): tells sdk/input.cpp that Versus is on, from its track choice until it is left: controllers keep their remotes there (the game's own player count is 2 only once both have joined) (2026-12-16)
+<<<
+void StartHeadToHeadMode(void) { LoadRaceModeEves("GameDoHeadToHead", 1); }
+===
+void StartHeadToHeadMode(void) {
+    extern void port_versus(int on);  // sdk/input.cpp
+    port_versus(1);
+    LoadRaceModeEves("GameDoHeadToHead", 1);
+    port_versus(0);
+}
+>>>

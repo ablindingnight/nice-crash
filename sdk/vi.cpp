@@ -1147,10 +1147,17 @@ void GXCopyDisp(void* dest, u8 clear) {
 
 u32 sdk_vi_retrace_count() { return g_retrace; }
 
+// NICECRASH_NO_REAL_INPUT=1 (testing): a hidden game that takes itself for focused doesn't hear this PC's keyboard and
+// mouse (a click elsewhere was the remote's A).
+bool sdk_vi_no_real_input() {
+    static const bool on = getenv("NICECRASH_NO_REAL_INPUT") != nullptr;
+    return on;
+}
+
 // The mouse as the Wii Remote pointer: its position over the picture as -1..1 (x right, y down), as KPAD reports
 // the pointer. False when the window is not focused or the cursor is outside the picture.
 bool sdk_vi_pointer(float* x, float* y) {
-    if (!FocusedNow()) return false;
+    if (!FocusedNow() || sdk_vi_no_real_input()) return false;
     POINT p;
     if (!GetCursorPos(&p) || !ScreenToClient(g_hwnd, &p)) return false;
     p.y -= g_overTop;
@@ -1166,7 +1173,7 @@ bool sdk_vi_pointer(float* x, float* y) {
     *y = 2.0f * (p.y - top) / height - 1.0f;
     return *x >= -1.0f && *x <= 1.0f && *y >= -1.0f && *y <= 1.0f;
 }
-bool sdk_vi_mouse_button() { return FocusedNow() && (GetAsyncKeyState(VK_LBUTTON) & 0x8000); }
+bool sdk_vi_mouse_button() { return FocusedNow() && !sdk_vi_no_real_input() && (GetAsyncKeyState(VK_LBUTTON) & 0x8000); }
 bool sdk_vi_has_focus() { return FocusedNow(); }
 bool sdk_vi_player_away() { return PlayerAway(); }  // sdk/ax.cpp: the mute
 bool sdk_vi_holding() { return g_holding; }

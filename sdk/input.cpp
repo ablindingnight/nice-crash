@@ -60,6 +60,7 @@ u32 sdk_vi_retrace_count();
 bool sdk_vi_has_focus();
 bool sdk_vi_pointer(float* x, float* y);
 bool sdk_vi_mouse_button();
+bool sdk_vi_no_real_input();
 extern "C" u8 IsHomeButtonActive(void);  // game/homebtn.cpp: the HOME menu is up
 
 static WPADConnectCallback g_connectCb[4];
@@ -154,7 +155,7 @@ static u32 g_scriptPad;        // NICECRASH_INPUT PAD_<name>: held now (pad 1)
 static bool Key(int vk) {
     if (vk < 256 && g_scriptKey[vk]) return true;
     // The real keyboard only with focus (a script's KEY_ entries get here without it).
-    if (!sdk_vi_has_focus()) return false;
+    if (!sdk_vi_has_focus() || sdk_vi_no_real_input()) return false;
     bool down = (GetAsyncKeyState(vk) & 0x8000) != 0;
     if (vk < 256 && g_swallowKey[vk]) {
         if (down) return false;
@@ -533,7 +534,9 @@ static void RefreshSlots() {
         }
         LeaveCriticalSection(&g_devLock);
     }
-    // Present devices -> remotes: owners keep theirs, newcomers take the lowest free remote.
+    // Present devices -> remotes: owners keep theirs, newcomers take the lowest free remote. Under g_devLock: the polling
+    // thread may swap two remotes meanwhile (UntouchedGivesWay).
+    EnterCriticalSection(&g_devLock);
     Slot out[4] = {};
     bool used[4] = {};
     DWORD now = GetTickCount();
@@ -576,7 +579,6 @@ static void RefreshSlots() {
         }
     }
     memcpy(slots, out, sizeof slots);
-    EnterCriticalSection(&g_devLock);
     memcpy(g_slots, slots, sizeof g_slots);
     LeaveCriticalSection(&g_devLock);
     QueryPerformanceCounter(&t1);
@@ -662,6 +664,55 @@ std::string sdk_pad_name(int chan) {
     return on ? SlotName(sl) : "";
 }
 
+static volatile bool g_versus;  // Versus is on, its menus included (patches/versus-seats)
+void port_versus(int on) { g_versus = on != 0; }
+
+// Only remote 1 works the title screen, the menus and a one-player truck. A controller that Windows lists first but nobody
+// holds (a spare or virtual pad, a wheel on the desk) kept the real one out: so one that hasn't been touched since it came
+// gives remote 1 to the first that is. Once both have been used nothing moves, so two players keep their places; only a
+// wheel touched for the first time takes remote 1 from a pad that lies still. Nothing moves in Versus either: with
+// one player on the keyboard (remote 1), pad 1 may lie there unused while pad 2 is the other's. Polling thread, under g_devLock.
+static void UntouchedGivesWay(XState* st, bool* on, WheelRead* wr) {
+    struct Use {
+        PadId who;
+        bool touched, seen;
+        XState was;
+        WheelRead wheel;
+        DWORD at;  // last touched
+    };
+    static Use u[4];
+    auto out = [](SHORT v) { return v > 20000 || v < -20000; };
+    const DWORD now = GetTickCount();
+    int take = 0;
+    for (int c = 0; c < 4; c++) {
+        Use& k = u[c];
+        if (!SameId(k.who, g_owner[c])) k = Use{g_owner[c], false, false, {}, {}, 0};
+        if (!on[c]) continue;
+        // A change, not a state: a virtual pad may hold something for ever, a wheel may rest turned.
+        const XState &a = k.was, &b = st[c];
+        const bool used = k.seen && ((b.buttons & ~a.buttons) || (b.lt > 128 && a.lt <= 128) || (b.rt > 128 && a.rt <= 128) ||
+                                     (out(b.lx) && !out(a.lx)) || (out(b.ly) && !out(a.ly)) || (wr[c].own & ~k.wheel.own) ||
+                                     (wr[c].gas && !k.wheel.gas) || (wr[c].brake && !k.wheel.brake) ||
+                                     fabsf(wr[c].steer - k.wheel.steer) > 0.1f);
+        const bool first = used && !k.touched;
+        if (used || !k.seen) k.wheel.steer = wr[c].steer;
+        k.wheel.own = wr[c].own, k.wheel.gas = wr[c].gas, k.wheel.brake = wr[c].brake;
+        k.seen = true;
+        k.was = b;
+        if (used) k.touched = true, k.at = now;
+        if (c > 0 && !take && k.touched && on[0] &&
+            (!u[0].touched || (first && wr[c].on && !wr[0].on && now - u[0].at > 3000))) take = c;
+    }
+    if (!take || g_versus) return;
+    std::swap(g_owner[0], g_owner[take]);
+    std::swap(g_goneSince[0], g_goneSince[take]);
+    std::swap(g_slots[0], g_slots[take]);
+    std::swap(st[0], st[take]);
+    std::swap(on[0], on[take]);
+    std::swap(wr[0], wr[take]);
+    std::swap(u[0], u[take]);
+}
+
 static DWORD WINAPI PadThread(LPVOID) {
     LoadDiMap();
     sdk_motion_start();  // finds a PS4 pad's motion sensor and starts a Switch 2 Pro Controller
@@ -715,6 +766,7 @@ static DWORD WINAPI PadThread(LPVOID) {
                 }
             }
         }
+        UntouchedGivesWay(st, on, wr);
         Slot slotsNow[4];
         memcpy(slotsNow, g_slots, sizeof g_slots);
         LeaveCriticalSection(&g_devLock);
