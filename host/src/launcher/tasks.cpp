@@ -1908,8 +1908,8 @@ static void ReplaceAll(std::string& s, const std::string& from, const std::strin
     for (size_t i = 0; (i = s.find(from, i)) != std::string::npos; i += to.size()) s.replace(i, from.size(), to);
 }
 
-// The last `n` lines of a log; "" when there is none.
-static std::string LogTail(const std::string& path, size_t n) {
+// The last `n` lines of a log, at most `chars` of them; "" when there is none.
+static std::string LogTail(const std::string& path, size_t n, size_t chars) {
     FILE* f = fopen(path.c_str(), "r");
     if (!f) return "";
     std::vector<std::string> lines;
@@ -1919,8 +1919,10 @@ static std::string LogTail(const std::string& path, size_t n) {
         if (lines.size() > n) lines.erase(lines.begin());
     }
     fclose(f);
+    size_t from = lines.size(), size = 0;
+    while (from > 0 && size + lines[from - 1].size() <= chars) size += lines[--from].size();
     std::string r;
-    for (auto& l : lines) r += l;
+    for (size_t i = from; i < lines.size(); i++) r += lines[i];
     return r;
 }
 static bool EndedInCrash(const std::string& log) { return log.find("[launcher] game exited after") != std::string::npos && log.find(": Crashed") != std::string::npos; }
@@ -1940,14 +1942,16 @@ std::string BugReport() {
         r += x.when + "  " + std::to_string(x.seconds) + " s  " + A(DescribeExit(x.code)) + "\n";
     r += "\n## settings.ini (changed values only)\n" + settings::FileText();
     r += "\n## nicecrash_log.txt (last 200 lines)\n";
-    const std::string last = LogTail(LogPath(), 200);
+    // All of it has to fit a GitHub issue (65,536 characters).
+    const std::string last = LogTail(LogPath(), 200, 24000);
     r += last.empty() ? "(no log: \"Save error logs\" is off or the game hasn't run yet)\n" : last;
-    // A crash is often reported after a run or two more: the newest older log that ended in one (GitHub issue 7's was lost).
-    for (int i = 1; i <= 4 && !EndedInCrash(last); i++) {
-        const std::string t = LogTail(LogPath() + "." + std::to_string(i), 120);
+    // A crash is often reported after a run or two more (GitHub issue 7's was lost): the last two crashes, this one included.
+    int crashes = EndedInCrash(last) ? 1 : 0;
+    for (int i = 1; i <= 4 && crashes < 2; i++) {
+        const std::string t = LogTail(LogPath() + "." + std::to_string(i), 120, 14000);
         if (!EndedInCrash(t)) continue;
-        r += "\n## nicecrash_log.txt." + std::to_string(i) + ", the last run that crashed (last 120 lines)\n" + t;
-        break;
+        r += "\n## nicecrash_log.txt." + std::to_string(i) + ", an earlier run that crashed (last 120 lines)\n" + t;
+        crashes++;
     }
     if (!runs.empty()) {  // logs off: the last run's crash report, if it wrote one (runtime/crash.cpp)
         std::string cp = RunCrashPath(runs[0]);
