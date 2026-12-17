@@ -21,8 +21,8 @@
 #define PROJECT_DIRNAME "NiceCrash"
 
 // Versions shown by the launcher (title bar, Home, About, bug reports).
-#define LAUNCHER_VERSION "0.5.0"
-#define NICECRASH_VERSION "0.5.0"
+#define LAUNCHER_VERSION "0.5.1"
+#define NICECRASH_VERSION "0.5.1"
 // "preview" for preview releases (tag vX.Y-preview), "" for the final one: the update check then offers vX.Y to
 // players of vX.Y-preview, the same numbers without the label. Number the later ones ("preview2"), as in the tag: a
 // player of one is told about the next. Set it with the version at each release.
