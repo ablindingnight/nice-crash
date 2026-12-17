@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <set>
 #include <string>
 #include "sdk.h"
 #include "settings.h"
@@ -116,6 +117,32 @@ std::string ShownName(const std::wstring& name) {
     return out;
 }
 
+// The game remembers a track's song by the first 63 characters of its shown name (any case) and plays the first that
+// matches. Songs that would look the same there ("01 Track.mp3" in two albums, titles that are all '?') get their
+// folder's name or a number: "01 Track (Album B).mp3", "????? (2).mp3".
+std::string UniqueName(const std::wstring& full, const std::wstring& dir, const std::string& shown) {
+    static std::map<std::wstring, std::string> given;  // real path -> its name (the same one on every listing)
+    static std::set<std::string> used;
+    const size_t kKept = 63, kExt = 4;  // ".mp3"
+    auto known = given.find(full);
+    if (known != given.end()) return known->second;
+    auto take = [&](const std::string& s) {
+        std::string key = s.substr(0, kKept);
+        for (char& c : key) c = (char)tolower((u8)c);
+        return used.insert(key).second;
+    };
+    std::string out = shown;
+    if (!take(out)) {
+        const std::string base = shown.substr(0, shown.size() - kExt), ext = shown.substr(shown.size() - kExt);
+        auto with = [&](const std::string& tag) { return base.substr(0, kKept - kExt - tag.size()) + tag + ext; };
+        const std::string folder = dir == Root() ? "" : ShownName(dir.substr(dir.find_last_of(L"\\/") + 1));
+        bool ok = false;
+        if (!folder.empty() && folder.size() <= 30) ok = take(out = with(" (" + folder + ")"));
+        for (int n = 2; !ok; n++) ok = take(out = with(" (" + std::to_string(n) + ")"));
+    }
+    return given[full] = out;
+}
+
 // FindNext needs the folder being listed: kept here by search handle (the game's struct has room for only 275
 // characters of a wide path, too few for deep music folders).
 std::map<HANDLE, std::wstring> g_findDir;
@@ -152,6 +179,7 @@ bool Fill(FindData* fd, const WIN32_FIND_DATAW& w, const std::wstring& dir) {
     fd->attr = isDir ? 0x10 : 0x20;
     memcpy(fd->shortName, sn, sizeof sn);
     std::string ln = ShownName(name);
+    if (!isDir) ln = UniqueName(full, dir, ln);
     snprintf(fd->longName, sizeof fd->longName, "%s", ln.c_str());
     sdk_log("VF: %s %s = %s", isDir ? "folder" : "file", sn, ln.c_str());
     return true;
