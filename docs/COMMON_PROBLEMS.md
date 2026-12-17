@@ -109,6 +109,9 @@ In the launcher, open Settings > **Display** and press *Reset this page*.
 - If Steam is open, its controller settings can hide or change a pad. Try with Steam closed.
 - Every button can be changed in the launcher's **Controls** page.
 
+**Versus is grey, or we have only one controller.** Versus needs two players. From v0.5.2 one can use the keyboard: set
+**Keyboard in Versus** in Controls to Player 1 or Player 2, and the controller is the other player.
+
 **One pad moves two trucks, or a pad shows up twice.**
 DS4Windows and Steam show a PlayStation pad as an Xbox pad while Windows still sees the real one. Turn on **Hide
 doubled pads** in Controls (v0.4): other pads are then ignored while an Xbox-type pad is connected.
