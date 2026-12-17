@@ -153,13 +153,14 @@ def copy_tools(python_zip, upscaler, prebuilt=False):
         else:
             log('WARNING: no --python-zip: the package has no Python, so the tester needs Python 3.11+ on PATH')
     if upscaler:
-        # This checkout's build/tools, else the main checkout's (a worktree next to it has no downloads of its own).
-        src = os.path.join(PORT, 'build', 'tools', 'realesrgan')
-        if not os.path.exists(os.path.join(src, UPSCALER_FILES[0])):
-            src = os.path.join(PORT, '..', 'port', 'build', 'tools', 'realesrgan')
-        if not os.path.exists(os.path.join(src, UPSCALER_FILES[0])):
-            log('upscaler           not on this PC, left out (the launcher then scales with Windows\' filter)')
-            return
+        # This checkout's build/tools, else the main checkout's (a worktree has no downloads of its own).
+        common = subprocess.run(['git', '-C', PORT, 'rev-parse', '--path-format=absolute', '--git-common-dir'],
+                                capture_output=True, text=True).stdout.strip()
+        src = next((s for s in (os.path.join(r, 'build', 'tools', 'realesrgan') for r in
+                                (PORT, os.path.dirname(common), os.path.join(PORT, '..', 'port')))
+                    if os.path.exists(os.path.join(s, UPSCALER_FILES[0]))), None)
+        if not src:  # left out without a word, a release would lose "Enhance my game" (2026-12-16)
+            sys.exit('make_package: the upscaler is not on this PC (build/tools/realesrgan); --no-upscaler leaves it out')
         ud = os.path.join(t, 'realesrgan')
         os.makedirs(os.path.join(ud, 'models'), exist_ok=True)
         for f in UPSCALER_FILES:  # not the demo images/video, not the debug OpenMP dll (not redistributable)
