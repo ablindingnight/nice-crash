@@ -2478,6 +2478,9 @@ void Render(HWND hw, bool full = true) {
 // XInput, loaded at run time (xinput1_4.dll ships with Windows 10+).
 typedef DWORD(WINAPI* XInputGetStateFn)(DWORD, XINPUT_STATE*);
 XInputGetStateFn g_xget = nullptr;
+void LoadXInput() {
+    if (HMODULE x = LoadLibraryA("xinput1_4.dll")) g_xget = (XInputGetStateFn)GetProcAddress(x, "XInputGetState");
+}
 WORD g_padPrev = 0;
 float g_stickRepeat = 0;
 int g_stickDir = 0;
@@ -2574,42 +2577,36 @@ DWORD WINAPI WheelReader(void*) {
         Sleep(there ? (g_padWatch ? 5 : 50) : 1000);  // the game has the wheel while the launcher is hidden
     }
 }
-// Pad 1 with the wheel's buttons added.
+// Every connected pad as one, with the wheel's buttons added: whichever is picked up works the launcher.
 bool ReadPads(PadSnap* s) {
     *s = PadSnap();
-    // The pad in use: the first one, until another is pressed while it lies still (a spare or virtual pad may come first).
-    static DWORD use, askAt[4];
+    static DWORD askAt[4], capsAt[4];
+    static bool xWheel[4];
+    static auto caps = (DWORD(WINAPI*)(DWORD, DWORD, XINPUT_CAPABILITIES*))(void*)GetProcAddress(GetModuleHandleA("xinput1_4.dll"), "XInputGetCapabilities");
     bool there = false;
     for (DWORD i = 0; g_xget && i < 4; i++) {
-        if (askAt[i] && GetTickCount() - askAt[i] < 1000) continue;  // asking for a pad that isn't there is slow
+        const DWORD now = GetTickCount() | 1;
+        if (askAt[i] && now - askAt[i] < 1000) continue;  // asking for a pad that isn't there is slow
         PadSnap p = PadSnap();
         if (g_xget(i, &p) != ERROR_SUCCESS) {
-            askAt[i] = GetTickCount() | 1;
+            askAt[i] = now;
+            capsAt[i] = 0;
             continue;
         }
         askAt[i] = 0;
-        const bool pressed = p.Gamepad.wButtons || p.Gamepad.bLeftTrigger > 128 || p.Gamepad.bRightTrigger > 128 ||
-                             abs(p.Gamepad.sThumbLX) > 20000 || abs(p.Gamepad.sThumbLY) > 20000;
-        const bool still = !s->Gamepad.wButtons && !s->Gamepad.bLeftTrigger && !s->Gamepad.bRightTrigger &&
-                           abs(s->Gamepad.sThumbLX) < 12000 && abs(s->Gamepad.sThumbLY) < 12000;
-        if (!there || (i == use && still) || (pressed && still)) *s = p, use = pressed ? i : use;
         there = true;
-    }
-    if (!there) *s = PadSnap();
-    if (there) {  // an Xbox-type wheel: steering and pedals are its stick and triggers, and the game keeps them
-        static DWORD capsAt;
-        static bool xWheel;
-        static auto caps = (DWORD(WINAPI*)(DWORD, DWORD, XINPUT_CAPABILITIES*))(void*)GetProcAddress(GetModuleHandleA("xinput1_4.dll"), "XInputGetCapabilities");
-        if (caps && (!capsAt || GetTickCount() - capsAt > 3000)) {
+        if (caps && (!capsAt[i] || now - capsAt[i] > 3000)) {
             XINPUT_CAPABILITIES c{};
-            capsAt = GetTickCount() | 1;
-            xWheel = caps(use, 0, &c) == ERROR_SUCCESS && c.SubType == XINPUT_DEVSUBTYPE_WHEEL;
+            capsAt[i] = now;
+            xWheel[i] = caps(i, 0, &c) == ERROR_SUCCESS && c.SubType == XINPUT_DEVSUBTYPE_WHEEL;
         }
-        if (xWheel) {
-            const WORD b = s->Gamepad.wButtons;
-            s->Gamepad = {};
-            s->Gamepad.wButtons = b;
-        }
+        XINPUT_GAMEPAD &a = s->Gamepad, &b = p.Gamepad;
+        a.wButtons |= b.wButtons;
+        if (xWheel[i]) continue;  // its steering and pedals are the stick and triggers, and the game keeps them
+        a.bLeftTrigger = std::max(a.bLeftTrigger, b.bLeftTrigger);
+        a.bRightTrigger = std::max(a.bRightTrigger, b.bRightTrigger);
+        if (abs(b.sThumbLX) > abs(a.sThumbLX)) a.sThumbLX = b.sThumbLX;
+        if (abs(b.sThumbLY) > abs(a.sThumbLY)) a.sThumbLY = b.sThumbLY;
     }
     if (g_wheelThere) {
         there = true;
@@ -3100,6 +3097,7 @@ int LauncherShot(const std::string& which, const std::string& out, int w, int h)
     // NICECRASH_FAKEWHEEL here too: four seconds of it, through the pad and wheel threads. NICECRASH_UISHOT_POLL=1: the real ones.
     const ULONGLONG wheelUntil = getenv("NICECRASH_FAKEWHEEL") || getenv("NICECRASH_UISHOT_POLL") ? GetTickCount64() + 4000 : 0;
     g_uiTest = wheelUntil != 0;
+    if (getenv("NICECRASH_UISHOT_POLL")) LoadXInput();
     for (int i = 0; i < 4000; i++) {  // a few frames, so async work (the disc search) can land
         const bool polling = GetTickCount64() < wheelUntil;
         if (polling) PollPad(0.01f), Sleep(5);
@@ -3373,7 +3371,7 @@ int LauncherMain(bool play, unsigned long afterUpdate) {
     tasks::MigrateLegacyData();  // older builds kept the game data next to the settings
     A.st = tasks::Refresh();
     if (!A.st.haveDump) A.screen = DISC;
-    if (HMODULE x = LoadLibraryA("xinput1_4.dll")) g_xget = (XInputGetStateFn)GetProcAddress(x, "XInputGetState");
+    LoadXInput();
 
     WNDCLASSW wc{};
     wc.style = CS_DBLCLKS;
