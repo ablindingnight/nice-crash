@@ -58,6 +58,17 @@ bool Inserted() {
     return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
 }
 
+// Windows opens a path of 260 characters or more only in its "\\?\" form: a song in deep folders with long names was
+// listed, but stayed silent.
+std::wstring LongPath(const std::wstring& p) {
+    if (p.size() < 240 || p.compare(0, 4, L"\\\\?\\") == 0) return p;
+    std::wstring full(p.size() + MAX_PATH, L'\0');
+    const DWORD n = GetFullPathNameW(p.c_str(), (DWORD)full.size(), &full[0], nullptr);  // "/" and ".." aren't understood there
+    if (!n || n >= full.size()) return p;
+    full.resize(n);
+    return full.compare(0, 2, L"\\\\") == 0 ? L"\\\\?\\UNC\\" + full.substr(2) : L"\\\\?\\" + full;
+}
+
 // "<dir>/<name>" as the game writes it -> a real path. dir: "" (the root), "EXCITE TRUCK" (case-insensitive on
 // Windows anyway) or a stand-in folder name; name: a stand-in short name, or nothing.
 std::wstring Resolve(const char* path) {
@@ -217,7 +228,7 @@ s32 VFFindFirst(const char* pattern, s32, void* fdp) {
     std::string dir = star == std::string::npos ? pat : pat.substr(0, star);
     std::wstring wdir = Resolve(dir.c_str());
     WIN32_FIND_DATAW w;
-    HANDLE h = FindFirstFileW((wdir + L"\\*").c_str(), &w);
+    HANDLE h = FindFirstFileW(LongPath(wdir + L"\\*").c_str(), &w);
     if (h == INVALID_HANDLE_VALUE) return -1;
     while (!Wanted(w))
         if (!FindNextFileW(h, &w)) {
@@ -249,7 +260,7 @@ s32 VFFindNext(void* fdp) {
 void* VFOpenFile(const char* path, const char* mode) {
     (void)mode;
     std::wstring p = Resolve(path);
-    FILE* f = _wfopen(p.c_str(), L"rb");
+    FILE* f = _wfopen(LongPath(p).c_str(), L"rb");
     if (!f) sdk_log("VF: can't open %s", Utf8(p).c_str());
     else sdk_log("VF: playing %s", Utf8(p).c_str());  // one line per song started (custom soundtrack checks)
     return f;
