@@ -44,6 +44,11 @@ int main(int argc, char** argv) {
         int LauncherEnhanceTest(bool menus);
         return LauncherEnhanceTest(argc >= 3 && std::string(argv[2]) == "menus");
     }
+    if (argc >= 2 && std::string(argv[1]) == "--report") {  // what "Copy report" copies
+        AttachParentConsole();
+        fputs(tasks::BugReport().c_str(), stdout);
+        return 0;
+    }
     if (argc >= 3 && std::string(argv[1]) == "--judge") {  // what the launcher makes of a folder or disc image
         AttachParentConsole();
         int LauncherJudgeTest(const char* path);

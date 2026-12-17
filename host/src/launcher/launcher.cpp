@@ -148,6 +148,14 @@ void OpenReleasePage(const update::Result& r) {
     if (OwnPicker()) Toast(r.url);  // no browser there
     else ShellExecuteW(nullptr, L"open", r.url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
+// The download came with the game ready-made, and its exe is gone: antivirus programs remove files they don't know. It can't
+// be built here, only fetched again.
+bool GameFileGone() { return !A.st.built && tasks::RepoRoot().empty(); }
+void GetAgain() {
+    const std::wstring page = L"https://github.com/ablindingnight/nice-crash/releases/latest";
+    if (OwnPicker()) Toast(page);
+    else ShellExecuteW(nullptr, L"open", page.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
 std::wstring NoV(const std::wstring& tag) { return !tag.empty() && tag[0] == L'v' ? tag.substr(1) : tag; }
 
 void Go(Screen s) {
@@ -266,7 +274,10 @@ PlayAction CurrentAction() {
 void DoPlayAction() {
     switch (CurrentAction()) {
     case ACT_SELECT_DISC: Go(DISC); break;
-    case ACT_BUILD: StartChecklist(false); break;
+    case ACT_BUILD:
+        if (GameFileGone()) GetAgain();
+        else StartChecklist(false);
+        break;
     case ACT_CHECKLIST: StartChecklist(false); break;
     case ACT_PLAY: Play(); break;
     }
@@ -533,12 +544,23 @@ void HomeScreen() {
         lede = s.dump.found ? L"This disc doesn't match a retail Excite Truck disc (USA, Europe or Japan), so Nice "
                               L"Crash can't run it. Dump or extract it again."
                             : L"Nice Crash can't find your disc dump where it was. Choose the folder you extracted it to.";
+    } else if (act == ACT_BUILD && GameFileGone()) {
+        eyebrow = L"A file is missing";
+        head1 = L"The game file is ";
+        head2 = L"gone.";
+        lede = L"NiceCrashGame.exe is missing. An antivirus program may have removed it: allow it there, then get Nice Crash "
+               L"again and unzip it over this folder. Your saves and settings stay.";
     } else {
         eyebrow = L"Almost ready";
         head1 = L"Almost there, ";
         head2 = L"driver.";
         lede = act == ACT_BUILD ? L"Your disc checks out. Next, Nice Crash builds the game on this PC. It takes a few minutes."
                                 : L"Your disc checks out. Nice Crash needs to index its files once before you play.";
+    }
+    if (tasks::ExeDir().size() > 190) {  // the deepest files then pass Windows' 260 characters
+        eyebrow = L"Move this folder";
+        lede = L"Nice Crash is in a folder with a very long path, and Windows can't open all of its files there. Close it and "
+               L"move the whole folder somewhere short, such as C:\\Games\\NiceCrash.";
     }
     Eyebrow(eyebrow, x, y);
     float hs = FitSize(head1 + head2, F_DISPLAY, 64, 650);
@@ -635,12 +657,14 @@ void HomeScreen() {
         } else {
             float w = Text(L"Nice Crash", F_BODY, 18, vx, vy, col::fg);
             Badge(L"Missing", vx + w + 10, vy + 1, col::warn, false);
-            Text(L"Not built yet. It takes about two minutes.", F_BODY, 14, vx, vy + 26, col::warn);
+            Text(GameFileGone() ? L"NiceCrashGame.exe isn't in the build folder." : L"Not built yet. It takes about two minutes.",
+                 F_BODY, 14, vx, vy + 26, col::warn);
         }
     });
-    if (Link(s.prebuilt ? L"Check again" : s.built ? L"Rebuild" : L"Build", 734, ry + 18, 15, col::tilt, true, nullptr,
-             RIGHT)) {
-        if (s.dump.verified) StartChecklist(s.built);
+    if (Link(s.prebuilt ? L"Check again" : s.built ? L"Rebuild" : GameFileGone() ? L"Get it again" : L"Build", 734, ry + 18, 15,
+             col::tilt, true, nullptr, RIGHT)) {
+        if (GameFileGone()) GetAgain();
+        else if (s.dump.verified) StartChecklist(s.built);
         else Go(DISC);
     }
     ry += rowH;
@@ -736,8 +760,8 @@ void HomeScreen() {
     if (NavLink(L"About", "about", lx, by + 26, &lw)) GoPage(P_ABOUT);
 
     const wchar_t* label = act == ACT_PLAY ? L"PLAY" : act == ACT_SELECT_DISC ? L"SELECT YOUR DISC"
-                         : act == ACT_BUILD ? L"BUILD NICE CRASH" : L"GET READY";
-    float pw = act == ACT_PLAY ? 300 : 360;
+                         : act == ACT_BUILD ? (GameFileGone() ? L"GET IT AGAIN" : L"BUILD NICE CRASH") : L"GET READY";
+    float pw = act == ACT_PLAY ? 300 : 400;
     float px = 1280 - 84 - pw;
     {
         float kx = px - 28 - 150;
@@ -827,7 +851,7 @@ void DiscScreen() {
         if (sel) Circle(x + 28, cy + 31, 5, col::gold);
         Color tc = c.kind == 0 ? col::fg : col::dim;
         Text(c.title, F_BODY_SEMI, 17, x + 50, cy + 10, tc);
-        std::wstring path = ui::W(c.info.path);
+        std::wstring path = Ellipsize(ui::W(c.info.path), F_MONO, 12.5f, colW - 480);
         if (c.info.bytes > 0) path += L"  \u00B7  " + tasks::FormatBytes(c.info.bytes);
         if (!c.info.sha1.empty() && c.kind == 0) path += L"  \u00B7  main.dol " + ui::W(tasks::ShortHash(c.info.sha1));
         float ps = FitSize(path, F_MONO, 12.5f, colW - 200);
@@ -914,7 +938,7 @@ void DiscScreen() {
     bool ok = !cands.empty() && cands[A.candSel].kind == 0;
     float pbx = 96 + 1088 - 260;
     {
-        float kx = pbx - 24 - 170, kw;
+        float kx = pbx - 24 - 214, kw;
         Key(L"\u2191", kx, fy + 20, &kw);
         Key(L"\u2193", kx + kw + 4, fy + 20, &kw);
         Text(L"choose", F_BODY_SEMI, 12, kx + 56, fy + 23, col::dim);
@@ -1487,7 +1511,6 @@ void PageFiles() {
     TextWrap(L"Nice Crash plays from your own Wii disc dump. It's only read, never changed or copied anywhere else. "
              L"The game's files stay where you extracted them.",
              F_BODY, 13, kAsideX, ay + 26, kAsideW, col::dim, 1.5f);
-    Note(L"Later: show your disc's own banner art on the home screen, read from your dump.", ay + 120);
 }
 
 void PageDisplay() {
@@ -1597,7 +1620,6 @@ void PageGraphics() {
     TextWrap(L"These change how the picture is drawn, never how the game plays. Rows marked Next start apply when "
              L"the game starts again.",
              F_BODY, 13, kAsideX, kTop + 26, kAsideW, col::dim, 1.5f);
-    Note(L"Renderer: OpenGL. The setting lives under Builds.", kTop + 110);
 }
 
 // Output device: the saved value is matched the way the game matches it (AudioDev_Find), so a name cut short by an
@@ -1657,8 +1679,8 @@ void PageAudio() {
     AudioDeviceRow();
     EndRows();
     AsideTitle(L"Audio", kTop);
-    TextWrap(L"Music and effects get their own sliders once the port can tell them apart.", F_BODY, 13, kAsideX,
-             kTop + 26, kAsideW, col::dim, 1.5f);
+    TextWrap(L"Music and effects have their own volumes in the game, under Options.", F_BODY, 13, kAsideX, kTop + 26, kAsideW,
+             col::dim, 1.5f);
 }
 
 // Remapping: while g_cap.on, the next key (WM_KEYDOWN) or pad button (PollPad) goes to the button row that asked.
@@ -1736,8 +1758,8 @@ void BindRow(int a) {
 void PageControls() {
     SegRow(L"Steer with", "controls.steer_source", {{"stick", L"Stick"}, {"motion", L"Tilt the pad"}},
            Settings_Get("controls.steer_source") == std::string("motion")
-               ? L"Press L3 + R3 (both sticks in) to set how you hold the pad as level. PS4 pad or Switch 2 Pro (USB): tilt it like a steering wheel; its front down or up leans the truck."
-               : L"");
+               ? L"Press L3 + R3 (both sticks in) to set how you hold the pad as level. PS4 pad or Switch 2 Pro (USB): tilt it like a steering wheel; its front down or up leans the truck. Other pads have no tilt sensor and keep steering with the stick."
+               : L"Tilt the pad needs a PS4 pad, or a Switch 2 Pro on USB.");
     SliderRow(L"Tilt sensitivity", "controls.tilt_sensitivity", 0, 200, 10, L"%");
     SliderRow(L"Dead zone", "controls.deadzone", 0, 40, 2, L"%");
     SegRow(L"Steering curve", "controls.steer_curve", {{"linear", L"Linear"}, {"smooth", L"Smooth"}, {"sharp", L"Sharp"}});
@@ -1790,7 +1812,7 @@ void PageLanguage() {
                    : L"Your disc has English only. European and Japanese discs carry French, German, Italian, Spanish "
                      L"and Japanese too.");
     SubHead(L"Game");
-    ToggleRow(L"Pause in background", "game.pause_unfocused", L"Opens the Nice Crash menu when the game loses focus.");
+    ToggleRow(L"Pause in background", "game.pause_unfocused", L"Pauses the game while another window is in front.");
     ToggleRow(L"Open menu with Tab", "game.menu_on_tab", L"Esc always opens it.");
     SegRow(L"Screenshot key", "game.screenshot_key",
            {{"F12", L"F12"}, {"F11", L"F11"}, {"PrintScreen", L"Print Screen"}, {"none", L"None"}},
@@ -1807,21 +1829,22 @@ void PageBuilds() {
     float cy;
     {
         int idx = Row(L"Your build", L"", nullptr, 44, &cy);
-        Text(s.built ? L"Nice Crash " NICECRASH_VERSION : L"Not built yet", F_BODY_SEMI, 15, kCtlX, cy, s.built ? col::fg : col::warn);
+        Text(s.built ? L"Nice Crash " NICECRASH_VERSION : GameFileGone() ? L"The game file is missing" : L"Not built yet", F_BODY_SEMI, 15, kCtlX, cy, s.built ? col::fg : col::warn);
         std::wstring d = s.built ? (s.decompRef.empty() ? L"" : L"decomp " + ui::W(s.decompRef) + L" \u00B7 ") + L"built " + ui::W(s.builtWhen)
-                                 : L"It takes about two minutes.";
-        const wchar_t* act = s.prebuilt ? L"Check again" : s.built ? L"Rebuild" : L"Build";
-        float bw = TextWidth(s.prebuilt ? L"CHECK AGAIN" : s.built ? L"REBUILD" : L"BUILD", F_DISPLAY, 17, 0.12f) + 52;
+                                 : GameFileGone() ? L"NiceCrashGame.exe" : L"It takes about two minutes.";
+        const wchar_t* act = s.prebuilt ? L"Check again" : s.built ? L"Rebuild" : GameFileGone() ? L"Get it again" : L"Build";
+        float bw = TextWidth(s.prebuilt ? L"CHECK AGAIN" : s.built ? L"REBUILD" : GameFileGone() ? L"GET IT AGAIN" : L"BUILD", F_DISPLAY, 17, 0.12f) + 52;
         Text(d, F_BODY, FitSize(d, F_BODY, 13, kMainW - (kCtlX - kMainX) - bw - 16), kCtlX, cy + 22, col::dim);
         g.focusCount--;
-        if (Button2(act, kMainX + kMainW - bw, cy, nullptr, s.dump.verified) ||
-            (Focused(idx) && g.in.accept && !g.consumed && s.dump.verified)) {
+        const bool can = s.dump.verified || GameFileGone();
+        if (Button2(act, kMainX + kMainW - bw, cy, nullptr, can) || (Focused(idx) && g.in.accept && !g.consumed && can)) {
             g.consumed = true;
-            StartChecklist(s.built);
+            if (GameFileGone()) GetAgain();
+            else StartChecklist(s.built);
         }
     }
     {
-        Row(L"Disk use", s.prebuilt ? L"Nice Crash's own folder: the launcher, the game and its tools."
+        Row(L"Disk use", s.prebuilt || GameFileGone() ? L"Nice Crash's own folder: the launcher, the game and its tools."
                                     : L"The game, its build files and the compiler's cache. Rebuilds reuse the cache, so they're faster.",
             nullptr, 22, &cy);
         long long n = tasks::BuildDiskUse();
@@ -1884,7 +1907,7 @@ void PageBuilds() {
     PickerRow(L"Renderer", "graphics.renderer", {"gl"}, {L"OpenGL"}, L"Only one backend for now.");
     EndRows();
     AsideTitle(L"Builds", kTop);
-    TextWrap(s.prebuilt ? L"This download comes with the game ready-made from the decomp's source. It holds no game data: "
+    TextWrap(s.prebuilt || GameFileGone() ? L"This download comes with the game ready-made from the decomp's source. It holds no game data: "
                           L"everything is read from your own disc when the game starts."
                         : L"Nice Crash is built on this PC from the decomp's source and your own disc. No game exe is downloaded.",
              F_BODY, 13, kAsideX, kTop + 26, kAsideW, col::dim, 1.5f);
@@ -1960,7 +1983,7 @@ void PageLogs() {
         std::wstring l = ui::W(la);
         if (p.compare(0, l.size(), l) == 0) p = L"%LOCALAPPDATA%" + p.substr(l.size());
     }
-    Note(p, kTop + 160);
+    Note(Ellipsize(p, F_BODY, 13, kAsideW - 30), kTop + 160);
 }
 
 void PageAbout() {
@@ -1973,8 +1996,7 @@ void PageAbout() {
                   kMainW, col::fg, 1.45f) + 14;
     struct Para { const wchar_t* head; std::wstring text; };
     std::wstring fonts = std::wstring(L"Interface fonts: ") + FontName(F_DISPLAY) + L", " + FontName(F_BODY) + L", " +
-                         FontName(F_MONO) + L". Barlow, Barlow Condensed and JetBrains Mono (SIL OFL 1.1) are used when "
-                                            L"bundled in assets\\fonts.";
+                         FontName(F_MONO) + L". Barlow, Barlow Condensed and JetBrains Mono come under the SIL OFL 1.1.";
     Para paras[] = {
         {L"Credits", L"Built from the community decompilation of the game on your disc, and its contributors' matching "
                      L"source. The launcher's art (star, tilt ring, truck) is our own."},
@@ -2004,7 +2026,7 @@ void PageAbout() {
     }
     TextWrap(L"The launcher and the in-game menu edit the same file. Only values you changed are written.", F_BODY, 13,
              kAsideX, kTop + 26, kAsideW, col::dim, 1.5f);
-    Note(p, kTop + 90);
+    Note(Ellipsize(p, F_BODY, 13, kAsideW - 30), kTop + 90);
     // The emblem, small.
     Emblem(kAsideX + 50, kTop + 170, 200, fmodf(g_animClock * 9.f, 360.f));
 }

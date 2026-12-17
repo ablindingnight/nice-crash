@@ -799,7 +799,7 @@ bool Slider(int* v, int lo, int hi, int step, float x, float y, float w, int idx
         *v = std::max(lo, std::min(hi, *v + (g.in.right ? step : -step)));
         g.consumed = true;
     }
-    float t = (float)(*v - lo) / (hi - lo);
+    float t = std::max(0.f, std::min(1.f, (float)(*v - lo) / (hi - lo)));  // settings.ini may hold any number
     FillRound(x, ty, tw, 8, 4, col::faint);
     if (t > 0) FillRoundGrad(x, ty, std::max(8.f, tw * t), 8, 4, col::boost, col::gold, 0);
     float kx = x + tw * t, ky = ty + 4;

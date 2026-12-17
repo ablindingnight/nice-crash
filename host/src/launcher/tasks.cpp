@@ -1877,8 +1877,11 @@ bool StartGame(std::string& err) {
     if (out != INVALID_HANDLE_VALUE) CloseHandle(out);
     CloseHandle(nul);
     if (!ok) {
-        char b[64];
-        snprintf(b, sizeof b, "Couldn't start the game (Windows error %lu).", e);
+        char b[200];
+        // 193 not a program any more (cut off), 225 and 226 stopped by an antivirus program, 5 not allowed, 2 gone
+        const bool file = e == ERROR_BAD_EXE_FORMAT || e == 225 || e == 226 || e == ERROR_ACCESS_DENIED || e == ERROR_FILE_NOT_FOUND;
+        snprintf(b, sizeof b, "Couldn't start the game (Windows error %lu).%s", e,
+                 file ? " NiceCrashGame.exe is damaged or blocked, maybe by an antivirus program. Get Nice Crash again." : "");
         err = b;
         LogLine("[launcher] %s", b);
         return false;
@@ -1905,6 +1908,23 @@ static void ReplaceAll(std::string& s, const std::string& from, const std::strin
     for (size_t i = 0; (i = s.find(from, i)) != std::string::npos; i += to.size()) s.replace(i, from.size(), to);
 }
 
+// The last `n` lines of a log; "" when there is none.
+static std::string LogTail(const std::string& path, size_t n) {
+    FILE* f = fopen(path.c_str(), "r");
+    if (!f) return "";
+    std::vector<std::string> lines;
+    char b[2048];
+    while (fgets(b, sizeof b, f)) {
+        lines.push_back(b);
+        if (lines.size() > n) lines.erase(lines.begin());
+    }
+    fclose(f);
+    std::string r;
+    for (auto& l : lines) r += l;
+    return r;
+}
+static bool EndedInCrash(const std::string& log) { return log.find("[launcher] game exited after") != std::string::npos && log.find(": Crashed") != std::string::npos; }
+
 std::string BugReport() {
     State st = Refresh();
     std::string r;
@@ -1920,18 +1940,14 @@ std::string BugReport() {
         r += x.when + "  " + std::to_string(x.seconds) + " s  " + A(DescribeExit(x.code)) + "\n";
     r += "\n## settings.ini (changed values only)\n" + settings::FileText();
     r += "\n## nicecrash_log.txt (last 200 lines)\n";
-    FILE* f = fopen(LogPath().c_str(), "r");
-    if (f) {
-        std::vector<std::string> lines;
-        char b[2048];
-        while (fgets(b, sizeof b, f)) {
-            lines.push_back(b);
-            if (lines.size() > 200) lines.erase(lines.begin());
-        }
-        fclose(f);
-        for (auto& l : lines) r += l;
-    } else {
-        r += "(no log: \"Save error logs\" is off or the game hasn't run yet)\n";
+    const std::string last = LogTail(LogPath(), 200);
+    r += last.empty() ? "(no log: \"Save error logs\" is off or the game hasn't run yet)\n" : last;
+    // A crash is often reported after a run or two more: the newest older log that ended in one (GitHub issue 7's was lost).
+    for (int i = 1; i <= 4 && !EndedInCrash(last); i++) {
+        const std::string t = LogTail(LogPath() + "." + std::to_string(i), 120);
+        if (!EndedInCrash(t)) continue;
+        r += "\n## nicecrash_log.txt." + std::to_string(i) + ", the last run that crashed (last 120 lines)\n" + t;
+        break;
     }
     if (!runs.empty()) {  // logs off: the last run's crash report, if it wrote one (runtime/crash.cpp)
         std::string cp = RunCrashPath(runs[0]);
