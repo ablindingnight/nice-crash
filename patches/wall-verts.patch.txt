@@ -5,7 +5,7 @@
         break;
 ===
     case 0x17:
-        PortHostOrderVerts(s, sizeof(V3), 3, 0, 0);
+        PortHostOrderVerts(s, sizeof(ValVec3), 3, 0, 0);
         for (int i = 0; i < s->nverts * 3; i++) {  // a colour, then u and v for each point
             u32* w = i < s->nverts ? (u32*)s->attr + i : (u32*)s->uv + (i - s->nverts);
             *w = __builtin_bswap32(*w);

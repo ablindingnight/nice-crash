@@ -12,10 +12,8 @@
 >>>
 @@@ joy.cpp | PORT-ONLY (same): its declaration (sdk/input.cpp)
 <<<
-void RemoveBackgroundFunction(void (*fn)(void));
-}
+#include "game/keycode.h"
 ===
-void RemoveBackgroundFunction(void (*fn)(void));
-int port_tilt_is_motion(int chan);
-}
+#include "game/keycode.h"
+extern "C" int port_tilt_is_motion(int chan);
 >>>

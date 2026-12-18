@@ -145,12 +145,12 @@ def rewrite(text, where=''):
 
 GEN_SIZES = {'s8': 1, 'u8': 1, 'char': 1, 's16': 2, 'u16': 2, 's32': 4, 'u32': 4, 'f32': 4, 'f64': 8,
              'HuffTable': 4}  # sdk_mp3's HuffTable is one pointer (u16** nodes)
-GEN_DEF = re.compile(r'(?ms)^(?P<q>(?:MP3_STATIC\s+)?(?:const\s+)?)(?P<t>\w+)\s*(?P<p>\*?)\s*(?P<p2>(?:const\s*)?\**)\s*'
-                     r'(?P<name>lbl_(?P<a>[0-9A-F]{8}))\s*(?P<dims>(?:\[\d+\]\s*)+)=\s*\{.*?\};[ \t]*$')
+GEN_DEF = re.compile(r'(?ms)^(?:/\* MP3_TABLE 0x(?P<address>[0-9A-F]{8}) \*/\n)?(?P<q>(?:MP3_STATIC\s+)?(?:const\s+)?)(?P<t>\w+)\s*(?P<p>\*?)\s*(?P<p2>(?:const\s*)?\**)\s*'
+                     r'(?P<name>lbl_(?P<a>[0-9A-F]{8})|[A-Za-z_]\w*)\s*(?P<dims>(?:\[\d+\]\s*)+)=\s*\{.*?\};[ \t]*$')
 
 
 def rewrite_generated(text, where=''):
-    """A generated table file (the decomp's tools/mp3/gentables.py output: `[MP3_STATIC] [const] T lbl_X[..] = {..};`)
+    """A generated table file (the decomp's tools/mp3/gentables.py output: `[MP3_STATIC] [const] T name[..] = {..};`)
     -> the same views at the Wii addresses, without the bytes. Returns (text, [(label, addr, size, runs)])."""
     tables = []
 
@@ -163,7 +163,11 @@ def rewrite_generated(text, where=''):
         n = 1
         for d in dims:
             n *= d
-        addr, size = int(m.group('a'), 16), n * e
+        address = m.group('address') or m.group('a')
+        if address is None:
+            raise SystemExit('dumptables: %s: %s: named table has no MP3_TABLE address' %
+                             (where, m.group('name')))
+        addr, size = int(address, 16), n * e
         ctype = (('const ' if 'const' in m.group('q') else '') + t + ('*' if ptr else '')).strip()
         tables.append((m.group('name'), addr, size, [(addr, size, e)] if e > 1 else []))
         return ('#define %s (*(%s (*)%s)0x%08X)  /* port: read from main.dol at run time (dumptables.py) */' %

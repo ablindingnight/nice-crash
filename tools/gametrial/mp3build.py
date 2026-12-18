@@ -25,9 +25,9 @@ ET = decomp.root()
 # table, which can crash. Such a frame is refused with the decoder's own error 17 (BLOCKTYPE_ERR); sdmp3.cpp's loop logs
 # it and goes on with the next frame, as for the decoder's other errors.
 FIXES = [('mp3decode.c',
-          """                block_type[gr][ch] = MP3_GetBits(d->unk278, buf, 2, &d->unk8);
+          """                block_type[gr][ch] = MP3_GetBits(d->input_bytes, buf, 2, &d->input_bitpos);
 """,
-          """                block_type[gr][ch] = MP3_GetBits(d->unk278, buf, 2, &d->unk8);
+          """                block_type[gr][ch] = MP3_GetBits(d->input_bytes, buf, 2, &d->input_bitpos);
                 if (block_type[gr][ch] == 0) {
                     return 17;
                 }
