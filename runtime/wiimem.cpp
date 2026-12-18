@@ -71,3 +71,11 @@ __attribute__((constructor(102))) static void MapWiiMemory() {
     Put32(0x80003118, WII_MEM2_SIZE);  // MEM2 physical size
     g_wiimemOk = true;
 }
+
+// shim/include/port_gameaddr.h, test builds (NICECRASH_GAMEADDR_CHECK): a pointer about to be stored as a 4-byte game
+// address is outside game memory, so it would come back as a different pointer. Name it and stop.
+extern "C" void port_gameaddr_bad(const void* p) {
+    fprintf(stderr, "[wiimem] %p is not in game memory and cannot be kept as a 4-byte game address\n", p);
+    fflush(stderr);
+    abort();
+}
