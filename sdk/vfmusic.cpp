@@ -10,6 +10,7 @@
 // shows. Paths arrive as "<dir>/<short name>" with dir "EXCITE TRUCK", "" or a stand-in folder name.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -100,7 +101,9 @@ struct FindData {
     char shortName[0xD];
     char longName[0x20E];
 };
-static_assert(sizeof(HANDLE) == 4, "32-bit host");
+// The first 0x22C bytes are the SDK's own (the game never reads them), so the host handle fits on 64-bit too; the part
+// the game reads keeps its place.
+static_assert(offsetof(FindData, attr) == 0x22C && offsetof(FindData, shortName) == 0x22D, "the game's FindData layout");
 
 // A track's name as the game shows it: its font has only plain letters, so accents come off ("Beyoncé" -> "Beyonce",
 // "Motörhead" -> "Motorhead") and other scripts become '?'. (The game opens files by their stand-in short names, so

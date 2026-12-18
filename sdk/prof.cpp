@@ -16,6 +16,7 @@
 #include <unordered_map>
 #include <vector>
 
+#if defined(_M_IX86) || defined(__i386__)  // the sampler reads 32-bit registers (Eip/Esp/Ebp); 64-bit: below
 namespace {
 
 struct Target {
@@ -227,3 +228,14 @@ void sdk_prof_thread(const char* name) {
     g_targets.push_back(t);
     LeaveCriticalSection(&g_lock);
 }
+#else
+// 64-bit build: no sampler yet (it walks 32-bit stacks); NICECRASH_PROFILE says so once and is otherwise ignored.
+void sdk_prof_slow(double, unsigned) {}
+void sdk_prof_thread(const char*) {
+    static bool told;
+    if (!told && getenv("NICECRASH_PROFILE")) {
+        told = true;
+        fprintf(stderr, "[prof] NICECRASH_PROFILE: the sampling profiler is 32-bit only for now\n");
+    }
+}
+#endif
