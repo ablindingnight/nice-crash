@@ -1,0 +1,7 @@
+@@@ spu.cpp | PORT-ONLY (byte order): the stream refill reads a voice's current address (two u16, high word first) as one u32. On the big-endian Wii that is high<<16|low; on the PC it was low<<16|high, so the "wrapped" and "passed the middle" tests fired at the wrong places: the custom-music (MP3) voices were refilled at the wrong moments, the left one only half as often as the right, so the left replayed old audio and the right ran dry while the decoder waited for the left (GitHub issue 8: choppy, jumping back and forth, left and right apart). Only the MP3 voices stream this way; the decomp is right for the Wii
+<<<
+                unsigned int pos = *(unsigned int *)((char *)v->vpb + 0x1BC);  // CLEANUP: AXVPB current address
+===
+                unsigned int pos = ((unsigned int)*(unsigned short *)((char *)v->vpb + 0x1BC) << 16) |
+                                   *(unsigned short *)((char *)v->vpb + 0x1BE);  // PORT: AXVPB current address, high word first
+>>>
