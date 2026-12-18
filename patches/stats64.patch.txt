@@ -1,0 +1,128 @@
+@@@ include/game/highscore.h | PORT-ONLY (64-bit): a high score is saved raw in the 'Stat' save chunk, so its name slot stays 4 bytes on a 64-bit PC: a game address (shim/include/port_gameaddr.h; equal to the pointer while game memory sits at the Wii addresses). The save keeps its layout and old saves load. handoff/PORT_64BIT_PLAN.md
+<<<
+#include "game/common.h"
+
+// One entry of an event's high-score table (stats.cpp; StatsGetHighScore returns one). Shared by its readers
+// (awards, betarace, eventpath, recscreen) for the port (one definition).
+struct HighScore {
+    const char* name;  // offset 0x0
+    s32 score;         // offset 0x4
+    s32 grade;         // offset 0x8
+    f32 time;          // offset 0xC, tie-break
+    u32 choice;        // offset 0x10
+};
+===
+#include "game/common.h"
+#include "port_gameaddr.h"
+
+// One entry of an event's high-score table (stats.cpp; StatsGetHighScore returns one). Shared by its readers
+// (awards, betarace, eventpath, recscreen) for the port (one definition).
+struct HighScore {
+    GameAddr name;     // offset 0x0: a const char* into the stats string pool (PORT: 4 bytes on every PC build)
+    s32 score;         // offset 0x4
+    s32 grade;         // offset 0x8
+    f32 time;          // offset 0xC, tie-break
+    u32 choice;        // offset 0x10
+};
+#ifdef __cplusplus
+static_assert(sizeof(HighScore) == 20, "HighScore keeps the save chunk's layout");
+#endif
+>>>
+@@@ stats.cpp | PORT-ONLY (64-bit): the saved name slots stay 4 bytes (game addresses), see highscore.h
+<<<
+    u32 type;                         // offset 0x0
+    const char* name;                 // offset 0x4
+===
+    u32 type;                         // offset 0x0
+    GameAddr name;                    // offset 0x4: a const char* (PORT: 4 bytes on every PC build)
+>>>
+@@@ stats.cpp | PORT-ONLY (64-bit): the saved name slots stay 4 bytes (game addresses), see highscore.h
+<<<
+struct HighScoreList {
+    const char* name;                      // offset 0x0
+    s32 key;                               // offset 0x4
+    HighScore entries[NUM_HIGH_SCORES];    // offset 0x8
+    s32 count;                             // offset 0x6C
+    u8 used;                               // offset 0x70
+};
+===
+struct HighScoreList {
+    GameAddr name;                         // offset 0x0: a const char* (PORT: 4 bytes on every PC build)
+    s32 key;                               // offset 0x4
+    HighScore entries[NUM_HIGH_SCORES];    // offset 0x8
+    s32 count;                             // offset 0x6C
+    u8 used;                               // offset 0x70
+};
+static_assert(sizeof(HighScoreList) == 116, "HighScoreList keeps the save chunk's layout");
+>>>
+@@@ stats.cpp | PORT-ONLY (64-bit): name slots are game addresses
+<<<
+    return this->type == type && MatchContestName(this->name, name);
+===
+    static_assert(sizeof(StatEntry) == 44, "StatEntry keeps the save chunk's layout");
+    return this->type == type && MatchContestName((const char*)FromGameAddr(this->name), name);
+>>>
+@@@ stats.cpp | PORT-ONLY (64-bit): name slots are game addresses
+<<<
+    e->name = gStatsStrings->Intern(name);
+===
+    e->name = ToGameAddr(gStatsStrings->Intern(name));
+>>>
+@@@ stats.cpp | PORT-ONLY (64-bit): name slots are game addresses
+<<<
+        } else if (list->key == key && list->name != NULL && strcasecmp(name, list->name) == 0) {
+===
+        } else if (list->key == key && list->name != 0 && strcasecmp(name, (const char*)FromGameAddr(list->name)) == 0) {
+>>>
+@@@ stats.cpp | PORT-ONLY (64-bit): name slots are game addresses
+<<<
+    empty->name = gStatsStrings->Intern(name);
+===
+    empty->name = ToGameAddr(gStatsStrings->Intern(name));
+>>>
+@@@ stats.cpp | PORT-ONLY (64-bit): name slots are game addresses
+<<<
+        if (list->entries[i].name == NULL) {
+===
+        if (list->entries[i].name == 0) {
+>>>
+@@@ stats.cpp | PORT-ONLY (64-bit): name slots are game addresses
+<<<
+            hs.name = gStatsStrings->Intern(player);
+===
+            hs.name = ToGameAddr(gStatsStrings->Intern(player));
+>>>
+@@@ stats.cpp | PORT-ONLY (64-bit): the saved offsets are taken from the pool's game address, so the same u32 arithmetic works on a 64-bit PC (no pointer cut to 32 bits)
+<<<
+u32 PoolOffsetToPtr(u32 offset) {
+    return offset + (u32)gStatsStrings->data;
+}
+
+u32 PoolPtrToOffset(u32 ptr) {
+    return ptr - (u32)gStatsStrings->data;
+}
+===
+u32 PoolOffsetToPtr(u32 offset) {
+    return offset + ToGameAddr(gStatsStrings->data);
+}
+
+u32 PoolPtrToOffset(u32 ptr) {
+    return ptr - ToGameAddr(gStatsStrings->data);
+}
+>>>
+@@@ stats.cpp | PORT-ONLY (64-bit): name slots are game addresses (u32 already)
+<<<
+            lists[i].name = (const char*)fix((u32)lists[i].name);
+            for (j = 0; j < lists[i].count; j++) {
+                lists[i].entries[j].name = (const char*)fix((u32)lists[i].entries[j].name);
+===
+            lists[i].name = fix(lists[i].name);
+            for (j = 0; j < lists[i].count; j++) {
+                lists[i].entries[j].name = fix(lists[i].entries[j].name);
+>>>
+@@@ stats.cpp | PORT-ONLY (64-bit): name slots are game addresses (u32 already)
+<<<
+            id->stats[j].name = (const char*)fix((u32)id->stats[j].name);
+===
+            id->stats[j].name = fix(id->stats[j].name);
+>>>
