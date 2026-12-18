@@ -1,0 +1,18 @@
+@@@ sdmp3.cpp | PORT-ONLY (responsiveness, GitHub issue 8): the MP3 thread's two waits for the old song to drain and for the sample rate to switch also end when a new song or page is picked (the abort flag), and a song given up during them is not decoded into the buffer first. Before, three quick presses in the SD Card menu after a low-rate song left the music silent for about 8 s, and leaving the menu meanwhile could hold the game up to 3 s (WaitForMp3TrackAbort)
+<<<
+                        for (int w = 0; gMp3Underruns[1] < 4 && !gMp3RestartRequested && gMp3Enabled; w++) {
+===
+                        for (int w = 0; gMp3Underruns[1] < 4 && !gMp3RestartRequested && gMp3Enabled && !gMp3AbortRequested; w++) {
+>>>
+@@@ sdmp3.cpp | (same): the sample-rate wait ends on an abort too
+<<<
+                        for (int w = 0; gMp3PlayRate != gMp3WantedRate && !gMp3RestartRequested && gMp3Enabled; w++) {
+===
+                        for (int w = 0; gMp3PlayRate != gMp3WantedRate && !gMp3RestartRequested && gMp3Enabled && !gMp3AbortRequested; w++) {
+>>>
+@@@ sdmp3.cpp | (same): a song given up during the waits is not decoded into the buffer (the next loop turn handles the abort)
+<<<
+                    PumpMp3Frames(n, pcm, info, off, pos, errs, done, decoded, rp, skip, i);
+===
+                    if (!gMp3AbortRequested) PumpMp3Frames(n, pcm, info, off, pos, errs, done, decoded, rp, skip, i);
+>>>
