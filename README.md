@@ -17,7 +17,8 @@ Bring your own disc: **no game files are included**. Everything is read from you
   (right-click the game > Convert File > ISO or RVZ) and pick that file. The game's text comes from your disc: a USA disc has
   English; European and Japanese discs also have French, German, Italian, Spanish and Japanese (Language page);
 - Windows 10 or 11 (64-bit) with any graphics card or laptop graphics from the last ten years (OpenGL 3.0),
-  or Linux through Wine or Proton, including Batocera ([Nice Crash on Batocera](docs/BATOCERA.md));
+  or Linux through Wine or Proton, including Batocera ([Nice Crash on Batocera](docs/BATOCERA.md)) and the Steam Deck
+  ([Nice Crash on the Steam Deck](docs/STEAM_DECK.md), not tested on a real Deck yet);
 - about 1 GB of free disk space;
 - a game controller (Xbox-style) or the keyboard. From v0.4 also PlayStation 4 pads (USB or Bluetooth) and the
   Switch 2 Pro Controller (USB).
