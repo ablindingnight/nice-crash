@@ -39,9 +39,20 @@ Bring your own disc: **no game files are included**. Everything is read from you
 **Controls** (keyboard, Wii Remote held sideways): `2` accelerate, `1` brake, Left/Right or A/D steer, Up turbo,
 Shift+Up/Down lean, `E` + Left/Right air spin (v0.4.8), Space = A, Enter = HOME menu. A gamepad works too, and everything can be changed in Settings.
 
+**On a controller** (Xbox-style): the left stick is the Wii Remote tilt (left/right steers, forward/back leans the truck in
+the air), A accelerates, B or the left trigger brakes, X, RB or the right trigger turbo, Y air spin, Back = HOME menu.
+**Hold Start** (or press Esc or Tab on the keyboard) for the Nice Crash menu: display, sound and controls during a race.
+Every button can be changed in the launcher under Settings > Controls.
+
 **Tilt steering** (from v0.4): with a PlayStation 4 pad or a Switch 2 Pro Controller, set Controls > *Steer with* to **Tilt the
 pad** and steer by tilting it like a steering wheel, as with the Wii Remote (its front up or down leans the truck in
 the air; both sticks pressed together reset level). A PS4 pad also rumbles with the game.
+
+**Your own music** (the Wii game's SD card soundtrack): make a folder named `Nice Crash` in your Music folder
+(`C:\Users\<you>\Music\Nice Crash`) and put MP3s in it, in subfolders too if you like (up to 100 songs, 8 folders deep;
+a folder named `EXCITE TRUCK` inside is used first, as on the Wii). Start the game, then pick songs under Options > Sound
+Options > SD Card, or from the music choice before a race. A different folder: set `music_folder` under `[audio]` in the
+game's `settings.ini`.
 
 | Graphics | Controls |
 | --- | --- |
