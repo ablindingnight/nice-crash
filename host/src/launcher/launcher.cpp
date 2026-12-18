@@ -1791,6 +1791,8 @@ void BindRow(int a) {
 }
 
 void PageControls() {
+    ToggleRow(L"Back = Nice Crash menu", "controls.back_menu",
+              L"On: the pad's Back button opens the Nice Crash menu (the same as holding Start) and the Wii HOME menu has no pad button, unless you give one to a different button below. Off: Back opens the Wii HOME menu, as in the original.");
     SegRow(L"Steer with", "controls.steer_source", {{"stick", L"Stick"}, {"motion", L"Tilt the pad"}},
            Settings_Get("controls.steer_source") == std::string("motion")
                ? L"Press L3 + R3 (both sticks in) to set how you hold the pad as level. PS4 pad or Switch 2 Pro (USB): tilt it like a steering wheel; its front down or up leans the truck. Other pads have no tilt sensor and keep steering with the stick."

@@ -170,9 +170,11 @@ struct Binds {
     std::vector<unsigned> key[bind::COUNT];
     u32 pad[bind::COUNT];
     u32 wheel[bind::COUNT];  // a steering wheel's own buttons ("Wheel11"), by number
+    bool backMenu;           // controls.back_menu: Back opens the Nice Crash menu
 };
 static const Binds* BuildBinds() {
     Binds* r = new Binds{};
+    r->backMenu = Settings_Get("controls.back_menu")[0] == '1';
     const auto keys = bind::Load(false, Settings_Get), pads = bind::Load(true, Settings_Get);
     for (int a = 0; a < bind::COUNT; a++) {
         r->key[a] = keys[a];
@@ -991,6 +993,18 @@ static u32 PadHold(int chan, f32* steer, f32* lean, bool* spin, bool* isWheel) {
         s.buttons &= ~g_swallowPad[pad];
         if (g_swallowPad[pad] & 0x400) s.lt = 0;
         if (g_swallowPad[pad] & 0x800) s.rt = 0;
+    }
+    // controls.back_menu: Back opens the Nice Crash menu (as holding Start does) and is no button of the game's.
+    {
+        static bool backWas[4];
+        const bool back = (s.buttons & XBACK) != 0, combo = back && (s.buttons & XSTART);  // Select + Start: the exit hold
+        if (TheBinds().backMenu && !combo) {
+            if (back && !backWas[chan] && !IsHomeButtonActive()) g_menuRequest = true;
+            backWas[chan] = back;
+            s.buttons &= ~XBACK;
+        } else {
+            backWas[chan] = false;
+        }
     }
     // Start: a short press is the remote's +; held 0.5 s it opens the Nice Crash menu instead.
     static DWORD startDown[4];

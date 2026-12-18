@@ -44,6 +44,7 @@ the air), A accelerates, B or the left trigger brakes, X, RB or the right trigge
 **Hold Start** (or press Esc or Tab on the keyboard) for the Nice Crash menu: display, sound and controls during a race.
 Every button can be changed in the launcher (**Change buttons** on the home screen, or Settings > Controls): pick a box and press the
 new key or button, or click the little x in it to set it to **None** (for example Back, if you don't want it to open the Wii HOME menu).
+**Back opens the Nice Crash menu** (the first switch on that page) makes the pad's Back button open the Nice Crash menu instead of the Wii HOME menu.
 The **Right trigger = gas** button there puts accelerating on the right trigger and the turbo on X and RB in one click. Changes work at once, even while the game is running.
 
 **Tilt steering** (from v0.4): with a PlayStation 4 pad or a Switch 2 Pro Controller, set Controls > *Steer with* to **Tilt the

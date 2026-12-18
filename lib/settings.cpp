@@ -66,6 +66,7 @@ const Def kDefs[] = {
     // Button mappings (lib/bindings.h).
     {"controls.wheel_lock", "30", 0, nullptr},       // a steering wheel: full steering at this percent of its turn
     {"controls.wheel_pedals", "auto", 0, nullptr},   // auto | swap (accelerator and brake) | one (both on one axis)
+    {"controls.back_menu", "0", 0, nullptr},  // 1: the pad's Back opens the Nice Crash menu (like holding Start), not the Wii HOME menu
     {"controls.key_gas", "2,Num2,Slash", kRestart, nullptr},
     {"controls.key_brake", "1,Num1,Period", kRestart, nullptr},
     {"controls.key_up", "Up,W", kRestart, nullptr},

@@ -110,7 +110,7 @@ In the launcher, open Settings > **Display** and press *Reset this page*.
 - Every button can be changed in the launcher: **Change buttons** on the home screen opens the Controls page. Pick a box and
   press the new key or button. The little **x** in a box sets it to *None*, so that button does nothing (right click or X on
   a pad does the same). New buttons work at once, even in a running game.
-- **The Back button opens the Wii HOME menu.** Controls > Buttons > HOME menu > pad column: click the x. The keyboard column
+- **The Back button opens the Wii HOME menu.** Controls > the first switch, **Back opens the Nice Crash menu**: Back then opens the Nice Crash menu (like holding Start). Or just clear it: Controls > Buttons > HOME menu > pad column: click the x. The keyboard column
   (Enter, Home) works the same way.
 - **I want the right trigger to accelerate and the turbo on a button.** On the Controls page, **Right trigger = gas** does
   it in one click (gas: A or RT, turbo: X or RB). Reset this page brings the originals back.
