@@ -1,0 +1,90 @@
+@@@ include/game/asyncresset.h | PORT-ONLY (64-bit): the 8-byte header in front of every resource body is part of the loaded set file, so its entry slot stays 4 bytes on a 64-bit PC: a game address (shim/include/port_gameaddr.h; equal to the pointer while game memory sits at the Wii addresses). handoff/PORT_64BIT_FAMILY_A_PROPOSAL.md
+<<<
+#include "game/common.h"
+
+struct ResEntry;
+
+struct ResData {
+    ResEntry* entry;  // offset 0x0
+===
+#include "game/common.h"
+#include "port_gameaddr.h"
+
+struct ResEntry;
+
+struct ResData {
+    GameAddr entry;  // offset 0x0: a ResEntry* (PORT: 4 bytes on every PC build)
+>>>
+@@@ include/game/asyncresset.h | PORT-ONLY (64-bit): a table-of-contents record is read from the disc with the stride sizeof(ResEntry), so its two run-time pointer slots stay 4 bytes on a 64-bit PC (game addresses); the sizes are checked on every PC build
+<<<
+    ResData* data;    // offset 0x3C
+    void* mem;        // offset 0x40
+};
+===
+    GameAddr data;    // offset 0x3C: a ResData* (PORT: 4 bytes on every PC build)
+    GameAddr mem;     // offset 0x40: the extraction buffer (PORT: 4 bytes on every PC build)
+};
+#ifdef __cplusplus
+static_assert(sizeof(ResData) == 12 && __builtin_offsetof(ResData, body) == 8, "ResData keeps the set file's layout");
+static_assert(sizeof(ResEntry) == 0x44 && __builtin_offsetof(ResEntry, data) == 0x3C, "ResEntry keeps the .toc layout");
+#endif
+#define RES_DATA(e) ((ResData*)FromGameAddr((e)->data))
+>>>
+@@@ res.cpp | PORT-ONLY (64-bit): ResEntry.data is a game address (asyncresset.h)
+<<<
+    entry->data = (ResData*)(base + entry->offset - 8);
+    fn_8012A46C(entry->data->body, "toc fixup");
+    ok = (entry->crc - ComputeCrc32(entry->data->body, entry->size)) == 0;
+===
+    entry->data = ToGameAddr(base + entry->offset - 8);
+    fn_8012A46C(RES_DATA(entry)->body, "toc fixup");
+    ok = (entry->crc - ComputeCrc32(RES_DATA(entry)->body, entry->size)) == 0;
+>>>
+@@@ res.cpp | PORT-ONLY (64-bit): the extraction stores game addresses (asyncresset.h)
+<<<
+                ResData* d = (ResData*)(mem + 0x80 - offsetof(ResData, body));
+                d->entry = e;
+===
+                ResData* d = (ResData*)(mem + 0x80 - offsetof(ResData, body));
+                d->entry = ToGameAddr(e);
+>>>
+@@@ res.cpp | PORT-ONLY (64-bit): the extraction stores game addresses (asyncresset.h)
+<<<
+                    e->data = d;
+                    e->mem = mem;
+===
+                    e->data = ToGameAddr(d);
+                    e->mem = ToGameAddr(mem);
+>>>
+@@@ res.cpp | PORT-ONLY (64-bit): ResEntry.data and ResData.entry are game addresses (asyncresset.h)
+<<<
+                    e->data->magic = 'MGI!';
+                    e->data->entry = e;
+                }
+                *info = e->info;
+                data = e->data->body;
+===
+                    RES_DATA(e)->magic = 'MGI!';
+                    RES_DATA(e)->entry = ToGameAddr(e);
+                }
+                *info = e->info;
+                data = RES_DATA(e)->body;
+>>>
+@@@ res.cpp | PORT-ONLY (64-bit): ResData.entry and ResEntry.mem are game addresses (asyncresset.h)
+<<<
+    ResEntry* e = ((ResData*)((u8*)data - 8))->entry;
+===
+    ResEntry* e = (ResEntry*)FromGameAddr(((ResData*)((u8*)data - 8))->entry);
+>>>
+@@@ res.cpp | PORT-ONLY (64-bit): ResEntry.mem is a game address (asyncresset.h)
+<<<
+            MemFreeType2(e->mem);
+===
+            MemFreeType2(FromGameAddr(e->mem));
+>>>
+@@@ res.cpp | PORT-ONLY (64-bit): ResEntry.data is a game address (asyncresset.h)
+<<<
+        memcpy(dst, entry->data->body, entry->size);
+===
+        memcpy(dst, RES_DATA(entry)->body, entry->size);
+>>>
