@@ -179,7 +179,7 @@ default output meanwhile. Older versions need a restart.
 
 **A song is listed but stays silent.**
 The game's own MP3 player (the Wii's) plays MP3s at 16 to 48 kHz, mono or stereo, any bitrate. Very low-rate
-files at 11 kHz or 8 kHz (MPEG 2.5, mostly old voice recordings) never play, on the Wii either. Convert them, for
+files at 11 kHz or 8 kHz (MPEG 2.5, mostly old voice recordings) never play: the decoder has no support for them. Convert them, for
 example with ffmpeg: `ffmpeg -i old.mp3 -ar 44100 -b:a 192k new.mp3`.
 
 **My music shows with odd letters.**
