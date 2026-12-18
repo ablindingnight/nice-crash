@@ -753,7 +753,7 @@ void HomeScreen() {
     float lx = 84, lw;
     if (NavLink(L"Settings", "gear", lx, by + 26, &lw)) GoPage(P_DISPLAY);
     lx += lw + 24;
-    if (NavLink(L"Controls", "pad", lx, by + 26, &lw)) GoPage(P_CONTROLS);
+    if (NavLink(L"Change buttons", "pad", lx, by + 26, &lw)) GoPage(P_CONTROLS);
     lx += lw + 24;
     if (NavLink(L"Logs", "logs", lx, by + 26, &lw)) GoPage(P_LOGS);
     lx += lw + 24;
@@ -1712,6 +1712,21 @@ void BindButton(unsigned code) {
     if (!others.empty()) Toast(others + L".");
 }
 
+// "None": the box lets go of everything it had. Accelerate / OK must stay on at least one of the two, or the menus
+// can't be used (the Nice Crash menu on Esc and holding Start would still open, but nothing else would OK).
+bool ClearBinding(bool pad, int a) {
+    if (a == bind::GAS) {
+        const bool otherHas = !bind::Load(!pad, Settings_Get)[a].empty();
+        if (!otherHas) {
+            Toast(L"Accelerate, OK needs a button, on the keyboard or the pad. Pick another first.");
+            return false;
+        }
+    }
+    if (bind::Load(pad, Settings_Get)[a].empty()) return true;
+    Settings_Set(bind::SettingKey(pad, a).c_str(), "none");
+    return true;
+}
+
 void BindRow(int a) {
     float cy;
     const bool fixed = bind::Of(a).fixedPad != nullptr;
@@ -1733,14 +1748,34 @@ void BindRow(int a) {
         std::wstring s = waiting ? (pad ? L"Press a button\u2026" : (g_padLast ? L"Press a key\u2026 (B cancels)" : L"Press a key\u2026"))
                          : lock  ? std::wstring(bind::Of(a).fixedPad)
                                  : bind::Label(pad, bind::Load(pad, Settings_Get)[a]);
+        const bool empty = !waiting && !lock && bind::Load(pad, Settings_Get)[a].empty();
         if (!lock) {
             FillRound(x, cy, w, h, 4, Alpha(col::hill, 0.6f));
             StrokeRound(x, cy, w, h, 4, waiting ? col::boost : hov ? Alpha(col::gold, 0.6f) : col::faint, waiting ? 2.f : 1.f);
         }
-        float size = FitSize(s, F_BODY_SEMI, 14, w - 20);
-        Text(s, F_BODY_SEMI, size, x + w / 2, cy + h / 2 - size * 0.6f, waiting ? col::gold : lock ? col::dim : col::fg, CENTER);
+        float size = FitSize(s, F_BODY_SEMI, 14, w - 56);
+        Text(s, F_BODY_SEMI, size, x + w / 2, cy + h / 2 - size * 0.6f, waiting ? col::gold : lock || empty ? col::dim : col::fg, CENTER);
+        // The little x at the right end of a box that has buttons sets it to None; so does a right click, or X on a pad.
+        const float xx = x + w - 28;
+        bool onX = false;
+        if (!lock && !waiting && !empty && !g_cap.on) {
+            onX = inside && Hover(xx, cy, 28, h);
+            const Color xc = onX ? col::fg : col::dim;
+            Line(xx + 9, cy + h / 2 - 5, xx + 19, cy + h / 2 + 5, xc, 1.6f);
+            Line(xx + 19, cy + h / 2 - 5, xx + 9, cy + h / 2 + 5, xc, 1.6f);
+            if (!g.consumed && inside && Clicked(xx, cy, 28, h)) {
+                g.consumed = true;
+                ClearBinding(pad, a);
+                continue;
+            }
+        }
+        if (!lock && !g.consumed && !g_cap.on && ((inside && g.in.rclick && Hover(x, cy, w, h)) || (g.in.reset && Focused(idx) && g_bindCol == c))) {
+            g.consumed = true;
+            ClearBinding(pad, a);
+            continue;
+        }
         if (sel) StrokeRound(x - 3, cy - 3, w + 6, h + 6, 6, col::tilt, 2);
-        bool go = !g.consumed && !g_cap.on &&
+        bool go = !g.consumed && !g_cap.on && !onX &&
                   ((inside && Clicked(x, cy, w, h)) || (Focused(idx) && g.in.accept && g_bindCol == c));
         if (go) {
             g.consumed = true;
@@ -1784,12 +1819,13 @@ void PageControls() {
     AsideTitle(L"Changing buttons", kTop);
     float y = kTop + 26;
     y += TextWrap(L"Pick a box under Buttons, then press the key or button you want. Esc cancels. Anything else "
-                  L"that used it lets go of it, or takes your old one if it has no other.",
+                  L"that used it lets go of it, or takes your old one if it has no other. The \u00D7 in a box (or a right "
+                  L"click, or X on a pad) sets it to None: that button then does nothing.",
                   F_BODY, 13, kAsideX, y, kAsideW, col::dim, 1.5f) + 14;
     y += TextWrap(L"Always the same: the D-pad and sticks, Esc for the Nice Crash menu, and holding Start for the same menu. "
                   L"A wheel\u2019s main buttons go by a pad\u2019s names; the rest are Wheel 11, Wheel 12 and so on.",
                   F_BODY, 13, kAsideX, y, kAsideW, col::dim, 1.5f) + 18;
-    Note(L"New buttons work the next time the game starts. Reset this page brings the originals back.", y);
+    Note(L"New buttons work at once, even in a running game (about half a second). Reset this page brings the originals back.", y);
 }
 
 void PageLanguage() {
@@ -2136,13 +2172,24 @@ void SettingsScreen() {
     float fy = 720 - 26 - 44, bw;
     float doneW = TextWidth(L"DONE", F_DISPLAY, 17, 0.12f) + 52;
     float doneX = 1280 - 56 - doneW;
-    int resetIdx = -1;
+    int resetIdx = -1, presetIdx = -1;
     if (kPageSection[A.page]) {
         resetIdx = g.focusCount;
         if (Link(L"Reset this page", doneX - 24, fy + 10, 15, col::tilt, false, nullptr, RIGHT)) {
             Settings_ResetSection(kPageSection[A.page]);
             if (A.page == P_LANGUAGE) Settings_Reset("game.language");
             Toast(L"Back to the defaults for this page.");
+        }
+        if (A.page == P_CONTROLS) {
+            presetIdx = g.focusCount;
+            const float rw = TextWidth(L"Reset this page", F_BODY_SEMI, 15);
+            if (Link(L"Right trigger = gas", doneX - 24 - rw - 28, fy + 10, 15, col::tilt, false, nullptr, RIGHT)) {
+                auto pads = bind::Load(true, Settings_Get);
+                bind::PresetRightTriggerGas(pads);
+                for (int i = 0; i < bind::COUNT; i++)
+                    if (!bind::Of(i).fixedPad) Settings_Set(bind::SettingKey(true, i).c_str(), bind::Join(true, pads[i]).c_str());
+                Toast(L"Pad: A or the right trigger accelerates; X or RB is the turbo.");
+            }
         }
     }
     const int doneIdx = g.focusCount;
@@ -2158,7 +2205,7 @@ void SettingsScreen() {
     // Up/Down stops on this page (SettingsFlow). Done is left out when there is another stop: B and "Back to home" do
     // the same, and Down there would only be one more press before the next page.
     A.flowFirst = hasRows ? firstIdx : resetIdx >= 0 ? resetIdx : doneIdx;
-    A.flowLast = resetIdx >= 0 ? resetIdx : hasRows ? rowLast : doneIdx;
+    A.flowLast = presetIdx >= 0 ? presetIdx : resetIdx >= 0 ? resetIdx : hasRows ? rowLast : doneIdx;
     A.flowRow = hasRows ? rowLast : A.flowLast;
     if (A.resetFocus) {
         DefaultFocus(A.flowEnd ? A.flowRow : A.flowFirst);

@@ -12,6 +12,7 @@
 #define DIRECTINPUT_VERSION 0x0800
 #include <windows.h>
 #include <dinput.h>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -163,23 +164,45 @@ static bool Key(int vk) {
     }
     return down || (vk < 256 && g_keyTapped[vk]);
 }
-// The mappings (controls.key_* / controls.pad_*), read once at start.
+// The mappings (controls.key_* / controls.pad_*). Read at start, and again whenever settings.ini changes (the launcher's
+// Settings > Controls page edits it while the game runs): checked twice a second. "none" is a button-less action.
 struct Binds {
     std::vector<unsigned> key[bind::COUNT];
     u32 pad[bind::COUNT];
     u32 wheel[bind::COUNT];  // a steering wheel's own buttons ("Wheel11"), by number
 };
+static const Binds* BuildBinds() {
+    Binds* r = new Binds{};
+    const auto keys = bind::Load(false, Settings_Get), pads = bind::Load(true, Settings_Get);
+    for (int a = 0; a < bind::COUNT; a++) {
+        r->key[a] = keys[a];
+        for (unsigned c : pads[a]) (bind::WheelCode(c) ? r->wheel[a] |= 1u << (c - bind::WHEEL_FIRST) : r->pad[a] |= c);
+    }
+    return r;
+}
 static const Binds& TheBinds() {
-    static const Binds b = [] {
-        Binds r{};
-        const auto keys = bind::Load(false, Settings_Get), pads = bind::Load(true, Settings_Get);
-        for (int a = 0; a < bind::COUNT; a++) {
-            r.key[a] = keys[a];
-            for (unsigned c : pads[a]) (bind::WheelCode(c) ? r.wheel[a] |= 1u << (c - bind::WHEEL_FIRST) : r.pad[a] |= c);
+    static std::atomic<const Binds*> cur{BuildBinds()};
+    static std::atomic<ULONGLONG> checkedAt{GetTickCount64()};
+    static std::atomic<ULONGLONG> stamp{0};  // the file's last write time when the mappings were read
+    auto fileStamp = [] {
+        WIN32_FILE_ATTRIBUTE_DATA d;
+        if (!GetFileAttributesExA(Settings_Path(), GetFileExInfoStandard, &d)) return (ULONGLONG)0;
+        return ((ULONGLONG)d.ftLastWriteTime.dwHighDateTime << 32) | d.ftLastWriteTime.dwLowDateTime;
+    };
+    static const bool once = (stamp = fileStamp(), true);
+    (void)once;
+    const ULONGLONG now = GetTickCount64();
+    ULONGLONG last = checkedAt;
+    if (now - last >= 500 && checkedAt.compare_exchange_strong(last, now)) {
+        const ULONGLONG st = fileStamp();
+        if (st != stamp) {
+            stamp = st;
+            Settings_Reload();
+            cur = BuildBinds();  // the old one is left (it is small, and another thread may be reading it)
+            sdk_log("buttons: settings.ini changed, mappings read again");
         }
-        return r;
-    }();
-    return b;
+    }
+    return *cur.load();
 }
 static bool KeyFor(int action) {
     bool on = false;
@@ -1260,7 +1283,13 @@ static u32 CurrentHold(f32* tilt, f32* keyLean) {
         if (KeyFor(bind::RB)) hold |= BTN_B;
         if (KeyFor(bind::PLUS)) hold |= BTN_PLUS;
         if (KeyFor(bind::MINUS)) hold |= BTN_MINUS;
-        if (KeyFor(bind::HOME)) hold |= BTN_HOME;
+        {
+            static bool homeWas;
+            const bool home = KeyFor(bind::HOME);
+            if (home) hold |= BTN_HOME;
+            if (home && !homeWas) sdk_log("[input] HOME button pressed (keyboard)");
+            homeWas = home;
+        }
         // Directions: the arrows or WASD (screen directions; the remote is held sideways, so screen up = pad right).
         // With Shift, Up/W and Down/S lean the truck instead (tilting the remote forward/back, as the sticks'
         // up/down do); without it they are the D-pad. In a race the game takes any of its directions as turbo: there

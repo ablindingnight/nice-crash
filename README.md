@@ -42,7 +42,9 @@ Shift+Up/Down lean, `E` + Left/Right air spin (v0.4.8), Space = A, Enter = HOME 
 **On a controller** (Xbox-style): the left stick is the Wii Remote tilt (left/right steers, forward/back leans the truck in
 the air), A accelerates, B or the left trigger brakes, X, RB or the right trigger turbo, Y air spin, Back = HOME menu.
 **Hold Start** (or press Esc or Tab on the keyboard) for the Nice Crash menu: display, sound and controls during a race.
-Every button can be changed in the launcher under Settings > Controls.
+Every button can be changed in the launcher (**Change buttons** on the home screen, or Settings > Controls): pick a box and press the
+new key or button, or click the little x in it to set it to **None** (for example Back, if you don't want it to open the Wii HOME menu).
+The **Right trigger = gas** button there puts accelerating on the right trigger and the turbo on X and RB in one click. Changes work at once, even while the game is running.
 
 **Tilt steering** (from v0.4): with a PlayStation 4 pad or a Switch 2 Pro Controller, set Controls > *Steer with* to **Tilt the
 pad** and steer by tilting it like a steering wheel, as with the Wii Remote (its front up or down leans the truck in

@@ -152,7 +152,7 @@ inline std::wstring Label(bool pad, const std::vector<unsigned>& v) {
         if (!r.empty()) r += L",  ";
         r += n && n->label ? n->label : pad && WheelCode(c) ? L"Wheel " + std::to_wstring(c - WHEEL_FIRST + 1) : std::wstring(s.begin(), s.end());
     }
-    return r.empty() ? L"—" : r;
+    return r.empty() ? L"None" : r;
 }
 
 // Keys with a job of their own: Tab and Esc (menu), the mouse buttons, Alt, the locks, the Windows keys, the
@@ -186,6 +186,20 @@ inline void Assign(bool pad, std::vector<std::vector<unsigned>>& all, int a, uns
             old.clear();
         }
         all[o] = left;
+    }
+}
+
+// The preset "Right trigger = gas": on the pad A and the right trigger accelerate, X and RB are the turbo.
+// (Every other pad button stays as it is; the right trigger is taken from the turbo.)
+inline void PresetRightTriggerGas(std::vector<std::vector<unsigned>>& pad) {
+    pad[GAS] = {0x1000, PAD_RT};          // A, RT
+    pad[UP] = {0x4000, 0x200};            // X, RB
+    for (int a = 0; a < COUNT; a++) {
+        if (a == GAS || a == UP) continue;
+        std::vector<unsigned> keep;
+        for (unsigned c : pad[a])
+            if (c != PAD_RT && c != 0x4000 && c != 0x200 && c != 0x1000) keep.push_back(c);
+        pad[a] = keep;
     }
 }
 

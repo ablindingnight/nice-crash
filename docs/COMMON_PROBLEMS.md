@@ -107,7 +107,15 @@ In the launcher, open Settings > **Display** and press *Reset this page*.
 - Xbox pads, and most pads that work in other Windows games, are picked up by themselves. Plug the pad in before
   starting the game, or wait a second after plugging it in.
 - If Steam is open, its controller settings can hide or change a pad. Try with Steam closed.
-- Every button can be changed in the launcher's **Controls** page.
+- Every button can be changed in the launcher: **Change buttons** on the home screen opens the Controls page. Pick a box and
+  press the new key or button. The little **x** in a box sets it to *None*, so that button does nothing (right click or X on
+  a pad does the same). New buttons work at once, even in a running game.
+- **The Back button opens the Wii HOME menu.** Controls > Buttons > HOME menu > pad column: click the x. The keyboard column
+  (Enter, Home) works the same way.
+- **I want the right trigger to accelerate and the turbo on a button.** On the Controls page, **Right trigger = gas** does
+  it in one click (gas: A or RT, turbo: X or RB). Reset this page brings the originals back.
+- Accelerate, OK can't be cleared on both the keyboard and the pad at once (the menus would stop working). The Nice Crash
+  menu always opens with Esc, or by holding Start.
 
 **Versus is grey, or we have only one controller.** Versus needs two players. From v0.5.2 one can use the keyboard: set
 **Keyboard in Versus** in Controls to Player 1 or Player 2, and the controller is the other player.
