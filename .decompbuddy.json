@@ -1,0 +1,6 @@
+{
+  "title": "Excite Truck (Nice Crash)",
+  "description": "An unofficial native PC port of Excite Truck (Wii), built from the matching decompilation. Playable from start to finish: every cup, challenge, truck and the whole career. Bring your own disc; no game files are included.",
+  "install_notes": "1. Unzip the download (for example to C:\\Games\\NiceCrash) and open NiceCrash.exe.\n2. Drop your own Excite Truck disc image onto the launcher (USA, Europe or Japan; .iso, .rvz, .wbfs and more). It checks and reads it once, in about a minute.\n3. Press PLAY.\nUpdates install from the launcher's Update button. Linux, Batocera and Steam Deck guides are in the repository's docs folder.",
+  "art": "docs/images/launcher-home.png"
+}

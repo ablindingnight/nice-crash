@@ -6,7 +6,7 @@ Bring your own disc: **no game files are included**. Everything is read from you
 
 ![Nice Crash launcher: ready to race](docs/images/launcher-home.png)
 
-> Work in progress. Not affiliated with or endorsed by Nintendo or Monster Games.
+> **Playable from start to finish**: every cup at all three levels, all challenges, all 40 trucks and the whole career with its unlocks (Super Excite included). Not affiliated with or endorsed by Nintendo or Monster Games.
 
 ## How to play
 
