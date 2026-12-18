@@ -486,6 +486,8 @@ void BuildRows() {
     Tab controls{"Controls", {}};
     controls.rows.push_back({"Controllers", "", kInfo, "What the game sees, live. Player 1 also has the keyboard. "
                              "Plug in or switch on a pad and it shows here within a second.", {}});
+    controls.rows.push_back({"Back = Nice Crash menu", "controls.back_menu", kToggle,
+                             "On: the pad's Back button opens this menu (like holding Start) and no longer opens the Wii HOME menu. Off: Back opens the Wii HOME menu, as in the original.", {}});
     controls.rows.push_back({"Steer with", "controls.steer_source", kChoice, "What turns the truck.",
                              {{"stick", "Stick", "The left stick and the keys steer."},
                               {"motion", "Tilt the pad", "Press L3 + R3 (both sticks in) to set how you hold the pad as level. PS4 pad or Switch 2 Pro (USB): tilt it like a wheel to steer, its front down or up to lean."}}});
