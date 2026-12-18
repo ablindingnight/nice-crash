@@ -39,6 +39,13 @@ BATOCERA (tested on Batocera 44: tell us how it goes on yours)
   Settings and saves stay in NiceCrash.pc/userdata, so they survive a change of Wine version. Back that folder up,
   and keep it when you update Nice Crash. More: docs/BATOCERA.md on GitHub.
 
+STEAM DECK (not tested on a real Deck yet: please tell us how it goes)
+  1. In Desktop Mode, put an empty file named portable.txt next to NiceCrash.exe (saves then stay in this folder).
+  2. In Steam: Games > Add a Non-Steam Game > Browse, and pick NiceCrash.exe at the top of this folder.
+  3. Its Properties: Compatibility > force Proton Experimental; Launch options: --play
+  4. Start it once in Desktop Mode, pick your disc with Browse, press PLAY. Then play from Game Mode.
+  Tilt steering with the Deck's gyro, and what to try if something is wrong: docs/STEAM_DECK.md on GitHub.
+
 IF SOMETHING GOES WRONG
   - The launcher's Logs page lists every run. "Save report" makes a folder with the log, your settings and build
     info (your user name is removed). Nothing is sent anywhere; send that folder to whoever gave you this build.
