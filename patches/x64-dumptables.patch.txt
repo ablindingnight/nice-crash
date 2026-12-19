@@ -1,0 +1,81 @@
+@@@ cardmg.cpp | PORT-ONLY (64-bit): gDamageParts is a DUMP_DATA table read from main.dol at its Wii address (tools/gametrial/dumptables.py); its name field is a 4-byte Wii address there, so a game-address slot
+<<<
+    s32 kind;          // offset 0x0
+    const char* name;  // offset 0x4
+===
+    s32 kind;          // offset 0x0
+#ifndef PORT_FILE_SLOTS
+    const char* name;  // offset 0x4
+#else
+    GameRef<const char> name;  // offset 0x4 (PORT: a 4-byte Wii address in the DOL's table)
+#endif
+>>>
+
+@@@ collisionsound.cpp | PORT-ONLY (64-bit): gCollisionSoundInfo is a DUMP_DATA table read from main.dol at its Wii address; its name field is a 4-byte Wii address there, so a game-address slot
+<<<
+struct SoundInfo {
+    const char* name;
+===
+struct SoundInfo {
+#ifndef PORT_FILE_SLOTS
+    const char* name;
+#else
+    GameRef<const char> name;  // PORT: a 4-byte Wii address in the DOL's table
+#endif
+>>>
+
+@@@ cardmg.cpp | (same: the slot type)
+<<<
+#include "game/cardmg.h"
+===
+#include "game/cardmg.h"
+#include "port_fileslot.h"  // PORT_FILE_SLOTS, GameRef
+>>>
+
+@@@ collisionsound.cpp | (same: the slot type)
+<<<
+#include "game/raceopts.h"
+===
+#include "game/raceopts.h"
+#include "port_fileslot.h"  // PORT_FILE_SLOTS, GameRef
+>>>
+
+@@@ inputbind.cpp | PORT-ONLY (64-bit): gBindEntries and gBindingNameAliases are DUMP_DATA tables read from main.dol at their Wii addresses; their string fields are 4-byte Wii addresses there, so game-address slots
+<<<
+struct BindEntry {
+    const char* name;   // offset 0x0
+    const char* label;  // offset 0x4
+===
+struct BindEntry {
+#ifndef PORT_FILE_SLOTS
+    const char* name;   // offset 0x0
+    const char* label;  // offset 0x4
+#else
+    GameRef<const char> name;   // offset 0x0 (PORT: 4-byte Wii addresses in the DOL's table)
+    GameRef<const char> label;  // offset 0x4
+#endif
+>>>
+
+@@@ inputbind.cpp | (same)
+<<<
+struct NamePair {
+    const char* name;
+    const char* text;
+===
+struct NamePair {
+#ifndef PORT_FILE_SLOTS
+    const char* name;
+    const char* text;
+#else
+    GameRef<const char> name;  // PORT: 4-byte Wii addresses in the DOL's table
+    GameRef<const char> text;
+#endif
+>>>
+
+@@@ inputbind.cpp | (same: the slot type)
+<<<
+#include "game/vidsetup.h"
+===
+#include "game/vidsetup.h"
+#include "port_fileslot.h"  // PORT_FILE_SLOTS, GameRef
+>>>

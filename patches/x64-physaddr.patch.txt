@@ -1,42 +1,62 @@
-@@@ drtex.cpp | PORT-ONLY (64-bit): GXGetTexObjData gives the image's physical address, and the game reaches its uncached view by subtracting 0x40000000 with 32-bit wrap-around (0x10xxxxxx -> 0xD0xxxxxx); the subtraction is done in a game address (GameAddr, u32: shim/include/port_gameaddr.h) and turned back into a pointer, the same value on a 32-bit PC
+@@@ drtex.cpp | PORT-ONLY (64-bit): GXGetTexObjData gives the image's physical address, and the game reaches its uncached view by subtracting 0x40000000 with 32-bit wrap-around (0x10xxxxxx -> 0xD0xxxxxx); the subtraction is done in a game address (GameAddr, u32: shim/include/port_gameaddr.h) and turned back into a pointer, under PORT_FILE_SLOTS (the 32-bit release keeps its code)
 <<<
-    dst_pixel = (u32*)((u8*)GXGetTexObjData((const GXTexObj*)&dst->obj) - 0x40000000);
+    dst_pixel = (u32*)((u8*)GXGetTexObjData(&dst->obj) - 0x40000000);
 ===
-    dst_pixel = (u32*)FromGameAddr((GameAddr)((uintptr_t)GXGetTexObjData((const GXTexObj*)&dst->obj) - 0x40000000));  // PORT: wraps as on the Wii
+#ifndef PORT_FILE_SLOTS
+    dst_pixel = (u32*)((u8*)GXGetTexObjData(&dst->obj) - 0x40000000);
+#else
+    dst_pixel = (u32*)FromGameAddr((GameAddr)((uintptr_t)GXGetTexObjData(&dst->obj) - 0x40000000));  // PORT: wraps as on the Wii
+#endif
 >>>
 
 @@@ drtex.cpp | (same)
 <<<
-    first_pixel = (u32*)((u8*)GXGetTexObjData((const GXTexObj*)&a->obj) - 0x40000000);
+    first_pixel = (u32*)((u8*)GXGetTexObjData(&a->obj) - 0x40000000);
 ===
-    first_pixel = (u32*)FromGameAddr((GameAddr)((uintptr_t)GXGetTexObjData((const GXTexObj*)&a->obj) - 0x40000000));  // PORT: wraps as on the Wii
+#ifndef PORT_FILE_SLOTS
+    first_pixel = (u32*)((u8*)GXGetTexObjData(&a->obj) - 0x40000000);
+#else
+    first_pixel = (u32*)FromGameAddr((GameAddr)((uintptr_t)GXGetTexObjData(&a->obj) - 0x40000000));  // PORT: wraps as on the Wii
+#endif
 >>>
 
 @@@ drtex.cpp | (same)
 <<<
-    second_pixel = (u32*)((u8*)GXGetTexObjData((const GXTexObj*)&b->obj) - 0x40000000);
+    second_pixel = (u32*)((u8*)GXGetTexObjData(&b->obj) - 0x40000000);
 ===
-    second_pixel = (u32*)FromGameAddr((GameAddr)((uintptr_t)GXGetTexObjData((const GXTexObj*)&b->obj) - 0x40000000));  // PORT: wraps as on the Wii
+#ifndef PORT_FILE_SLOTS
+    second_pixel = (u32*)((u8*)GXGetTexObjData(&b->obj) - 0x40000000);
+#else
+    second_pixel = (u32*)FromGameAddr((GameAddr)((uintptr_t)GXGetTexObjData(&b->obj) - 0x40000000));  // PORT: wraps as on the Wii
+#endif
 >>>
 
 @@@ drtex.cpp | (same)
 <<<
-    w = GXGetTexObjWidth((const GXTexObj*)&t->obj);
-    GXGetTexObjHeight((const GXTexObj*)&t->obj);
-    u8* data = (u8*)GXGetTexObjData((const GXTexObj*)&t->obj) - 0x40000000;
+    w = GXGetTexObjWidth(&t->obj);
+    GXGetTexObjHeight(&t->obj);
+    u8* data = (u8*)GXGetTexObjData(&t->obj) - 0x40000000;
 ===
-    w = GXGetTexObjWidth((const GXTexObj*)&t->obj);
-    GXGetTexObjHeight((const GXTexObj*)&t->obj);
-    u8* data = (u8*)FromGameAddr((GameAddr)((uintptr_t)GXGetTexObjData((const GXTexObj*)&t->obj) - 0x40000000));  // PORT: wraps as on the Wii
+    w = GXGetTexObjWidth(&t->obj);
+    GXGetTexObjHeight(&t->obj);
+#ifndef PORT_FILE_SLOTS
+    u8* data = (u8*)GXGetTexObjData(&t->obj) - 0x40000000;
+#else
+    u8* data = (u8*)FromGameAddr((GameAddr)((uintptr_t)GXGetTexObjData(&t->obj) - 0x40000000));  // PORT: wraps as on the Wii
+#endif
 >>>
 
 @@@ drtex.cpp | (same)
 <<<
-    int w = GXGetTexObjWidth((const GXTexObj*)&t->obj);
-    GXGetTexObjHeight((const GXTexObj*)&t->obj);
-    u8* data = (u8*)GXGetTexObjData((const GXTexObj*)&t->obj) - 0x40000000;
+    int w = GXGetTexObjWidth(&t->obj);
+    GXGetTexObjHeight(&t->obj);
+    u8* data = (u8*)GXGetTexObjData(&t->obj) - 0x40000000;
 ===
-    int w = GXGetTexObjWidth((const GXTexObj*)&t->obj);
-    GXGetTexObjHeight((const GXTexObj*)&t->obj);
-    u8* data = (u8*)FromGameAddr((GameAddr)((uintptr_t)GXGetTexObjData((const GXTexObj*)&t->obj) - 0x40000000));  // PORT: wraps as on the Wii
+    int w = GXGetTexObjWidth(&t->obj);
+    GXGetTexObjHeight(&t->obj);
+#ifndef PORT_FILE_SLOTS
+    u8* data = (u8*)GXGetTexObjData(&t->obj) - 0x40000000;
+#else
+    u8* data = (u8*)FromGameAddr((GameAddr)((uintptr_t)GXGetTexObjData(&t->obj) - 0x40000000));  // PORT: wraps as on the Wii
+#endif
 >>>

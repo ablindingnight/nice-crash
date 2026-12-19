@@ -6,7 +6,7 @@
 #include "port_fileslot.h"  // PORT_FILE_SLOTS, GameRef
 >>>
 
-@@@ model.cpp | (same; pin 34d69f5 keeps these records in model.cpp, live in modelinfo.h): the surface's texture slots
+@@@ include/game/modelinfo.h | (same): the surface's texture slots
 <<<
     TexNode* tex[1];    // offset 0x14 (one per instance)
 ===
@@ -17,7 +17,7 @@
 #endif
 >>>
 
-@@@ model.cpp | (same): the list's surfaces
+@@@ include/game/modelinfo.h | (same): the list's surfaces
 <<<
     MSurf** surfs;   // offset 0x4
 ===
@@ -28,7 +28,7 @@
 #endif
 >>>
 
-@@@ model.cpp | (same): the element's list and primitive
+@@@ include/game/modelinfo.h | (same): the element's list and primitive
 <<<
     MSurfList* list;  // offset 0x8
     MPrim* prim;      // offset 0xC
@@ -65,23 +65,16 @@
 #endif
 >>>
 
-@@@ model.cpp | (same): the file's layout, checked on every PC build
+@@@ include/game/modelinfo.h | (same): the file's layout, checked on every PC build
 <<<
-struct MExtra {
-    u32 tag;     // offset 0x0
-    u32 size;    // offset 0x4
-    s32 n;       // offset 0x8
-};
+typedef ModelInfo* (*ModelLoader)(const char* name);
 ===
-struct MExtra {
-    u32 tag;     // offset 0x0
-    u32 size;    // offset 0x4
-    s32 n;       // offset 0x8
-};
 #ifndef __MWERKS__
 static_assert(sizeof(MSurf) == 0x18 && sizeof(MSurfList) == 8 && sizeof(MElem) == 0x10 && sizeof(ModelInfo) == 0x48,
               "a MODL file's records keep their Wii sizes");
 #endif
+
+typedef ModelInfo* (*ModelLoader)(const char* name);
 >>>
 
 @@@ include/game/surf.h | PORT-ONLY (64-bit, plan B3b): a surface is fixed up in place in its file (drsurf.cpp FixupSurfaceHeader / FixupVertexSurf: file offsets to pointers), so its pointer slots stay 4 bytes on a 64-bit PC: game addresses (GameRef); every use converts as before
@@ -143,29 +136,6 @@ static_assert(sizeof(Surf) == 0x40, "a surface keeps its Wii size in its file");
 #endif
 >>>
 
-@@@ include/game/byteswap.h | PORT-ONLY (64-bit, plan B3b): Relocate for the 4-byte game-address slots (GameRef): the base is the file's game address (ToGameAddr), so the slot gets base + offset as on the Wii
-<<<
-void Relocate(T*& p, u32 base) {
-    if (p) {
-        p = (T*)((u8*)p + base);
-    }
-}
-===
-void Relocate(T*& p, u32 base) {
-    if (p) {
-        p = (T*)((u8*)p + base);
-    }
-}
-#ifdef PORT_FILE_SLOTS
-extern "C++" template <class T>
-void Relocate(GameRef<T>& p, u32 base) {  // PORT: base is a game address (ToGameAddr)
-    if (p.v) {
-        p.v += base;
-    }
-}
-#endif
->>>
-
 @@@ model.cpp | PORT-ONLY (64-bit, plan B3b): the model's base as a game address (shim/include/port_gameaddr.h): the old (u32) cast on a 32-bit PC, and the slots (GameRef above) hold game addresses on a 64-bit one
 <<<
     u32 base = (u32)info;
@@ -209,5 +179,28 @@ void Relocate(GameRef<T>& p, u32 base) {  // PORT: base is a game address (ToGam
     void* fmt_dl;
     GetSurfVertexDescList(s, &fmt_dl, &size);
     s->fmtDL = fmt_dl;
+#endif
+>>>
+
+@@@ include/game/byteswap.h | PORT-ONLY (64-bit, plan B3b): Relocate for the 4-byte game-address slots (GameRef): the base is the file's game address (ToGameAddr), so the slot gets base + offset as on the Wii
+<<<
+void Relocate(T*& p, u32 base) {
+    if (p) {
+        p = (T*)((u8*)p + base);
+    }
+}
+===
+void Relocate(T*& p, u32 base) {
+    if (p) {
+        p = (T*)((u8*)p + base);
+    }
+}
+#ifdef PORT_FILE_SLOTS
+extern "C++" template <class T>
+void Relocate(GameRef<T>& p, u32 base) {  // PORT: base is a game address (ToGameAddr)
+    if (p.v) {
+        p.v += base;
+    }
+}
 #endif
 >>>

@@ -1,0 +1,74 @@
+@@@ tree.cpp | PORT-ONLY (64-bit): the tree list file (TListFile) holds 4-byte slots: its entries and arrays, each cell's next link and each placed tree's shadow and volume (filled at run time with game-memory pointers)
+<<<
+struct TCell {
+    TCell* next;  // offset 0x0
+===
+struct TCell {
+#ifndef PORT_FILE_SLOTS
+    TCell* next;  // offset 0x0
+#else
+    GameRef<TCell> next;  // offset 0x0 (PORT: a 4-byte slot)
+#endif
+>>>
+
+@@@ tree.cpp | (same)
+<<<
+    u8 pad0[0x4];
+    Shadow* hit;      // offset 0x4
+    u8 pad8[0x4];
+    ValMatrix mtx;       // offset 0xC
+    ValMatrix* vol;   // offset 0x3C
+===
+    u8 pad0[0x4];
+#ifndef PORT_FILE_SLOTS
+    Shadow* hit;      // offset 0x4
+#else
+    GameRef<Shadow> hit;  // offset 0x4 (PORT: a 4-byte slot)
+#endif
+    u8 pad8[0x4];
+    ValMatrix mtx;       // offset 0xC
+#ifndef PORT_FILE_SLOTS
+    ValMatrix* vol;   // offset 0x3C
+#else
+    GameRef<ValMatrix> vol;  // offset 0x3C (PORT: a 4-byte slot)
+#endif
+>>>
+
+@@@ tree.cpp | (same)
+<<<
+    T* data; // offset 0x4
+===
+#ifndef PORT_FILE_SLOTS
+    T* data; // offset 0x4
+#else
+    GameRef<T> data;  // offset 0x4 (PORT: a 4-byte slot)
+#endif
+>>>
+
+@@@ tree.cpp | (same)
+<<<
+T* Rebase(T* off, u8* base) {
+    return (T*)((u8*)off + (u32)base);
+}
+===
+#ifndef PORT_FILE_SLOTS
+T* Rebase(T* off, u8* base) {
+    return (T*)((u8*)off + (u32)base);
+}
+#else
+T* Rebase(GameRef<T> off, u8* base) {  // PORT: the slot holds the offset; base is turned into a game address
+    return (T*)FromGameAddr(off.v + ToGameAddr(base));
+}
+#endif
+>>>
+
+@@@ tree.cpp | (same)
+<<<
+    TListEntry* entries; // offset 0x4
+===
+#ifndef PORT_FILE_SLOTS
+    TListEntry* entries; // offset 0x4
+#else
+    GameRef<TListEntry> entries;  // offset 0x4 (PORT: a 4-byte slot)
+#endif
+>>>

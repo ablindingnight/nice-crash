@@ -286,17 +286,14 @@ static_assert(sizeof(UILayout) == 0x68, "a layout file's descriptors follow its 
 @@@ include/game/drtex.h | PORT-ONLY (64-bit, plan B3d): a TexImage is the start of a texture's data in its loaded resource (TTHeader.data), and its three words are fixed from offsets (from the image) to pointers in place (SwizzlePalettedTexture), so they stay 4 bytes on a 64-bit PC: self-relative FileRel slots (shim/include/port_fileslot.h), which also hold romfont's image on the stack; every use converts as before
 <<<
 struct TexImage {
-===
-#include "port_fileslot.h"  // PORT_FILE_SLOTS, FileRel
-struct TexImage {
->>>
-
-@@@ include/game/drtex.h | (same): the three slots
-<<<
     u32* pal;    // offset 0x0
     u8* tex;     // offset 0x4
     u8* alpha;   // offset 0x8
+    u8 padC[0x14];  // romfont clears 0x20 bytes
+};
 ===
+#include "port_fileslot.h"  // PORT_FILE_SLOTS, FileRel
+struct TexImage {
 #ifndef PORT_FILE_SLOTS
     u32* pal;    // offset 0x0
     u8* tex;     // offset 0x4
@@ -305,6 +302,11 @@ struct TexImage {
     FileRel<u32> pal;   // offset 0x0 (PORT: 4 bytes on a 64-bit PC)
     FileRel<u8> tex;    // offset 0x4
     FileRel<u8> alpha;  // offset 0x8
+#endif
+    u8 padC[0x14];  // romfont clears 0x20 bytes
+};
+#ifndef __MWERKS__
+static_assert(sizeof(TexImage) == 0x20, "a texture's data starts with its 0x20-byte image header");
 #endif
 >>>
 
@@ -325,7 +327,6 @@ static inline void Fix(u8** p, TexImage* img) {
     }
 }
 #else
-static_assert(offsetof(TexImage, alpha) == 8, "a texture's image header keeps its three 4-byte words");
 static inline void Fix(FileRel<u8>* p, TexImage* img) {
     SwapWord(p);
     p->Fix(img, 0);  // an offset from the image; 0 stays null
@@ -342,34 +343,4 @@ static inline void Fix(FileRel<u8>* p, TexImage* img) {
 #else
         Fix((FileRel<u8>*)img + i, img);
 #endif
->>>
-
-@@@ romfont.cpp | (same): romfont's own view of the image (pin 34d69f5): its texture word is drtex's tex slot, set through the slot
-<<<
-    void* data;  // offset 0x4
-===
-#ifndef PORT_FILE_SLOTS
-    void* data;  // offset 0x4
-#else
-    FileRel<u8> data;  // offset 0x4 (PORT: drtex.h's tex slot)
-#endif
->>>
-
-@@@ romfont.cpp | (same): set through the slot
-<<<
-    image.data = gRomFontSheet;
-===
-#ifndef PORT_FILE_SLOTS
-    image.data = gRomFontSheet;
-#else
-    image.data = (u8*)gRomFontSheet;
-#endif
->>>
-
-@@@ romfont.cpp | (same): the slot type
-<<<
-#include "game/gxcanvas.h"
-===
-#include "game/gxcanvas.h"
-#include "port_fileslot.h"  // PORT_FILE_SLOTS, FileRel
 >>>

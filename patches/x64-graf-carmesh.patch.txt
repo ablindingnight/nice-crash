@@ -1,0 +1,351 @@
+@@@ mlist.cpp | PORT-ONLY (64-bit): MList is read from the GRAF file; its arrays, strip prims and object table are 4-byte game-address slots there
+<<<
+    s32 n;
+    T* p;
+===
+    s32 n;
+#ifndef PORT_FILE_SLOTS
+    T* p;
+#else
+    GameRef<T> p;  // PORT: a 4-byte slot in the file
+#endif
+>>>
+
+@@@ mlist.cpp | (same)
+<<<
+    MLPrim* prim;   // offset 0x8
+===
+#ifndef PORT_FILE_SLOTS
+    MLPrim* prim;   // offset 0x8
+#else
+    GameRef<MLPrim> prim;  // offset 0x8 (PORT: a 4-byte slot)
+#endif
+>>>
+
+@@@ mlist.cpp | (same)
+<<<
+    TrackInst** objs;          // offset 0x90
+};
+===
+#ifndef PORT_FILE_SLOTS
+    TrackInst** objs;          // offset 0x90
+#else
+    GameRef<GameRef<TrackInst> > objs;  // offset 0x90 (PORT: a table of 4-byte slots)
+#endif
+};
+>>>
+
+@@@ mlist.cpp | (same)
+<<<
+    TrackInst* a = *(TrackInst**)pa;
+    TrackInst* b = *(TrackInst**)pb;
+===
+#ifndef PORT_FILE_SLOTS
+    TrackInst* a = *(TrackInst**)pa;
+    TrackInst* b = *(TrackInst**)pb;
+#else
+    TrackInst* a = *(const GameRef<TrackInst>*)pa;
+    TrackInst* b = *(const GameRef<TrackInst>*)pb;
+#endif
+>>>
+
+@@@ mlist.cpp | (same)
+<<<
+    qsort(list->objs, list->numObjs, sizeof(TrackInst*), SortByDrawPass);
+===
+    qsort(list->objs, list->numObjs, sizeof(list->objs[0]), SortByDrawPass);  // PORT: the slot's size
+>>>
+
+@@@ graf.cpp | PORT-ONLY (64-bit): the GRAF file's node tree and its model records hold 4-byte game-address slots
+<<<
+    struct GNode* node; // offset 0x4
+===
+#ifndef PORT_FILE_SLOTS
+    struct GNode* node; // offset 0x4
+#else
+    GameRef<struct GNode> node;  // offset 0x4 (PORT: a 4-byte slot)
+#endif
+>>>
+
+@@@ graf.cpp | (same)
+<<<
+    s32 type;     // offset 0x0
+    GNode* next;  // offset 0x4
+===
+    s32 type;     // offset 0x0
+#ifndef PORT_FILE_SLOTS
+    GNode* next;  // offset 0x4
+#else
+    GameRef<GNode> next;  // offset 0x4 (PORT: a 4-byte slot)
+#endif
+>>>
+
+@@@ graf.cpp | (same)
+<<<
+            GNode* child; // offset 0x8
+===
+#ifndef PORT_FILE_SLOTS
+            GNode* child; // offset 0x8
+#else
+            GameRef<GNode> child;  // offset 0x8 (PORT: a 4-byte slot)
+#endif
+>>>
+
+@@@ graf.cpp | (same)
+<<<
+        TObj* model;    // offset 0x8
+    };
+};
+===
+#ifndef PORT_FILE_SLOTS
+        TObj* model;    // offset 0x8
+#else
+        GameRef<TObj> model;  // offset 0x8 (PORT: a 4-byte slot)
+#endif
+    };
+};
+>>>
+
+@@@ graf.cpp | (same)
+<<<
+    GNode* root;  // offset 0x0
+    MList* list0;  // offset 0x4
+    MList* list1;  // offset 0x8
+};
+===
+#ifndef PORT_FILE_SLOTS
+    GNode* root;  // offset 0x0
+    MList* list0;  // offset 0x4
+    MList* list1;  // offset 0x8
+#else
+    GameRef<GNode> root;   // offset 0x0 (PORT: 4-byte slots)
+    GameRef<MList> list0;  // offset 0x4
+    GameRef<MList> list1;  // offset 0x8
+#endif
+};
+>>>
+
+@@@ graf.cpp | (same)
+<<<
+// Turns a file offset into a pointer: byte order first, then the base. Zero stays a null pointer.
+extern "C++" template <class T>
+void FixupGrafPointer(T*& p, u32 base) {
+    SwapWord(&p);
+    if (p) {
+        p = (T*)((u8*)p + base);
+    }
+}
+===
+// Turns a file offset into a pointer: byte order first, then the base. Zero stays a null pointer.
+extern "C++" template <class T>
+void FixupGrafPointer(T*& p, u32 base) {
+    SwapWord(&p);
+    if (p) {
+        p = (T*)((u8*)p + base);
+    }
+}
+#ifdef PORT_FILE_SLOTS
+extern "C++" template <class T>
+void FixupGrafPointer(GameRef<T>& p, u32 base) {  // PORT: base is a game address (ToGameAddr)
+    SwapWord(&p);
+    if (p.v) {
+        p.v += base;
+    }
+}
+#endif
+>>>
+
+@@@ graf.cpp | (same)
+<<<
+    m->info = (ModelInfo*)((u8*)m + (u32)m->info);
+===
+#ifndef PORT_FILE_SLOTS
+    m->info = (ModelInfo*)((u8*)m + (u32)m->info);
+#else
+    m->info.v += ToGameAddr(m);  // PORT: the slot holds the offset from the record
+#endif
+>>>
+
+@@@ graf.cpp | (same)
+<<<
+                FixupGrafPointer(gGrafResource->root, (u32)gGrafResource);
+                fixup_display_list(gGrafResource->root, (u32)gGrafResource);
+                FixupGrafPointer(gGrafResource->list0, (u32)gGrafResource);
+                FixupGrafPointer(gGrafResource->list1, (u32)gGrafResource);
+                SwapAndRelocateMList(gGrafResource->list0, (u32)gGrafResource->list0);
+                SwapAndRelocateMList(gGrafResource->list1, (u32)gGrafResource->list1);
+===
+                FixupGrafPointer(gGrafResource->root, ToGameAddr(gGrafResource));  // PORT: game addresses
+                fixup_display_list(gGrafResource->root, ToGameAddr(gGrafResource));
+                FixupGrafPointer(gGrafResource->list0, ToGameAddr(gGrafResource));
+                FixupGrafPointer(gGrafResource->list1, ToGameAddr(gGrafResource));
+                SwapAndRelocateMList(gGrafResource->list0, ToGameAddr(gGrafResource->list0));
+                SwapAndRelocateMList(gGrafResource->list1, ToGameAddr(gGrafResource->list1));
+>>>
+
+@@@ include/game/tobj.h | PORT-ONLY (64-bit): TObj is a record of the GRAF file; its model info and next links are 4-byte game-address slots
+<<<
+    ModelInfo* info;  // offset 0x8
+    TObj* next;       // offset 0xC
+===
+#ifndef PORT_FILE_SLOTS
+    ModelInfo* info;  // offset 0x8
+    TObj* next;       // offset 0xC
+#else
+    GameRef<ModelInfo> info;  // offset 0x8 (PORT: 4-byte slots)
+    GameRef<TObj> next;       // offset 0xC
+#endif
+>>>
+
+@@@ include/game/psys.h | PORT-ONLY (64-bit): PSysDesc comes from car mesh files (CMsh); its four array pointers are 4-byte game-address slots there (carmesh.cpp widens the pin and link records into host arrays in game memory)
+<<<
+    PanelVert* verts;   // offset 0x0
+    PEdgeDesc* edges;   // offset 0x4
+    PPinDesc* pins;     // offset 0x8
+    PLink* links;       // offset 0xC
+===
+#ifndef PORT_FILE_SLOTS
+    PanelVert* verts;   // offset 0x0
+    PEdgeDesc* edges;   // offset 0x4
+    PPinDesc* pins;     // offset 0x8
+    PLink* links;       // offset 0xC
+#else
+    GameRef<PanelVert> verts;  // offset 0x0 (PORT: 4-byte slots)
+    GameRef<PEdgeDesc> edges;  // offset 0x4
+    GameRef<PPinDesc> pins;    // offset 0x8
+    GameRef<PLink> links;      // offset 0xC
+#endif
+>>>
+
+@@@ carmesh.cpp | PORT-ONLY (64-bit): the mesh's offsets become game addresses in 4-byte slots
+<<<
+    if (p) {
+        p = (T*)(base + (u32)p);
+    } else {
+        p = 0;
+    }
+}
+===
+    if (p) {
+        p = (T*)(base + (u32)(uintptr_t)p);
+    } else {
+        p = 0;
+    }
+}
+#ifdef PORT_FILE_SLOTS
+extern "C++" template <class T>
+static inline void Fix(GameRef<T>& p, u32 base) {  // PORT: base is a game address (ToGameAddr)
+    if (p.v) {
+        p.v += base;
+    }
+}
+#endif
+>>>
+
+@@@ carmesh.cpp | (same)
+<<<
+        FixMeshHeaders(mesh, (u32)mesh);
+===
+        FixMeshHeaders(mesh, ToGameAddr(mesh));  // PORT: a game address
+>>>
+
+@@@ trackmod.cpp | PORT-ONLY (64-bit): the scroll command's address goes to DrawModelMasked's u32 command word as a game address (as model.cpp)
+<<<
+                                (s32)mrCreateTextureScrollCommand(fmod(uv[0], 1.0), fv, 100000.0f), -1);
+===
+                                ToGameAddr(mrCreateTextureScrollCommand(fmod(uv[0], 1.0), fv, 100000.0f)), -1);
+>>>
+
+@@@ include/game/psys.h | (same: the slot type, before the records test PORT_FILE_SLOTS)
+<<<
+#include "game/rmtx.h"
+===
+#include "game/rmtx.h"
+#include "port_fileslot.h"  // PORT_FILE_SLOTS, GameRef
+>>>
+
+@@@ include/game/tobj.h | (same: the slot type, before the record tests PORT_FILE_SLOTS)
+<<<
+#include "game/common.h"
+===
+#include "game/common.h"
+#include "port_fileslot.h"  // PORT_FILE_SLOTS, GameRef
+>>>
+
+@@@ carmesh.cpp | PORT-ONLY (64-bit): the pin (12-byte) and link (0x1C-byte) records keep the file's layout on disc and are widened on load into host PPinDesc/PLink arrays in game memory, which the mesh's slots then point at; the records the game builds itself (drivmod, InitPSys) are host records as before (plan: Decisions, 12-19 "widen on load")
+<<<
+    for (i = 0; i < m->nPins; i++) {
+        SwapWords(&m->pins[i], sizeof(PPinDesc) / sizeof(u32));
+        // The file holds the number of the vertex.
+        m->pins[i].at = &m->verts[(u32)m->pins[i].at].pos;
+    }
+    for (i = 0; i < m->nLinks; i++) {
+        SwapWords(&m->links[i], sizeof(PLink) / sizeof(u32));
+    }
+}
+===
+#ifndef PORT_FILE_SLOTS
+    for (i = 0; i < m->nPins; i++) {
+        SwapWords(&m->pins[i], sizeof(PPinDesc) / sizeof(u32));
+        // The file holds the number of the vertex.
+        m->pins[i].at = &m->verts[(u32)m->pins[i].at].pos;
+    }
+    for (i = 0; i < m->nLinks; i++) {
+        SwapWords(&m->links[i], sizeof(PLink) / sizeof(u32));
+    }
+#else
+    // PORT: the file's pin is {index, matrix, vertex number} in three words and its link {a, b, c, d[3], matrix} in
+    // seven; the host records are wider on a 64-bit PC, so they are rebuilt in arrays of their own.
+    const u32* file_pin = (const u32*)(PPinDesc*)m->pins;
+    PPinDesc* pins = m->nPins ? (PPinDesc*)operator new(sizeof(PPinDesc) * m->nPins, "carmesh pins") : 0;
+    for (i = 0; i < m->nPins; i++, file_pin += 3) {
+        SwapWords((void*)file_pin, 3);
+        pins[i].idx = (s32)file_pin[0];
+        pins[i].mtx = (const ValMatrix*)FromGameAddr(file_pin[1]);
+        pins[i].at = &m->verts[file_pin[2]].pos;  // the file holds the number of the vertex
+    }
+    m->pins = pins;
+    const u32* file_link = (const u32*)(PLink*)m->links;
+    PLink* links = m->nLinks ? (PLink*)operator new(sizeof(PLink) * m->nLinks, "carmesh links") : 0;
+    for (i = 0; i < m->nLinks; i++, file_link += 7) {
+        SwapWords((void*)file_link, 7);
+        memcpy(&links[i], file_link, offsetof(PLink, g));  // a, b, c and d keep their offsets
+        links[i].g = (const ValMatrix*)FromGameAddr(file_link[6]);
+    }
+    m->links = links;
+#endif
+}
+>>>
+
+@@@ carmesh.cpp | (same: the widened arrays go when the mesh's data is dropped; while the resource stays fixed up and resident they stay with it)
+<<<
+void ReleaseCarMesh(CarMesh* mesh) { ReleaseResource(mesh); }
+===
+#ifndef PORT_FILE_SLOTS
+void ReleaseCarMesh(CarMesh* mesh) { ReleaseResource(mesh); }
+#else
+void ReleaseCarMesh(CarMesh* mesh) {
+    ResEntry* e = ((ResData*)((u8*)mesh - offsetof(ResData, body)))->entry;
+    PPinDesc* pins = mesh->pins;
+    PLink* links = mesh->links;
+    ReleaseResource(mesh);
+    if (e && !(e->flags & 1)) {  // PORT: the data is gone (the next load fixes it up again)
+        operator delete(pins);
+        operator delete(links);
+    }
+}
+#endif
+>>>
+
+@@@ carmesh.cpp | (same: what the widening uses)
+<<<
+#include "game/carmesh.h"
+===
+#include "game/carmesh.h"
+#ifdef PORT_FILE_SLOTS
+#include <stddef.h>
+#include <string.h>
+#include "game/asyncresset.h"  // ResData, ResEntry
+#include "game/mem.h"
+#endif
+>>>
