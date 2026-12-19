@@ -24,6 +24,7 @@
 #include <string>
 #include "bindings.h"
 #include "settings.h"
+#include "words.h"
 
 std::string sdk_pad_name(int chan);  // sdk/input.cpp
 
@@ -79,6 +80,34 @@ u32 FirstPad(const std::vector<unsigned>& v, bool backMenu) {
 
 float AspectOf(u32 code);
 
+// A key or pad button as words in a sentence ("the Left arrow", "Shift", "E"; "Y", "Triangle", "LB").
+std::string KeyWord(u32 vk) {
+    switch (vk) {
+    case 0x25: return "the Left arrow";
+    case 0x27: return "the Right arrow";
+    case 0x26: return "the Up arrow";
+    case 0x28: return "the Down arrow";
+    }
+    const std::string n = bind::NameOf(false, vk);
+    const bind::Name* nm = bind::FindName(false, n);
+    if (nm && nm->label) {
+        std::string l;
+        for (const wchar_t* c = nm->label; *c; c++) l += *c < 128 ? (char)*c : '-';  // the labels' minus sign
+        return l;
+    }
+    return n;
+}
+std::string PadWord(u32 c, bool ps) {
+    struct N { u32 c; const char *x, *p; };
+    static const N k[] = {{0x1000, "A", "Cross"}, {0x2000, "B", "Circle"}, {0x4000, "X", "Square"}, {0x8000, "Y", "Triangle"},
+                          {0x100, "LB", "L1"}, {0x200, "RB", "R1"}, {bind::PAD_LT, "LT", "L2"}, {bind::PAD_RT, "RT", "R2"},
+                          {0x40, "the left stick button", "L3"}, {0x80, "the right stick button", "R3"},
+                          {bind::PAD_START, "Start", "Options"}, {0x20, "Back", "Share"}};
+    for (const N& n : k)
+        if (n.c == c) return ps ? n.p : n.x;
+    return bind::WheelCode(c) ? "wheel button " + std::to_string(c - bind::WHEEL_FIRST + 1) : bind::NameOf(true, c);
+}
+
 void Refresh() {
     const char* mode = Settings_Get("display.button_prompts");
     const bool wii = mode && !_stricmp(mode, "wii");
@@ -109,6 +138,19 @@ void Refresh() {
         }
     }
     if (changed) g_gen++;
+    // The game's words about the Wii Remote, for the same device (sdk/words.cpp).
+    WordsState ws;
+    if (!wii) {
+        ws.device = keysNow ? 1 : ps ? 3 : 2;
+        auto name = [&](int job) -> std::string {
+            if (keysNow) return keys[job].empty() ? std::string() : KeyWord(keys[job][0]);
+            const u32 p = FirstPad(pads[job], backMenu);
+            return p ? PadWord(p, ps) : std::string();
+        };
+        ws.left = name(bind::LEFT), ws.right = name(bind::RIGHT), ws.up = name(bind::UP), ws.down = name(bind::DOWN);
+        ws.lean = name(bind::LEAN), ws.spin = name(bind::SPIN);
+    }
+    words_update(ws);
 }
 
 // ---- drawing ----

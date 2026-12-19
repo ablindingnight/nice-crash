@@ -21,3 +21,5 @@ extern "C" const char* port_language_res(const char* usaRes) {
 }
 
 unsigned char port_sc_language() { return Chosen().sc; }
+
+const char* port_language_code() { return Chosen().code; }  // sdk/words.cpp: PC words are English only for now

@@ -1,0 +1,28 @@
+@@@ locale.cpp | PORT-ONLY: PC words for the text about the Wii Remote (sdk/words.cpp, display.button_prompts): the port answers first for the keys it words for the keyboard or pad in use
+<<<
+const char* LookupLocalizedString(const char* key) {
+    if (s_lang.file) {
+===
+const char* port_words(const char* key);  // sdk/words.cpp: nullptr = the game's own text
+
+const char* LookupLocalizedString(const char* key) {
+    if (const char* pc = port_words(key)) {
+        return pc;
+    }
+    if (s_lang.file) {
+>>>
+@@@ tutorial.cpp | PORT-ONLY: PC words (sdk/words.cpp): a lesson page whose words now speak of the keyboard or a pad loses its picture of the Wii Remote
+<<<
+#include "game/gart.h"
+===
+#include "game/gart.h"
+extern "C" int port_words_hide_picture(const char* desc);  // sdk/words.cpp: 1 = leave this page's picture out
+>>>
+@@@ tutorial.cpp | PORT-ONLY: PC words: the page's overlay picture (tutcmd.val) only when it doesn't show the Wii Remote next to PC words
+<<<
+            page->lyt = 0;
+            if (node->Has(buf)) {
+===
+            page->lyt = 0;
+            if (node->Has(buf) && !port_words_hide_picture(page->desc)) {
+>>>
