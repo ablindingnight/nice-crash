@@ -260,3 +260,25 @@ static_assert(sizeof(UILayout) == 0x68, "a layout file's descriptors follow its 
 #include "game/common.h"
 #include "port_fileslot.h"  // PORT_FILE_SLOTS, GameRef
 >>>
+
+@@@ texture.cpp | PORT-ONLY (64-bit, plan B3d): a TTHeader is used in place and its data word is fixed from an offset to the address of the texture data (in the loaded resource, game memory): a game address (shim/include/port_gameaddr.h), the same as the old (u32) cast on a 32-bit PC and exact on a 64-bit one, where the pointer no longer fits a u32 cast
+<<<
+        header->data = (u32)((u8*)header + header->data);  // offset -> pointer
+===
+        header->data = ToGameAddr((u8*)header + header->data);  // offset -> pointer (PORT: a game address)
+>>>
+
+@@@ texture.cpp | (same): read back as the pointer
+<<<
+    desc->data = (struct TexImage*)header->data;
+===
+    desc->data = (struct TexImage*)FromGameAddr(header->data);
+>>>
+
+@@@ texture.cpp | (same): ToGameAddr/FromGameAddr
+<<<
+#include "game/common.h"
+===
+#include "game/common.h"
+#include "port_gameaddr.h"  // PORT: ToGameAddr, FromGameAddr
+>>>
