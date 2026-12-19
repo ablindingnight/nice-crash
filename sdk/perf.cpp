@@ -154,9 +154,12 @@ void sdk_perf_start(double seconds) {
     fprintf(stderr, "[perf] measuring %.0f s\n", seconds);
 }
 
+unsigned sdk_vi_retrace_count();
 bool sdk_perf_active() {
     static bool envChecked;
-    if (!envChecked) {
+    // NICECRASH_PERF_FROM=<retrace>: the NICECRASH_PERF measurement starts there (a race, without the menus before it).
+    static const char* from = getenv("NICECRASH_PERF_FROM");
+    if (!envChecked && (!from || sdk_vi_retrace_count() >= (unsigned)atoi(from))) {
         envChecked = true;
         if (const char* e = getenv("NICECRASH_PERF")) sdk_perf_start(atof(e) > 0 ? atof(e) : 60);
     }
