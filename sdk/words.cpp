@@ -86,14 +86,7 @@ void words_update(const WordsState& w) {
     BumpLocaleVersion();
 }
 
-// T1_1_DESC2 keeps the game's words ("\2 - Gas | \1 - Brake": the button pictures follow the player's), so it needs
-// no PC words, but its picture labels the Wii Remote's buttons: it goes too.
-extern "C" int port_words_hide_picture(const char* desc) {
-    // Every lesson picture (overlays.res, tutcmd.val) is a photo of hands on the Wii Remote: with PC words on, none
-    // of them fits, also beside text that never names the remote ("Use your turbo ... and lean back").
-    (void)desc;
-    return g_table.load() != nullptr;
-}
+bool words_active() { return g_table.load() != nullptr; }
 
 extern "C" const char* port_words(const char* key) {
     const Table* t = g_table.load();

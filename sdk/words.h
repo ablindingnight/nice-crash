@@ -15,6 +15,5 @@ void words_update(const WordsState& s);
 
 // patches/pc-words.patch.txt (game/locale.cpp): the text for `key`, or nullptr for the game's own.
 extern "C" const char* port_words(const char* key);
-// patches/pc-words.patch.txt (game/tutorial.cpp): 1 = leave out the picture of the lesson page with text `desc`:
-// while PC words are on, every lesson picture goes (they all show hands on the Wii Remote).
-extern "C" int port_words_hide_picture(const char* desc);
+// Whether the PC words are on now (display.button_prompts = auto, English): the lesson pictures follow them.
+bool words_active();

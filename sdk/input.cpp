@@ -705,6 +705,30 @@ std::string sdk_pad_name(int chan) {
     return on ? SlotName(sl) : "";
 }
 
+// Whether player `chan`'s pad has the PlayStation layout (D-pad top left, both sticks low side by side): a PS4 or
+// PS5 pad, or a Logitech pad read through DirectInput (F310 / F710 in D mode, Dual Action, RumblePad: Logitech's vendor
+// id 046D). An XInput pad can't be told apart (a Logitech in X mode reads as any Xbox-style pad): the Xbox layout.
+bool sdk_pad_ps_layout(int chan) {
+    chan = PadOf(chan);
+    if (chan < 0 || chan > 3) return false;
+    PadLockInit();
+    EnterCriticalSection(&g_padLock);
+    Slot sl = g_slotsPub[chan];
+    bool on = g_padOn[chan];
+    LeaveCriticalSection(&g_padLock);
+    if (!on) return false;
+    if (sl.kind == 2) {
+        DWORD pr = 0;
+        std::string n;
+        EnterCriticalSection(&g_devLock);
+        if (sl.index >= 0 && sl.index < g_nDi) pr = g_diPads[sl.index].product, n = g_diPads[sl.index].name;
+        LeaveCriticalSection(&g_devLock);
+        if ((pr & 0xFFFF) == 0x046D || IsDs4Product(pr) || n.find("Logitech") != std::string::npos) return true;
+    }
+    const std::string n = SlotName(sl);
+    return n.find("PS4") != std::string::npos || n.find("PS5") != std::string::npos || n.find("DualSense") != std::string::npos;
+}
+
 // Only remote 1 works the title screen, the menus and a one-player truck. A controller that Windows lists first but nobody
 // holds (a spare or virtual pad, a wheel on the desk) kept the real one out: so one that hasn't been touched since it came
 // gives remote 1 to the first that is. Once both have been used nothing moves, so two players keep their places; only a
