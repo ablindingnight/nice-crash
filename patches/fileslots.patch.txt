@@ -1,0 +1,359 @@
+@@@ include/game/solgroup.h | PORT-ONLY (64-bit, plan B2): a 'SOBL' collision group is loaded from track.sol and fixed up in place, so its pointer slots stay 4 bytes on a 64-bit PC: in-file offsets become self-relative FileRel slots, the release function a HostRef (shim/include/port_fileslot.h); the original struct stays for the 32-bit build
+<<<
+struct SolGroup {
+    s32 count;                     // offset 0x0
+    StaticCollObject** items;      // offset 0x4
+    u32 index_count;                      // offset 0x8
+    u16* index;                    // offset 0xC
+    QuadNode* nodes;               // offset 0x10
+    void (*release)(SolGroup* g);  // offset 0x14
+};
+===
+#include "port_fileslot.h"
+#ifndef PORT_FILE_SLOTS
+struct SolGroup {
+    s32 count;                     // offset 0x0
+    StaticCollObject** items;      // offset 0x4
+    u32 index_count;                      // offset 0x8
+    u16* index;                    // offset 0xC
+    QuadNode* nodes;               // offset 0x10
+    void (*release)(SolGroup* g);  // offset 0x14
+};
+#else
+// PORT: the same 24 bytes on every PC build (port_fileslot.h).
+struct SolGroup {
+    s32 count;                                     // offset 0x0
+    FileRel<FileRel<StaticCollObject> > items;     // offset 0x4: offset of an array of offsets
+    u32 index_count;                               // offset 0x8
+    FileRel<u16> index;                            // offset 0xC
+    FileRel<QuadNode> nodes;                       // offset 0x10
+    HostRef<void (*)(SolGroup* g)> release;        // offset 0x14: set by the loader
+};
+#endif
+static_assert(sizeof(SolGroup) == 0x18, "SolGroup keeps the track.sol layout");
+>>>
+@@@ sphcoll.cpp | PORT-ONLY (64-bit, plan B2): the 'SOBL' loader fixes its offsets through the 4-byte file slots (solgroup.h); the original loader stays for the 32-bit build
+<<<
+static inline void SwapStaticObjectHeader(u8* l) {
+    u8* objs = l + 0x4;
+    SwapWord(l + 0x0);
+    SwapWord(l + 0x8);
+    SwapWord(objs);
+    SwapWord(l + 0xC);
+    SwapWord(l + 0x10);
+    fn_801A4768((s32*)objs, (s32)l);
+    fn_801A4780((s32*)(l + 0x10), (s32)l);
+    fn_801A4798((s32*)(l + 0xC), (s32)l);
+}
+
+// Loads the static-object list resource ('SOBL'): on first load byte-swaps it, turns its offsets into
+// pointers and sets up each object.
+u8* LoadSolFile(const char* name) {
+    u32 info;
+    bool swapped = 0;
+    u8* resource = (u8*)ResourceGet(name, 'SOBL', &info, 0, 0, &swapped);
+    if (resource && swapped) {
+        SwapStaticObjectHeader(resource);
+        int i;
+        for (i = 0; i < ((SolGroup*)resource)->count; i++) {
+            SwapWord(&((SolGroup*)resource)->items[i]);
+            fn_801A47B0((s32*)&((SolGroup*)resource)->items[i], (s32)resource);
+        }
+        for (i = 0; i < (s32)((SolGroup*)resource)->index_count; i++) {
+            SwapHalf(&((SolGroup*)resource)->index[i]);
+        }
+        SwapQuadtreeNodeBytes((u8*)((SolGroup*)resource)->nodes, 0);
+        for (i = 0; i < ((SolGroup*)resource)->count; i++) {
+            u8* object_mem = (u8*)((SolGroup*)resource)->items[i];
+            bool sw = swapped;
+            u8* vol = object_mem + 0x4C;
+            new (object_mem) StaticCollObject(sw, vol);
+        }
+        ((SolGroup*)resource)->release = (void (*)(SolGroup*))ReleaseSolGroup;
+    }
+    return resource;
+}
+===
+#ifndef PORT_FILE_SLOTS
+static inline void SwapStaticObjectHeader(u8* l) {
+    u8* objs = l + 0x4;
+    SwapWord(l + 0x0);
+    SwapWord(l + 0x8);
+    SwapWord(objs);
+    SwapWord(l + 0xC);
+    SwapWord(l + 0x10);
+    fn_801A4768((s32*)objs, (s32)l);
+    fn_801A4780((s32*)(l + 0x10), (s32)l);
+    fn_801A4798((s32*)(l + 0xC), (s32)l);
+}
+
+// Loads the static-object list resource ('SOBL'): on first load byte-swaps it, turns its offsets into
+// pointers and sets up each object.
+u8* LoadSolFile(const char* name) {
+    u32 info;
+    bool swapped = 0;
+    u8* resource = (u8*)ResourceGet(name, 'SOBL', &info, 0, 0, &swapped);
+    if (resource && swapped) {
+        SwapStaticObjectHeader(resource);
+        int i;
+        for (i = 0; i < ((SolGroup*)resource)->count; i++) {
+            SwapWord(&((SolGroup*)resource)->items[i]);
+            fn_801A47B0((s32*)&((SolGroup*)resource)->items[i], (s32)resource);
+        }
+        for (i = 0; i < (s32)((SolGroup*)resource)->index_count; i++) {
+            SwapHalf(&((SolGroup*)resource)->index[i]);
+        }
+        SwapQuadtreeNodeBytes((u8*)((SolGroup*)resource)->nodes, 0);
+        for (i = 0; i < ((SolGroup*)resource)->count; i++) {
+            u8* object_mem = (u8*)((SolGroup*)resource)->items[i];
+            bool sw = swapped;
+            u8* vol = object_mem + 0x4C;
+            new (object_mem) StaticCollObject(sw, vol);
+        }
+        ((SolGroup*)resource)->release = (void (*)(SolGroup*))ReleaseSolGroup;
+    }
+    return resource;
+}
+#else
+// PORT (64-bit, plan B2): the same steps through 4-byte file slots (solgroup.h). Offsets are fixed against the
+// resource's own range; the objects are still built in place on the file data, as on the Wii.
+u8* LoadSolFile(const char* name) {
+    u32 info;
+    bool swapped = 0;
+    s32 size = 0;
+    SolGroup* group = (SolGroup*)ResourceGet(name, 'SOBL', &info, &size, 0, &swapped);
+    if (group && swapped) {
+        SwapWord(&group->count);
+        SwapWord(&group->index_count);
+        SwapWord(&group->items);
+        SwapWord(&group->index);
+        SwapWord(&group->nodes);
+        group->items.Fix(group, (u32)size);
+        group->nodes.Fix(group, (u32)size);
+        group->index.Fix(group, (u32)size);
+        int i;
+        for (i = 0; i < group->count; i++) {
+            SwapWord(&group->items[i]);
+            group->items[i].Fix(group, (u32)size);
+        }
+        for (i = 0; i < (s32)group->index_count; i++) {
+            SwapHalf(&group->index[i]);
+        }
+        SwapQuadtreeNodeBytes((u8*)group->nodes.Get(), 0);
+        for (i = 0; i < group->count; i++) {
+            u8* object_mem = (u8*)group->items[i].Get();
+            bool sw = swapped;
+            u8* vol = object_mem + 0x4C;
+            new (object_mem) StaticCollObject(sw, vol);
+        }
+        group->release = (void (*)(SolGroup*))ReleaseSolGroup;
+    }
+    return (u8*)group;
+}
+#endif
+>>>
+@@@ include/game/gtext.h | PORT-ONLY (64-bit, plan B2): a 'GTEX' font is loaded and fixed up in place, so its pointer slots stay 4 bytes on a 64-bit PC: glyphs and texName are in-file offsets (FileRel), outline is another font in game memory (GameRef) (shim/include/port_fileslot.h); the original struct stays for the 32-bit build
+<<<
+struct GTextFont {
+    int tex;
+    unsigned char height,ascent,b6;
+    GTextFont* outline;
+    unsigned short count;
+    Glyph* glyphs;
+    unsigned int unk14;
+    char* texName;
+};
+typedef char FontSize28[sizeof(GTextFont)==0x1C?1:-1];
+===
+#include "port_fileslot.h"
+#ifndef PORT_FILE_SLOTS
+struct GTextFont {
+    int tex;
+    unsigned char height,ascent,b6;
+    GTextFont* outline;
+    unsigned short count;
+    Glyph* glyphs;
+    unsigned int unk14;
+    char* texName;
+};
+#else
+// PORT: the same 0x1C bytes on every PC build (port_fileslot.h).
+struct GTextFont {
+    int tex;
+    unsigned char height,ascent,b6;
+    GameRef<GTextFont> outline;  // set at run time: another font
+    unsigned short count;
+    FileRel<Glyph> glyphs;
+    unsigned int unk14;
+    FileRel<char> texName;
+};
+#endif
+typedef char FontSize28[sizeof(GTextFont)==0x1C?1:-1];
+>>>
+@@@ gtext.cpp | PORT-ONLY (64-bit, plan B2): the 'GTEX' loader fixes its offsets through the 4-byte file slots (gtext.h); the original stays for the 32-bit build
+<<<
+    if (swapped) {
+        SwapHalf(&f->count);
+        SwapWord(&f->unk14);
+        SwapWord(&f->glyphs);
+        SwapWord(&f->texName);
+        f->glyphs = (Glyph*)((u8*)f->glyphs + (u32)f);
+        f->texName = (char*)((u8*)f->texName + (u32)f);
+        for (int i = 0; i < f->count; i++) {
+            SwapUV(&f->glyphs[i]);
+            SwapWord(&f->glyphs[i].pre);
+            SwapWord(&f->glyphs[i].post);
+            SwapWord(&f->glyphs[i].width);
+        }
+===
+#ifndef PORT_FILE_SLOTS
+    if (swapped) {
+        SwapHalf(&f->count);
+        SwapWord(&f->unk14);
+        SwapWord(&f->glyphs);
+        SwapWord(&f->texName);
+        f->glyphs = (Glyph*)((u8*)f->glyphs + (u32)f);
+        f->texName = (char*)((u8*)f->texName + (u32)f);
+        for (int i = 0; i < f->count; i++) {
+            SwapUV(&f->glyphs[i]);
+            SwapWord(&f->glyphs[i].pre);
+            SwapWord(&f->glyphs[i].post);
+            SwapWord(&f->glyphs[i].width);
+        }
+#else
+    // PORT (64-bit, plan B2): the offsets are fixed through the 4-byte file slots (gtext.h), checked against the font's size.
+    if (swapped) {
+        SwapHalf(&f->count);
+        SwapWord(&f->unk14);
+        SwapWord(&f->glyphs);
+        SwapWord(&f->texName);
+        f->glyphs.Fix(f, (u32)size);
+        f->texName.Fix(f, (u32)size);
+        for (int i = 0; i < f->count; i++) {
+            SwapUV(&f->glyphs[i]);
+            SwapWord(&f->glyphs[i].pre);
+            SwapWord(&f->glyphs[i].post);
+            SwapWord(&f->glyphs[i].width);
+        }
+#endif
+>>>
+@@@ sol.cpp | PORT-ONLY (64-bit, plan B2): the run-time collision table is handed to physcol as a SolGroup (solgroup.h), so it uses the same 4-byte slots; port_fileslot.h comes with solgroup.h
+<<<
+struct SolTable {
+    s32 count;                  // offset 0x0
+    StaticCollObject** phobs;               // offset 0x4
+    s32 entryCount;             // offset 0x8
+    u16* entries;               // offset 0xC
+    u16* cells;                 // offset 0x10
+    void (*free)(SolTable* t);  // offset 0x14
+};
+===
+#include "port_fileslot.h"
+#ifndef PORT_FILE_SLOTS
+struct SolTable {
+    s32 count;                  // offset 0x0
+    StaticCollObject** phobs;               // offset 0x4
+    s32 entryCount;             // offset 0x8
+    u16* entries;               // offset 0xC
+    u16* cells;                 // offset 0x10
+    void (*free)(SolTable* t);  // offset 0x14
+};
+#else
+// PORT (64-bit, plan B2): physcol uses this table as a SolGroup (solgroup.h), whose slots are 4 bytes on every PC
+// build, so the table's are too: same layout, same slot types (port_fileslot.h).
+struct SolTable {
+    s32 count;                                   // offset 0x0
+    FileRel<FileRel<StaticCollObject> > phobs;   // offset 0x4
+    s32 entryCount;                              // offset 0x8
+    FileRel<u16> entries;                        // offset 0xC
+    FileRel<u16> cells;                          // offset 0x10
+    HostRef<void (*)(SolTable* t)> free;         // offset 0x14
+};
+#endif
+static_assert(sizeof(SolTable) == 0x18, "SolTable is used as a SolGroup");
+>>>
+@@@ sol.cpp | PORT-ONLY (64-bit, plan B2): the run-time collision table fills 4-byte slots (the SolTable above)
+<<<
+    SolTable* t = (SolTable*)MemAlloc("SOL", n * sizeof(StaticCollObject*) + gSolEntryCount * sizeof(u16) +
+                                                    gSolCellCount * 4 * sizeof(u16) + sizeof(SolTable));
+    t->count = n;
+    t->entryCount = gSolEntryCount;
+    t->phobs = (StaticCollObject**)(t + 1);
+    t->entries = (u16*)(t->phobs + n);
+    t->cells = t->entries + t->entryCount;
+    t->free = FreeSolTable;
+    CopyStaticCollObjectList(t->phobs, n, *head);
+    {
+        QuadTree root;
+        gSolEntriesUsed = 0;
+        gSolEntries = (SolEntry*)new ("sobjlnode") u8[0x8000 * sizeof(SolEntry)];
+        InsertSolObjects(&root, t->phobs, t->count);
+===
+#ifndef PORT_FILE_SLOTS
+    SolTable* t = (SolTable*)MemAlloc("SOL", n * sizeof(StaticCollObject*) + gSolEntryCount * sizeof(u16) +
+                                                    gSolCellCount * 4 * sizeof(u16) + sizeof(SolTable));
+    t->count = n;
+    t->entryCount = gSolEntryCount;
+    t->phobs = (StaticCollObject**)(t + 1);
+    t->entries = (u16*)(t->phobs + n);
+    t->cells = t->entries + t->entryCount;
+    t->free = FreeSolTable;
+    CopyStaticCollObjectList(t->phobs, n, *head);
+    {
+        QuadTree root;
+        gSolEntriesUsed = 0;
+        gSolEntries = (SolEntry*)new ("sobjlnode") u8[0x8000 * sizeof(SolEntry)];
+        InsertSolObjects(&root, t->phobs, t->count);
+#else
+    // PORT (64-bit, plan B2): the object list is an array of 4-byte slots here; the quadtree is built from a plain
+    // pointer list, as the first pass above does.
+    SolTable* t = (SolTable*)MemAlloc("SOL", n * sizeof(FileRel<StaticCollObject>) + gSolEntryCount * sizeof(u16) +
+                                                    gSolCellCount * 4 * sizeof(u16) + sizeof(SolTable));
+    FileRel<StaticCollObject>* phobs = (FileRel<StaticCollObject>*)(t + 1);
+    t->count = n;
+    t->entryCount = gSolEntryCount;
+    t->phobs = phobs;
+    t->entries = (u16*)(phobs + n);
+    t->cells = t->entries.Get() + t->entryCount;
+    t->free = FreeSolTable;
+    StaticCollObject** plain = new ("sobjtable") StaticCollObject*[n];
+    CopyStaticCollObjectList(plain, n, *head);
+    for (int k = 0; k < n; k++) {
+        phobs[k] = plain[k];
+    }
+    {
+        QuadTree root;
+        gSolEntriesUsed = 0;
+        gSolEntries = (SolEntry*)new ("sobjlnode") u8[0x8000 * sizeof(SolEntry)];
+        InsertSolObjects(&root, plain, t->count);
+        delete[] plain;
+#endif
+>>>
+@@@ trackobj.cpp | PORT-ONLY (64-bit, plan B2): trackobj's own view of the track.sol group uses the same 4-byte slots as SolGroup (solgroup.h)
+<<<
+struct SolFile {
+    s32 count;          // offset 0x0
+    StaticCollObject** ents;    // offset 0x4
+    u8 pad8[0x14 - 0x8];
+    void (*done)(void*);  // offset 0x14
+};
+===
+#include "port_fileslot.h"
+#ifndef PORT_FILE_SLOTS
+struct SolFile {
+    s32 count;          // offset 0x0
+    StaticCollObject** ents;    // offset 0x4
+    u8 pad8[0x14 - 0x8];
+    void (*done)(void*);  // offset 0x14
+};
+#else
+// PORT (64-bit, plan B2): this unit's view of the loaded track.sol SolGroup (solgroup.h): the same 4-byte slots.
+struct SolFile {
+    s32 count;                                  // offset 0x0
+    FileRel<FileRel<StaticCollObject> > ents;   // offset 0x4
+    u8 pad8[0x14 - 0x8];
+    HostRef<void (*)(void*)> done;              // offset 0x14
+};
+#endif
+static_assert(sizeof(SolFile) == 0x18, "SolFile is a view of the track.sol SolGroup");
+>>>

@@ -79,3 +79,48 @@ extern "C" void port_gameaddr_bad(const void* p) {
     fflush(stderr);
     abort();
 }
+
+// shim/include/port_fileslot.h: a file slot holds something it cannot (test builds), or a HostRef table problem.
+extern "C" void port_fileslot_bad(const char* what, const void* slot, uint32_t value, const void* base, uint32_t size) {
+    fprintf(stderr, "[fileslot] %s: slot %p value 0x%08X file %p size 0x%X\n", what, slot, value, base, size);
+    fflush(stderr);
+    abort();
+}
+
+// HostRef side table: entry i (1-based in the slot, with the top bit as the "ours" mark) remembers the slot that owns it
+// and the pointer. One entry per slot address: storing into the same slot again reuses it, so a file that is loaded
+// again at the same place does not grow the table. A few hundred slots at most (fonts, collision groups).
+namespace {
+struct HostRefEntry { const void* slot; const void* p; };
+const uint32_t kHostRefMax = 4096;
+HostRefEntry g_hostRefs[kHostRefMax];
+uint32_t g_hostRefCount;
+SRWLOCK g_hostRefLock = SRWLOCK_INIT;
+}
+
+extern "C" uint32_t port_hostref_put(const void* slot, const void* p) {
+    AcquireSRWLockExclusive(&g_hostRefLock);
+    uint32_t i = 0;
+    while (i < g_hostRefCount && g_hostRefs[i].slot != slot) i++;
+    if (i == g_hostRefCount) {
+        if (!p) { ReleaseSRWLockExclusive(&g_hostRefLock); return 0; }
+        if (g_hostRefCount == kHostRefMax) port_fileslot_bad("host pointer table full", slot, 0, p, 0);
+        g_hostRefCount++;
+    }
+    g_hostRefs[i].slot = slot;
+    g_hostRefs[i].p = p;
+    ReleaseSRWLockExclusive(&g_hostRefLock);
+    return p ? (0x80000000u | (i + 1)) : 0;
+}
+
+extern "C" void* port_hostref_get(const void* slot, uint32_t v) {
+    // No mark: the slot still holds what the file had (never stored by the game): null, as a fresh slot.
+    if (!(v & 0x80000000u)) return 0;
+    uint32_t i = (v & 0x7FFFFFFFu) - 1;
+    AcquireSRWLockShared(&g_hostRefLock);
+    bool ok = i < g_hostRefCount && g_hostRefs[i].slot == slot;
+    const void* p = ok ? g_hostRefs[i].p : 0;
+    ReleaseSRWLockShared(&g_hostRefLock);
+    if (!ok) port_fileslot_bad("host slot names a table entry that is not its own (copied or overwritten)", slot, v, 0, 0);
+    return (void*)p;
+}
