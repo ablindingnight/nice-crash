@@ -1,0 +1,200 @@
+@@@ locale.cpp | PORT-ONLY (64-bit, plan B3): the 'LANG' file (lang.lng) is fixed up in place, so its key/text slots stay 4 bytes on a 64-bit PC: in-file offsets become self-relative FileRel slots (shim/include/port_fileslot.h); the original struct stays for the 32-bit build
+<<<
+struct LangEntry {
+    const char* key;
+    const char* text;
+};
+===
+#include "port_fileslot.h"
+#ifndef PORT_FILE_SLOTS
+struct LangEntry {
+    const char* key;
+    const char* text;
+};
+#else
+struct LangEntry {
+    FileRel<const char> key;
+    FileRel<const char> text;
+};
+static_assert(sizeof(LangEntry) == 8, "LangEntry is the file's 8-byte record");
+#endif
+>>>
+
+@@@ locale.cpp | PORT-ONLY (64-bit, plan B3): the 'LANG' offsets are fixed through the 4-byte file slots (the copy in s_lang.buf is the file); the original stays for the 32-bit build
+<<<
+        language_file->entries[i].key += (u32)language_file;
+        language_file->entries[i].text += (u32)language_file;
+===
+#ifndef PORT_FILE_SLOTS
+        language_file->entries[i].key += (u32)language_file;
+        language_file->entries[i].text += (u32)language_file;
+#else
+        language_file->entries[i].key.Fix(language_file, sizeof(((LangState*)0)->buf));
+        language_file->entries[i].text.Fix(language_file, sizeof(((LangState*)0)->buf));
+#endif
+>>>
+
+@@@ include/game/recpath.h | PORT-ONLY (64-bit, plan B3): a 'PPth' path file is fixed up in place, so a path's key slot stays 4 bytes on a 64-bit PC: an in-file offset becomes a self-relative FileRel slot (shim/include/port_fileslot.h); the original struct stays for the 32-bit build
+<<<
+// A named path (0x18).
+struct RecPath {
+    char name[0x10];  // offset 0x0
+    s32 count;        // offset 0x10
+    PathKey* keys;    // offset 0x14
+};
+===
+// A named path (0x18).
+#include "port_fileslot.h"
+#ifndef PORT_FILE_SLOTS
+struct RecPath {
+    char name[0x10];  // offset 0x0
+    s32 count;        // offset 0x10
+    PathKey* keys;    // offset 0x14
+};
+#else
+struct RecPath {
+    char name[0x10];         // offset 0x0
+    s32 count;               // offset 0x10
+    FileRel<PathKey> keys;   // offset 0x14
+};
+static_assert(sizeof(RecPath) == 0x18, "RecPath is the file's 0x18-byte record");
+#endif
+>>>
+
+@@@ path.cpp | PORT-ONLY (64-bit, plan B3): the path's key offset is fixed through its 4-byte file slot (recpath.h); the original stays for the 32-bit build
+<<<
+            p->keys = (PathKey*)((u8*)f + (u32)p->keys);
+===
+#ifndef PORT_FILE_SLOTS
+            p->keys = (PathKey*)((u8*)f + (u32)p->keys);
+#else
+            p->keys.Fix(f, 0);
+#endif
+>>>
+
+@@@ heightfld.cpp | PORT-ONLY (64-bit, plan B3): the ground file (track height field) is fixed up in place, so its four offset slots stay 4 bytes on a 64-bit PC: self-relative FileRel slots (shim/include/port_fileslot.h); the original stays for the 32-bit build
+<<<
+struct GroundHeader {
+===
+#include "port_fileslot.h"
+struct GroundHeader {
+>>>
+
+@@@ heightfld.cpp | (same): the tiles slot
+<<<
+    GTile* tiles;    // offset 0x18
+===
+#ifndef PORT_FILE_SLOTS
+    GTile* tiles;    // offset 0x18
+#else
+    FileRel<GTile> tiles;  // offset 0x18
+#endif
+>>>
+
+@@@ heightfld.cpp | (same): the layers slot
+<<<
+    GLayer* layers;  // offset 0x20
+===
+#ifndef PORT_FILE_SLOTS
+    GLayer* layers;  // offset 0x20
+#else
+    FileRel<GLayer> layers;  // offset 0x20
+#endif
+>>>
+
+@@@ heightfld.cpp | (same): the items slot
+<<<
+    GItem* items;    // offset 0x28
+===
+#ifndef PORT_FILE_SLOTS
+    GItem* items;    // offset 0x28
+#else
+    FileRel<GItem> items;  // offset 0x28
+#endif
+>>>
+
+@@@ heightfld.cpp | (same): the runs slot
+<<<
+    u8* runs;        // offset 0x30
+===
+#ifndef PORT_FILE_SLOTS
+    u8* runs;        // offset 0x30
+#else
+    FileRel<u8> runs;  // offset 0x30
+#endif
+>>>
+
+@@@ heightfld.cpp | (same): the offsets are fixed through the slots
+<<<
+    g->tiles = (GTile*)((u8*)g + (u32)g->tiles);
+    g->layers = (GLayer*)((u8*)g + (u32)g->layers);
+    g->items = (GItem*)((u8*)g + (u32)g->items);
+    g->runs = (u8*)g + (u32)g->runs;
+===
+#ifndef PORT_FILE_SLOTS
+    g->tiles = (GTile*)((u8*)g + (u32)g->tiles);
+    g->layers = (GLayer*)((u8*)g + (u32)g->layers);
+    g->items = (GItem*)((u8*)g + (u32)g->items);
+    g->runs = (u8*)g + (u32)g->runs;
+#else
+    g->tiles.Fix(g, 0);
+    g->layers.Fix(g, 0);
+    g->items.Fix(g, 0);
+    g->runs.Fix(g, 0);
+#endif
+>>>
+
+@@@ gxcanvas.cpp | PORT-ONLY (64-bit, plan B3): a 'STMP' stamp is fixed up in place, so its row table and run slots stay 4 bytes on a 64-bit PC: self-relative FileRel slots (shim/include/port_fileslot.h); the original stays for the 32-bit build
+<<<
+struct gxStamp {
+===
+#include "port_fileslot.h"
+struct gxStamp {
+>>>
+
+@@@ gxcanvas.cpp | (same): the two slots
+<<<
+    u8** rows;        // offset 0x814
+    u8* runs;         // offset 0x818
+};
+===
+#ifndef PORT_FILE_SLOTS
+    u8** rows;        // offset 0x814
+    u8* runs;         // offset 0x818
+#else
+    FileRel<FileRel<u8> > rows;  // offset 0x814
+    FileRel<u8> runs;            // offset 0x818
+#endif
+};
+>>>
+
+@@@ gxcanvas.cpp | (same): the row offsets are fixed through the slots
+<<<
+            u8** rows = (u8**)(st + 1);
+            st->rows = rows;
+            st->runs = (u8*)rows + st->h * st->frames * 4;
+            for (int i = 0; i < st->h * st->frames; i++) {
+                SwapWord(&st->rows[i]);
+                st->rows[i] += (u32)st->runs;
+            }
+===
+#ifndef PORT_FILE_SLOTS
+            u8** rows = (u8**)(st + 1);
+            st->rows = rows;
+            st->runs = (u8*)rows + st->h * st->frames * 4;
+            for (int i = 0; i < st->h * st->frames; i++) {
+                SwapWord(&st->rows[i]);
+                st->rows[i] += (u32)st->runs;
+            }
+#else
+            FileRel<u8>* rows = (FileRel<u8>*)(st + 1);
+            st->rows = rows;
+            st->runs = (u8*)rows + st->h * st->frames * 4;
+            for (int i = 0; i < st->h * st->frames; i++) {
+                SwapWord(&st->rows[i]);
+                // A row offset of 0 is the first run, not null, so Set from the runs, not Fix.
+                u32 off = st->rows[i].v;
+                st->rows[i].Set(st->runs.Get() + off);
+            }
+#endif
+>>>

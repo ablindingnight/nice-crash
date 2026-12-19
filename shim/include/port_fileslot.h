@@ -80,7 +80,7 @@ struct FileRel {
         int32_t d = (int32_t)(v << 1) >> 1;  // 31-bit signed distance
         return (T*)((uint8_t*)this + d);
     }
-    // Point a fixed slot at another place in the same file (or null).
+    // Point a slot at another place in the same file, or in game memory within 1 GB of the slot (or null).
     void Set(T* p) {
         if (!p) { v = 0; return; }
         intptr_t d = (intptr_t)p - (intptr_t)this;
