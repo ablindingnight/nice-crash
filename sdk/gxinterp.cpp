@@ -418,7 +418,8 @@ size_t gxi_interpret(const u8* p, size_t n) {
     if (meter && QueryThreadCycleTime(GetCurrentThread(), &c1)) g_gxCycles += c1 - c0;
     return used;
 }
-void gxi_job_done() { gxr_end_batch(); }
+void gxr_job_done();  // sdk/gxrender.cpp
+void gxi_job_done() { gxr_job_done(); }
 
 void gxi_flush() {
     if (rt_on()) {

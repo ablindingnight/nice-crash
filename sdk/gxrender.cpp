@@ -249,7 +249,9 @@ struct EfbCopy {
     int pending = 0;  // GPU copies whose RAM image is still being read back (see ResolveCopies)
     int tw = 0, th = 0;  // host texture size
     int frame = -1;  // display frame the RAM was last found unchanged
+    u32 serial = 0;  // copies made into it
 };
+u32 g_bindTok[4];  // what the last texture bind bound: kind, GL texture, content (checksum or copy serial), sampling
 std::unordered_map<u32, EfbCopy> g_efbCopies;
 
 // Bits per texel of each copy format (BP 0x52 "real format"; colour and Z names share the numbers).
@@ -388,6 +390,7 @@ bool BindEfbCopy(u32 addr, const u8* src) {
     }
     it->second.frame = g_frameNo;
     glBindTexture(GL_TEXTURE_2D, it->second.id);
+    g_bindTok[0] = 2, g_bindTok[1] = it->second.id, g_bindTok[2] = it->second.serial, g_bindTok[3] = g_gx.bp[0];
     return true;
 }
 
@@ -438,6 +441,7 @@ bool BindTexMap(int m) {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrapM[mode0 & 3]);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrapM[(mode0 >> 2) & 3]);
         GLint f = (mode0 >> 4) & 1 ? GL_LINEAR : GL_NEAREST;
+        g_bindTok[3] = mode0 & 0x1F;
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, f);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, f);
         return true;
@@ -573,6 +577,7 @@ bool BindTexMap(int m) {
     glBindTexture(GL_TEXTURE_2D, t.id);
     u32 params = (mode0 & 0x1F) | (u32)host_tex_filter() << 8 | (u32)t.replaced << 16 | (u32)t.mips << 17 |
                  (u32)wantMips << 18;
+    g_bindTok[0] = 1, g_bindTok[1] = t.id, g_bindTok[2] = t.sum, g_bindTok[3] = params;
     if (params == t.params) return true;
     t.params = params;
     static const GLint wrap[4] = {GL_CLAMP_TO_EDGE, GL_REPEAT, GL_MIRRORED_REPEAT, GL_REPEAT};
@@ -904,7 +909,9 @@ int gxr_vertex_size(int vat) {
     return size;
 }
 
+namespace reuse { extern bool g_cap; void Replay(); }
 void gxr_tlut_load(u32 bp64, u32 bp65) {
+    if (reuse::g_cap) reuse::Replay();  // the held draws take the palettes as they are now
     const u8* src = Phys((bp64 & 0xFFFFFF) << 5);
     u32 dst = (bp65 & 0x3FF) << 9, n = (bp65 & 0x7FFC00) >> 5;
     if (dst + n <= sizeof(g_tmem) && PhysOk("palette", (bp64 & 0xFFFFFF) << 5, n)) memcpy(g_tmem + dst, src, n);
@@ -1319,6 +1326,208 @@ void gxr_gpu_mark(const char* label) {
     gputime::MarkAt(label);
 }
 
+// ---- A pass drawn again unchanged ----
+// Each race frame starts with a top-down picture of the ground's light map: two 512x512 quads drawn into the corner of
+// the EFB and copied to a texture (game/swlmap.cpp RenderSwlMap). Its inputs change only when the ground does, so it is
+// the same picture frame after frame, but at the window's resolution it costs an integrated GPU some 2 ms a frame.
+// So the draws between a display copy and a texture copy that follows within a few draws are recorded instead of
+// drawn, together with everything their pixels depend on: the batches' computed vertices and indices, the BP, TEV and
+// XF registers at each state set-up, what each texture map holds (GL texture and content checksum), the EFB's cleared
+// contents they start on and the copy's registers. When all of that is byte for byte what the last copy to the same
+// address was made from, the copy texture and its RAM image already hold the result: the draws and the copy are left
+// out and only the copy's clear is done. Otherwise the recorded draws are drawn now, as if they had never been held.
+// The draws must stay inside the copied rectangle (their scissor), which the clear then wipes whole.
+// CPU vertex path only. NICECRASH_NOPASSREUSE=1: off. NICECRASH_PASSREUSELOG=1: counts every 600 frames.
+// NICECRASH_PASSREUSECHECK=1: a pass that would be reused is drawn and copied anyway, and the new copy texture is
+// compared with the old one, pixel by pixel.
+static bool GpuTL();
+namespace reuse {
+struct Rect {
+    int x0, y0, x1, y1;  // GL window pixels
+    bool operator==(const Rect& o) const { return x0 == o.x0 && y0 == o.y0 && x1 == o.x1 && y1 == o.y1; }
+};
+inline bool Inside(const Rect& a, const Rect& b) { return a.x0 >= b.x0 && a.y0 >= b.y0 && a.x1 <= b.x1 && a.y1 <= b.y1; }
+const bool g_off = getenv("NICECRASH_NOPASSREUSE") != nullptr;
+const bool g_log = getenv("NICECRASH_PASSREUSELOG") != nullptr;
+const bool g_check = getenv("NICECRASH_PASSREUSECHECK") != nullptr;
+std::vector<u8> g_checkOld;
+u32 g_checkDst;
+unsigned long long g_checkSame, g_checkDiff;
+std::vector<u8> TexPixels(const EfbCopy& c) {
+    std::vector<u8> px((size_t)c.tw * c.th * 4);
+    glBindTexture(GL_TEXTURE_2D, c.id);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+    return px;
+}
+// After a copy: was the texture a reuse would have kept the same as the one just made?
+void Check(u32 dst) {
+    if (g_checkOld.empty() || dst != g_checkDst) return;
+    auto c = g_efbCopies.find(dst);
+    if (c != g_efbCopies.end()) {
+        const std::vector<u8> now = TexPixels(c->second);
+        size_t bad = 0;
+        if (now.size() != g_checkOld.size()) bad = now.size() / 4;
+        else
+            for (size_t i = 0; i < now.size(); i += 4) bad += memcmp(&now[i], &g_checkOld[i], 4) != 0;
+        (bad ? g_checkDiff : g_checkSame)++;
+        if (bad && g_checkDiff <= 10) fprintf(stderr, "[passreuse] frame %d: copy %08x drawn again differs in %zu pixels\n", g_frameNo, dst, bad);
+        if ((g_checkSame + g_checkDiff) % 300 == 0)
+            fprintf(stderr, "[passreuse] frame %d: %llu reusable copies drawn again came out the same, %llu different\n", g_frameNo, g_checkSame, g_checkDiff);
+    }
+    g_checkOld.clear();
+    gxr_state_dirty();
+}
+const size_t kMaxRec = 8;
+struct Rec {
+    int prim, vat, count;
+    std::vector<u8> data;
+    GXRegs gx;
+};
+std::vector<Rec> g_recs;
+size_t g_nRec;
+bool g_cap;     // recording: draws are not drawn
+bool g_replay;  // drawing the recorded draws
+bool g_bad;     // this recording cannot stand for its pixels
+bool g_inCopy, g_first, g_likely;
+bool g_indexed;  // a recorded draw reads vertex arrays from the game's memory
+unsigned g_nDraws;  // since the display copy
+std::vector<u8> g_sig;  // everything the recorded draws' pixels depend on
+Rect g_drawn;           // their scissors, joined
+Rect g_cleared;         // what the last display copy cleared
+u32 g_stray = 1;        // bumped when something is drawn or cleared outside g_cleared
+struct {
+    bool known;
+    u32 stray, v[3];
+    Rect r;
+} g_lastClear;  // the last texture copy's clear that reached outside g_cleared
+std::unordered_map<u32, std::vector<u8>> g_made;  // by copy address: what its texture was made from
+unsigned g_nHit, g_nMiss, g_why[6];
+
+inline void Sig(const void* p, size_t n) { g_sig.insert(g_sig.end(), (const u8*)p, (const u8*)p + n); }
+Rect ScissorRect(int ww, int wh) {  // as ApplyScissor sets it, clipped to the window
+    u32 tl = g_gx.bp[0x20], br = g_gx.bp[0x21];
+    int x0 = (int)((tl >> 12) & 0x7FF) - 342, y0 = (int)(tl & 0x7FF) - 342;
+    int x1 = (int)((br >> 12) & 0x7FF) - 342 + 1, y1 = (int)(br & 0x7FF) - 342 + 1;
+    if (!(x1 > x0 && y1 > y0)) return {0, 0, ww, wh};
+    Rect r{x0 * ww / 640, (480 - y1) * wh / 480, 0, 0};
+    r.x1 = r.x0 + (x1 - x0) * ww / 640;
+    r.y1 = r.y0 + (y1 - y0) * wh / 480;
+    if (r.x0 < 0) r.x0 = 0;
+    if (r.y0 < 0) r.y0 = 0;
+    if (r.x1 > ww) r.x1 = ww;
+    if (r.y1 > wh) r.y1 = wh;
+    return r;
+}
+// A batch's state has been set up.
+void State(int ww, int wh) {
+    const Rect r = ScissorRect(ww, wh);
+    if (!g_cap) {
+        if (!Inside(r, g_cleared)) g_stray++;
+        return;
+    }
+    if (r.x0 < g_drawn.x0) g_drawn.x0 = r.x0;
+    if (r.y0 < g_drawn.y0) g_drawn.y0 = r.y0;
+    if (r.x1 > g_drawn.x1) g_drawn.x1 = r.x1;
+    if (r.y1 > g_drawn.y1) g_drawn.y1 = r.y1;
+    Sig(g_gx.bp, sizeof g_gx.bp);
+    Sig(g_gx.tevReg, sizeof g_gx.tevReg);
+    Sig(g_gx.tevKonst, sizeof g_gx.tevKonst);
+    Sig(g_gx.xf + 0x1000, 0x100 * 4);
+}
+void Replay();
+void Record(int prim, int vat, int count, const u8* data) {
+    const size_t bytes = (size_t)count * gxr_vertex_size(vat);
+    if (g_nRec >= kMaxRec || bytes > 65536) {
+        Replay();
+        return;
+    }
+    if (g_recs.size() <= g_nRec) g_recs.resize(g_nRec + 1);
+    Rec& r = g_recs[g_nRec++];
+    r.prim = prim, r.vat = vat, r.count = count;
+    r.data.assign(data, data + bytes);
+    r.gx = g_gx;
+    const u32 lo = g_gx.cp[0x50], hi = g_gx.cp[0x60];
+    if ((lo & 0x15400) || (hi & 0xAAAA)) g_indexed = true;  // an attribute by index (types 2 and 3)
+}
+// A clear has been done.
+void Cleared(bool toXfb, const Rect& r, u32 ar, u32 gb, u32 z, int ww, int wh) {
+    if (!toXfb) {
+        if (Inside(r, g_cleared)) return;  // the next display copy clears it again
+        g_stray++;
+        g_lastClear.known = true;
+        g_lastClear.stray = g_stray;
+        g_lastClear.v[0] = ar, g_lastClear.v[1] = gb, g_lastClear.v[2] = z;
+        g_lastClear.r = r;
+        return;
+    }
+    if (!(r == g_cleared)) g_stray++;
+    g_cleared = r;
+    g_first = true;
+    g_nDraws = 0;
+    if (g_off || !g_likely || GpuTL()) return;
+    g_cap = true;
+    g_bad = g_indexed = false;
+    g_nRec = 0;
+    g_sig.clear();
+    g_drawn = {ww, wh, 0, 0};
+    const u32 head[9] = {(u32)ww, (u32)wh, (u32)r.x0, (u32)r.y0, (u32)r.x1, (u32)r.y1, ar, gb, z};
+    Sig(head, sizeof head);
+}
+// A copy is about to be made of rectangle r. True: its texture already holds this picture.
+bool AtCopy(bool toXfb, bool clear, const Rect& r, int pw, int ph) {
+    const bool first = g_first;
+    g_first = false;
+    const u32 dst = (g_gx.bp[0x4B] & 0xFFFFFF) << 5;
+    if (!g_cap) {
+        if (first) g_likely = !toXfb && clear && g_nDraws && g_nDraws <= kMaxRec;
+        if (!toXfb) g_made.erase(dst);
+        return false;
+    }
+    if (first) g_likely = !toXfb && clear;  // else the next frame is not held
+    int why = 0;
+    if (toXfb || !clear || (g_gx.bp[0x43] & 7) == 3 || g_bad || !g_nRec) why = 1;
+    else if (!Inside(g_drawn, r)) why = 2;
+    else if (!Inside(r, g_cleared)) {  // part of it starts on what the last texture copy's clear left
+        if (g_lastClear.known && g_lastClear.stray == g_stray && g_lastClear.r == r) Sig(g_lastClear.v, sizeof g_lastClear.v);
+        else why = 3;
+    }
+    Sig(g_gx.bp + 0x40, 0x20 * 4);
+    if (!why) {
+        auto m = g_made.find(dst);
+        auto c = g_efbCopies.find(dst);
+        if (m == g_made.end() || m->second != g_sig) why = 4;
+        else if (c == g_efbCopies.end() || !c->second.id || c->second.tw != pw || c->second.th != ph) why = 5;
+        else if (!c->second.pending &&
+                 !(HostOk(Phys(dst), c->second.bytes) && Checksum(Phys(dst), c->second.bytes) == c->second.ramSum))
+            why = 5;  // the game wrote over the copy's RAM image
+        else if (g_check) {  // draw it anyway and compare (Check)
+            g_checkOld = TexPixels(c->second);
+            g_checkDst = dst;
+            why = 4;
+        } else c->second.frame = g_frameNo;
+    }
+    g_why[why]++;
+    if (g_log && g_frameNo % 600 == 0) {
+        fprintf(stderr, "[passreuse] frame %d: %u passes reused, %u drawn (not a held copy %u, outside the copy %u, start unknown %u, changed %u, texture %u)\n",
+                g_frameNo, g_why[0], g_nMiss, g_why[1], g_why[2], g_why[3], g_why[4], g_why[5]);
+    }
+    if (!why) {
+        g_cap = false;
+        g_nRec = 0;
+        g_nHit++;
+        return true;
+    }
+    g_nMiss++;
+    Replay();
+    if (!toXfb) {
+        if (why >= 4) g_made[dst].swap(g_sig);
+        else g_made.erase(dst);
+    }
+    return false;
+}
+}  // namespace reuse
+
 // ---- Repeated batches (CPU vertex path) ----
 // The game draws many models twice in a row with only the alpha compare and the depth write changed in between
 // (SetAlphaPassState: the two passes of alpha-tested ground pieces and trees, ~900 a race frame). Those BP registers
@@ -1393,6 +1602,13 @@ void gxr_flush_batch() {
             g_nFlush++;
             rep::g_nRepeat++;
             rep::g_nRepeatV += (unsigned)rep::g_prev.nV;
+            if (reuse::g_cap) {  // recorded, not drawn
+                const u32 h[3] = {(u32)rep::g_prev.nV, (u32)rep::g_prev.nI, (u32)(rep::g_prev.stride << 8 | rep::g_prev.nTex)};
+                reuse::Sig(h, sizeof h);
+                reuse::Sig(gxt_ring_vertices() + rep::g_prev.vAt, rep::g_prev.nV * rep::g_prev.stride);
+                reuse::Sig(gxt_ring_indices() + rep::g_prev.iAt, rep::g_prev.nI * 4);
+                return;
+            }
             if (gputime::BatchMark()) return;
             SecTimer st(0);
             gxt_redraw_stream(GL_TRIANGLES, rep::g_prev.vAt, rep::g_prev.iAt, rep::g_prev.stride, (int)rep::g_prev.nV,
@@ -1427,6 +1643,14 @@ void gxr_flush_batch() {
     // NICECRASH_GPUTIME=2: a mark where the batches' label changes (blend, depth mode, alpha compare, TEV stages, part
     // of the frame); the segment that ends at a mark is that run's GPU time when the GPU is the limit.
     if (gputime::BatchMark()) g_batchIdx.n = 0;
+    if (reuse::g_cap) {  // recorded, not drawn
+        if (g_bGpu) reuse::g_bad = true;
+        const u32 h[3] = {(u32)g_batchN, (u32)g_batchIdx.n, (u32)(BvStride(g_bNTex) << 8 | g_bNTex)};
+        reuse::Sig(h, sizeof h);
+        reuse::Sig(g_batch.p, g_batchN * BvStride(g_bNTex));
+        reuse::Sig(g_batchIdx.p, g_batchIdx.n * 4);
+        g_batchIdx.n = 0;
+    }
     if (g_bGpu) DrawGpuBatch();
     else if (g_batchIdx.n) {
         SecTimer st(0);
@@ -1446,8 +1670,16 @@ void gxr_flush_batch() {
     g_batchIdx.n = 0;
 }
 
+// The end of a FIFO job: as gxr_end_batch, but recorded draws stay held when they can be drawn later just the same
+// (every attribute in the FIFO bytes that were recorded: arrays in the game's memory may be rewritten by then).
+void gxr_job_done() {
+    reuse::g_inCopy = reuse::g_cap && !reuse::g_indexed;
+    gxr_end_batch();
+    reuse::g_inCopy = false;
+}
 // Draws what is batched and releases the GL state (other code draws next: copies, presentation, the HOME menu).
 void gxr_end_batch() {
+    if (reuse::g_cap && !reuse::g_inCopy) reuse::Replay();  // other code draws next: the held draws first
     gxr_flush_batch();
     if (g_batchValid && g_bTev) gxt_end();
     gxt_arrays_reset();
@@ -1456,6 +1688,36 @@ void gxr_end_batch() {
 }
 
 static u32 g_drawsSinceCopy;  // draws since the last display copy (an empty copy is not shown, see gxr_copy)
+
+// The recording ends and its draws are drawn after all, each with the registers it came with.
+void reuse::Replay() {
+    if (!g_cap) return;
+    gxr_flush_batch();  // the last recorded batch: its vertices are dropped
+    g_cap = false;
+    if (!g_nRec) return;
+    g_replay = true;
+    static GXRegs keep;
+    keep = g_gx;
+    const u32 draws = g_drawsSinceCopy;
+    auto changed = [] {
+        if (!++g_cpVer) g_cpVer = 1;
+        if (!++g_xfVer) g_xfVer = 1;
+        if (!++g_xfSetVer) g_xfSetVer = 1;
+        g_reuse++;
+        gxr_state_dirty();
+    };
+    for (size_t i = 0; i < g_nRec; i++) {
+        g_gx = g_recs[i].gx;
+        changed();
+        gxr_draw(g_recs[i].prim, g_recs[i].vat, g_recs[i].count, g_recs[i].data.data());
+    }
+    gxr_end_batch();
+    g_gx = keep;
+    changed();
+    g_drawsSinceCopy = draws;
+    g_nRec = 0;
+    g_replay = false;
+}
 
 // Flash hunt (NICECRASH_FLASHDRAWS with NICECRASH_LUMLOG): [0] = the frame being drawn, [1] and [2] = the last two finished ones.
 static std::vector<std::string> g_drawLog[3];
@@ -1509,6 +1771,8 @@ static bool GpuTL() {
 
 void gxr_draw(int prim, int vat, int count, const u8* data) {
     if (!count) return;
+    if (!reuse::g_replay) reuse::g_nDraws++;
+    if (reuse::g_cap) reuse::Record(prim, vat, count, data);
     // NICECRASH_SKIPINVIS (debugging the green flashes): 1 = skip draws with colour writes off (PE_CMODE0 bit 3:
     // shadow volumes, depth-only geometry), 2 = skip additive/subtractive blends, 3 = both.
     static const int skipInvis = NC_ENV("NICECRASH_SKIPINVIS") ? atoi(NC_ENV("NICECRASH_SKIPINVIS")) : 0;
@@ -1674,7 +1938,7 @@ void gxr_draw(int prim, int vat, int count, const u8* data) {
     int nStages = ((g_gx.bp[0x00] >> 10) & 15) + 1, nTexGens = g_gx.bp[0x00] & 15;
     g_nDraw++;
     static const bool fullState = NC_ENV("NICECRASH_FULLSTATE") != nullptr;
-    struct Bound { u32 r[4]; bool known, ok; };
+    struct Bound { u32 r[4], tok[4]; bool known, ok; };
     static Bound bound[8];
     int curW, curH;
     sdk_vi_window_size(&curW, &curH);
@@ -1715,6 +1979,7 @@ void gxr_draw(int prim, int vat, int count, const u8* data) {
                 gxt_active_texture(m);
                 memcpy(b.r, r, sizeof r);
                 b.ok = BindTexMap(m);
+                memcpy(b.tok, g_bindTok, sizeof b.tok);
                 b.known = b.ok;
             }
             texOk[m] = b.ok;
@@ -1760,6 +2025,15 @@ void gxr_draw(int prim, int vat, int count, const u8* data) {
         g_stateDirty = g_glUnknown = false;
         g_batchValid = true;
         gputime::NoteLabel();
+        reuse::State(curW, curH);
+        if (reuse::g_cap) {
+            if (!g_bTev || !triKind) reuse::g_bad = true;
+            for (int m = 0; m < 8; m++)
+                if (tried[m]) {
+                    if (!texOk[m]) reuse::g_bad = true;
+                    reuse::Sig(bound[m].tok, sizeof bound[m].tok);
+                }
+        }
         ReadDrawRegs(g_drawRegs);
         if (g_stateCheck) {
             if (g_checkNow) {
@@ -2392,6 +2666,7 @@ bool GpuCopy(EfbCopy& c, u32 dst, int real, bool inten, int px0, int py0, int pw
     }
     gxt_copy_end();
     xfb_bind_efb(ww, wh);
+    c.serial++;
     c.bytes = (size_t)((tw + 7) & ~7) * ((th + 7) & ~7) * kCopyBpp[real] / 8;
     if (!c.pending && PhysOk("copy", dst, c.bytes)) c.ramSum = Checksum(Phys(dst), c.bytes);
     gxr_state_dirty();
@@ -2484,7 +2759,9 @@ void gxr_copy(u32 bp52) {
 static void CopyImpl(u32 bp52) {
     port_trace("copy", bp52, g_gx.bp[0x4B]);
     sdk_tl("r.endbatch", 0);
+    reuse::g_inCopy = true;
     gxr_end_batch();
+    reuse::g_inCopy = false;
     sdk_tl("r.endbatched", 0);
     bool toXfb = (bp52 >> 14) & 1, clear = (bp52 >> 11) & 1;
     if (toXfb && NC_ENV("NICECRASH_COPYLOG")) {
@@ -2502,13 +2779,15 @@ static void CopyImpl(u32 bp52) {
     if (px1 > ww) px1 = ww;
     if (py1 > wh) py1 = wh;
     int pw = px1 - px0, ph = py1 - py0;
+    const reuse::Rect copyRect = pw > 0 && ph > 0 ? reuse::Rect{px0, wh - py1, px1, wh - py0} : reuse::Rect{0, 0, ww, wh};
+    const bool reused = reuse::AtCopy(toXfb, clear, copyRect, pw, ph);  // or the held draws are drawn here
     static const bool noEfbCopy = NC_ENV("NICECRASH_NOEFBCOPY") != nullptr;
     // NICECRASH_RWNOCOPY=<width>[,<width>]: texture copies of these EFB widths are not made (the clear still is): bounds.
     static const char* rwNoCopy = NC_ENV("NICECRASH_RWNOCOPY");
     bool rwSkip = false;
     if (rwNoCopy && !toXfb)
         for (const char* q = rwNoCopy; q && *q; q = strchr(q, ',') ? strchr(q, ',') + 1 : nullptr) rwSkip = rwSkip || atoi(q) == ew;
-    if (!toXfb && !noEfbCopy && !rwSkip && xfb_active() && pw > 0 && ph > 0) {
+    if (!toXfb && !noEfbCopy && !rwSkip && !reused && xfb_active() && pw > 0 && ph > 0) {
         xfb_bind_efb(ww, wh);
         xfb_resolve((g_gx.bp[0x43] & 7) == 3);  // multisampled EFB (graphics.msaa) -> what the copy reads
         int tpf = (bp52 >> 3) & 15, real = (tpf >> 1) | ((tpf & 1) << 3);
@@ -2595,6 +2874,7 @@ static void CopyImpl(u32 bp52) {
             }
         }
         EfbCopy& c = g_efbCopies[dst];
+        c.serial++;
         if (!c.id) glGenTextures(1, &c.id);
         glBindTexture(GL_TEXTURE_2D, c.id);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -2620,6 +2900,7 @@ static void CopyImpl(u32 bp52) {
         }
         }  // CPU path
     }
+    if (!toXfb && reuse::g_check) reuse::Check((g_gx.bp[0x4B] & 0xFFFFFF) << 5);
     if (toXfb) {
         // NICECRASH_FRAMETIME=1: every 120 display frames, the game's CPU-held time per frame (work, not waiting) as
         // a histogram against the 60 fps (16.7 ms) and 30 fps (33.3 ms) budgets.
@@ -2746,6 +3027,7 @@ static void CopyImpl(u32 bp52) {
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         glDisable(GL_SCISSOR_TEST);
         gxr_state_dirty();  // masks and scissor changed under the batch state
+        reuse::Cleared(toXfb, copyRect, ar, gb, z, ww, wh);
     }
 }
 

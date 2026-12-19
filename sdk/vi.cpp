@@ -24,6 +24,7 @@ void sdk_tl_stall(double lateMs);      // sdk/renderthread.cpp (NICECRASH_STALLL
 #include <vector>
 #include "settings.h"
 #include "texpack.h"
+void gxr_job_done();  // sdk/gxrender.cpp
 extern "C" void port_trace(const char* what, unsigned a, unsigned b);  // runtime/trace.cpp (NICECRASH_TRACE)
 
 void sdk_cpu_release();
@@ -773,7 +774,8 @@ static void PresentPicture() {
         // The retrace can land in the middle of the game's frame: draw what is batched and release the game's GL
         // state (TEV program, logic op) so the presentation quad is drawn plainly; the next draw re-applies it all.
         // (Before this, every third race frame came out black: presented while a TEV program and logic op were live.)
-        gxr_end_batch();
+        // gxr_job_done: a held pass (sdk/gxrender.cpp, reuse) stays held, as the quad is not drawn into the EFB.
+        gxr_job_done();
         glDisable(GL_COLOR_LOGIC_OP);
         // Also face culling (the shadow volumes' passes turn it on, front faces clockwise: the quad below is
         // counter-clockwise, so a retrace right after a shadow pass culled it, a single black frame) and the texture
