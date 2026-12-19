@@ -166,8 +166,27 @@ u32 FogKey() {
 // 7 - c (never/always, less/gequal, equal/nequal, lequal/greater), so a program tests the pair's first function and
 // the aref uniform says whether to invert: the two passes of the game's alpha-tested models (lequal, then greater:
 // SetAlphaPassState) share one program instead of switching programs ~1800 times a race frame. ~0u: no compare.
-u32 AlphaKey() {
+// NICECRASH_RW=<word>,<word>...: measuring switches of the render-waste study (handoff/PORT_RENDER_WASTE_2026-12-19.md).
+// Most of them draw a wrong picture: they bound what a part of the frame costs.
+}  // namespace
+bool rw_flag(const char* name) {
+    static const char* e = getenv("NICECRASH_RW");
+    if (!e) return false;
+    const size_t n = strlen(name);
+    for (const char* p = e; (p = strstr(p, name)) != nullptr; p += n)
+        if ((p == e || p[-1] == ',') && (p[n] == 0 || p[n] == ',')) return true;
+    return false;
+}
+namespace {
+// The alpha compare register as drawn. noac: the game's default compare (alpha > 0) is not tested (a bound).
+u32 EffAcmp() {
     u32 acmp = g_gx.bp[0xF3];
+    static const bool noac = rw_flag("noac");
+    if (noac && ((acmp >> 16) & 0xFF) == (4 | 0 << 3 | 1 << 6) && (acmp & 0xFF) == 0) acmp |= 0x3F0000, acmp &= ~0xC00000u;
+    return acmp;
+}
+u32 AlphaKey() {
+    u32 acmp = EffAcmp();
     int comp0 = (acmp >> 16) & 7, comp1 = (acmp >> 19) & 7, logic = (acmp >> 22) & 3;
     if (comp0 == 7 && comp1 == 7 && logic == 0) return ~0u;
     auto base = [](int c) { return c < 4 ? c : 7 - c; };
@@ -407,7 +426,7 @@ std::string BuildFS(int nStages, const bool texOk[8]) {
     }
     s += std::string("  vec4 outc = clamp(vec4(") + kReg[lastC] + ".rgb, " + kReg[lastA] + ".a), 0.0, 1.0);\n";
     // Alpha compare (BP 0xF3): two comparisons combined by a logic op; refs are 8-bit.
-    u32 acmp = g_gx.bp[0xF3];
+    u32 acmp = EffAcmp();
     int comp0 = (acmp >> 16) & 7, comp1 = (acmp >> 19) & 7, logic = (acmp >> 22) & 3;
     // Each compare is its pair's first function (AlphaKey), inverted by aref.z / aref.w.
     static const char* kCmp[4] = {"false", "(a8 < aref.x)", "(a8 == aref.x)", "(a8 <= aref.x)"};

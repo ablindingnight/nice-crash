@@ -381,6 +381,7 @@ bool BindEfbCopy(u32 addr, const u8* src) {
     if (it == g_efbCopies.end()) return false;
     if (!it->second.pending && it->second.frame != g_frameNo &&
         Checksum(src, it->second.bytes) != it->second.ramSum) {  // RAM rewritten
+        if (NC_ENV("NICECRASH_COPYLOG")) fprintf(stderr, "[copy] %08x dropped: its RAM changed (frame %d)\n", addr, g_frameNo);
         glDeleteTextures(1, &it->second.id);
         g_efbCopies.erase(it);
         return false;
@@ -1138,6 +1139,7 @@ static bool SameDrawRegs() {
 // NICECRASH_GPUTIME=1: GPU timestamps at the EFB copies and the presentation; every 300 display copies, the GPU time
 // between consecutive marks (the time from one to the next on the GPU's clock, so idle gaps count when the GPU waits
 // for commands), per display copy.
+bool rw_flag(const char* name);  // sdk/gxtev.cpp (NICECRASH_RW)
 namespace gputime {
 const bool g_on = getenv("NICECRASH_GPUTIME") != nullptr;
 typedef void(APIENTRY* GenQ_t)(GLsizei, GLuint*);
@@ -1152,6 +1154,7 @@ struct Mark { GLuint q; std::string label; };
 std::vector<Mark> g_pending;  // in issue order
 std::vector<GLuint> g_free;
 std::string g_lastLabel;
+char g_after[24] = "disp";  // the last copy (per-batch labels)
 unsigned long long g_lastT;
 std::unordered_map<std::string, std::pair<double, unsigned>> g_sum;  // "from -> to": ms, count
 unsigned g_frames;
@@ -1164,7 +1167,7 @@ void Collect() {
         unsigned long long t = 0;
         getQu64(g_pending[done].q, 0x8866 /* GL_QUERY_RESULT */, &t);
         if (g_lastT) {
-            static const bool perBatch = getenv("NICECRASH_GPUTIME")[0] == '2';
+            static const bool perBatch = getenv("NICECRASH_GPUTIME")[0] >= '2';
             auto& e = g_sum[perBatch ? g_pending[done].label : g_lastLabel + " -> " + g_pending[done].label];
             e.first += (t - g_lastT) / 1e6;
             e.second++;
@@ -1206,23 +1209,115 @@ void FrameDone() {
     }
     std::sort(rows.rbegin(), rows.rend());
     fprintf(stderr, "[gputime] per display copy: %.2f ms in all\n", total);
-    static const int nRows = getenv("NICECRASH_GPUTIME")[0] == '2' ? 40 : 14;
+    static const int nRows = getenv("NICECRASH_GPUTIME")[0] >= '2' ? 90 : 14;
     for (size_t i = 0; i < rows.size() && (int)i < nRows; i++) fprintf(stderr, "[gputime]   %6.2f ms  %s\n", rows[i].first, rows[i].second.c_str());
     g_sum.clear();
     g_frames = 0;
 }
-void BatchMark() {
-    static const bool perBatch = g_on && getenv("NICECRASH_GPUTIME")[0] == '2';
-    if (!perBatch) return;
-    char b[96];
+// One mark per run of batches with the same label (a mark per batch slowed the frame from 22 to 30 ms on the UHD 620).
+// It is issued when the label changes, so it closes the run before it. The two alpha passes of a model count as one
+// label ("2pass"): pass 0 is alpha compare LEQUAL with depth writes off, pass 1 the batch after it.
+std::string g_runLabel;
+bool g_prevPass0;
+void RunEnd() {
+    if (!g_runLabel.empty()) MarkAt(g_runLabel);
+    g_runLabel.clear();
+}
+// The label of the batch being collected, taken when its state is set up (at the flush the registers are already the
+// next batch's): NoteLabel. BatchMark, at the flush, returns true when the batch is to be skipped:
+// NICECRASH_RWSKIP=<text>[;<text>...] drops every batch whose label contains one of the texts (what a part of the frame
+// is, by what disappears, and what it costs).
+char g_label[112];
+u32 g_logBp[8], g_logReg[8], g_logKon[8], g_logImg[2][3];
+bool LabelsOn() {
+    static const bool on = (g_on && getenv("NICECRASH_GPUTIME")[0] >= '2') || getenv("NICECRASH_RWSKIP") || getenv("NICECRASH_RWLOG");
+    return on;
+}
+void NoteLabel() {
+    if (!LabelsOn()) return;
+    char* b = g_label;
+    const size_t bn = sizeof g_label;
     u32 o = g_gx.bp[0x28];
     int m = o & 7;
-    snprintf(b, sizeof b, "batch img %06x blend %06x z %02x", (o >> 6) & 1 ? g_gx.bp[(m < 4 ? 0x94 : 0xB4) + (m & 3)] & 0xFFFFFF : 0,
-             g_gx.bp[0x41] & 0xFFFFFF, g_gx.bp[0x40] & 0x1F);
-    MarkAt(b);
+    u32 ac = g_gx.bp[0xF3];
+    static const bool byImg = g_on && getenv("NICECRASH_GPUTIME")[0] == '3';
+    const int sy0 = (int)(g_gx.bp[0x20] & 0x7FF) - 342, sy1 = (int)(g_gx.bp[0x21] & 0x7FF) - 342 + 1;
+    const bool pass0 = ((ac >> 16) & 7) == 3 && !((g_gx.bp[0x40] >> 4) & 1);
+    if (pass0 || g_prevPass0)
+        snprintf(b, bn, "after %s %s batch 2pass blend %06x st %d", g_after, sy1 - sy0 >= 400 ? "full" : "part",
+                 g_gx.bp[0x41] & 0xFFFFFF, (int)((g_gx.bp[0x00] >> 10) & 15) + 1);
+    else
+        snprintf(b, bn, "after %s %s batch img %06x blend %06x z %02x ac %d%d st %d", g_after, sy1 - sy0 >= 400 ? "full" : "part",
+                 byImg && ((o >> 6) & 1) ? g_gx.bp[(m < 4 ? 0x94 : 0xB4) + (m & 3)] & 0xFFFFFF : 0, g_gx.bp[0x41] & 0xFFFFFF,
+                 g_gx.bp[0x40] & 0x1F, (int)((ac >> 16) & 7), (int)((ac >> 19) & 7), (int)((g_gx.bp[0x00] >> 10) & 15) + 1);
+    g_prevPass0 = pass0;
+    if (getenv("NICECRASH_RWLOG")) {  // the registers NICECRASH_RWLOG prints, as this batch has them
+        static const u8 regs[8] = {0xC0, 0xC1, 0xC2, 0xC3, 0x28, 0xF6, 0xF7, 0xF3};
+        for (int i = 0; i < 8; i++) g_logBp[i] = g_gx.bp[regs[i]] & 0xFFFFFF;
+        memcpy(g_logReg, g_gx.tevReg, sizeof g_logReg);
+        memcpy(g_logKon, g_gx.tevKonst, sizeof g_logKon);
+        for (int t = 0; t < 2; t++) {
+            int tm = (g_gx.bp[0x28] >> (t * 12)) & 7;
+            g_logImg[t][0] = g_gx.bp[(tm < 4 ? 0x88 : 0xA8) + (tm & 3)];
+            g_logImg[t][1] = g_gx.bp[(tm < 4 ? 0x94 : 0xB4) + (tm & 3)];
+            g_logImg[t][2] = (u32)tm;
+        }
+    }
+}
+bool BatchMark() {
+    if (!LabelsOn()) return false;
+    static const bool perBatch = g_on && getenv("NICECRASH_GPUTIME")[0] >= '2';
+    static const char* skip = getenv("NICECRASH_RWSKIP");
+    const char* b = g_label;
+    if (perBatch && g_runLabel != b) {
+        RunEnd();
+        g_runLabel = b;
+    }
+    // NICECRASH_RWLOG=<text>: what the batches with this label are (the first 16 from retrace 3000 on, then 1 in 4000).
+    static const char* logPat = getenv("NICECRASH_RWLOG");
+    if (logPat && strstr(b, logPat) && !g_bGpu && sdk_vi_retrace_count() >= 3000) {
+        static unsigned n;
+        if (n++ < 16 || n % 4000 == 0) {
+            const int stride = BvStride(g_bNTex);
+            float x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f;
+            int a0 = 255, a1 = 0;
+            for (size_t k = 0; k < g_batchN; k++) {
+                const BV* v = (const BV*)(g_batch.p + k * stride);
+                float w = v->pos[3] != 0 ? v->pos[3] : 1;
+                x0 = fminf(x0, v->pos[0] / w); x1 = fmaxf(x1, v->pos[0] / w);
+                y0 = fminf(y0, v->pos[1] / w); y1 = fmaxf(y1, v->pos[1] / w);
+                a0 = std::min(a0, (int)v->c0[3]); a1 = std::max(a1, (int)v->c0[3]);
+            }
+            fprintf(stderr, "[rwlog] retrace %u frame %d: %s: %zu vertices, %zu indices, x %.0f..%.0f y %.0f..%.0f, vertex alpha %d..%d\n",
+                    sdk_vi_retrace_count(), g_frameNo, b, g_batchN, g_batchIdx.n, x0, x1, y0, y1, a0, a1);
+            fprintf(stderr, "[rwlog]   tev c0 %06x a0 %06x c1 %06x a1 %06x order %06x ksel %06x %06x acmp %06x reg %08x %08x %08x %08x %08x %08x %08x %08x kon %08x %08x %08x %08x\n",
+                    g_logBp[0], g_logBp[1], g_logBp[2], g_logBp[3], g_logBp[4], g_logBp[5], g_logBp[6], g_logBp[7], g_logReg[0], g_logReg[1], g_logReg[2],
+                    g_logReg[3], g_logReg[4], g_logReg[5], g_logReg[6], g_logReg[7], g_logKon[0], g_logKon[1], g_logKon[2], g_logKon[3]);
+            for (int t = 0; t < 2; t++)
+                fprintf(stderr, "[rwlog]   stage %d texmap %u: %ux%u fmt %u at %08x\n", t, g_logImg[t][2], (g_logImg[t][0] & 0x3FF) + 1,
+                        ((g_logImg[t][0] >> 10) & 0x3FF) + 1, (g_logImg[t][0] >> 20) & 15, (g_logImg[t][1] & 0xFFFFFF) << 5);
+        }
+    }
+    if (skip) {
+        static std::vector<std::string> pats;
+        if (pats.empty())
+            for (const char* q = skip; *q;) {
+                const char* e = strchr(q, ';');
+                pats.emplace_back(q, e ? (size_t)(e - q) : strlen(q));
+                for (char& ch : pats.back())
+                    if (ch == '_') ch = ' ';  // an autorun.cmd ENV line cannot carry spaces
+                q = e ? e + 1 : q + strlen(q);
+            }
+        for (auto& pt : pats)
+            if (strstr(b, pt.c_str())) return true;
+    }
+    return false;
 }
 }  // namespace gputime
-void gxr_gpu_mark(const char* label) { gputime::MarkAt(label); }
+void gxr_gpu_mark(const char* label) {
+    gputime::RunEnd();
+    gputime::MarkAt(label);
+}
 
 // ---- Repeated batches (CPU vertex path) ----
 // The game draws many models twice in a row with only the alpha compare and the depth write changed in between
@@ -1298,10 +1393,10 @@ void gxr_flush_batch() {
             g_nFlush++;
             rep::g_nRepeat++;
             rep::g_nRepeatV += (unsigned)rep::g_prev.nV;
+            if (gputime::BatchMark()) return;
             SecTimer st(0);
             gxt_redraw_stream(GL_TRIANGLES, rep::g_prev.vAt, rep::g_prev.iAt, rep::g_prev.stride, (int)rep::g_prev.nV,
                               rep::g_prev.nTex, (int)rep::g_prev.nI);
-            gputime::BatchMark();
             return;
         }
         rep::TakePrefix(rep::g_matched);  // the batch ended part way: draw the matched part as a batch of its own
@@ -1329,15 +1424,15 @@ void gxr_flush_batch() {
     port_trace("draw", (unsigned)g_batchN, (unsigned)g_batchIdx.n);
     g_nFlush++;
     bool streamed = false;
+    // NICECRASH_GPUTIME=2: a mark where the batches' label changes (blend, depth mode, alpha compare, TEV stages, part
+    // of the frame); the segment that ends at a mark is that run's GPU time when the GPU is the limit.
+    if (gputime::BatchMark()) g_batchIdx.n = 0;
     if (g_bGpu) DrawGpuBatch();
     else if (g_batchIdx.n) {
         SecTimer st(0);
         gxt_draw_arrays(GL_TRIANGLES, g_batch.p, BvStride(g_bNTex), (int)g_batchN, g_bNTex, g_batchIdx.p, (int)g_batchIdx.n);
         streamed = gxt_last_stream(&rep::g_cur.vAt, &rep::g_cur.iAt);
     }
-    // NICECRASH_GPUTIME=2: a mark after each batch, named by its stage-0 texture, blend and depth mode (the segment
-    // that ends at it is mostly this batch's GPU time when the GPU is the limit).
-    gputime::BatchMark();
     // This batch is the one the next may repeat.
     std::swap(rep::g_prev, rep::g_cur);
     rep::g_prev.ok = rep::g_prev.ok && streamed && !rep::g_prev.d.empty();
@@ -1664,6 +1759,7 @@ void gxr_draw(int prim, int vat, int count, const u8* data) {
         g_bNTex = g_bTev ? (nTexGens < 8 ? nTexGens : 8) : g_bTexOn ? 1 : 0;
         g_stateDirty = g_glUnknown = false;
         g_batchValid = true;
+        gputime::NoteLabel();
         ReadDrawRegs(g_drawRegs);
         if (g_stateCheck) {
             if (g_checkNow) {
@@ -2370,12 +2466,18 @@ void gxr_copy(u32 bp52) {
                  (int)((sz >> 10) & 0x3FF) + 1, (bp52 >> 11) & 1 ? " clear" : "");
         what = b;
         gxr_end_batch();
+        gputime::RunEnd();
         gputime::MarkAt("draws before " + what);
     }
     CopyImpl(bp52);
     if (gputime::g_on) {
         gputime::MarkAt(what);
         if ((bp52 >> 14) & 1) gputime::FrameDone();
+    }
+    {
+        u32 sz2 = g_gx.bp[0x4A];
+        if ((bp52 >> 14) & 1) strcpy(gputime::g_after, "disp");
+        else snprintf(gputime::g_after, sizeof gputime::g_after, "c%dx%d", (int)(sz2 & 0x3FF) + 1, (int)((sz2 >> 10) & 0x3FF) + 1);
     }
     sdk_tl("r.copied", 0);
 }
@@ -2401,7 +2503,12 @@ static void CopyImpl(u32 bp52) {
     if (py1 > wh) py1 = wh;
     int pw = px1 - px0, ph = py1 - py0;
     static const bool noEfbCopy = NC_ENV("NICECRASH_NOEFBCOPY") != nullptr;
-    if (!toXfb && !noEfbCopy && xfb_active() && pw > 0 && ph > 0) {
+    // NICECRASH_RWNOCOPY=<width>[,<width>]: texture copies of these EFB widths are not made (the clear still is): bounds.
+    static const char* rwNoCopy = NC_ENV("NICECRASH_RWNOCOPY");
+    bool rwSkip = false;
+    if (rwNoCopy && !toXfb)
+        for (const char* q = rwNoCopy; q && *q; q = strchr(q, ',') ? strchr(q, ',') + 1 : nullptr) rwSkip = rwSkip || atoi(q) == ew;
+    if (!toXfb && !noEfbCopy && !rwSkip && xfb_active() && pw > 0 && ph > 0) {
         xfb_bind_efb(ww, wh);
         xfb_resolve((g_gx.bp[0x43] & 7) == 3);  // multisampled EFB (graphics.msaa) -> what the copy reads
         int tpf = (bp52 >> 3) & 15, real = (tpf >> 1) | ((tpf & 1) << 3);
@@ -2409,9 +2516,17 @@ static void CopyImpl(u32 bp52) {
         bool depth = (g_gx.bp[0x43] & 7) == 3;  // PE_CONTROL pixel format Z24: a depth copy
         u32 dst = (g_gx.bp[0x4B] & 0xFFFFFF) << 5;
         int gtw = half ? ew / 2 : ew, gth = half ? eh / 2 : eh;
+        // NICECRASH_RWNORAM=<width>[,<width>]: no RAM image for texture copies of these EFB widths (study switch).
+        static const char* rwNoRam = NC_ENV("NICECRASH_RWNORAM");
+        bool ramOff = false;
+        for (const char* q = rwNoRam; q && *q; q = strchr(q, ',') ? strchr(q, ',') + 1 : nullptr) ramOff = ramOff || atoi(q) == ew;
+        if (NC_ENV("NICECRASH_COPYLOG")) {
+            static int n2;
+            if (n2++ < 60) fprintf(stderr, "[copy] dst %08x real %d src %dx%d clear %d ram %d frame %d\n", dst, real, ew, eh, (int)clear, (int)(CopyRamWanted(clear) && !ramOff), g_frameNo);
+        }
         bool gpu = !depth && !NC_ENV("NICECRASH_COPYDUMP") &&
                    GpuCopy(g_efbCopies[dst], dst, real, inten, px0, py0, pw, ph, ww, wh, gtw, gth,
-                           gtw > 0 && gth > 0 && dst && CopyRamWanted(clear));
+                           gtw > 0 && gth > 0 && dst && CopyRamWanted(clear) && !ramOff);
         if (gpu) {
             if (NC_ENV("NICECRASH_COPYLOG") || g_frameNo == g_logFrame) {
                 static int n;
