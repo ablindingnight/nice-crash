@@ -19,6 +19,10 @@
 #include "sdk.h"
 #include "settings.h"
 
+void sdk_cpu_release();  // sdk/thread.cpp
+void sdk_cpu_acquire();
+bool sdk_cpu_held();
+
 namespace {
 
 std::wstring g_root;               // the music folder (no trailing slash)
@@ -64,6 +68,21 @@ std::wstring LongPath(const std::wstring& p) {
     full.resize(n);
     return full.compare(0, 2, L"\\\\") == 0 ? L"\\\\?\\UNC\\" + full.substr(2) : L"\\\\?\\" + full;
 }
+
+// While a file operation waits on the disk, the game runs (GitHub issue 8). The MP3 thread opens, seeks and reads
+// songs as a game thread, holding the one "CPU" (sdk/thread.cpp), so a slow or cold disk held the whole game: leaving
+// the SD Card menu while a song was being prepared froze it for seconds on an N100. On the Wii the SD card is read by
+// DMA while other threads run. Only host work happens meanwhile (the file and this file's own read-ahead table, which
+// only the MP3 thread uses); the game state stays untouched until the CPU is taken back.
+struct DiskWait {
+    const bool held = sdk_cpu_held();
+    DiskWait() {
+        if (held) sdk_cpu_release();
+    }
+    ~DiskWait() {
+        if (held) sdk_cpu_acquire();
+    }
+};
 
 // NICECRASH_VFSLOWMS=<ms> (testing): a slow, cold disk (an N100 under Proton or Batocera reading a song for the first
 // time). Opening a song and every read past what was already read take that much longer; each slow read brings in 1 MB
@@ -245,13 +264,17 @@ s32 VFFindFirst(const char* pattern, s32, void* fdp) {
     std::string dir = star == std::string::npos ? pat : pat.substr(0, star);
     std::wstring wdir = Resolve(dir.c_str());
     WIN32_FIND_DATAW w;
-    HANDLE h = FindFirstFileW(LongPath(wdir + L"\\*").c_str(), &w);
-    if (h == INVALID_HANDLE_VALUE) return -1;
-    while (!Wanted(w))
-        if (!FindNextFileW(h, &w)) {
-            FindClose(h);
-            return -1;
-        }
+    HANDLE h;
+    {
+        DiskWait io;
+        h = FindFirstFileW(LongPath(wdir + L"\\*").c_str(), &w);
+        if (h == INVALID_HANDLE_VALUE) return -1;
+        while (!Wanted(w))
+            if (!FindNextFileW(h, &w)) {
+                FindClose(h);
+                return -1;
+            }
+    }
     fd->h = h;
     g_findDir[h] = wdir;
     Fill(fd, w, wdir);
@@ -262,8 +285,12 @@ s32 VFFindNext(void* fdp) {
     FindData* fd = (FindData*)fdp;
     WIN32_FIND_DATAW w;
     auto dir = fd->h ? g_findDir.find(fd->h) : g_findDir.end();
-    bool more = dir != g_findDir.end() && FindNextFileW(fd->h, &w);
-    while (more && !Wanted(w)) more = FindNextFileW(fd->h, &w) != 0;
+    bool more;
+    {
+        DiskWait io;
+        more = dir != g_findDir.end() && FindNextFileW(fd->h, &w);
+        while (more && !Wanted(w)) more = FindNextFileW(fd->h, &w) != 0;
+    }
     if (!more) {
         if (fd->h) FindClose(fd->h);
         if (dir != g_findDir.end()) g_findDir.erase(dir);
@@ -277,16 +304,21 @@ s32 VFFindNext(void* fdp) {
 void* VFOpenFile(const char* path, const char* mode) {
     (void)mode;
     std::wstring p = Resolve(path);
-    FILE* f = _wfopen(LongPath(p).c_str(), L"rb");
-    if (f && SlowMs() > 0) {
-        Sleep(SlowMs());
-        g_readAhead[f] = 0;
+    FILE* f;
+    {
+        DiskWait io;
+        f = _wfopen(LongPath(p).c_str(), L"rb");
+        if (f && SlowMs() > 0) {
+            Sleep(SlowMs());
+            g_readAhead[f] = 0;
+        }
     }
     if (!f) sdk_log("VF: can't open %s", Utf8(p).c_str());
     else sdk_log("VF: playing %s", Utf8(p).c_str());  // one line per song started (custom soundtrack checks)
     return f;
 }
 s32 VFCloseFile(void* fp) {
+    DiskWait io;
     g_readAhead.erase((FILE*)fp);
     return fp ? fclose((FILE*)fp) : -1;
 }
@@ -295,6 +327,7 @@ s32 VFCloseFile(void* fp) {
 s32 VFGetFileInfo(void* fp, void* info) {
     if (!fp) return -1;
     FILE* f = (FILE*)fp;
+    DiskWait io;
     long cur = ftell(f);
     fseek(f, 0, SEEK_END);
     ((u32*)info)[0] = (u32)ftell(f);
@@ -302,9 +335,11 @@ s32 VFGetFileInfo(void* fp, void* info) {
     return 0;
 }
 s32 VFSeekFile(void* fp, s32 pos, s32 origin) {
+    DiskWait io;
     return fp && fseek((FILE*)fp, pos, origin == 1 ? SEEK_CUR : origin == 2 ? SEEK_END : SEEK_SET) == 0 ? 0 : -1;
 }
 s32 VFReadFile(void* buf, u32 size, u32 n, void* fp) {
+    DiskWait io;  // the buffer is the MP3 thread's own (sdmp3.cpp's gMp3Buffer): nothing else touches it meanwhile
     if (fp) SlowDisk((FILE*)fp, ftell((FILE*)fp) + (long)(size * n));
     return fp ? (s32)fread(buf, size, n, (FILE*)fp) : 0;
 }
