@@ -86,14 +86,13 @@ void words_update(const WordsState& w) {
     BumpLocaleVersion();
 }
 
-// The lesson pages whose picture shows the Wii Remote (tutcmd.val tu1_1-1 ... tu3_4-1): left out while their words are
-// the PC ones. T1_1_DESC2 keeps the game's words ("\2 - Gas | \1 - Brake", the button pictures follow the player's)
-// but its picture labels the Wii Remote's buttons.
+// T1_1_DESC2 keeps the game's words ("\2 - Gas | \1 - Brake": the button pictures follow the player's), so it needs
+// no PC words, but its picture labels the Wii Remote's buttons: it goes too.
 extern "C" int port_words_hide_picture(const char* desc) {
-    if (!desc) return 0;
-    if (*desc == '|') desc++;  // a text key in the lesson tables: "|Tutorial:T1_1_DESC1"
-    if (!g_table.load()) return 0;
-    return port_words(desc) != nullptr || !strcmp(desc, "Tutorial:T1_1_DESC2");
+    // Every lesson picture (overlays.res, tutcmd.val) is a photo of hands on the Wii Remote: with PC words on, none
+    // of them fits, also beside text that never names the remote ("Use your turbo ... and lean back").
+    (void)desc;
+    return g_table.load() != nullptr;
 }
 
 extern "C" const char* port_words(const char* key) {

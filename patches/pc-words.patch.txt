@@ -18,7 +18,7 @@ const char* LookupLocalizedString(const char* key) {
 #include "game/gart.h"
 extern "C" int port_words_hide_picture(const char* desc);  // sdk/words.cpp: 1 = leave this page's picture out
 >>>
-@@@ tutorial.cpp | PORT-ONLY: PC words: the page's overlay picture (tutcmd.val) only when it doesn't show the Wii Remote next to PC words
+@@@ tutorial.cpp | PORT-ONLY: PC words: no overlay picture (tutcmd.val: hands on the Wii Remote) while the lessons speak of the keyboard or a pad
 <<<
             page->lyt = 0;
             if (node->Has(buf)) {
