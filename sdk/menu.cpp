@@ -24,6 +24,7 @@
 #include "settings.h"
 #include "winraise.h"
 #include "audiodev.h"
+#include "bindings.h"
 
 void sdk_perf_start(double seconds);  // sdk/perf.cpp: the performance report
 void sdk_ax_set_device(const char* name);  // sdk/ax.cpp: switch the sound output now
@@ -341,7 +342,8 @@ float TextWrap(Font& f, const std::string& s, float x, float y, float w, Col c) 
 }
 
 // ---- rows ----
-enum Kind { kChoice, kSlider, kToggle, kAction, kWinSize, kInfo };  // kInfo: read-only (the Controllers list)
+enum Kind { kChoice, kSlider, kToggle, kAction, kWinSize, kInfo, kButtons };  // kInfo, kButtons: read-only (the Controllers
+// list; what each pad button does)
 enum Action { aNone, aResume, aResetAll, aOpenFolder, aQuitLauncher, aQuitGame, aMeasure, aTestSound };
 struct Choice {
     const char* value;
@@ -489,8 +491,10 @@ void BuildRows() {
     Tab controls{"Controls", {}};
     controls.rows.push_back({"Controllers", "", kInfo, "What the game sees, live. Player 1 also has the keyboard. "
                              "Plug in or switch on a pad and it shows here within a second.", {}});
+    controls.rows.push_back({"What each button does", "", kButtons, "Change them, or see a picture of the pad, in the launcher: "
+                             "Settings > Controls.", {}});
     controls.rows.push_back({"Back = Nice Crash menu", "controls.back_menu", kToggle,
-                             "On: the pad's Back button opens this menu (like holding Start) and no longer opens the Wii HOME menu. Off: Back opens the Wii HOME menu, as in the original.", {}});
+                             "On: Back opens this menu, like holding Start. Off: Back opens the Wii HOME menu (the original game's own menu); the launcher can give that to another button.", {}});
     controls.rows.push_back({"Steer with", "controls.steer_source", kChoice, "What turns the truck.",
                              {{"stick", "Stick", "The left stick and the keys steer."},
                               {"motion", "Tilt the pad", "Press L3 + R3 (both sticks in) to set how you hold the pad as level. PS4 pad or Switch 2 Pro (USB): tilt it like a wheel to steer, its front down or up to lean."}}});
@@ -890,6 +894,42 @@ void TestStep() {
         if (c == m.n) Run(m.c);
 }
 
+// What each pad button does, from the player's buttons (lib/bindings.h): one line per job, its buttons by name
+// (PlayStation names when player 1's pad is a PS4 pad). Short lines: the panel holds about eleven, and the menu's
+// font has no minus sign.
+std::vector<std::string> ButtonLines() {
+    const bool ps = sdk_pad_name(0).find("PS4") != std::string::npos;
+    auto name = [&](unsigned c) -> std::string {
+        struct N { unsigned c; const char *x, *p; };
+        static const N k[] = {{0x1000, "A", "Cross"}, {0x2000, "B", "Circle"}, {0x4000, "X", "Square"}, {0x8000, "Y", "Triangle"},
+                              {0x100, "LB", "L1"}, {0x200, "RB", "R1"}, {bind::PAD_LT, "LT", "L2"}, {bind::PAD_RT, "RT", "R2"},
+                              {0x40, "left stick click", "L3"}, {0x80, "right stick click", "R3"},
+                              {bind::PAD_START, "Start", "Options"}, {0x20, "Back", "Share"}};
+        for (const N& n : k)
+            if (n.c == c) return ps ? n.p : n.x;
+        return bind::WheelCode(c) ? "Wheel " + std::to_string(c - bind::WHEEL_FIRST + 1) : bind::NameOf(true, c);
+    };
+    const auto pad = bind::Load(true, [](const char* k) { return Settings_Get(k); });
+    const bool backMenu = Settings_GetInt("controls.back_menu") != 0;
+    struct J { int a; const char* what; };
+    static const J jobs[] = {{bind::GAS, "Accelerate (OK in menus)"}, {bind::BRAKE, "Brake (back in menus)"}, {bind::UP, "Turbo"},
+                             {bind::SPIN, "Air spin: hold in a jump, then steer"},
+                             {bind::PLUS, "Pause (a tap)"}, {bind::HOME, "Wii HOME menu"}, {bind::RA, "Wii Remote A"},
+                             {bind::RB, "Wii Remote B"}, {bind::MINUS, "Wii Remote minus"}};
+    std::vector<std::string> out;
+    for (const J& j : jobs) {
+        std::string b;
+        for (unsigned c : pad[j.a])
+            if (!(backMenu && c == 0x20)) b += (b.empty() ? "" : ", ") + name(c);
+        if (!b.empty()) out.push_back(b + ": " + j.what);
+    }
+    out.push_back("Left stick: steer, and lean in the air");
+    out.push_back("Right stick: lean in the air");
+    out.push_back("D-pad: menus; up is turbo too");
+    out.push_back(std::string("Hold ") + name(bind::PAD_START) + (backMenu ? ", or press " + name(0x20) : std::string()) + ": this menu");
+    return out;
+}
+
 // ---- drawing ----
 void DrawValue(Row& r, float x, float y, float w, float h, bool sel) {
     float cy = y + (h - fRow.size * 1.33f) / 2;
@@ -925,6 +965,9 @@ void DrawValue(Row& r, float x, float y, float w, float h, bool sel) {
         if (n.size() > 28) n = n.substr(0, 27) + "...";
         float tw = TextW(fRow, n.c_str());
         Text(fRow, n.c_str(), x + w - tw, cy, kFg);
+    } else if (r.kind == kButtons) {
+        const char* n = "See the list";
+        Text(fRow, n, x + w - TextW(fRow, n), cy, kDim);
     } else if (r.kind == kToggle) {
         bool on = Settings_GetInt(r.key) != 0;
         float pw = 92, px = x + w - pw;
@@ -1035,6 +1078,8 @@ void Draw() {
         yy += TextWrap(fSmall, m ? std::string("Tilt steering reads: ") + m : std::string("Tilt steering: no PS4 pad or Switch 2 Pro found"),
                        px + 22, yy, pw - 44, kDim) + 6;
     }
+    if (r.kind == kButtons)
+        for (const std::string& l : ButtonLines()) yy += TextWrap(fHelp, l, px + 22, yy, pw - 44, kTilt) + 3;
     if (r.kind == kChoice) {
         const Choice& c = r.choices[ChoiceIndex(r)];
         if (c.effect && c.effect[0]) yy += TextWrap(fHelp, std::string(c.label) + ": " + c.effect, px + 22, yy, pw - 44, kTilt) + 10;

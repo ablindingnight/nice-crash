@@ -45,7 +45,7 @@ using tasks::State;
 
 namespace {
 
-enum Screen { HOME, DISC, FIRSTRUN, SETTINGS, BROWSE };
+enum Screen { HOME, DISC, FIRSTRUN, SETTINGS, BROWSE, PADGUIDE };
 enum Page { P_FILES, P_DISPLAY, P_GRAPHICS, P_AUDIO, P_CONTROLS, P_LANGUAGE, P_BUILDS, P_LOGS, P_ABOUT, P_COUNT };
 
 struct App {
@@ -79,6 +79,8 @@ struct App {
     std::wstring playError;
     bool gameRunning = false;
     Screen browseFrom = DISC;                                // our own file chooser: where it returns to
+    Screen guideFrom = HOME;                                 // the button guide: where Done goes back to
+    int guidePs = -1;                                        // its button names: 0 Xbox-style, 1 PlayStation, -1 not looked yet
     std::function<void(const std::string&)> browsePicked;    // and what gets the choice
     bool startedByPlay = false, exitAsked = false;  // --play; Select + Start held: close everything
     bool showAsked = false;    // the game's "Quit to launcher": come back when it has ended
@@ -170,6 +172,7 @@ void Go(Screen s) {
 
 extern int g_bindCol;
 extern bool g_padLast;
+void OpenGuide();  // the button guide (below)
 void GoPage(int p) {
     A.screen = SETTINGS;
     A.page = (p + P_COUNT) % P_COUNT;
@@ -979,6 +982,7 @@ void MakeShortcuts() {
     if (!ok) Toast(L"Couldn't make a shortcut. You can still start Nice Crash from its folder.");
 }
 
+bool g_demoDone = false;  // --ui-shot firstrun:done: the demo checklist, finished
 tasks::Checklist DemoChecklist() {
     tasks::Checklist c;
     c.title = L"Getting Nice Crash ready";
@@ -999,10 +1003,17 @@ tasks::Checklist DemoChecklist() {
         s.title = t[i];
         s.detail = d[i];
         s.state = i < 2 ? tasks::DONE : i < 4 ? tasks::SKIPPED : i == 4 ? tasks::ACTIVE : tasks::PENDING;
+        if (g_demoDone) s.state = i == 2 || i == 3 ? tasks::SKIPPED : tasks::DONE;
         s.t0 = n - 18 + i * 2;
         s.t1 = n - 16 + i * 2;
-        if (i == 4) s.progress = 0.62f;
+        if (i == 4 && !g_demoDone) s.progress = 0.62f;
         c.steps.push_back(s);
+    }
+    if (g_demoDone) {
+        c.running = false;
+        c.finished = true;
+        c.title = L"Ready to race";
+        c.sub = L"Everything is set up. Press PLAY.";
     }
     c.log = {"[import] disc files: D:\\Games\\Wii\\dump\\DATA\\files", "[import] sha1: e51685814152f377e5c76a50067d8132e25f672b",
              "[import] verified: yes (Wii (USA), REXE01)"};
@@ -1113,6 +1124,14 @@ void FirstRunScreen() {
             tm = b;
         }
         Text(tm, F_MONO, 13, x + w - 28, sy + (compact ? 8 : 7), s.state == tasks::ACTIVE ? col::gold : col::dim, RIGHT);
+        // All set: before the first race, show where to see what the controller's buttons do.
+        if (c.finished && !c.failed && i + 1 == c.steps.size() && c.kind != 1) {
+            const float lx = x + w - 96;
+            Icon("pad", lx - TextWidth(L"See what each controller button does", F_BODY_SEMI, 15) - 9 - 30, sy + (compact ? 7 : 6), 18,
+                 col::gold, 1.8f);
+            if (Link(L"See what each controller button does", lx, sy + (compact ? 4 : 3), 15, col::tilt, true, nullptr, RIGHT))
+                OpenGuide();
+        }
     }
     // Details (the live log).
     float fy = 720 - 40 - 44;
@@ -1791,8 +1810,19 @@ void BindRow(int a) {
 }
 
 void PageControls() {
+    {
+        float cy;
+        int idx = Row(L"Button guide", L"A picture of a controller with what each of your buttons does.", nullptr, 36, &cy);
+        const std::wstring lbl = L"See what each button does";
+        float bw = TextWidth(Up(lbl), F_DISPLAY, 17, 0.12f) + 52;
+        g.focusCount--;  // the button shares the row's focus slot
+        if (Button2(lbl, kCtlX, cy - 4, &bw) || (Focused(idx) && g.in.accept && !g.consumed)) {
+            g.consumed = true;
+            OpenGuide();
+        }
+    }
     ToggleRow(L"Back = Nice Crash menu", "controls.back_menu",
-              L"On: the pad's Back button opens the Nice Crash menu (the same as holding Start) and the Wii HOME menu has no pad button, unless you give one to a different button below. Off: Back opens the Wii HOME menu, as in the original.");
+              L"On: Back opens the Nice Crash menu, like holding Start. Off: Back opens the Wii HOME menu (the original game\u2019s own menu); you can give that to another button under Buttons.");
     SegRow(L"Steer with", "controls.steer_source", {{"stick", L"Stick"}, {"motion", L"Tilt the pad"}},
            Settings_Get("controls.steer_source") == std::string("motion")
                ? L"Press L3 + R3 (both sticks in) to set how you hold the pad as level. PS4 pad or Switch 2 Pro (USB): tilt it like a steering wheel; its front down or up leans the truck. Other pads have no tilt sensor and keep steering with the stick."
@@ -1824,7 +1854,7 @@ void PageControls() {
                   L"that used it lets go of it, or takes your old one if it has no other. The \u00D7 in a box (or a right "
                   L"click, or X on a pad) sets it to None: that button then does nothing.",
                   F_BODY, 13, kAsideX, y, kAsideW, col::dim, 1.5f) + 14;
-    y += TextWrap(L"Always the same: the D-pad and sticks, Esc for the Nice Crash menu, and holding Start for the same menu. "
+    y += TextWrap(L"These can't be changed: the D-pad and sticks, and Esc or holding Start, which both open the Nice Crash menu. "
                   L"A wheel\u2019s main buttons go by a pad\u2019s names; the rest are Wheel 11, Wheel 12 and so on.",
                   F_BODY, 13, kAsideX, y, kAsideW, col::dim, 1.5f) + 18;
     Note(L"New buttons work at once, even in a running game (about half a second). Reset this page brings the originals back.", y);
@@ -2224,6 +2254,386 @@ void SettingsScreen() {
     if ((g.in.back || g.in.rclick) && !g.consumed) { g.consumed = true; Go(HOME); }
 }
 
+// ---------------------------------------------------------------- button guide
+
+// A drawn pad (simple shapes, no maker's art) with what each button does, read from the player's own buttons
+// (lib/bindings.h), so it follows every change on the Controls page. Names: Xbox-style letters by position, or
+// PlayStation's symbols when a Sony pad is plugged in (the player can switch).
+
+// A Sony game controller among the HID devices (DualShock 4 as sdk/input.cpp reads it, or a DualSense through Steam).
+bool SonyPadThere() {
+    UINT n = 0;
+    if (GetRawInputDeviceList(nullptr, &n, sizeof(RAWINPUTDEVICELIST)) != 0 || n == 0) return false;
+    std::vector<RAWINPUTDEVICELIST> list(n);
+    n = GetRawInputDeviceList(list.data(), &n, sizeof(RAWINPUTDEVICELIST));
+    if (n == (UINT)-1) return false;
+    for (UINT i = 0; i < n; i++) {
+        if (list[i].dwType != RIM_TYPEHID) continue;
+        RID_DEVICE_INFO info{};
+        info.cbSize = sizeof info;
+        UINT sz = sizeof info;
+        if (GetRawInputDeviceInfoW(list[i].hDevice, RIDI_DEVICEINFO, &info, &sz) == (UINT)-1) continue;
+        const RID_DEVICE_INFO_HID& h = info.hid;
+        if (h.dwVendorId == 0x054C && h.usUsagePage == 1 && (h.usUsage == 4 || h.usUsage == 5)) return true;
+    }
+    return false;
+}
+
+void OpenGuide() {
+    if (A.screen != PADGUIDE) A.guideFrom = A.screen;
+    if (A.guidePs < 0) A.guidePs = SonyPadThere() ? 1 : 0;
+    Go(PADGUIDE);
+}
+
+enum : unsigned { G_A = 0x1000, G_B = 0x2000, G_X = 0x4000, G_Y = 0x8000, G_LB = 0x100, G_RB = 0x200, G_LS = 0x40,
+                  G_RS = 0x80, G_BACK = 0x20 };
+
+// A button's name as printed on the player's kind of pad.
+std::wstring PadName(unsigned code, bool ps) {
+    struct N { unsigned c; const wchar_t *x, *p; };
+    static const N k[] = {{G_A, L"A", L"Cross"},  {G_B, L"B", L"Circle"},  {G_X, L"X", L"Square"}, {G_Y, L"Y", L"Triangle"},
+                          {G_LB, L"LB", L"L1"},   {G_RB, L"RB", L"R1"},    {bind::PAD_LT, L"LT", L"L2"},
+                          {bind::PAD_RT, L"RT", L"R2"}, {G_LS, L"Left stick click", L"L3"}, {G_RS, L"Right stick click", L"R3"},
+                          {bind::PAD_START, L"Start", L"Options"}, {G_BACK, L"Back", L"Share"}};
+    for (const N& n : k)
+        if (n.c == code) return ps ? n.p : n.x;
+    return L"";
+}
+
+// What an action is called in a race.
+const wchar_t* RaceWord(int a) {
+    switch (a) {
+    case bind::GAS: return L"Accelerate";
+    case bind::BRAKE: return L"Brake";
+    case bind::UP: return L"Turbo";
+    case bind::SPIN: return L"Air spin";
+    case bind::RA: return L"Wii Remote A";
+    case bind::RB: return L"Wii Remote B";
+    case bind::PLUS: return L"Pause";
+    case bind::MINUS: return L"Wii Remote \u2212";
+    case bind::HOME: return L"Wii HOME menu";
+    }
+    return L"";
+}
+
+struct GuideEntry {
+    std::wstring title, detail;
+    bool unused = false;
+};
+
+// What `code` does with these buttons. Start and Back have jobs of their own besides.
+GuideEntry GuideFor(unsigned code, const std::vector<std::vector<unsigned>>& pad, bool ps) {
+    GuideEntry e;
+    std::vector<int> acts;
+    for (int a = 0; a < bind::COUNT; a++)
+        if (!bind::Of(a).fixedPad)
+            for (unsigned c : pad[a])
+                if (c == code) acts.push_back(a);
+    std::wstring words;
+    for (int a : acts) words += (words.empty() ? L"" : L", ") + std::wstring(RaceWord(a));
+    const bool backMenu = Settings_Get("controls.back_menu") == std::string("1");
+    if (code == bind::PAD_START) {
+        e.title = L"Hold: Nice Crash menu";
+        e.detail = words.empty() ? L"Tap: nothing" : L"Tap: " + words;
+        return e;
+    }
+    if (code == G_BACK && backMenu) {
+        e.title = L"Nice Crash menu";
+        e.detail = L"Because \u201CBack = Nice Crash menu\u201D is on";
+        return e;
+    }
+    if (acts.empty()) {
+        e.title = L"Not used";
+        e.unused = true;
+        return e;
+    }
+    e.title = words;
+    for (int a : acts) {
+        std::wstring d = a == bind::GAS ? L"In menus: OK"
+                       : a == bind::BRAKE ? L"In menus: back"
+                       : a == bind::SPIN ? L"In a jump: hold it, push the stick left or right"
+                       : a == bind::HOME ? L"The original game\u2019s own menu"
+                       : a == bind::PLUS ? L"Shows the game\u2019s pause screen" : L"";
+        if (!d.empty() && e.detail.empty()) e.detail = d;
+    }
+    return e;
+}
+
+void FaceMark(unsigned code, float x, float y, float r, bool ps, const Color& c);
+
+// The pad, centred on (cx, cy). `lit`: the button the mouse is over in the list (drawn bright).
+void DrawPadShape(float cx, float cy, bool ps, bool nin, unsigned lit) {
+    auto P = [&](float x, float y) { return Gdiplus::PointF(cx + x, cy + y); };
+    const Color body = Mix(col::panelHi, col::fg, 0.08f), edge = Alpha(col::fg, 0.55f);
+    auto shoulder = [&](float x, float y, float w, float h, float r, unsigned code) {
+        FillRound(cx + x, cy + y, w, h, r, lit == code ? Alpha(col::gold, 0.35f) : Mix(col::panel, col::fg, 0.06f));
+        StrokeRound(cx + x, cy + y, w, h, r, lit == code ? col::gold : edge, 1.6f);
+        Text(PadName(code, ps), F_BODY_SEMI, 13, cx + x + w / 2, cy + y + (h < 30 ? 3 : 6), lit == code ? col::fg : col::dim, CENTER);
+    };
+    // Triggers behind the shoulder buttons, then the body over both.
+    shoulder(-190, -170, 92, 40, 12, bind::PAD_LT);
+    shoulder(98, -170, 92, 40, 12, bind::PAD_RT);
+    shoulder(-202, -128, 124, 26, 11, G_LB);
+    shoulder(78, -128, 124, 26, 11, G_RB);
+    {
+        Gdiplus::GraphicsPath path;
+        Gdiplus::PointF pts[] = {
+            P(-120, -104), P(-40, -112), P(40, -112), P(120, -104),  //
+            P(180, -98), P(212, -70), P(222, -20),                    //
+            P(240, 50), P(258, 120), P(222, 146),                     //
+            P(192, 166), P(160, 148), P(140, 118),                    //
+            P(120, 90), P(100, 72), P(60, 72),                        //
+            P(20, 72), P(-20, 72), P(-60, 72),                        //
+            P(-100, 72), P(-120, 90), P(-140, 118),                   //
+            P(-160, 148), P(-192, 166), P(-222, 146),                 //
+            P(-258, 120), P(-240, 50), P(-222, -20),                  //
+            P(-212, -70), P(-180, -98), P(-120, -104)};
+        path.AddBeziers(pts, (int)(sizeof pts / sizeof pts[0]));
+        path.CloseFigure();
+        Gdiplus::SolidBrush b(body);
+        g.g->FillPath(&b, &path);
+        Gdiplus::Pen pen(edge, 2.f);
+        g.g->DrawPath(&pen, &path);
+    }
+    auto stick = [&](float x, float y, unsigned code) {
+        const bool on = lit == code;
+        Circle(cx + x, cy + y, 34, Mix(col::hill, col::panel, 0.5f));
+        Ring(cx + x, cy + y, 34, on ? col::gold : edge, 1.6f);
+        Circle(cx + x, cy + y, 22, on ? Alpha(col::gold, 0.35f) : Mix(col::panel, col::fg, 0.10f));
+        Ring(cx + x, cy + y, 22, on ? col::gold : Alpha(col::fg, 0.35f), 1.2f);
+    };
+    stick(-140, -40, G_LS);
+    stick(72, 28, G_RS);
+    {  // the D-pad
+        const bool on = lit == 1;
+        const float x = cx - 72, y = cy + 28, a = 11, l = 32;
+        const Color f = on ? Alpha(col::gold, 0.35f) : Mix(col::panel, col::fg, 0.10f), s = on ? col::gold : edge;
+        FillRound(x - a, y - l, 2 * a, 2 * l, 4, f);
+        FillRound(x - l, y - a, 2 * l, 2 * a, 4, f);
+        StrokeRound(x - a, y - l, 2 * a, 2 * l, 4, s, 1.4f);
+        StrokeRound(x - l, y - a, 2 * l, 2 * a, 4, s, 1.4f);
+        FillRect(x - a + 1, y - a + 1, 2 * a - 2, 2 * a - 2, f);
+    }
+    auto pill = [&](float x, unsigned code) {
+        const bool on = lit == code;
+        FillRound(cx + x - 15, cy - 69, 30, 14, 7, on ? Alpha(col::gold, 0.5f) : Mix(col::panel, col::fg, 0.12f));
+        StrokeRound(cx + x - 15, cy - 69, 30, 14, 7, on ? col::gold : edge, 1.2f);
+    };
+    pill(-30, G_BACK);
+    pill(30, bind::PAD_START);
+    // Face buttons: Xbox-style places (A bottom, B right, X left, Y top); "Nintendo button layout" swaps them as the
+    // game does (A right, B bottom, X top, Y left).
+    struct F { unsigned c; float x, y; };
+    const F face[] = {{G_A, 0, 30}, {G_B, 30, 0}, {G_X, -30, 0}, {G_Y, 0, -30}};
+    const F faceN[] = {{G_A, 30, 0}, {G_B, 0, 30}, {G_X, 0, -30}, {G_Y, -30, 0}};
+    for (int i = 0; i < 4; i++) {
+        const F& f = nin && !ps ? faceN[i] : face[i];
+        const float x = cx + 140 + f.x, y = cy - 40 + f.y;
+        const bool on = lit == f.c;
+        Circle(x, y, 15, on ? Alpha(col::gold, 0.45f) : Mix(col::panel, col::fg, 0.12f));
+        Ring(x, y, 15, on ? col::gold : edge, 1.4f);
+        FaceMark(f.c, x, y, 15, ps, on ? col::fg : Alpha(col::fg, 0.85f));
+    }
+}
+
+// A face button's letter, or PlayStation's drawn symbol (the fonts have none).
+void FaceMark(unsigned code, float x, float y, float r, bool ps, const Color& c) {
+    if (!ps) {
+        const float s = r * 1.05f;
+        Text(PadName(code, false), F_BODY_SEMI, s, x, y - s * 0.62f, c, CENTER);
+        return;
+    }
+    const float k = r * 0.45f;
+    if (code == G_A) {
+        Line(x - k, y - k, x + k, y + k, c, 1.8f);
+        Line(x + k, y - k, x - k, y + k, c, 1.8f);
+    } else if (code == G_B) {
+        Ring(x, y, k * 1.05f, c, 1.8f);
+    } else if (code == G_X) {
+        StrokeRound(x - k, y - k, 2 * k, 2 * k, 1, c, 1.8f);
+    } else {
+        const float t = k * 1.15f;
+        Line(x, y - t, x + t, y + t * 0.7f, c, 1.8f);
+        Line(x + t, y + t * 0.7f, x - t, y + t * 0.7f, c, 1.8f);
+        Line(x - t, y + t * 0.7f, x, y - t, c, 1.8f);
+    }
+}
+
+// The small picture of a button beside its line in the list.
+void GuideGlyph(unsigned code, float x, float y, bool ps) {  // (x, y): the glyph's centre
+    const Color edge = Alpha(col::fg, 0.7f), fill = Mix(col::panel, col::fg, 0.12f);
+    if (code == G_A || code == G_B || code == G_X || code == G_Y) {
+        Circle(x, y, 13, fill);
+        Ring(x, y, 13, edge, 1.4f);
+        FaceMark(code, x, y, 13, ps, col::fg);
+    } else if (code == 1) {  // the D-pad
+        FillRound(x - 5, y - 13, 10, 26, 2, fill);
+        FillRound(x - 13, y - 5, 26, 10, 2, fill);
+        StrokeRound(x - 5, y - 13, 10, 26, 2, edge, 1.2f);
+        StrokeRound(x - 13, y - 5, 26, 10, 2, edge, 1.2f);
+        FillRect(x - 4, y - 4, 8, 8, fill);
+    } else if (code == G_LS || code == G_RS) {
+        Circle(x, y, 13, fill);
+        Ring(x, y, 13, edge, 1.4f);
+        Text(code == G_LS ? L"L" : L"R", F_BODY_SEMI, 12, x, y - 8, col::fg, CENTER);
+    } else {
+        const std::wstring n = code == bind::PAD_START ? (ps ? L"OPT" : L"START") : code == G_BACK ? (ps ? L"SHARE" : L"BACK")
+                                                                                                 : PadName(code, ps);
+        const float size = n.size() > 2 ? 9.5f : 12, w = std::max(28.f, TextWidth(n, F_BODY_SEMI, size) + 12);
+        FillRound(x - w / 2, y - 11, w, 22, 6, fill);
+        StrokeRound(x - w / 2, y - 11, w, 22, 6, edge, 1.2f);
+        Text(n, F_BODY_SEMI, size, x, y - size * 0.62f, col::fg, CENTER);
+    }
+}
+
+// Which set of buttons the pad has, for the line under the title.
+std::wstring GuidePresetName(const std::vector<std::vector<unsigned>>& pad) {
+    auto dflt = bind::Load(true, Settings_Default);
+    if (pad == dflt) return L"the standard buttons";
+    auto rt = dflt;
+    bind::PresetRightTriggerGas(rt);
+    if (pad == rt) return L"the \u201CRight trigger = gas\u201D buttons";
+    return L"your own buttons";
+}
+
+void GuideScreen() {
+    const bool ps = A.guidePs == 1;
+    const bool nin = Settings_Get("controls.nintendo_layout") == std::string("1");
+    const bool tilt = Settings_Get("controls.steer_source") == std::string("motion");
+    const auto pad = bind::Load(true, Settings_Get);
+    const float cx = 640, cy = 398;
+
+    Eyebrow(L"Controller", 84, 78);
+    Text(L"What each button does", F_DISPLAY, 40, 84, 96, col::fg);
+    Text(L"In a race, with " + GuidePresetName(pad) + L". Change them on the Controls page; this picture follows.",
+         F_BODY, 14, 84, 146, col::dim);
+
+    // Button names: Xbox-style or PlayStation.
+    int styleIdx = g.focusCount;
+    {
+        std::vector<std::wstring> labels = {L"Xbox-style", L"PlayStation"};
+        float sw = 0;
+        for (auto& l : labels) sw += TextWidth(l, F_BODY_SEMI, 14) + 32;
+        const float sx = 1280 - 84 - sw, sy = 96;
+        TakeFocus(sx, sy, sw, 34);
+        Text(L"Button names", F_BODY_SEMI, 14, sx - 12, sy + 8, col::dim, RIGHT);
+        int sel = ps ? 1 : 0;
+        if (Seg(labels, &sel, sx, sy, styleIdx)) A.guidePs = sel;
+        if (nin && !ps)  // the game then takes the letters as printed on a Switch 2 Pro: the picture places them so
+            Text(L"Nintendo button layout is on: letters as printed on a Switch 2 Pro", F_BODY, 12, 1280 - 84, sy + 44, col::dim, RIGHT);
+    }
+
+    // The list: a glyph, what it does, and a thin line to the button.
+    struct Item { unsigned code; GuideEntry e; float ax, ay; };  // (ax, ay): where its line meets the pad
+    std::vector<Item> left, right, bottom;
+    {
+        GuideEntry ls;
+        ls.title = tilt ? L"Steer (or tilt the pad)" : L"Steer";
+        ls.detail = tilt ? L"L3 + R3 together: this is level" : L"Up / down: lean the truck in the air";
+        GuideEntry dp;
+        dp.title = L"Menus: move";
+        dp.detail = L"Up is the turbo too";
+        GuideEntry rs;
+        rs.title = L"Lean the truck in the air";
+        rs.detail = L"Up / down, like the left stick";
+        left = {{bind::PAD_LT, GuideFor(bind::PAD_LT, pad, ps), -182, -150},
+                {G_LB, GuideFor(G_LB, pad, ps), -194, -115},
+                {G_LS, ls, -160, -40},
+                {1, dp, -96, 28}};
+        right = {{bind::PAD_RT, GuideFor(bind::PAD_RT, pad, ps), 182, -150},
+                 {G_RB, GuideFor(G_RB, pad, ps), 194, -115},
+                 {G_Y, GuideFor(G_Y, pad, ps), 0, 0},
+                 {G_B, GuideFor(G_B, pad, ps), 0, 0},
+                 {G_A, GuideFor(G_A, pad, ps), 0, 0},
+                 {G_X, GuideFor(G_X, pad, ps), 0, 0},
+                 {G_RS, rs, 92, 40}};
+        bottom = {{G_BACK, GuideFor(G_BACK, pad, ps), -30, -62}, {bind::PAD_START, GuideFor(bind::PAD_START, pad, ps), 30, -62}};
+        // A stick click with a job of its own says so.
+        for (Item* it : {&left[2], &right[6]}) {
+            GuideEntry c = GuideFor(it->code, pad, ps);
+            if (!c.unused) it->e.detail = L"Click: " + c.title;
+        }
+    }
+    unsigned lit = 0;
+    auto entry = [&](const Item& it, float x, float y, bool toLeft) {
+        // toLeft: the text is right-aligned at x (the left column), the glyph past its end.
+        const float tw = 236;
+        const float gx = toLeft ? x - 14 : x + 14, tx = toLeft ? x - 36 : x + 36;
+        const Color tc = it.e.unused ? col::dim : col::fg;
+        float ts = FitSize(it.e.title, F_BODY_SEMI, 16, tw);
+        Text(it.e.title, F_BODY_SEMI, ts, tx, y, tc, toLeft ? RIGHT : LEFT);
+        if (!it.e.detail.empty()) {
+            float ds = FitSize(it.e.detail, F_BODY, 13, tw);
+            Text(it.e.detail, F_BODY, ds, tx, y + 21, col::dim, toLeft ? RIGHT : LEFT);
+        }
+        GuideGlyph(it.code, gx, y + 10, ps);
+        if (Hover(toLeft ? x - 36 - tw : x, y - 6, tw + 36, 46)) lit = it.code;
+    };
+    // The pad, then the lines from the list to its buttons, then the list.
+    static unsigned litWas;  // the row the mouse was over (the pad is drawn before the list)
+    DrawPadShape(cx, cy, ps, nin, litWas);
+    const float lx = cx - 300, rx = cx + 300;
+    const float ly[] = {cy - 186, cy - 124, cy - 52, cy + 20};
+    const float ry[] = {cy - 186, cy - 128, cy - 70, cy - 12, cy + 46, cy + 104, cy + 162};
+    const Color lc = Alpha(col::fg, 0.32f), dot = Alpha(col::fg, 0.7f);
+    for (size_t i = 0; i < left.size(); i++) {
+        Line(lx + 2, ly[i] + 10, cx + left[i].ax, cy + left[i].ay, lc, 1.2f);
+        Circle(cx + left[i].ax, cy + left[i].ay, 2.5f, dot);
+    }
+    for (size_t i = 0; i < right.size(); i++)
+        if (right[i].ax != 0) {
+            Line(rx - 2, ry[i] + 10, cx + right[i].ax, cy + right[i].ay, lc, 1.2f);
+            Circle(cx + right[i].ax, cy + right[i].ay, 2.5f, dot);
+        }
+    const float by = cy + 188;
+    for (int i = 0; i < 2; i++) {
+        Line(cx + bottom[i].ax, cy + bottom[i].ay, cx + bottom[i].ax, by - 2, lc, 1.2f);
+        Circle(cx + bottom[i].ax, cy + bottom[i].ay, 2.5f, dot);
+    }
+    for (size_t i = 0; i < left.size(); i++) entry(left[i], lx, ly[i], true);
+    for (size_t i = 0; i < right.size(); i++) entry(right[i], rx, ry[i], false);
+    entry(bottom[0], cx - 16, by, true);  // their glyphs under the two small buttons
+    entry(bottom[1], cx + 16, by, false);
+    if (lit != litWas) g_dirty = true;
+    litWas = lit;
+
+    // The two menus, said once in plain words.
+    {
+        const float nx = 84, ny = cy + 96, nw = 250;
+        float y = ny;
+        y += TextWrap(L"Nice Crash menu: display, sound and controls, any time. Hold " + PadName(bind::PAD_START, ps) +
+                          L", or press Esc on the keyboard.",
+                      F_BODY, 13, nx, y, nw, col::dim, 1.45f) + 8;
+        std::wstring home;
+        for (unsigned c : pad[bind::HOME])
+            if (!(c == G_BACK && Settings_Get("controls.back_menu") == std::string("1")))
+                home += (home.empty() ? L"" : L" or ") + (bind::WheelCode(c) ? L"Wheel " + std::to_wstring(c - bind::WHEEL_FIRST + 1) : PadName(c, ps));
+        TextWrap(L"Wii HOME menu: the original game\u2019s own menu. " +
+                     (home.empty() ? std::wstring(L"No pad button opens it now.") : L"On the pad: " + home + L"."),
+                 F_BODY, 13, nx, y, nw, col::dim, 1.45f);
+    }
+
+    // Footer.
+    const float fy = 720 - 26 - 44;
+    float bw;
+    const float doneW = TextWidth(L"DONE", F_DISPLAY, 17, 0.12f) + 52, doneX = 1280 - 56 - doneW;
+    float lw;
+    if (Link(L"Change buttons", 84, fy + 10, 15, col::tilt, true, &lw)) GoPage(P_CONTROLS);
+    Text(L"Keyboard keys are on the Controls page too.", F_BODY, 13, 84 + lw + 24, fy + 13, col::dim);
+    int doneIdx = g.focusCount;
+    if (Button2(L"Done", doneX, fy, &bw)) {
+        if (A.guideFrom == SETTINGS) GoPage(P_CONTROLS);
+        else Go(A.guideFrom);
+    }
+    DefaultFocus(doneIdx);
+    (void)styleIdx;
+    if ((g.in.back || g.in.rclick) && !g.consumed) {
+        g.consumed = true;
+        if (A.guideFrom == SETTINGS) GoPage(P_CONTROLS);
+        else Go(A.guideFrom);
+    }
+}
+
 // ---------------------------------------------------------------- choosing a file or folder
 
 void BrowseScreen() {
@@ -2265,6 +2675,7 @@ void Frame(Gdiplus::Graphics* gr, int w, int h, const Input& in) {
     case FIRSTRUN: FirstRunScreen(); break;
     case SETTINGS: SettingsScreen(); break;
     case BROWSE: BrowseScreen(); break;
+    case PADGUIDE: GuideScreen(); break;
     }
     LARGE_INTEGER qb; QueryPerformanceCounter(&qb); g_tScreen = qb.QuadPart;
     DrawDiscJob();
@@ -3084,7 +3495,7 @@ std::wstring FontDir() {
 }  // namespace
 
 // Renders one screen offscreen and saves it, for checking the layout without clicking:
-//   NiceCrash --ui-shot <home|disc|firstrun|settings:<page>> <out.bmp> [width height]
+//   NiceCrash --ui-shot <home|disc|firstrun|firstrun:done|padguide[:ps|:xbox]|settings:<page>> <out.bmp> [width height]
 int LauncherShot(const std::string& which, const std::string& out, int w, int h) {
     MakeDpiAware();
     A.t0 = GetTickCount64();
@@ -3115,6 +3526,11 @@ int LauncherShot(const std::string& which, const std::string& out, int w, int h)
         A.screen = BROWSE;
     }
     else if (which == "firstrun") { A.screen = FIRSTRUN; A.demoChecklist = true; }
+    else if (which == "firstrun:done") { A.screen = FIRSTRUN; A.demoChecklist = true; g_demoDone = true; }
+    else if (which == "padguide" || which == "padguide:ps" || which == "padguide:xbox") {
+        OpenGuide();
+        if (which != "padguide") A.guidePs = which == "padguide:ps";
+    }
     else if (which.rfind("settings:", 0) == 0) {
         A.screen = SETTINGS;
         for (int i = 0; i < P_COUNT; i++)
