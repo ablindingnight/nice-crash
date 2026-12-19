@@ -2637,15 +2637,19 @@ static void CopyImpl(u32 bp52) {
 // graphics.texture_filter = auto, the default: 16x anisotropic filtering, but 4x on Intel's built-in graphics, where 16x
 // is the largest single GPU cost of a race (UHD 620 at 1080p: 46 against 51 fps) and 4x looks nearly the same. Arc has
 // the power for 16x. NICECRASH_FAKE_GPU=<name>: choose as if the graphics card had this name (testing).
+bool host_weak_gpu() {
+    static int weak = -1;  // settled once the GL context answers
+    if (weak < 0) {
+        const char* ren = getenv("NICECRASH_FAKE_GPU");
+        if (!ren) ren = (const char*)glGetString(GL_RENDERER);
+        if (!ren) return false;
+        weak = strstr(ren, "Intel") && !strstr(ren, "Arc");
+        fprintf(stderr, "[gx] graphics card: %s (%s)\n", ren, weak ? "built-in Intel: the auto settings go lighter" : "the auto settings in full");
+    }
+    return weak != 0;
+}
 int host_tex_filter() {
     const int tf = host_cfg().texFilter;
     if (tf != 5) return tf;
-    static const int pick = [] {
-        const char* ren = getenv("NICECRASH_FAKE_GPU");
-        if (!ren) ren = (const char*)glGetString(GL_RENDERER);
-        const bool weak = ren && strstr(ren, "Intel") && !strstr(ren, "Arc");
-        fprintf(stderr, "[gx] texture filtering auto: anisotropic %s (%s)\n", weak ? "4x" : "16x", ren ? ren : "?");
-        return weak ? 4 : 3;
-    }();
-    return pick;
+    return host_weak_gpu() ? 4 : 3;
 }

@@ -1551,13 +1551,13 @@ void PageGraphics() {
         float cy;
         int cur = preset::Current(), sel = cur;
         int idx = Row(L"Preset", L"Sets the five rows below together. Medium is the default.", nullptr, 34, &cy);
-        std::vector<std::wstring> labels = {L"Low", L"Medium", L"High"};
+        std::vector<std::wstring> labels = {L"Low", L"Balanced", L"Medium", L"High"};
         if (cur == preset::CUSTOM) labels.push_back(L"Custom");
         if (Seg(labels, &sel, kCtlX, cy, idx)) preset::Apply(sel);
     }
     SegRow(L"Internal resolution", "graphics.internal_scale",
-           {{"1", L"1\u00D7"}, {"2", L"2\u00D7"}, {"3", L"3\u00D7"}, {"4", L"4\u00D7"}, {"window", L"Window"}},
-           L"How sharp the 3D is drawn. 1× is the Wii's own 640×480.");
+           {{"1", L"1\u00D7"}, {"1.5", L"1.5\u00D7"}, {"2", L"2\u00D7"}, {"3", L"3\u00D7"}, {"4", L"4\u00D7"}, {"window", L"Window"}, {"auto", L"Auto"}},
+           L"How sharp the 3D is drawn. 1× is the Wii's own 640×480. Auto: Window, or 1.5× on Intel's built-in graphics.");
     SegRow(L"Anti-aliasing", "graphics.msaa", {{"0", L"Off"}, {"2", L"2\u00D7"}, {"4", L"4\u00D7"}, {"8", L"8\u00D7"}},
            L"Smooths jagged edges. Higher costs more GPU time.");
     SegRow(L"Texture filtering", "graphics.texture_filter",

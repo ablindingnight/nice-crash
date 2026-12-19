@@ -120,7 +120,7 @@ void Write() {
                 dhz >= 100 && dhz % 60 && dhz % 50 ? " (not a multiple of 60: pictures show for uneven times unless G-Sync/FreeSync is on)" : "");
     fprintf(f, "  V-sync:         %s;  frame rate %s\n", c.vsync ? "on" : "off", c.frame60 ? "60 Hz" : "59.94 Hz (the Wii's)");
     fprintf(f, "  MSAA:           %s\n", c.msaa ? (std::to_string(c.msaa) + "x").c_str() : "off");
-    fprintf(f, "  Resolution:     %s\n", c.internalScale ? (std::to_string(480 * c.internalScale) + " lines").c_str() : "window size");
+    fprintf(f, "  Resolution:     %s\n", c.internalLines < 0 ? "auto" : c.internalLines ? (std::to_string(c.internalLines) + " lines").c_str() : "window size");
     const int tf = host_tex_filter();
     fprintf(f, "  Textures:       %s%s;  UI %s\n",
             tf == 0 ? "game" : tf == 1 ? "bilinear" : tf == 2 ? "trilinear" : tf == 4 ? "anisotropic 4x" : "anisotropic 16x",

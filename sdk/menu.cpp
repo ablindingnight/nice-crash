@@ -406,12 +406,15 @@ void BuildRows() {
     Tab graphics{"Graphics", {}};
     graphics.rows.push_back({"Preset", kPresetKey, kChoice, "Sets several of the rows below together.",
                              {{"low", "Low", "The Wii's own resolution and art: for slower PCs."},
-                              {"medium", "Medium", "Drawn at your window's size."},
+                              {"balanced", "Balanced", "Medium's look, the 3D drawn at 720p: smooth on built-in graphics."},
+                              {"medium", "Medium", "Drawn at your window's size (720p on Intel's built-in graphics)."},
                               {"high", "High", "Medium with 4x anti-aliasing and the sharpest ground."},
                               {"custom", "Custom", "Your own mix of the rows below."}}});
     graphics.rows.push_back({"Render resolution", "graphics.internal_scale", kChoice, "How sharp the 3D picture is drawn.",
-                             {{"window", "Match the window", "Drawn at your window's full size: the sharpest."},
+                             {{"auto", "Auto", "Your window's size; 720p on Intel's built-in graphics, for a smooth race."},
+                              {"window", "Match the window", "Drawn at your window's full size: the sharpest."},
                               {"1", "1x (480p)", "The Wii's own resolution."},
+                              {"1.5", "1.5x (720p)", "One and a half times the Wii's resolution: sharp and light."},
                               {"2", "2x (960p)", "Twice the Wii's resolution."},
                               {"3", "3x (1440p)", "Three times the Wii's resolution."},
                               {"4", "4x (1920p)", "Four times the Wii's resolution: needs a strong GPU."}}});

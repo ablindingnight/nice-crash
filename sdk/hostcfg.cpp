@@ -49,8 +49,8 @@ static HostCfg Load() {
     c.msaa = Settings_GetInt("graphics.msaa");
     if (c.msaa != 2 && c.msaa != 4 && c.msaa != 8) c.msaa = 0;
     const char* is = Settings_Get("graphics.internal_scale");
-    c.internalScale = !strcmp(is, "window") ? 0 : atoi(is);
-    if (c.internalScale < 0 || c.internalScale > 4) c.internalScale = 0;
+    c.internalLines = !strcmp(is, "window") ? 0 : !strcmp(is, "auto") ? -1 : !strcmp(is, "1.5") ? 720 : 480 * atoi(is);
+    if (c.internalLines < -1 || c.internalLines > 480 * 4) c.internalLines = 0;
     const char* tf = Settings_Get("graphics.texture_filter");
     c.texFilter = !strcmp(tf, "bilinear") ? 1 : !strcmp(tf, "trilinear") ? 2 : !strcmp(tf, "aniso16") ? 3 : !strcmp(tf, "aniso4") ? 4 : !strcmp(tf, "auto") ? 5 : 0;
     c.menuOnTab = Settings_GetInt("game.menu_on_tab") != 0;

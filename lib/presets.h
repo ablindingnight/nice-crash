@@ -6,25 +6,26 @@
 
 namespace preset {
 
-enum { LOW, MEDIUM, HIGH, COUNT, CUSTOM = COUNT };
+enum { LOW, BALANCED, MEDIUM, HIGH, COUNT, CUSTOM = COUNT };
 enum { KEYS = 5 };
 struct Key {
     const char* key;
     const char* low;
+    const char* balanced;  // Medium's look drawn at 720 lines: for built-in graphics and small PCs
     const char* high;
 };
 inline const Key& Of(int i) {
     static const Key k[KEYS] = {
-        {"graphics.internal_scale", "1", "window"},
-        {"graphics.msaa", "0", "4"},
-        {"graphics.texture_filter", "game", "auto"},
-        {"graphics.ui_filter", "game", "sharp"},
-        {"graphics.video_sharpen", "0", "1"},
+        {"graphics.internal_scale", "1", "1.5", "window"},
+        {"graphics.msaa", "0", "0", "4"},
+        {"graphics.texture_filter", "game", "auto", "auto"},
+        {"graphics.ui_filter", "game", "sharp", "sharp"},
+        {"graphics.video_sharpen", "0", "1", "1"},
     };
     return k[i];
 }
 inline std::string Value(int p, int i) {
-    return p == LOW ? Of(i).low : p == HIGH ? Of(i).high : Settings_Default(Of(i).key);
+    return p == LOW ? Of(i).low : p == BALANCED ? Of(i).balanced : p == HIGH ? Of(i).high : Settings_Default(Of(i).key);
 }
 inline int Current() {
     for (int p = 0; p < COUNT; p++) {

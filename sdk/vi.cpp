@@ -717,16 +717,25 @@ void sdk_vi_present_now() {
     MaybeShot();
     SwapBuffers(g_dc);
 }
-// The EFB's size in pixels: the window's (graphics.internal_scale = window), or 480 x n lines at the window's shape.
+// The EFB's size in pixels: the window's (graphics.internal_scale = window), or n lines at the window's shape.
+// auto (the default): the window's, but 720 lines on Intel's built-in graphics, where a race at 1080p is held back by
+// the GPU (UHD 620: 50 fps at 1080, 58 at 720; with a 2048px texture pack 43 against 56) and 720 still looks sharp.
 void sdk_vi_window_size(int* w, int* h) {
-    int s = host_cfg().internalScale;
-    if (!s) {
+    int lines = host_cfg().internalLines;
+    if (lines < 0) lines = host_weak_gpu() && g_h > 720 ? 720 : 0;
+    if (!lines) {
         *w = g_w;
         *h = g_h;
-        return;
+    } else {
+        *h = lines;
+        *w = (int)((double)lines * g_w / (g_h ? g_h : 1) + 0.5);
     }
-    *h = 480 * s;
-    *w = (int)(480.0 * s * g_w / (g_h ? g_h : 1) + 0.5);
+    static int lastW, lastH;  // the log says when the 3D size changes (a player's report shows what they had)
+    if (*w != lastW || *h != lastH) {
+        lastW = *w;
+        lastH = *h;
+        fprintf(stderr, "[vi] 3D drawn at %dx%d (window %dx%d)\n", *w, *h, g_w, g_h);
+    }
 }
 
 // Shows the latest picture (on the render thread when there is one).

@@ -24,12 +24,13 @@ struct HostCfg {
     int keyboardVersus;   // controls.keyboard_versus: in Versus the keyboard is player 1 or 2 against the controller; 0 off
     bool launched;        // started by the launcher (NICECRASH_LAUNCHED=1)
     int msaa;             // graphics.msaa: 0/1 off, 2, 4, 8 samples
-    int internalScale;    // graphics.internal_scale: 0 = the window's size, 1-4 = 480 lines x n
+    int internalLines;    // graphics.internal_scale: 0 = the window's size, -1 = auto, else lines (1-4 = 480 x n, 1.5 = 720)
     int texFilter;        // graphics.texture_filter: 0 game, 1 bilinear, 2 trilinear, 3 anisotropic 16x, 4 anisotropic 4x, 5 auto
     int uiFilter;         // graphics.ui_filter: 0 game, 1 smooth, 2 sharp (2D art upscaled live, sdk/uiscale.cpp)
     bool videoSharpen;    // graphics.video_sharpen: movies sharpened and upscaled bicubic, live
     bool menuOnTab;       // game.menu_on_tab: Tab opens the Nice Crash menu too (Esc always does)
 };
 const HostCfg& host_cfg();
+bool host_weak_gpu();    // Intel's built-in graphics (not Arc): the auto settings go lighter (GL thread only)
 int host_tex_filter();  // texFilter with auto settled by the graphics card (sdk/gxrender.cpp; GL thread only)
 void host_cfg_reload();  // re-read after the in-game menu changed a setting
