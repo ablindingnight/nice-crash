@@ -16,6 +16,13 @@ import concurrent.futures, glob, os, re, shutil, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PORT = os.path.normpath(os.path.join(HERE, '..', '..'))
+# A Git Bash path such as /c/Users/... in a zig cache variable reaches zig unchanged and becomes C:\c\Users\...:
+# turn it into a Windows path first.
+for _k in ('ZIG_GLOBAL_CACHE_DIR', 'ZIG_LOCAL_CACHE_DIR'):
+    _v = os.environ.get(_k, '')
+    if re.match(r'^/[A-Za-z]/', _v):
+        os.environ[_k] = _v[1].upper() + ':' + _v[2:]
+
 sys.path.insert(0, HERE)
 import decomp  # noqa: E402
 import trial  # noqa: E402

@@ -8,6 +8,8 @@ B="${NICECRASH_OUT:-$HERE/build}"  # NICECRASH_OUT: another output folder (tools
 L="$HERE/lib"
 Z=${ZIG:-$(command -v zig || find /c/Users/theop/AppData/Local/Microsoft/WinGet/Packages/zig.zig* -name zig.exe | head -1)}
 [ -x "$Z" ] || { echo "zig not found (set ZIG=...)"; exit 1; }
+# A Git Bash path (/c/Users/...) in a zig cache variable would become C:\c\Users\...: give zig a Windows path.
+for v in ZIG_GLOBAL_CACHE_DIR ZIG_LOCAL_CACHE_DIR; do case "${!v}" in /?/*) export "$v=$(cygpath -m "${!v}")";; esac; done
 mkdir -p "$B"
 cxx() {
   "$Z" c++ -target x86_64-windows-gnu -std=c++17 -O2 -g -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing \
