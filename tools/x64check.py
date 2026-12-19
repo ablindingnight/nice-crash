@@ -127,7 +127,7 @@ def build64(work, patches, jobs):
     return linked, exe, notes, log
 
 
-def race(work, tag, exe, nand, secs):
+def race(work, tag, exe, nand, secs, extra=()):
     """One scripted race in a portable test folder; returns (finished, problems, pictures, sheet)."""
     d = os.path.join(work, 'run' + tag)
     shutil.rmtree(d, ignore_errors=True)
@@ -150,6 +150,7 @@ def race(work, tag, exe, nand, secs):
                NICECRASH_DISPLAY_WINDOW_MODE='windowed', NICECRASH_DISPLAY_WINDOW_WIDTH='640',
                NICECRASH_DISPLAY_WINDOW_HEIGHT='360', NICECRASH_NO_REAL_INPUT='1', NICECRASH_AUTOPILOT='1',
                NICECRASH_INPUT=RACE_INPUT, NICECRASH_SHOT=shots)
+    env.update(x.split('=', 1) for x in extra)
     with open(os.path.join(d, 'out.txt'), 'wb') as o, open(os.path.join(d, 'err.txt'), 'wb') as e:
         p = subprocess.Popen([os.path.join(d, 'build', 'NiceCrashGame.exe')], cwd=os.path.join(d, 'build'), env=env,
                              stdout=o, stderr=e, creationflags=LOW)
@@ -183,6 +184,8 @@ def main():
     ap.add_argument('--work', default=os.path.join(ROOT, 'build', 'x64check'))
     ap.add_argument('--secs', type=int, default=240)
     ap.add_argument('--jobs', type=int, default=2)
+    ap.add_argument('--env', action='append', default=[], help='VAR=val for both races (e.g. NICECRASH_NOHBM=1 while the\n'
+                    'HOME menu library does not build for 64-bit)')
     ap.add_argument('--skip32', action='store_true')
     ap.add_argument('--skip64', action='store_true')
     a = ap.parse_args()
@@ -207,7 +210,7 @@ def main():
                 same, len(differ), (': ' + ' '.join(differ[:12])) if differ else '',
                 ('; in one folder only: ' + ' '.join(only[:8])) if only else ''))
         if ok:
-            fin, probs, pics, sheet = race(a.work, '32', exe32, a.nand, a.secs)
+            fin, probs, pics, sheet = race(a.work, '32', exe32, a.nand, a.secs, a.env)
             line(fin > 0 and not probs and pics > 0, '32-bit race: %d finish(es), %d pictures, sheet %s%s' % (
                 fin, pics, sheet, ('; ' + ' | '.join(probs[:3])) if probs else ''))
     if not a.skip64:
@@ -216,7 +219,7 @@ def main():
             print('      ' + n)
         line(ok and not any('FAILED' in n for n in notes), '64-bit build (%s)' % log)
         if ok:
-            fin, probs, pics, sheet = race(a.work, '64', exe64, a.nand, a.secs)
+            fin, probs, pics, sheet = race(a.work, '64', exe64, a.nand, a.secs, a.env)
             line(fin > 0 and not probs and pics > 0, '64-bit race: %d finish(es), %d pictures, sheet %s%s' % (
                 fin, pics, sheet, ('; ' + ' | '.join(probs[:3])) if probs else ''))
     print('%s after %d min: %d of %d checks passed. Look at the sheets before calling it a pass.' % (
