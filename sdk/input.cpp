@@ -26,6 +26,7 @@
 #include "motion.h"
 #include "dijoy.h"
 #include "wheel.h"
+#include "prompts.h"
 
 typedef void (*WPADConnectCallback)(s32 chan, s32 result);
 typedef void (*WPADInfoCallback)(s32 chan, s32 result);
@@ -1267,8 +1268,10 @@ static void NoteDrive(int chan, u32 padBits, u32 keyBits, bool ending = false) {
 }
 
 static bool g_keySpin;  // the air spin key is down (as of the last CurrentHold)
+static bool g_keyAny;   // any mapped key is down (as of the last CurrentHold): the keyboard is in use (sdk/prompts.cpp)
 static u32 CurrentHold(f32* tilt, f32* keyLean) {
     g_keySpin = false;
+    g_keyAny = false;
     if (g_nscript < 0) LoadScript();
     u32 hold = 0;
     u32 now = sdk_vi_retrace_count();
@@ -1287,6 +1290,7 @@ static u32 CurrentHold(f32* tilt, f32* keyLean) {
     *keyLean = 0;
     if (sdk_vi_has_focus() || scriptKeys) {
         bool shift = KeyFor(bind::LEAN);
+        for (int a = 0; a < bind::COUNT && !g_keyAny; a++) g_keyAny = KeyFor(a);
         // The remote's 1 and 2: the number keys (Dolphin-like), and . and / for the right hand while WASD steers.
         // Enter brings up the HOME menu; Space is the remote's A, the B key its B.
         // (All of these are the defaults: lib/bindings.h.)
@@ -1416,6 +1420,9 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
     else ps = pl = 0;
     hold |= padBits;
     NoteDrive(chan, padBits, keyBits);
+    // display.button_prompts (sdk/prompts.cpp): the prompts show the device used last (any pad button counts, below).
+    const bool keyUsed = chan == KeysChan() && (keyBits != 0 || g_keyAny);
+    bool padUsed = padBits != 0 || ps != 0 || pl != 0;
     if (ps != 0) steer = ps;
     // controls.steer_source = motion: the pad's own tilt (sdk/motion.cpp), as the remote's. A deflected stick or a
     // steering key still wins, so a player can always fall back to them.
@@ -1461,6 +1468,10 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
     bool pointing = false;
     XState pad;
     bool havePad = (sdk_vi_has_focus() || chan != 0) && PadState(PadOf(chan), &pad);
+    if (havePad)
+        padUsed |= pad.buttons || pad.lt > 64 || pad.rt > 64 || abs(pad.lx) > 16000 || abs(pad.ly) > 16000 ||
+                   abs(pad.rx) > 16000 || abs(pad.ry) > 16000;
+    if (chan == KeysChan()) prompts_note_input(keyUsed, padUsed);
     if (havePad) {
         // The right stick is the pointer in the HOME menu only (elsewhere it leans the truck, PadHold).
         f32 rx = 0, ry = 0;

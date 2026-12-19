@@ -32,6 +32,7 @@ const Def kDefs[] = {
     {"display.frame_rate", "59.94", 0, nullptr},
     {"display.monitor", "0", kRestart, nullptr},
     {"display.background_animation", "auto", 0, nullptr},  // launcher Home: auto | on | off
+    {"display.button_prompts", "auto", 0, nullptr},  // auto: the player's own buttons in the game's prompts | wii (sdk/prompts.cpp)
     {"graphics.internal_scale", "auto", 0, nullptr},  // auto: 1.5 (720 lines) on Intel's built-in graphics, else window
     {"graphics.msaa", "0", kRestart, nullptr},  // 0 | 2 | 4 | 8; the driver crash at the Tutorial loading is fixed (2026-11-17, sdk/xfb.cpp xfb_resolve)
     {"graphics.texture_filter", "auto", 0, nullptr},  // auto: aniso4 on Intel's built-in graphics, else aniso16

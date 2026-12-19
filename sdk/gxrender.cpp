@@ -22,6 +22,7 @@
 #include "gxtev.h"
 #include "xfb.h"
 #include "texpack.h"
+#include "prompts.h"
 #include "uiscale.h"
 extern "C" void port_trace(const char* what, unsigned a, unsigned b);  // runtime/trace.cpp (NICECRASH_TRACE)
 #include "hostcfg.h"
@@ -434,6 +435,31 @@ bool BindTexMap(int m) {
     int w = (img0 & 0x3FF) + 1, h = ((img0 >> 10) & 0x3FF) + 1, fmt = (img0 >> 20) & 15;
     u32 addr = (img3 & 0xFFFFFF) << 5;
     if (!addr) return false;
+    // display.button_prompts (sdk/prompts.cpp): a Wii button picture is drawn as the player's own button instead.
+    if (const unsigned long long pk = prompts_glyph_key(addr, w, h)) {
+        static std::unordered_map<unsigned long long, GLuint> made;
+        GLuint& id = made[pk];
+        if (!id) {
+            std::vector<u8> px;
+            int pw = 0, ph = 0;
+            prompts_glyph_image(pk, px, pw, ph);
+            glGenTextures(1, &id);
+            glBindTexture(GL_TEXTURE_2D, id);
+            PlainLevels();
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, pw, ph, 0, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+            typedef void(APIENTRY * GenMip_t)(GLenum);
+            static GenMip_t genMip = (GenMip_t)(void*)wglGetProcAddress("glGenerateMipmap");
+            if (genMip) genMip(GL_TEXTURE_2D);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, genMip ? 0x2703 /* LINEAR_MIPMAP_LINEAR */ : GL_LINEAR);
+        }
+        glBindTexture(GL_TEXTURE_2D, id);
+        g_bindTok[0] = 3, g_bindTok[1] = id, g_bindTok[2] = (u32)pk, g_bindTok[3] = (u32)(pk >> 32);
+        return true;
+    }
     const u8* src = Phys(addr);
     static const GLint wrapM[4] = {GL_CLAMP_TO_EDGE, GL_REPEAT, GL_MIRRORED_REPEAT, GL_REPEAT};
     static const bool noCopyTex = NC_ENV("NICECRASH_NOCOPYTEX") != nullptr;
@@ -1982,7 +2008,10 @@ void gxr_draw(int prim, int vat, int count, const u8* data) {
         bool texOk[8] = {};
         bool tried[8] = {};
         // Texture maps whose registers are as they were when they were bound stay bound (unit m = map m).
-        if (g_glUnknown || fullState || !g_swapped.empty()) memset(bound, 0, sizeof bound);
+        static unsigned promptsGen;  // a button prompt changed (sdk/prompts.cpp): its picture is looked up again
+        const bool promptsNew = prompts_generation() != promptsGen;
+        promptsGen = prompts_generation();
+        if (g_glUnknown || fullState || !g_swapped.empty() || promptsNew) memset(bound, 0, sizeof bound);
         if (!g_swapped.empty()) {
             glDeleteTextures((GLsizei)g_swapped.size(), g_swapped.data());
             g_swapped.clear();
