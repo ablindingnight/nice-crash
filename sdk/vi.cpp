@@ -719,7 +719,7 @@ void sdk_vi_present_now() {
 }
 // The EFB's size in pixels: the window's (graphics.internal_scale = window), or n lines at the window's shape.
 // auto (the default): the window's, but 720 lines on Intel's built-in graphics, where a race at 1080p is held back by
-// the GPU (UHD 620: 50 fps at 1080, 58 at 720; with a 2048px texture pack 43 against 56) and 720 still looks sharp.
+// the GPU (UHD 620 race: 49 fps at 1080, 54 at 720; with a 2048px texture pack 45 against 52) and 720 still looks sharp.
 void sdk_vi_window_size(int* w, int* h) {
     int lines = host_cfg().internalLines;
     if (lines < 0) lines = host_weak_gpu() && g_h > 720 ? 720 : 0;
