@@ -11,6 +11,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <set>
@@ -62,6 +63,22 @@ std::wstring LongPath(const std::wstring& p) {
     if (!n || n >= full.size()) return p;
     full.resize(n);
     return full.compare(0, 2, L"\\\\") == 0 ? L"\\\\?\\UNC\\" + full.substr(2) : L"\\\\?\\" + full;
+}
+
+// NICECRASH_VFSLOWMS=<ms> (testing): a slow, cold disk (an N100 under Proton or Batocera reading a song for the first
+// time). Opening a song and every read past what was already read take that much longer; each slow read brings in 1 MB
+// more (the system's read-ahead), so reading the same part again is free.
+int SlowMs() {
+    static const int ms = getenv("NICECRASH_VFSLOWMS") ? atoi(getenv("NICECRASH_VFSLOWMS")) : 0;
+    return ms;
+}
+std::map<FILE*, long> g_readAhead;  // per open song: how far the disk has read it (NICECRASH_VFSLOWMS)
+void SlowDisk(FILE* f, long end) {
+    if (SlowMs() <= 0) return;
+    long& have = g_readAhead[f];
+    if (end <= have && end >= 0) return;
+    Sleep(SlowMs());
+    have = end + (1 << 20);
 }
 
 bool Inserted() {
@@ -261,11 +278,18 @@ void* VFOpenFile(const char* path, const char* mode) {
     (void)mode;
     std::wstring p = Resolve(path);
     FILE* f = _wfopen(LongPath(p).c_str(), L"rb");
+    if (f && SlowMs() > 0) {
+        Sleep(SlowMs());
+        g_readAhead[f] = 0;
+    }
     if (!f) sdk_log("VF: can't open %s", Utf8(p).c_str());
     else sdk_log("VF: playing %s", Utf8(p).c_str());  // one line per song started (custom soundtrack checks)
     return f;
 }
-s32 VFCloseFile(void* fp) { return fp ? fclose((FILE*)fp) : -1; }
+s32 VFCloseFile(void* fp) {
+    g_readAhead.erase((FILE*)fp);
+    return fp ? fclose((FILE*)fp) : -1;
+}
 
 // info[0] = the file size (the rest of the SDK's file info is unused).
 s32 VFGetFileInfo(void* fp, void* info) {
@@ -280,6 +304,9 @@ s32 VFGetFileInfo(void* fp, void* info) {
 s32 VFSeekFile(void* fp, s32 pos, s32 origin) {
     return fp && fseek((FILE*)fp, pos, origin == 1 ? SEEK_CUR : origin == 2 ? SEEK_END : SEEK_SET) == 0 ? 0 : -1;
 }
-s32 VFReadFile(void* buf, u32 size, u32 n, void* fp) { return fp ? (s32)fread(buf, size, n, (FILE*)fp) : 0; }
+s32 VFReadFile(void* buf, u32 size, u32 n, void* fp) {
+    if (fp) SlowDisk((FILE*)fp, ftell((FILE*)fp) + (long)(size * n));
+    return fp ? (s32)fread(buf, size, n, (FILE*)fp) : 0;
+}
 
 }  // extern "C"
