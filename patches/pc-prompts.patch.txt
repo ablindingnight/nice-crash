@@ -1,0 +1,53 @@
+@@@ gtext.cpp | PORT-ONLY: button prompts in the player's own buttons (sdk/prompts.cpp, display.button_prompts): the port is told where each Wii button picture of the text escapes was loaded, and how wide to draw it
+<<<
+#include "game/gtext.h"
+===
+#include "game/gtext.h"
+#include "game/gxtex.h"
+extern "C" void port_prompt_glyph(const char* name, const void* data);  // sdk/prompts.cpp
+extern "C" float port_prompt_aspect(const char* name);  // 1 = square, as the Wii pictures
+>>>
+@@@ gtext.cpp | PORT-ONLY: button prompts: a key's picture ("Enter") may be wider than the square Wii button
+<<<
+                } else {
+                    art_item->w = h * escape->scale;
+                    art_item->h = h * escape->scale;
+                }
+===
+                } else {
+                    art_item->w = h * escape->scale * port_prompt_aspect(escape->name);
+                    art_item->h = h * escape->scale;
+                }
+>>>
+@@@ gtext.cpp | PORT-ONLY: button prompts: the text after a wider picture moves along (measuring for drawing)
+<<<
+                } else {
+                    adv = h * escape->scale;
+                }
+                return strlen(EscName(i)) + 1;
+===
+                } else {
+                    adv = h * escape->scale * port_prompt_aspect(escape->name);
+                }
+                return strlen(EscName(i)) + 1;
+>>>
+@@@ gtext.cpp | PORT-ONLY: button prompts: the same in the text width (centring, wrapping)
+<<<
+                } else {
+                    adv = h * escape->scale;
+                }
+                return strlen(EscName(j)) + 1;
+===
+                } else {
+                    adv = h * escape->scale * port_prompt_aspect(escape->name);
+                }
+                return strlen(EscName(j)) + 1;
+>>>
+@@@ gtext.cpp | PORT-ONLY: button prompts: where the game loaded each button picture (its image data)
+<<<
+                    escape->tex = LoadTextureByName(node->GetValue("tex"), 0);
+===
+                    escape->tex = LoadTextureByName(node->GetValue("tex"), 0);
+                    if (escape->tex >= 0 && GetGxTexture(escape->tex))
+                        port_prompt_glyph(escape->name, GetGxTexture(escape->tex)->data);
+>>>

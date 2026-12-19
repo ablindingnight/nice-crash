@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cstring>
 #include "sdk.h"
+#include "prompts.h"
 
 typedef int BOOL;
 #define TRUE 1
@@ -86,6 +87,9 @@ BOOL ARCInitHandle(void* arcStart, ARCHandle* handle) {
     handle->FSTStringStart = (char*)(fst + fst[2] * 3);
     handle->FSTLength = h[2];
     handle->currDir = 0;
+    // The HOME menu's pictures of the HOME, + and - buttons are drawn as the player's buttons (sdk/prompts.cpp).
+    for (u32 i = 1; i < handle->entryNum; i++)
+        if (!IsDir(handle, i)) prompts_arc_file(Name(handle, i), (u8*)arcStart + Node(handle, i)[1], Node(handle, i)[2]);
     return TRUE;
 }
 

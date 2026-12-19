@@ -46,6 +46,8 @@ Every button can be changed in the launcher (**Change buttons** on the home scre
 new key or button, or click the little x in it to set it to **None** (for example Back, if you don't want it to open the Wii HOME menu).
 **Back opens the Nice Crash menu** (the first switch on that page) makes the pad's Back button open the Nice Crash menu instead of the Wii HOME menu.
 The **Right trigger = gas** button there puts accelerating on the right trigger and the turbo on X and RB in one click. Changes work at once, even while the game is running.
+The game's button prompts ("Press 2 to Start", OK, Back) show your own key or controller button, for whichever you used last
+(PlayStation symbols on a PS4 pad); Settings > Display > **Button prompts** brings back the Wii Remote's buttons.
 
 **Tilt steering** (from v0.4): with a PlayStation 4 pad or a Switch 2 Pro Controller, set Controls > *Steer with* to **Tilt the
 pad** and steer by tilting it like a steering wheel, as with the Wii Remote (its front up or down leans the truck in

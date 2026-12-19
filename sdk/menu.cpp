@@ -393,6 +393,9 @@ void BuildRows() {
                             {{"16:9", "16:9 widescreen", "The game's own widescreen mode."},
                              {"4:3", "4:3", "The picture of a standard TV, with bars at the sides."}}});
     display.rows.push_back({"V-sync", "display.vsync", kToggle, "Wait for the monitor's refresh: no tearing.", {}});
+    display.rows.push_back({"Button prompts", "display.button_prompts", kChoice, "The buttons the game's prompts show (Press 2 to Start, OK, Back).",
+                            {{"auto", "Your buttons", "The key or controller button you use for it, on the keyboard or the controller you used last."},
+                             {"wii", "Wii buttons", "The Wii Remote's buttons, as in the original."}}});
     if (g_monitors > 1) {
         Row m{"Monitor", "display.monitor", kChoice, "The monitor the game opens on.", {}};
         static char names[8][16], vals[8][4];

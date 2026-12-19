@@ -1539,6 +1539,11 @@ void PageDisplay() {
     }
     SegRow(L"Home animation", "display.background_animation", {{"auto", L"Auto"}, {"on", L"On"}, {"off", L"Off"}},
            L"The truck run and the turning stars on Home. Auto follows Windows' animation setting.");
+    SegRow(L"Button prompts", "display.button_prompts", {{"auto", L"Your buttons"}, {"wii", L"Wii buttons"}},
+           Settings_Get("display.button_prompts") == std::string("wii")
+               ? L"The game's prompts show the Wii Remote's buttons, as in the original (\"Press 2 to Start\")."
+               : L"The game's prompts (\"Press 2 to Start\", OK, Back) show the key or controller button you use for it, "
+                 L"for the keyboard or the controller you used last.");
     EndRows();
     AspectPreview(kTop);
     TextWrap(L"Black bars fill whatever the picture doesn't cover. Menus and the HUD follow the same shape.", F_BODY, 13,
