@@ -2284,9 +2284,35 @@ bool SonyPadThere() {
     return false;
 }
 
+// A Logitech pad (vendor 046D: F310 / F710 in D mode, Dual Action, RumblePad): shaped like a PlayStation pad, the
+// D-pad high and both sticks low. (In X mode a Logitech pad shows as an Xbox pad: Windows says nothing else.)
+bool LogitechPadThere() {
+    UINT n = 0;
+    if (GetRawInputDeviceList(nullptr, &n, sizeof(RAWINPUTDEVICELIST)) != 0 || n == 0) return false;
+    std::vector<RAWINPUTDEVICELIST> list(n);
+    n = GetRawInputDeviceList(list.data(), &n, sizeof(RAWINPUTDEVICELIST));
+    if (n == (UINT)-1) return false;
+    for (UINT i = 0; i < n; i++) {
+        if (list[i].dwType != RIM_TYPEHID) continue;
+        RID_DEVICE_INFO info{};
+        info.cbSize = sizeof info;
+        UINT sz = sizeof info;
+        if (GetRawInputDeviceInfoW(list[i].hDevice, RIDI_DEVICEINFO, &info, &sz) == (UINT)-1) continue;
+        const RID_DEVICE_INFO_HID& h = info.hid;
+        if (h.dwVendorId == 0x046D && h.usUsagePage == 1 && (h.usUsage == 4 || h.usUsage == 5)) return true;
+    }
+    return false;
+}
+
+// The pad's layout in the picture: PlayStation (D-pad high left, both sticks low side by side) when the button names
+// are PlayStation's, or a PlayStation or Logitech pad is plugged in; else Xbox (left stick high, D-pad low).
+static bool g_guidePsShape;
+
 void OpenGuide() {
     if (A.screen != PADGUIDE) A.guideFrom = A.screen;
-    if (A.guidePs < 0) A.guidePs = SonyPadThere() ? 1 : 0;
+    const bool sony = SonyPadThere();
+    if (A.guidePs < 0) A.guidePs = sony ? 1 : 0;
+    g_guidePsShape = sony || LogitechPadThere();
     Go(PADGUIDE);
 }
 
@@ -2366,8 +2392,14 @@ GuideEntry GuideFor(unsigned code, const std::vector<std::vector<unsigned>>& pad
 
 void FaceMark(unsigned code, float x, float y, float r, bool ps, const Color& c);
 
-// The pad, centred on (cx, cy). `lit`: the button the mouse is over in the list (drawn bright).
-void DrawPadShape(float cx, float cy, bool ps, bool nin, unsigned lit) {
+// The pad, centred on (cx, cy). `lit`: the button the mouse is over in the list (drawn bright). `psShape`: the
+// PlayStation layout (D-pad and face buttons high, both sticks low side by side); else the Xbox one.
+// Its parts' places (the in-game drawing, sdk/padpic.cpp, uses the same).
+struct PadSpots { float lsx, lsy, rsx, rsy, dpx, dpy; };
+PadSpots SpotsOf(bool psShape) { return psShape ? PadSpots{-72, 28, 72, 28, -140, -40} : PadSpots{-140, -40, 72, 28, -72, 28}; }
+
+void DrawPadShape(float cx, float cy, bool ps, bool nin, unsigned lit, bool psShape) {
+    const PadSpots sp = SpotsOf(psShape);
     auto P = [&](float x, float y) { return Gdiplus::PointF(cx + x, cy + y); };
     const Color body = Mix(col::panelHi, col::fg, 0.08f), edge = Alpha(col::fg, 0.55f);
     auto shoulder = [&](float x, float y, float w, float h, float r, unsigned code) {
@@ -2407,11 +2439,11 @@ void DrawPadShape(float cx, float cy, bool ps, bool nin, unsigned lit) {
         Circle(cx + x, cy + y, 22, on ? Alpha(col::gold, 0.35f) : Mix(col::panel, col::fg, 0.10f));
         Ring(cx + x, cy + y, 22, on ? col::gold : Alpha(col::fg, 0.35f), 1.2f);
     };
-    stick(-140, -40, G_LS);
-    stick(72, 28, G_RS);
+    stick(sp.lsx, sp.lsy, G_LS);
+    stick(sp.rsx, sp.rsy, G_RS);
     {  // the D-pad
         const bool on = lit == 1;
-        const float x = cx - 72, y = cy + 28, a = 11, l = 32;
+        const float x = cx + sp.dpx, y = cy + sp.dpy, a = 11, l = 32;
         const Color f = on ? Alpha(col::gold, 0.35f) : Mix(col::panel, col::fg, 0.10f), s = on ? col::gold : edge;
         FillRound(x - a, y - l, 2 * a, 2 * l, 4, f);
         FillRound(x - l, y - a, 2 * l, 2 * a, 4, f);
@@ -2503,6 +2535,8 @@ std::wstring GuidePresetName(const std::vector<std::vector<unsigned>>& pad) {
 
 void GuideScreen() {
     const bool ps = A.guidePs == 1;
+    const bool psShape = ps || g_guidePsShape;
+    const PadSpots sp = SpotsOf(psShape);
     const bool nin = Settings_Get("controls.nintendo_layout") == std::string("1");
     const bool tilt = Settings_Get("controls.steer_source") == std::string("motion");
     const auto pad = bind::Load(true, Settings_Get);
@@ -2541,10 +2575,12 @@ void GuideScreen() {
         GuideEntry rs;
         rs.title = L"Lean the truck in the air";
         rs.detail = L"Up / down, like the left stick";
+        // Lines meet the stick and the D-pad at their left edges; the higher of the two is listed first.
+        const Item lsItem{G_LS, ls, sp.lsx - 20, sp.lsy}, dpItem{1, dp, sp.dpx - 24, sp.dpy};
         left = {{bind::PAD_LT, GuideFor(bind::PAD_LT, pad, ps), -182, -150},
                 {G_LB, GuideFor(G_LB, pad, ps), -194, -115},
-                {G_LS, ls, -160, -40},
-                {1, dp, -96, 28}};
+                psShape ? dpItem : lsItem,
+                psShape ? lsItem : dpItem};
         right = {{bind::PAD_RT, GuideFor(bind::PAD_RT, pad, ps), 182, -150},
                  {G_RB, GuideFor(G_RB, pad, ps), 194, -115},
                  {G_Y, GuideFor(G_Y, pad, ps), 0, 0},
@@ -2554,7 +2590,7 @@ void GuideScreen() {
                  {G_RS, rs, 92, 40}};
         bottom = {{G_BACK, GuideFor(G_BACK, pad, ps), -30, -62}, {bind::PAD_START, GuideFor(bind::PAD_START, pad, ps), 30, -62}};
         // A stick click with a job of its own says so.
-        for (Item* it : {&left[2], &right[6]}) {
+        for (Item* it : {psShape ? &left[3] : &left[2], &right[6]}) {
             GuideEntry c = GuideFor(it->code, pad, ps);
             if (!c.unused) it->e.detail = L"Click: " + c.title;
         }
@@ -2576,7 +2612,7 @@ void GuideScreen() {
     };
     // The pad, then the lines from the list to its buttons, then the list.
     static unsigned litWas;  // the row the mouse was over (the pad is drawn before the list)
-    DrawPadShape(cx, cy, ps, nin, litWas);
+    DrawPadShape(cx, cy, ps, nin, litWas, psShape);
     const float lx = cx - 300, rx = cx + 300;
     const float ly[] = {cy - 186, cy - 124, cy - 52, cy + 20};
     const float ry[] = {cy - 186, cy - 128, cy - 70, cy - 12, cy + 46, cy + 104, cy + 162};
@@ -3501,6 +3537,7 @@ std::wstring FontDir() {
 
 // Renders one screen offscreen and saves it, for checking the layout without clicking:
 //   NiceCrash --ui-shot <home|disc|firstrun|firstrun:done|padguide[:ps|:xbox]|settings:<page>> <out.bmp> [width height]
+//   (padguide: NICECRASH_GUIDE_PSSHAPE=0|1 sets the pad's layout)
 int LauncherShot(const std::string& which, const std::string& out, int w, int h) {
     MakeDpiAware();
     A.t0 = GetTickCount64();
@@ -3535,6 +3572,8 @@ int LauncherShot(const std::string& which, const std::string& out, int w, int h)
     else if (which == "padguide" || which == "padguide:ps" || which == "padguide:xbox") {
         OpenGuide();
         if (which != "padguide") A.guidePs = which == "padguide:ps";
+        // NICECRASH_GUIDE_PSSHAPE=0|1: the pad's layout as if no / a PlayStation-shaped pad were plugged in.
+        if (const char* e = getenv("NICECRASH_GUIDE_PSSHAPE")) g_guidePsShape = atoi(e) != 0;
     }
     else if (which.rfind("settings:", 0) == 0) {
         A.screen = SETTINGS;
