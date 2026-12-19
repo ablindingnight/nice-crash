@@ -12,7 +12,8 @@
 3. Runs one scripted race of each exe (hidden off screen, muted, window class renamed to NiceCrashTest, no real
    input, portable test folder, the save in --nand as the start) and saves a picture sheet of each.
 4. Prints a pass/fail summary: objects identical, both exes built, each race finished (deity's "car 0 finishes"),
-   no crash or panic, pictures written. Look at the sheets: a pass needs the pictures to show the race too.
+   no crash, panic or call to a missing function ([unimpl]: the game stops there, as players run it), pictures
+   written. Look at the sheets: a pass needs the pictures to show the race too.
 
 Builds run at low priority with at most --jobs compile jobs. Everything goes under --work (default build/x64check).
 Windows only (the builds and the test runs are Windows ones).
@@ -148,7 +149,7 @@ def race(work, tag, exe, nand, secs):
     env.update(NICECRASH_MUTE='1', NICECRASH_SETTINGS_FILE=ini, NICECRASH_NAND=nd, NICECRASH_HIDEWINDOW='offscreen',
                NICECRASH_DISPLAY_WINDOW_MODE='windowed', NICECRASH_DISPLAY_WINDOW_WIDTH='640',
                NICECRASH_DISPLAY_WINDOW_HEIGHT='360', NICECRASH_NO_REAL_INPUT='1', NICECRASH_AUTOPILOT='1',
-               NICECRASH_UNIMPL='continue', NICECRASH_INPUT=RACE_INPUT, NICECRASH_SHOT=shots)
+               NICECRASH_INPUT=RACE_INPUT, NICECRASH_SHOT=shots)
     with open(os.path.join(d, 'out.txt'), 'wb') as o, open(os.path.join(d, 'err.txt'), 'wb') as e:
         p = subprocess.Popen([os.path.join(d, 'build', 'NiceCrashGame.exe')], cwd=os.path.join(d, 'build'), env=env,
                              stdout=o, stderr=e, creationflags=LOW)
@@ -159,7 +160,7 @@ def race(work, tag, exe, nand, secs):
             p.wait()
     text = open(os.path.join(d, 'out.txt'), errors='replace').read() + open(os.path.join(d, 'err.txt'), errors='replace').read()
     finished = len(re.findall(r'car 0 finishes', text))
-    problems = sorted(set(m.strip()[:120] for m in re.findall(r'^.*(?:\[crash\]|PANIC|ABEND).*$', text, re.M)))
+    problems = sorted(set(m.strip()[:120] for m in re.findall(r'^.*(?:\[crash\]|PANIC|ABEND|\[unimpl\]).*$', text, re.M)))
     pics = sorted(glob.glob(os.path.join(d, 's_*.bmp')), key=lambda s: int(re.search(r's_(\d+)', s).group(1)))
     sheet = os.path.join(work, 'sheet%s.png' % tag)
     if pics:
