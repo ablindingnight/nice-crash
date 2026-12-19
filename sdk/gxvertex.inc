@@ -464,11 +464,14 @@ bool On() {
     g_workers = 0;
     SYSTEM_INFO si;
     GetSystemInfo(&si);
-    // One worker when there are more than four hardware threads, none up to four. Measured on the CPU lighting path
-    // (Intel graphics, 2026-12-14, i7-8550U laptop under Batocera): with 8 threads one worker beat three (slowest 1%
-    // 34.8-34.9 vs 32.0-33.2 fps, pacing 75% vs 65-70%); limited to 4 cores without SMT (an N100's layout) none beat
-    // one (35.7-35.8 vs 33.7-34.6 fps, pacing 73% vs 59-68%). The game, render, driver and sound threads fill four.
-    int cores = (int)si.dwNumberOfProcessors, n = cores <= 4 ? 0 : 1;
+    // One worker from four hardware threads up, none below. Measured on the CPU lighting path (Intel UHD 620 laptop,
+    // i7-8550U under Batocera, real Mexico race at 720 lines, the game's threads kept on four cores without SMT, an
+    // N100's layout; 2026-12-19, four alternating pairs): one worker 56.4-56.7 fps against 54.5-54.8, pacing 78-82%
+    // against 68-72%, slowest 1% 28.9-32.7 against 28.0-30.2 fps. On 12-14 none beat one there (35.7-35.8 against
+    // 33.7-34.6 fps at 1080 lines); since then each record's hand-over to the worker got cheaper (Head, Publish). On
+    // two cores the average gained too (55.6 against 53.8) but the worst frames did not (47 against 40 ms): none.
+    // More workers than one did not pay with 8 threads (12-14: slowest 1% 34.8-34.9 with one, 32.0-33.2 with three).
+    int cores = (int)si.dwNumberOfProcessors, n = cores < 4 ? 0 : 1;
     if (const char* e = NC_ENV("NICECRASH_VTXTHREADS")) n = atoi(e);
     if (NC_ENV("NICECRASH_VTXCHECK")) n = 0;  // the check compares each draw at once
     HMODULE k = GetModuleHandleA("kernelbase.dll");
