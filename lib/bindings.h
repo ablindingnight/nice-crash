@@ -26,8 +26,8 @@ inline const Info& Of(int a) {
         {"left", L"Steer left", L"Stick, D-pad"}, {"right", L"Steer right", L"Stick, D-pad"},
         {"lean", L"Lean (+ up / down)", L"Stick up / down"},
         {"spin", L"Air spin (+ left / right)", nullptr}, {"a", L"Wii Remote A", nullptr},
-        {"b", L"Wii Remote B", nullptr},      {"plus", L"+ (pause)", nullptr},
-        {"minus", L"−", nullptr},        {"home", L"HOME menu", nullptr},
+        {"b", L"Wii Remote B", nullptr},      {"plus", L"Pause (+)", nullptr},
+        {"minus", L"Wii Remote −", nullptr}, {"home", L"Wii HOME menu", nullptr},
     };
     return k[a];
 }
