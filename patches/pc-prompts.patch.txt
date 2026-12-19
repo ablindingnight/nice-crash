@@ -21,27 +21,23 @@ extern "C" float port_prompt_aspect(const char* name);  // 1 = square, as the Wi
 >>>
 @@@ gtext.cpp | PORT-ONLY: button prompts: the text after a wider picture moves along (measuring for drawing)
 <<<
+                    adv = assetScale * (art_scale * width) + assetScale * (postspace * art_scale);
                 } else {
                     adv = h * escape->scale;
-                }
-                return strlen(EscName(i)) + 1;
 ===
+                    adv = assetScale * (art_scale * width) + assetScale * (postspace * art_scale);
                 } else {
                     adv = h * escape->scale * port_prompt_aspect(escape->name);
-                }
-                return strlen(EscName(i)) + 1;
 >>>
 @@@ gtext.cpp | PORT-ONLY: button prompts: the same in the text width (centring, wrapping)
 <<<
+                    adv = escape->scale * (h * art_width) + escape->scale * (escape->postspace * h);
                 } else {
                     adv = h * escape->scale;
-                }
-                return strlen(EscName(j)) + 1;
 ===
+                    adv = escape->scale * (h * art_width) + escape->scale * (escape->postspace * h);
                 } else {
                     adv = h * escape->scale * port_prompt_aspect(escape->name);
-                }
-                return strlen(EscName(j)) + 1;
 >>>
 @@@ gtext.cpp | PORT-ONLY: button prompts: where the game loaded each button picture (its image data)
 <<<
