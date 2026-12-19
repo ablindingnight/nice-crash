@@ -21,3 +21,36 @@ u8 gFileDiskStorage[
 ===
 PORT_FILECD_ALIGN u8 gFileDiskStorage[
 >>>
+
+@@@ mem.cpp | PORT-ONLY (64-bit): a heap block's header is 0x40 bytes and the heap steps by that number (and finds the header with (StackBlock*)p - 1), so its back link stays 4 bytes on a 64-bit PC: a game address (GameRef, shim/include/port_fileslot.h; the heaps are game memory). An 8-byte pointer moved data to 0x48, and every block's data was 8 bytes off ('spu: a_press.sfx is misaligned')
+<<<
+    StackBlock* prev;    // offset 0x34
+===
+#ifndef PORT_FILE_SLOTS
+    StackBlock* prev;    // offset 0x34
+#else
+    GameRef<StackBlock> prev;  // offset 0x34 (PORT: 4 bytes on a 64-bit PC)
+#endif
+>>>
+
+@@@ mem.cpp | (same): the slot type
+<<<
+struct StackBlock {
+    u32 cookie;          // offset 0x0
+===
+#include "port_fileslot.h"  // PORT_FILE_SLOTS, GameRef
+struct StackBlock {
+    u32 cookie;          // offset 0x0
+>>>
+
+@@@ mem.cpp | (same): the size the heap steps by, checked on every PC build
+<<<
+    u8 data[];    // offset 0x40
+};
+===
+    u8 data[];    // offset 0x40
+};
+#ifndef __MWERKS__
+static_assert(sizeof(StackBlock) == 0x40, "StackHeap steps by 64 bytes per block header");
+#endif
+>>>

@@ -118,6 +118,27 @@ def main():
     syms = classify.load_symbols()
     units = classify.load_splits()
     failed_units = {u for _, u in failed}
+    # The main.dol swap runs come from the 32-bit link (build/stubs.s, link.py): they depend only on the DOL and the
+    # source's declarations, so they are the same on x64. Without them every word table read from main.dol stays
+    # big-endian (the CRC table first: 'res: Bad TOC crc on tocres.res'). Pointer words with a host function would
+    # need that function's x64 address; the x64 link stops if the 32-bit table has any.
+    dolfix, dolptr = [], []
+    s32 = os.path.join(os.path.dirname(a.x86syms), 'stubs.s')
+    if os.path.exists(s32):
+        cur = None
+        for l in open(s32, encoding='utf-8').read().splitlines():
+            if l.startswith('_port_dolfix_table:'):
+                cur = dolfix
+            elif l.startswith('_port_dolptr_table:'):
+                cur = dolptr
+            elif cur is not None and l.strip().startswith('.long'):
+                cur.append(l.strip()[len('.long'):].strip())
+            elif cur is not None:
+                cur = None
+    dolptr = [x for x in dolptr if x != '0, 0']
+    if dolptr:
+        sys.exit('link64: the 32-bit main.dol pointer table has %d entries; link64 cannot place them yet' % len(dolptr))
+    print('dol scalars from the 32-bit link: %d swap runs' % sum(1 for x in dolfix if x != '0, 0, 0'))
 
     rows = []
     for s in undef:
@@ -156,7 +177,9 @@ def main():
     asm, data, rodata = ['\t.text'], ['\t.bss'], ['\t.section .rdata,"dr"']
     for i, (cause, s, kind, why, addr, size, _) in enumerate(rows):
         q = '"%s"' % s
-        if s in ('port_dolfix_table', 'port_dolptr_table'):
+        if s == 'port_dolfix_table' and dolfix:
+            rodata += ['\t.balign 4', '\t.globl %s' % q, '%s:' % q] + ['\t.long ' + x for x in dolfix]
+        elif s in ('port_dolfix_table', 'port_dolptr_table'):
             rodata += ['\t.balign 8', '\t.globl %s' % q, '%s:' % q, '\t.quad 0, 0, 0']
         elif kind == 'data' and addr and 0x80000000 <= addr < 0x81800000:
             data += ['\t.globl %s' % q, '\t.set %s, 0x%08X' % (q, addr)]

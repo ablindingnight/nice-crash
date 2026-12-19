@@ -5,6 +5,7 @@
 #include <windows.h>
 #include <cstdio>
 #include <cstdlib>
+#include <cstddef>
 #include <cstring>
 #include <string>
 #include "portconfig.h"
@@ -15,13 +16,37 @@ bool sdk_cpu_held();              // sdk/thread.cpp: this thread holds the Wii C
 extern "C" int sdk_vi_overdue();  // sdk/vi.cpp: retraces due but not delivered yet
 void sdk_ax_pump(int due);        // sdk/ax.cpp: mix sound for those retraces ahead of them
 
-// The game's view of DVDFileInfo (filecd.cpp, SDK dvd.h): command block 0x30, then start offset and length.
+// The game's view of DVDFileInfo (filecd.cpp, SDK dvd.h): the command block, then start offset and length. The
+// members have the header's types, so the layout matches the game's on a 64-bit PC too, where the block's pointers
+// are 8 bytes (with a fixed 0x30-byte block the game's size field stayed 0 there, and every seek was refused).
+struct DVDCommandBlockView {
+    void* next;
+    void* prev;
+    u32 command;
+    s32 state;
+    u32 offset;
+    u32 length;
+    void* addr;
+    u32 transferSize;
+    u32 transferTotal;
+    void* id;
+    void* callback;  // the file tag goes here and in userData, which the game never reads (0x28 on the Wii)
+    void* userData;
+};
 struct DVDFileInfo {
-    u8 block[0x30];
-    u32 startAddr;  // offset 0x30
+    union {
+        DVDCommandBlockView cmd;
+        u8 block[sizeof(DVDCommandBlockView)];
+    };
+    u32 startAddr;  // offset 0x30 on the Wii
     u32 length;     // offset 0x34
     void* callback; // offset 0x38
 };
+static const size_t kTagAt = offsetof(DVDCommandBlockView, callback);
+#ifndef _WIN64
+static_assert(sizeof(DVDFileInfo) == 0x3C && offsetof(DVDFileInfo, length) == 0x34 && kTagAt == 0x28,
+              "DVDFileInfo keeps the SDK layout");
+#endif
 
 struct DvdFile {
     DVDFileInfo* info;
@@ -62,8 +87,8 @@ static DvdFile* Find(DVDFileInfo* info) {
         return nullptr;
     }
     u32 tag, idx;
-    memcpy(&tag, info->block + 0x28, 4);
-    memcpy(&idx, info->block + 0x2C, 4);
+    memcpy(&tag, info->block + kTagAt, 4);
+    memcpy(&idx, info->block + kTagAt + 4, 4);
     if (tag == kDvdTag && (idx & 0xFF) < 64) {
         DvdFile& f = g_files[idx & 0xFF];
         if (f.info && f.gen == (idx >> 8)) return &f;
@@ -133,8 +158,8 @@ static s32 ReadKeepingSound(HANDLE h, void* dst, s32 size, s32 offset) {
 
 static void Tag(DVDFileInfo* info, DvdFile* f) {
     u32 idx = (u32)(f - g_files) | (f->gen << 8);
-    memcpy(info->block + 0x28, &kDvdTag, 4);
-    memcpy(info->block + 0x2C, &idx, 4);
+    memcpy(info->block + kTagAt, &kDvdTag, 4);
+    memcpy(info->block + kTagAt + 4, &idx, 4);
 }
 
 extern "C" {
@@ -200,7 +225,7 @@ int DVDClose(DVDFileInfo* info) {
     CloseHandle(f->h);
     f->info = nullptr;
     f->h = nullptr;
-    memset(info->block + 0x28, 0, 8);  // untag
+    memset(info->block + kTagAt, 0, 8);  // untag
     return 1;
 }
 

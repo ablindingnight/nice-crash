@@ -236,3 +236,27 @@ typedef struct SpuSampleRes {
                 p = (unsigned short *)res->data.Get();
 #endif
 >>>
+
+@@@ include/game/uiapi.h | PORT-ONLY (64-bit, plan B3): a 'LAYT' layout is used in place, its widget descriptors following the 0x68-byte header ((UIDesc*)(f + 1), autolyt.cpp), so its descriptor slot stays 4 bytes on a 64-bit PC: a game address (GameRef, shim/include/port_fileslot.h), as the slot also points at heap arrays (BuildMenuLayout); every use converts as before. An 8-byte slot moved the descriptors and read garbage ('Unknown type: -1')
+<<<
+    UIDesc* descs;      // 0x64 widget descriptors, terminated by type 0
+};
+===
+#ifndef PORT_FILE_SLOTS
+    UIDesc* descs;      // 0x64 widget descriptors, terminated by type 0
+#else
+    GameRef<UIDesc> descs;  // 0x64 widget descriptors, terminated by type 0 (PORT: 4 bytes on a 64-bit PC)
+#endif
+};
+#ifndef __MWERKS__
+static_assert(sizeof(UILayout) == 0x68, "a layout file's descriptors follow its 0x68-byte header");
+#endif
+>>>
+
+@@@ include/game/uiapi.h | (same): the slot type
+<<<
+#include "game/common.h"
+===
+#include "game/common.h"
+#include "port_fileslot.h"  // PORT_FILE_SLOTS, GameRef
+>>>
