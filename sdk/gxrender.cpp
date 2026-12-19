@@ -1018,7 +1018,8 @@ static bool g_glUnknown = true;  // GL state not (only) what ApplyState left
 static inline int BvStride(int nTex) { return 24 + 8 * (nTex > 0 ? nTex : 0); }
 
 void gxr_state_dirty() { g_stateDirty = g_glUnknown = true; }
-void gxr_regs_dirty() { g_stateDirty = true; }
+static bool g_bpWritten;  // since the pass recorder (reuse) last looked
+void gxr_regs_dirty() { g_stateDirty = g_bpWritten = true; }
 
 // What a batch's GL state depends on: the BP registers the draw code reads and the TEV colours, as they were when it was
 // set up. Registers often change and change back between draws, and others (copy setup, tokens, texture scales) do not
@@ -1378,14 +1379,18 @@ void Check(u32 dst) {
     g_checkOld.clear();
     gxr_state_dirty();
 }
-const size_t kMaxRec = 8;
+const size_t kMaxRec = 256;
 struct Rec {
     int prim, vat, count;
+    size_t snap;  // its registers: g_snaps[snap]
     std::vector<u8> data;
-    GXRegs gx;
 };
 std::vector<Rec> g_recs;
 size_t g_nRec;
+std::vector<GXRegs> g_snaps;  // the registers, kept once per run of draws that share them
+size_t g_nSnap;
+u32 g_snapVer[3];
+unsigned long long g_snapsMade;
 bool g_cap;     // recording: draws are not drawn
 bool g_replay;  // drawing the recorded draws
 bool g_bad;     // this recording cannot stand for its pixels
@@ -1446,7 +1451,14 @@ void Record(int prim, int vat, int count, const u8* data) {
     Rec& r = g_recs[g_nRec++];
     r.prim = prim, r.vat = vat, r.count = count;
     r.data.assign(data, data + bytes);
-    r.gx = g_gx;
+    if (!g_nSnap || g_bpWritten || g_snapVer[0] != g_cpVer || g_snapVer[1] != g_xfVer || g_snapVer[2] != g_xfSetVer) {
+        if (g_snaps.size() <= g_nSnap) g_snaps.resize(g_nSnap + 1);
+        g_snaps[g_nSnap++] = g_gx;
+        g_bpWritten = false;
+        g_snapVer[0] = g_cpVer, g_snapVer[1] = g_xfVer, g_snapVer[2] = g_xfSetVer;
+        g_snapsMade++;
+    }
+    r.snap = g_nSnap - 1;
     const u32 lo = g_gx.cp[0x50], hi = g_gx.cp[0x60];
     if ((lo & 0x15400) || (hi & 0xAAAA)) g_indexed = true;  // an attribute by index (types 2 and 3)
 }
@@ -1468,7 +1480,7 @@ void Cleared(bool toXfb, const Rect& r, u32 ar, u32 gb, u32 z, int ww, int wh) {
     if (g_off || !g_likely || GpuTL()) return;
     g_cap = true;
     g_bad = g_indexed = false;
-    g_nRec = 0;
+    g_nRec = g_nSnap = 0;
     g_sig.clear();
     g_drawn = {ww, wh, 0, 0};
     const u32 head[9] = {(u32)ww, (u32)wh, (u32)r.x0, (u32)r.y0, (u32)r.x1, (u32)r.y1, ar, gb, z};
@@ -1481,6 +1493,8 @@ bool AtCopy(bool toXfb, bool clear, const Rect& r, int pw, int ph) {
     const u32 dst = (g_gx.bp[0x4B] & 0xFFFFFF) << 5;
     if (!g_cap) {
         if (first) g_likely = !toXfb && clear && g_nDraws && g_nDraws <= kMaxRec;
+        if (g_log && first && g_frameNo % 600 == 0)
+            fprintf(stderr, "[passreuse] frame %d: not held (display copy %d, clear %d, %u draws before the copy)\n", g_frameNo, (int)toXfb, (int)clear, g_nDraws);
         if (!toXfb) g_made.erase(dst);
         return false;
     }
@@ -1511,6 +1525,7 @@ bool AtCopy(bool toXfb, bool clear, const Rect& r, int pw, int ph) {
     if (g_log && g_frameNo % 600 == 0) {
         fprintf(stderr, "[passreuse] frame %d: %u passes reused, %u drawn (not a held copy %u, outside the copy %u, start unknown %u, changed %u, texture %u)\n",
                 g_frameNo, g_why[0], g_nMiss, g_why[1], g_why[2], g_why[3], g_why[4], g_why[5]);
+        fprintf(stderr, "[passreuse]   this pass: %zu draws, %zu register sets, %zu bytes compared\n", g_nRec, g_nSnap, g_sig.size());
     }
     if (!why) {
         g_cap = false;
@@ -1707,8 +1722,10 @@ void reuse::Replay() {
         gxr_state_dirty();
     };
     for (size_t i = 0; i < g_nRec; i++) {
-        g_gx = g_recs[i].gx;
-        changed();
+        if (!i || g_recs[i].snap != g_recs[i - 1].snap) {
+            g_gx = g_snaps[g_recs[i].snap];
+            changed();
+        }
         gxr_draw(g_recs[i].prim, g_recs[i].vat, g_recs[i].count, g_recs[i].data.data());
     }
     gxr_end_batch();
