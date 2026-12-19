@@ -16,6 +16,8 @@
 #include <unordered_map>
 #include <vector>
 
+unsigned sdk_vi_retrace_count();  // sdk/vi.cpp
+
 namespace {
 
 struct Target {
@@ -151,6 +153,18 @@ DWORD WINAPI Sampler(void*) {
                     t->other[eip & ~0xFFFu]++;
                     if (caller) t->extCaller[caller - g_exeLo]++;
                 }
+            }
+        }
+        // NICECRASH_PROFILE_FROM=<retrace>: counting starts there (a race without the menus before it).
+        static const char* fromEnv = getenv("NICECRASH_PROFILE_FROM");
+        static bool fromDone = !fromEnv;
+        if (!fromDone && sdk_vi_retrace_count() >= (unsigned)atoi(fromEnv)) {
+            fromDone = true;
+            for (Target* t : g_targets) {
+                t->exeHits.clear();
+                t->other.clear();
+                t->extCaller.clear();
+                t->total = 0;
             }
         }
         LeaveCriticalSection(&g_lock);
