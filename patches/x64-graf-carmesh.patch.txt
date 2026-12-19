@@ -297,6 +297,9 @@ static inline void Fix(GameRef<T>& p, u32 base) {  // PORT: base is a game addre
     // PORT: the file's pin is {index, matrix, vertex number} in three words and its link {a, b, c, d[3], matrix} in
     // seven; the host records are wider on a 64-bit PC, so they are rebuilt in arrays of their own.
     const u32* file_pin = (const u32*)(PPinDesc*)m->pins;
+    // The arrays go in the mesh's own heap (MEM2 for the trucks) and are freed with its data (PortResourceGone).
+    int in_mem2 = ToGameAddr(m) >= 0x90000000u;
+    if (in_mem2 && m->nPins) UseMem2ForNextAlloc();
     PPinDesc* pins = m->nPins ? (PPinDesc*)operator new(sizeof(PPinDesc) * m->nPins, "carmesh pins") : 0;
     for (i = 0; i < m->nPins; i++, file_pin += 3) {
         SwapWords((void*)file_pin, 3);
@@ -306,6 +309,7 @@ static inline void Fix(GameRef<T>& p, u32 base) {  // PORT: base is a game addre
     }
     m->pins = pins;
     const u32* file_link = (const u32*)(PLink*)m->links;
+    if (in_mem2 && m->nLinks) UseMem2ForNextAlloc();
     PLink* links = m->nLinks ? (PLink*)operator new(sizeof(PLink) * m->nLinks, "carmesh links") : 0;
     for (i = 0; i < m->nLinks; i++, file_link += 7) {
         SwapWords((void*)file_link, 7);
@@ -317,22 +321,28 @@ static inline void Fix(GameRef<T>& p, u32 base) {  // PORT: base is a game addre
 }
 >>>
 
-@@@ carmesh.cpp | (same: the widened arrays go when the mesh's data is dropped; while the resource stays fixed up and resident they stay with it)
+@@@ carmesh.cpp | (same: the widened arrays go when the mesh's data goes, which res.cpp reports: PortResourceGone)
 <<<
 void ReleaseCarMesh(CarMesh* mesh) { ReleaseResource(mesh); }
 ===
 #ifndef PORT_FILE_SLOTS
 void ReleaseCarMesh(CarMesh* mesh) { ReleaseResource(mesh); }
 #else
-void ReleaseCarMesh(CarMesh* mesh) {
-    ResEntry* e = ((ResData*)((u8*)mesh - offsetof(ResData, body)))->entry;
-    PPinDesc* pins = mesh->pins;
-    PLink* links = mesh->links;
-    ReleaseResource(mesh);
-    if (e && !(e->flags & 1)) {  // PORT: the data is gone (the next load fixes it up again)
-        operator delete(pins);
-        operator delete(links);
+void ReleaseCarMesh(CarMesh* mesh) { ReleaseResource(mesh); }
+
+// PORT: res.cpp calls this as a fixed-up resource's data goes (its set unloads, or an extracted copy is freed);
+// the next ResourceGet fixes the data up again. A car mesh's widened pin and link arrays go with it.
+void PortResourceGone(ResEntry* e) {
+    if (e->type != 'CMsh' || !e->data) return;
+    CarMesh* mesh = (CarMesh*)e->data->body;
+    if (mesh->pins) {  // the heap takes no null
+        operator delete((PPinDesc*)mesh->pins);
     }
+    if (mesh->links) {
+        operator delete((PLink*)mesh->links);
+    }
+    mesh->pins = (PPinDesc*)0;
+    mesh->links = (PLink*)0;
 }
 #endif
 >>>
@@ -348,4 +358,46 @@ void ReleaseCarMesh(CarMesh* mesh) {
 #include "game/asyncresset.h"  // ResData, ResEntry
 #include "game/mem.h"
 #endif
+>>>
+
+@@@ res.cpp | PORT-ONLY (64-bit): carmesh.cpp's pin and link arrays are rebuilt beside the file data at fix-up; res.cpp tells it when that data goes
+<<<
+#include "game/bg.h"
+===
+#include "game/bg.h"
+#include "port_fileslot.h"  // PORT_FILE_SLOTS
+#ifdef PORT_FILE_SLOTS
+struct ResEntry;
+extern "C" void PortResourceGone(ResEntry* e);  // carmesh.cpp: data built beside a resource at fix-up goes with it
+#endif
+>>>
+
+@@@ res.cpp | (same: a set unloads; each fixed-up resource is fixed up again on its next get)
+<<<
+            GamePanic("res: extracted resource memory not freed until set unload. (%s)", &entries[i]);
+        }
+        entries[i].flags &= ~0xF;
+===
+            GamePanic("res: extracted resource memory not freed until set unload. (%s)", &entries[i]);
+        }
+#ifdef PORT_FILE_SLOTS
+        if (entries[i].flags & 1) {
+            PortResourceGone(&entries[i]);
+        }
+#endif
+        entries[i].flags &= ~0xF;
+>>>
+
+@@@ res.cpp | (same: an extracted copy is freed)
+<<<
+        if (e->flags & 4) {
+            MemFreeType2(e->mem);
+===
+        if (e->flags & 4) {
+#ifdef PORT_FILE_SLOTS
+            if (e->flags & 1) {
+                PortResourceGone(e);
+            }
+#endif
+            MemFreeType2(e->mem);
 >>>
