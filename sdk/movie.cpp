@@ -368,7 +368,9 @@ bool Seek(Replacement& r, long want) {
         int best = -1;
         for (int i = 0; i < kSlots; i++)
             if (r.slot[i].idx >= 0 && r.slot[i].idx <= want && (best < 0 || r.slot[i].idx > r.slot[best].idx)) best = i;
-        if (best >= 0 && r.slot[best].idx != r.have) {
+        // Never step back to an older frame than the one shown (the decoder may have reused the shown frame's slot
+        // while an older one is still in the ring), unless the movie looped. A late decoder then holds the picture.
+        if (best >= 0 && (r.slot[best].idx > r.have || want < r.have)) {
             r.busy = best;
             long idx = r.slot[best].idx;
             LeaveCriticalSection(&r.cs);
