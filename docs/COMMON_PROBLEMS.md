@@ -59,7 +59,7 @@ Laptops with two graphics chips should pick the faster one by themselves. If you
 (`NiceCrash.exe`, `NiceCrashGame.exe`) to *High performance* in Windows Settings > System > Display > Graphics.
 
 **Races don't hold 60 fps.**
-Try the **Low** or **Medium** graphics preset and turn MSAA off. To help fix it, run **Measure performance** (Esc in
+Try the **Balanced** (720p) or **Low** graphics preset and turn MSAA off. To help fix it, run **Measure performance** (Esc in
 the game > System) during a race and attach the report it saves in the logs folder.
 
 **The game runs slowly on a TV or a 50 Hz screen.**

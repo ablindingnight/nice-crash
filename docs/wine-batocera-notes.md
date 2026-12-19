@@ -152,7 +152,8 @@ Nothing here was run under Wine: there is no Wine on the dev PC (see "Testing un
   Mesa's iris driver (N100) offers compatibility profile 4.6 through Wine's opengl32, so all of this is present.
   Missing entry points are already logged (`[tev] … missing: TEV shaders off`, `[gl] vertex streaming failed`).
 - **Graphics presets:** Low = internal scale 1 (480 lines), MSAA off, game texture/UI filters, no video sharpening
-  (`lib/presets.h`). That is the right suggestion for an N100 on a 1080p TV.
+  (`lib/presets.h`). Balanced = Medium with the 3D at 720 lines. Since v0.5.5 the default render resolution (Auto)
+  is 720 lines on Intel's built-in graphics already; Low is the next step down on a 1080p TV.
 - **Window modes:** borderless/fullscreen is a `WS_POPUP` window over the monitor rectangle, no display-mode change
   (`sdk/vi.cpp` ApplyWindowMode), which is the mode Wine handles best. Monitor enumeration and
   `EnumDisplaySettings` refresh-rate reading go through Wine's xrandr data; a reported rate below 59 Hz turns V-sync
