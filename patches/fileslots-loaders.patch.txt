@@ -198,3 +198,41 @@ struct gxStamp {
             }
 #endif
 >>>
+
+@@@ spu.cpp | PORT-ONLY (64-bit, plan B3): an 'SFX0' sample is fixed up in place, so its data slot stays 4 bytes on a 64-bit PC: an in-file offset becomes a self-relative FileRel slot (shim/include/port_fileslot.h); the original stays for the 32-bit build
+<<<
+typedef struct SpuSampleRes {
+    unsigned int size;    // bytes of sample data
+    unsigned char *data;  // offset in the file, a pointer once loaded
+===
+#include "port_fileslot.h"
+typedef struct SpuSampleRes {
+    unsigned int size;    // bytes of sample data
+#ifndef PORT_FILE_SLOTS
+    unsigned char *data;  // offset in the file, a pointer once loaded
+#else
+    FileRel<unsigned char> data;  // offset in the file, fixed in place once loaded
+#endif
+>>>
+
+@@@ spu.cpp | (same): the data offset is fixed through its slot
+<<<
+            res->data = (unsigned char *)res + (unsigned int)res->data;
+===
+#ifndef PORT_FILE_SLOTS
+            res->data = (unsigned char *)res + (unsigned int)res->data;
+#else
+            res->data.Fix(res, 0);
+#endif
+>>>
+
+@@@ spu.cpp | (same): the 16-bit samples are read through the slot
+<<<
+                p = (unsigned short *)res->data;
+===
+#ifndef PORT_FILE_SLOTS
+                p = (unsigned short *)res->data;
+#else
+                p = (unsigned short *)res->data.Get();
+#endif
+>>>

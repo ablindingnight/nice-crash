@@ -48,6 +48,8 @@ void* port_hostref_get(const void* slot, uint32_t v);
 #ifdef __cplusplus
 }
 
+extern "C++" {  // a game unit may include this inside an extern "C" block (spu.cpp does)
+
 #define PORT_FILESLOT_FIXED 0x80000000u
 
 template <class T>
@@ -90,6 +92,8 @@ struct FileRel {
         v = PORT_FILESLOT_FIXED | ((uint32_t)d & 0x7FFFFFFFu);
     }
     operator T*() const { return Get(); }
+    // The game casts some of these pointers to an integer (an alignment check): (UPtrInt)slot gives the address.
+    explicit operator uintptr_t() const { return (uintptr_t)Get(); }
     T* operator->() const { return Get(); }
     T& operator[](int i) const { return Get()[i]; }
     FileRel& operator=(T* p) { Set(p); return *this; }
@@ -115,6 +119,7 @@ struct HostRef {
 
 static_assert(sizeof(FileRel<char>) == 4 && sizeof(GameRef<char>) == 4 && sizeof(HostRef<void*>) == 4,
               "file slots are 4 bytes");
+}  // extern "C++"
 #endif  // __cplusplus
 
 #endif
