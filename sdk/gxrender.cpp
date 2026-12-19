@@ -1264,7 +1264,7 @@ void RunEnd() {
 char g_label[112];
 u32 g_logBp[8], g_logReg[8], g_logKon[8], g_logImg[2][3];
 bool LabelsOn() {
-    static const bool on = (g_on && getenv("NICECRASH_GPUTIME")[0] >= '2') || getenv("NICECRASH_RWSKIP") || getenv("NICECRASH_RWLOG");
+    static const bool on = (g_on && getenv("NICECRASH_GPUTIME")[0] >= '2') || getenv("NICECRASH_RWSKIP") || getenv("NICECRASH_RWLOG") || getenv("NICECRASH_RWVTX");
     return on;
 }
 void NoteLabel() {
@@ -1303,6 +1303,27 @@ bool BatchMark() {
     static const bool perBatch = g_on && getenv("NICECRASH_GPUTIME")[0] >= '2';
     static const char* skip = getenv("NICECRASH_RWSKIP");
     const char* b = g_label;
+    // NICECRASH_RWVTX=1: the batches, vertices and indices of each label, per frame, every 600 frames from retrace 3000 on.
+    static const bool vtx = getenv("NICECRASH_RWVTX") != nullptr;
+    if (vtx && sdk_vi_retrace_count() >= 3000) {
+        struct N { unsigned long long b, v, i; };
+        static std::unordered_map<std::string, N> sum;
+        static int f0 = g_frameNo;
+        N& e = sum[b];
+        e.b++, e.v += g_batchN, e.i += g_batchIdx.n;
+        if (g_frameNo - f0 >= 600) {
+            std::vector<std::pair<unsigned long long, std::string>> rows;
+            for (auto& kv : sum) rows.push_back({kv.second.v, kv.first});
+            std::sort(rows.rbegin(), rows.rend());
+            const double n = g_frameNo - f0;
+            for (size_t k = 0; k < rows.size() && k < 40; k++) {
+                const N& r = sum[rows[k].second];
+                fprintf(stderr, "[rwvtx] %7.0f vertices %7.0f indices %6.1f batches  %s\n", r.v / n, r.i / n, r.b / n, rows[k].second.c_str());
+            }
+            sum.clear();
+            f0 = g_frameNo;
+        }
+    }
     if (perBatch && g_runLabel != b) {
         RunEnd();
         g_runLabel = b;

@@ -724,6 +724,18 @@ void sdk_vi_present_now() {
 void sdk_vi_window_size(int* w, int* h) {
     int lines = host_cfg().internalLines;
     if (lines < 0) lines = host_weak_gpu() && g_h > 720 ? 720 : 0;
+    // Asked for every draw: the answer for the same lines and window is kept.
+    static int kLines = -2, kW, kH, outW, outH;
+    if (lines == kLines && g_w == kW && g_h == kH) {
+        *w = outW;
+        *h = outH;
+        return;
+    }
+    kLines = lines, kW = g_w, kH = g_h;
+    struct Keep {
+        int *w, *h;
+        ~Keep() { outW = *w, outH = *h; }
+    } keep{w, h};
     if (!lines) {
         *w = g_w;
         *h = g_h;

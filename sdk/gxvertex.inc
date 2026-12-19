@@ -74,7 +74,9 @@ Setup g_setup;
 
 inline u32 Bytes(u32 rgba) { return __builtin_bswap32(rgba); }  // register 0xRRGGBBAA -> bytes R G B A
 
+u32 g_layoutBuilds;  // a draw record's shared part is made for one build of a layout
 void BuildLayout(Layout& L, int vat, int count, const u8* data) {
+    g_layoutBuilds++;
     u32 lo = g_gx.cp[0x50], hi = g_gx.cp[0x60], mia = g_gx.cp[0x30], mib = g_gx.cp[0x40];
     VtxFmt f = Fmt(vat);
     bool settled = false;
@@ -355,21 +357,29 @@ inline void VtxDefaults(Vtx& v, int pn) {
 // (vertex reuse stays on this thread, in order), and a worker does the arithmetic into those slots while this thread
 // goes on with the next draws. gxr_flush_batch waits for them (vpool_drain) before the batch is drawn. The results are
 // the same bytes: OneVertex is the single-thread code.
-struct Rec {
+// The record is in two parts. The head is what the draw's registers gave (matrices, setup, attributes): a model is
+// drawn as a run of short strips with the same registers (some 25 thousand draws a race frame, 7 vertices each), so
+// one head serves the whole run. It was a part of every record before: a kilobyte written per draw, and the eye-space
+// matrices converted again each time. NICECRASH_VTXOLDREC=1: a head per draw, as before.
+struct Head {
     Cols pos;
     Cols tm[8];
     const Setup* S;
-    const u8* data;    // the draw's FIFO vertices (copied)
-    const u32* jobs;   // pairs: vertex number, batch slot
-    int nJobs, size, nAct, defPn, stride;
-    u8* out;
+    int size, nAct, defPn, stride;
     float pm[12], nm[9];
     bool lit, pnDirect, perVtxTm;
     int tmOff[8];
-    const RowSnap* const* rows;  // per-vertex matrices: the rows the draw's new vertices use
     bool gpu;          // GPU transform and lighting: jobs are (vertex, slot, palette block); decode only (RunGpu)
-    u8* expect;        // NICECRASH_VTXTHREADCHECK: the main thread's own result, slot by slot
     Attr act[12];
+};
+struct Rec {
+    const Head* H;
+    const u8* data;    // the draw's FIFO vertices (copied)
+    const u32* jobs;   // pairs: vertex number, batch slot
+    int nJobs;
+    u8* out;
+    const RowSnap* const* rows;  // per-vertex matrices: the rows the draw's new vertices use
+    u8* expect;        // NICECRASH_VTXTHREADCHECK: the main thread's own result, slot by slot
 };
 const bool g_threadCheck = NC_ENV("NICECRASH_VTXTHREADCHECK") != nullptr;
 unsigned g_nDeferred, g_nInline;  // vertices computed by the workers / on the render thread (NICECRASH_FRAMETIME)
@@ -385,39 +395,44 @@ Rec* g_ring[kRing];
 alignas(64) volatile LONG g_pushed;  // written by the render thread
 alignas(64) volatile LONG g_next, g_done;  // written by the workers (apart: no cache line shared with g_pushed)
 alignas(64) volatile LONG g_sleepers;
-int g_workers = -1;
+// From here on this thread's own (apart from the workers' counters above, as g_pushed is).
+alignas(64) int g_workers = -1;
 // Records and their copies live in an arena emptied when everything pushed is done.
 u8* g_arena;
 size_t g_arenaUsed, g_arenaSize = 32u << 20;
 const Setup* g_snap;      // the current setup's copy in the arena (null after a reset)
+const Head* g_head;       // the last head made, when later draws may share it (null after a reset)
+u32 g_headKey[5];
 u32 g_snapVer;
 int g_snapKey = -1;
 
 void RunGpu(const Rec& R);  // after the gpu namespace
 void Run(const Rec& R) {
-    if (R.gpu) {
+    const Head& H = *R.H;
+    if (H.gpu) {
         RunGpu(R);
         return;
     }
     Ctx c{};
-    c.S = R.S;
-    c.pos = &R.pos;
-    for (int i = 0; i < R.S->nGens; i++) {
-        c.tm[i] = R.tmOff[i];
-        if (R.tmOff[i] < 0) c.tmc[i] = &R.tm[i];
+    c.S = H.S;
+    c.pos = &H.pos;
+    for (int i = 0; i < H.S->nGens; i++) {
+        c.tm[i] = H.tmOff[i];
+        if (H.tmOff[i] < 0) c.tmc[i] = &H.tm[i];
     }
     c.rows = R.rows;
-    c.pnDirect = R.pnDirect;
-    c.perVtxTm = R.perVtxTm;
-    c.act = R.act;
-    c.nAct = R.nAct;
-    c.pm = R.pm;
-    c.nm = R.nm;
+    c.pnDirect = H.pnDirect;
+    c.perVtxTm = H.perVtxTm;
+    c.act = H.act;
+    c.nAct = H.nAct;
+    c.pm = H.pm;
+    c.nm = H.nm;
     Vtx v;
-    VtxDefaults(v, R.defPn);
+    VtxDefaults(v, H.defPn);
+    const int size = H.size, stride = H.stride;
     for (int j = 0; j < R.nJobs; j++) {
         u32 n = R.jobs[j * 2], slot = R.jobs[j * 2 + 1];
-        OneVertex(c, v, R.data + (size_t)n * R.size, R.out + (size_t)slot * R.stride);
+        OneVertex(c, v, R.data + (size_t)n * size, R.out + (size_t)slot * stride);
     }
 }
 bool TakeOne() {
@@ -449,11 +464,14 @@ bool On() {
     g_workers = 0;
     SYSTEM_INFO si;
     GetSystemInfo(&si);
-    // One worker when there are more than four hardware threads, none up to four. Measured on the CPU lighting path
-    // (Intel graphics, 2026-12-14, i7-8550U laptop under Batocera): with 8 threads one worker beat three (slowest 1%
-    // 34.8-34.9 vs 32.0-33.2 fps, pacing 75% vs 65-70%); limited to 4 cores without SMT (an N100's layout) none beat
-    // one (35.7-35.8 vs 33.7-34.6 fps, pacing 73% vs 59-68%). The game, render, driver and sound threads fill four.
-    int cores = (int)si.dwNumberOfProcessors, n = cores <= 4 ? 0 : 1;
+    // One worker from four hardware threads up, none below. Measured on the CPU lighting path (Intel UHD 620 laptop,
+    // i7-8550U under Batocera, real Mexico race at 720 lines, the game's threads kept on four cores without SMT, an
+    // N100's layout; 2026-12-19, four alternating pairs): one worker 56.4-56.7 fps against 54.5-54.8, pacing 78-82%
+    // against 68-72%, slowest 1% 28.9-32.7 against 28.0-30.2 fps. On 12-14 none beat one there (35.7-35.8 against
+    // 33.7-34.6 fps at 1080 lines); since then each record's hand-over to the worker got cheaper (Head, Publish). On
+    // two cores the average gained too (55.6 against 53.8) but the worst frames did not (47 against 40 ms): none.
+    // More workers than one did not pay with 8 threads (12-14: slowest 1% 34.8-34.9 with one, 32.0-33.2 with three).
+    int cores = (int)si.dwNumberOfProcessors, n = cores < 4 ? 0 : 1;
     if (const char* e = NC_ENV("NICECRASH_VTXTHREADS")) n = atoi(e);
     if (NC_ENV("NICECRASH_VTXCHECK")) n = 0;  // the check compares each draw at once
     HMODULE k = GetModuleHandleA("kernelbase.dll");
@@ -479,8 +497,23 @@ bool On() {
     return g_workers > 0;
 }
 // This thread helps until everything pushed is done; then the arena is empty.
+// Records are handed over a few at a time. Each hand-over moves two cache lines between this thread's core and a
+// worker's (g_pushed here, the workers' counters there), which cost more than a short draw's arithmetic when it was
+// done for every record: a third of this thread's time in Vertices in a race (some 15 thousand records a frame, 4 new
+// vertices each). NICECRASH_VTXPUB=<vertices>: hand over once this many wait (1 = every record, as before).
+LONG g_held;  // records in the ring the workers have not been told of (this thread only)
+int g_heldV;
+const int g_pubV = NC_ENV("NICECRASH_VTXPUB") ? atoi(NC_ENV("NICECRASH_VTXPUB")) : 24;
+inline void Publish() {
+    if (!g_held) return;
+    InterlockedExchangeAdd(&g_pushed, g_held);
+    g_held = 0;
+    g_heldV = 0;
+    if (g_sleepers) p_wake((void*)&g_pushed);
+}
 void Drain() {
     if (g_workers <= 0) return;
+    Publish();
     while (TakeOne()) {
     }
     while (g_done != g_pushed) _mm_pause();
@@ -494,8 +527,8 @@ void Drain() {
             if (!R.expect) continue;
             nRec++;
             for (int j = 0; j < R.nJobs; j++) {
-                u32 slot = R.gpu ? R.jobs[j * 3 + 1] : R.jobs[j * 2 + 1];
-                if (!memcmp(R.expect + (size_t)j * R.stride, R.out + (size_t)slot * R.stride, R.stride)) nOk++;
+                u32 slot = R.H->gpu ? R.jobs[j * 3 + 1] : R.jobs[j * 2 + 1];
+                if (!memcmp(R.expect + (size_t)j * R.H->stride, R.out + (size_t)slot * R.H->stride, R.H->stride)) nOk++;
                 else if (nBad++ < 10) fprintf(stderr, "[vtxthread] record %ld vertex %d differs\n", (long)checked, j);
             }
         }
@@ -508,6 +541,7 @@ void Drain() {
     checked = g_pushed;
     g_arenaUsed = 0;
     g_snap = nullptr;
+    g_head = nullptr;
 }
 // Room for a whole draw's allocations at once (a drain empties the arena, so it must not come between them).
 bool Reserve(size_t n) {
@@ -522,12 +556,16 @@ void* Alloc(size_t n) {
     return p;
 }
 void Push(Rec* r) {
-    while (g_pushed - g_done >= kRing - 1)  // the ring is full: help (the arena stays: r lives in it)
-        if (!TakeOne()) _mm_pause();
-    g_ring[g_pushed & (kRing - 1)] = r;
-    MemoryBarrier();
-    InterlockedIncrement(&g_pushed);
-    if (g_sleepers) p_wake((void*)&g_pushed);
+    static LONG doneSeen;  // the workers' count when last looked at (looking moves their cache line here)
+    if (g_pushed + g_held - doneSeen >= kRing - 1) {
+        Publish();
+        while (g_pushed - (doneSeen = g_done) >= kRing - 1)  // the ring is full: help (the arena stays: r lives in it)
+            if (!TakeOne()) _mm_pause();
+    }
+    g_ring[(g_pushed + g_held) & (kRing - 1)] = r;
+    g_held++;
+    g_heldV += r->nJobs;
+    if (g_heldV >= g_pubV) Publish();
 }
 }  // namespace vpool
 
@@ -789,16 +827,17 @@ void CheckVertex(const Ctx& c, const Vtx& v0, const u8* data, const GV& g) {
 
 namespace vpool {
 void RunGpu(const Rec& R) {
+    const Head& H = *R.H;
     Ctx c{};
-    c.S = R.S;
-    c.act = R.act;
-    c.nAct = R.nAct;
+    c.S = H.S;
+    c.act = H.act;
+    c.nAct = H.nAct;
     Vtx v;
-    VtxDefaults(v, R.defPn);
+    VtxDefaults(v, H.defPn);
     for (int j = 0; j < R.nJobs; j++) {
         const u32* jb = R.jobs + j * 3;
-        Decode(c, v, R.data + (size_t)jb[0] * R.size);
-        gpu::Write(c, v, (int)jb[2], R.out + (size_t)jb[1] * R.stride);
+        Decode(c, v, R.data + (size_t)jb[0] * H.size);
+        gpu::Write(c, v, (int)jb[2], R.out + (size_t)jb[1] * H.stride);
     }
 }
 }  // namespace vpool
@@ -876,7 +915,7 @@ int Vertices(int vat, int count, const u8* data, u8* out, int stride, bool tev, 
                           (gpuTL ? true
                                  : (!rowsWanted || (rowsEnv ? *rowsEnv == '1' : vpool::g_workers >= 2)));
     u32* jobs = nullptr;
-    bool roomy = deferred && vpool::Reserve((size_t)count * 12 + sizeof(Rec) + (size_t)count * L.size + 16 + sizeof(Setup) +
+    bool roomy = deferred && vpool::Reserve((size_t)count * 12 + sizeof(Rec) + sizeof(Head) + (size_t)count * L.size + 16 + sizeof(Setup) +
                                             (rowsWanted ? 64 * (sizeof(RowSnap) + 64) + 64 * sizeof(void*) : 0) +
                                             (g_threadCheck ? (size_t)count * stride + sizeof(BV) : 0));
     const bool defer = deferred && roomy;
@@ -972,20 +1011,45 @@ int Vertices(int vat, int count, const u8* data, u8* out, int stride, bool tev, 
             vpool::g_snapVer = S.ver;
             vpool::g_snapKey = S.key;
         }
+        memcpy(bytes, data0, (size_t)count * L.size);
+        // The head: the last one again when nothing it was made from has changed (the matrices: g_xfVer; the setup:
+        // its copy; the attributes: this build of this layout, and the setup).
+        static const bool oldRec = NC_ENV("NICECRASH_VTXOLDREC") != nullptr;
+        const u32 hk[5] = {g_xfVer, g_layoutBuilds, (u32)vat, (u32)stride, (u32)gpuTL};
+        const bool share = !rowsWanted && !oldRec;
+        const Head* H = vpool::g_head;
+        if (!share || !H || H->S != vpool::g_snap || memcmp(hk, vpool::g_headKey, sizeof hk)) {
+            Head* N = (Head*)vpool::Alloc(sizeof(Head));
+            N->gpu = gpuTL;
+            N->S = vpool::g_snap;
+            N->size = L.size;
+            N->nAct = nAct;
+            memcpy(N->act, act, sizeof(Attr) * nAct);
+            N->defPn = L.defPn;
+            N->stride = stride;
+            if (!gpuTL) {
+                N->pos = *c.pos;
+                for (int i = 0; i < S.nGens; i++) {
+                    N->tmOff[i] = c.tm[i];
+                    if (c.tm[i] < 0) N->tm[i] = *c.tmc[i];
+                }
+                N->pnDirect = c.pnDirect;
+                N->perVtxTm = c.perVtxTm;
+                N->lit = S.lit;
+                if (S.lit) EyeMatrices(L.defPn, N->pm, N->nm);
+            }
+            H = N;
+            vpool::g_head = share ? N : nullptr;
+            memcpy(vpool::g_headKey, hk, sizeof hk);
+        }
+        R->H = H;
+        R->data = bytes;
+        R->jobs = jobs;
+        R->nJobs = written;
+        R->out = out;
+        R->rows = nullptr;
+        R->expect = nullptr;
         if (gpuTL) {
-            memcpy(bytes, data0, (size_t)count * L.size);
-            R->gpu = true;
-            R->S = vpool::g_snap;
-            R->data = bytes;
-            R->jobs = jobs;
-            R->nJobs = written;
-            R->size = L.size;
-            R->nAct = nAct;
-            memcpy(R->act, act, sizeof(Attr) * nAct);
-            R->defPn = L.defPn;
-            R->stride = stride;
-            R->out = out;
-            R->expect = nullptr;
             if (g_threadCheck) {
                 R->expect = (u8*)vpool::Alloc((size_t)written * stride + sizeof(GV));
                 Vtx w;
@@ -995,18 +1059,7 @@ int Vertices(int vat, int count, const u8* data, u8* out, int stride, bool tev, 
                     gpu::Write(c, w, (int)jobs[j * 3 + 2], R->expect + (size_t)j * stride);
                 }
             }
-            vpool::Push(R);
         } else {
-            memcpy(bytes, data0, (size_t)count * L.size);
-            R->gpu = false;
-            R->pos = *c.pos;
-            for (int i = 0; i < S.nGens; i++) {
-                R->tmOff[i] = c.tm[i];
-                if (c.tm[i] < 0) R->tm[i] = *c.tmc[i];
-            }
-            R->pnDirect = c.pnDirect;
-            R->perVtxTm = c.perVtxTm;
-            R->rows = nullptr;
             if (rowsWanted) {
                 const RowSnap** rows = (const RowSnap**)vpool::Alloc(64 * sizeof(void*));
                 for (int r = 0; r < 64; r++) {
@@ -1019,19 +1072,6 @@ int Vertices(int vat, int count, const u8* data, u8* out, int stride, bool tev, 
                 }
                 R->rows = rows;
             }
-            R->S = vpool::g_snap;
-            R->data = bytes;
-            R->jobs = jobs;
-            R->nJobs = written;
-            R->size = L.size;
-            R->nAct = nAct;
-            memcpy(R->act, act, sizeof(Attr) * nAct);
-            R->defPn = L.defPn;
-            R->stride = stride;
-            R->out = out;
-            R->lit = S.lit;
-            if (S.lit) EyeMatrices(L.defPn, R->pm, R->nm);
-            R->expect = nullptr;
             if (g_threadCheck) {
                 R->expect = (u8*)vpool::Alloc((size_t)written * stride + sizeof(BV));
                 Vtx w;
@@ -1039,8 +1079,8 @@ int Vertices(int vat, int count, const u8* data, u8* out, int stride, bool tev, 
                 for (int j = 0; j < written; j++)
                     OneVertex(c, w, data0 + (size_t)jobs[j * 2] * L.size, R->expect + (size_t)j * stride);
             }
-            vpool::Push(R);
         }
+        vpool::Push(R);
     }
     (defer ? g_nDeferred : g_nInline) += written;
     return written;
