@@ -105,16 +105,27 @@ void Start() {
     if (started) return;
     started = true;
     g_buf = (u8*)VirtualAlloc(nullptr, kSize, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!g_buf) {
+        fprintf(stderr, "[glq] VirtualAlloc failed for GL queue (error %lu)\n", GetLastError());
+        fflush(stderr);
+        ExitProcess(96);
+    }
     HMODULE k = GetModuleHandleA("kernelbase.dll");
     if (!k) k = GetModuleHandleA("kernel32.dll");
     p_wait = k ? (WaitOnAddress_t)(void*)GetProcAddress(k, "WaitOnAddress") : nullptr;
     p_wakeAll = k ? (WakeByAddress_t)(void*)GetProcAddress(k, "WakeByAddressAll") : nullptr;
-    if (!g_buf || !p_wait || !p_wakeAll) {
-        fprintf(stderr, "[glq] no GL thread here (WaitOnAddress missing)\n");
-        ExitProcess(94);  // asked for by a test switch only
+    if (!p_wait || !p_wakeAll) {
+        fprintf(stderr, "[glq] GL worker requires WaitOnAddress and WakeByAddressAll\n");
+        fflush(stderr);
+        ExitProcess(96);
     }
     HANDLE h = CreateThread(nullptr, 4 << 20, Thread, nullptr, 0, nullptr);
-    if (h) CloseHandle(h);
+    if (!h) {
+        fprintf(stderr, "[glq] CreateThread failed for GL worker (error %lu)\n", GetLastError());
+        fflush(stderr);
+        ExitProcess(96);
+    }
+    CloseHandle(h);
     fprintf(stderr, "[glq] GL thread on\n");
 }
 
