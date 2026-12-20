@@ -15,3 +15,23 @@ extern "C" void port_hbm_text_fix(void* text);
 extern "C" void port_hbm_text_fix(void* text);
 extern "C" int port_hbm_sound_enabled(void);
 >>>
+@@@ msc:include/revolution/hbm/HBMAssert.hpp | The pointer checks know only the Wii's memory, but a text writer lives on the host's stack: every dialog with text (Reset, Wii Menu, Reconnect) ended the game. Off the Wii a pointer is valid when it is not NULL
+<<<
+#define POINTER_VALID_TEST(ptr_)                                                                             \
+    (((unsigned long)ptr_ & 0xFF000000) == 0x80000000 || ((unsigned long)ptr_ & 0xFF800000) == 0x81000000 || \
+     ((unsigned long)ptr_ & 0xF8000000) == 0x90000000 || ((unsigned long)ptr_ & 0xFF000000) == 0xC0000000 || \
+     ((unsigned long)ptr_ & 0xFF800000) == 0xC1000000 || ((unsigned long)ptr_ & 0xF8000000) == 0xD0000000 || \
+     ((unsigned long)ptr_ & 0xFFFFC000) == 0xE0000000)
+===
+#define POINTER_VALID_TEST(ptr_) ((ptr_) != 0)
+>>>
+@@@ tp:nw4hbm/db/assert.h | (same)
+<<<
+#define POINTER_VALID_TEST(ptr_)                                                                             \
+    (((unsigned long)ptr_ & 0xFF000000) == 0x80000000 || ((unsigned long)ptr_ & 0xFF800000) == 0x81000000 || \
+     ((unsigned long)ptr_ & 0xF8000000) == 0x90000000 || ((unsigned long)ptr_ & 0xFF000000) == 0xC0000000 || \
+     ((unsigned long)ptr_ & 0xFF800000) == 0xC1000000 || ((unsigned long)ptr_ & 0xF8000000) == 0xD0000000 || \
+     ((unsigned long)ptr_ & 0xFFFFC000) == 0xE0000000)
+===
+#define POINTER_VALID_TEST(ptr_) ((ptr_) != 0)
+>>>
