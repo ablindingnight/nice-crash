@@ -954,6 +954,34 @@ static const Head* MakeHead(const Layout& L, const Setup& S, const Ctx& c, int v
     return H;
 }
 
+// The matrix rows a record's vertices pick by index (skinned draws), copied for the workers. The copies are shared by
+// the draws that follow with the same matrices (g_xfVer): a copy is made once, and a worker reads only the rows its own
+// record uses, which were there before it was handed over. Before, each draw copied all of its rows again.
+// NICECRASH_VTXOLDROWS=1: a table per draw.
+static RowSnap** RowTable(unsigned long long rowMask, bool lit) {
+    static const bool oldRows = NC_ENV("NICECRASH_VTXOLDROWS") != nullptr;
+    if (oldRows || !vpool::g_rowTab || vpool::g_rowTabXf != g_xfVer) {
+        vpool::g_rowTab = (RowSnap**)vpool::Alloc(64 * sizeof(void*));
+        memset(vpool::g_rowTab, 0, 64 * sizeof(void*));
+        vpool::g_rowTabXf = g_xfVer;
+        vpool::g_rowTabLit = 0;
+    }
+    RowSnap** rows = vpool::g_rowTab;
+    for (unsigned long long m = rowMask; m; m &= m - 1) {  // the rows this draw uses: a few of the 64
+        const int r = __builtin_ctzll(m);
+        if (!rows[r]) {
+            RowSnap* q = (RowSnap*)vpool::Alloc(sizeof(RowSnap));
+            q->c = Matrix(r);
+            rows[r] = q;
+        }
+        if (lit && !((vpool::g_rowTabLit >> r) & 1)) {
+            EyeMatrices(r, rows[r]->pm, rows[r]->nm);
+            vpool::g_rowTabLit |= 1ull << r;
+        }
+    }
+    return rows;
+}
+
 int Vertices(int vat, int count, const u8* data, u8* out, int stride, bool tev, bool texOn, int texCoord, int nTex,
              unsigned* remap, unsigned first, bool gpuTL) {
     int written = 0;
@@ -1016,14 +1044,16 @@ int Vertices(int vat, int count, const u8* data, u8* out, int stride, bool tev, 
     // the records' own cost was a good part of both threads' vertex time. NICECRASH_VTXOLDRUN=1: a record per draw.
     static const bool oldRun = NC_ENV("NICECRASH_VTXOLDRUN") != nullptr;
     static const bool oldRec = NC_ENV("NICECRASH_VTXOLDREC") != nullptr;
-    const bool run = defer && !gpuTL && !rowsWanted && !oldRun && !oldRec;
+    static const bool oldRows = NC_ENV("NICECRASH_VTXOLDROWS") != nullptr;
+    const bool run = defer && !gpuTL && !(rowsWanted && oldRows) && !oldRun && !oldRec;
     Rec* runRec = nullptr;
     u8* runAt = nullptr;
     int runN0 = 0;
     if (run) {
         const Head* H = MakeHead(L, S, c, vat, stride, nAct, act, false, true);
+        const RowSnap* const* rows = rowsWanted ? RowTable(0, false) : nullptr;  // filled in below, before the hand-over
         Rec* R = vpool::g_run;
-        if (R && (R->H != H || R->out + (size_t)R->nJobs * stride != out || R->nJobs + count > R->cap)) {
+        if (R && (R->H != H || R->rows != rows || R->out + (size_t)R->nJobs * stride != out || R->nJobs + count > R->cap)) {
             vpool::CloseRun();
             R = nullptr;
         }
@@ -1035,7 +1065,7 @@ int Vertices(int vat, int count, const u8* data, u8* out, int stride, bool tev, 
             R->jobs = nullptr;
             R->nJobs = 0;
             R->out = out;
-            R->rows = nullptr;
+            R->rows = rows;
             R->expect = g_threadCheck ? (u8*)vpool::Alloc((size_t)R->cap * stride + sizeof(BV)) : nullptr;
             vpool::g_run = R;
         }
@@ -1097,6 +1127,12 @@ int Vertices(int vat, int count, const u8* data, u8* out, int stride, bool tev, 
             if (reuse) memcpy(runAt, k, 16);  // the masked words read above; the record has the room
             else memcpy(runAt, data, (size_t)L.size);
             runAt += L.size;
+            if (rowsWanted) {
+                if (c.pnDirect) rowMask |= 1ull << (data[0] & 63);
+                if (c.perVtxTm)
+                    for (int i = 0; i < S.nGens; i++)
+                        if (c.tm[i] >= 0) rowMask |= 1ull << (data[c.tm[i]] & 63);
+            }
         } else if (defer) {
             if (rowsWanted) {
                 if (c.pnDirect) rowMask |= 1ull << (data[0] & 63);
@@ -1133,6 +1169,7 @@ int Vertices(int vat, int count, const u8* data, u8* out, int stride, bool tev, 
     }
     if (run) {
         Rec* R = runRec;
+        if (rowMask) RowTable(rowMask, S.lit);
         if (g_threadCheck && written) {
             Vtx w;
             VtxDefaults(w, L.defPn);
@@ -1165,31 +1202,7 @@ int Vertices(int vat, int count, const u8* data, u8* out, int stride, bool tev, 
             }
         } else {
             if (rowsWanted) {
-                // The rows' copies are shared by the draws that follow with the same matrices (g_xfVer): a copy is made
-                // once, and a worker reads only the rows its own record uses, which were there before it was handed
-                // over. Before, each draw copied all of its rows again, which cost this thread more than one worker
-                // saved it. NICECRASH_VTXOLDROWS=1: a table per draw.
-                static const bool oldRows = NC_ENV("NICECRASH_VTXOLDROWS") != nullptr;
-                if (oldRows || !vpool::g_rowTab || vpool::g_rowTabXf != g_xfVer) {
-                    vpool::g_rowTab = (RowSnap**)vpool::Alloc(64 * sizeof(void*));
-                    memset(vpool::g_rowTab, 0, 64 * sizeof(void*));
-                    vpool::g_rowTabXf = g_xfVer;
-                    vpool::g_rowTabLit = 0;
-                }
-                RowSnap** rows = vpool::g_rowTab;
-                for (unsigned long long m = rowMask; m; m &= m - 1) {  // the rows this draw uses: a few of the 64
-                    const int r = __builtin_ctzll(m);
-                    if (!rows[r]) {
-                        RowSnap* q = (RowSnap*)vpool::Alloc(sizeof(RowSnap));
-                        q->c = Matrix(r);
-                        rows[r] = q;
-                    }
-                    if (S.lit && !((vpool::g_rowTabLit >> r) & 1)) {
-                        EyeMatrices(r, rows[r]->pm, rows[r]->nm);
-                        vpool::g_rowTabLit |= 1ull << r;
-                    }
-                }
-                R->rows = rows;
+                R->rows = RowTable(rowMask, S.lit);
             }
             if (g_threadCheck) {
                 R->expect = (u8*)vpool::Alloc((size_t)written * stride + sizeof(BV));
