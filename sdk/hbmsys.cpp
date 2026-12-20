@@ -87,6 +87,28 @@ int WPADSaveConfig(void (*cb)(s32, s32)) {
     return 1;
 }
 
+// The remote's speaker, which the host doesn't have: "off", so HOME's Volume + / - and its other sounds on the remote
+// stay silent (these were missing: Volume + ended the game, 2026-12-19).
+int WPADIsSpeakerEnabled(s32) { return 0; }
+int WPADCanSendStreamData(s32) { return 0; }
+s32 WPADSendStreamData(s32, void*, u16) { return -1; }  // WPAD_ERR_NO_CONTROLLER
+s32 WENCGetEncodeData(void*, u32, const s16*, s32, u8*) { return 0; }
+
+// HOME's "Reconnect" (simple sync): nothing to pair on the host. It starts, and reports its end (result 1) when HOME
+// stops it, after a few seconds (patches/hbm-portability).
+typedef void (*SimpleSyncCallback)(s32 result, s32 num);
+static SimpleSyncCallback g_syncCb;
+SimpleSyncCallback WPADSetSimpleSyncCallback(SimpleSyncCallback cb) {
+    SimpleSyncCallback old = g_syncCb;
+    g_syncCb = cb;
+    return old;
+}
+int WPADStartSimpleSync(void) { return 1; }
+int WPADStopSimpleSync(void) {
+    if (g_syncCb) g_syncCb(1, 0);
+    return 1;
+}
+
 void sdk_input_shutdown();  // sdk/input.cpp: every motor off before the process ends
 
 // HOME's "Wii Menu" / "Reset" and power off: end the game normally.

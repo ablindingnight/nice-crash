@@ -4,7 +4,8 @@
 // game/gtext.cpp, the table common.res/esc_seq.val): each is a 64x64 picture of a Wii Remote button (but_2.tex ...).
 // patches/pc-prompts tells us where each was loaded; the GX layer (sdk/gxrender.cpp) then binds our picture in its
 // place whenever the game draws it, so every screen that uses them follows (title, menus, Records, track intro, ...).
-// The HOME menu's pictures of the HOME, + and - buttons are found by their file in its archive (sdk/arc.cpp).
+// The HOME menu's picture of the HOME button is found by its file in its archive (sdk/arc.cpp). Its + and - stay: they
+// stand on the volume buttons, where they mean louder and quieter, not a button of the remote.
 //
 // What the picture shows: the button the player has for that Wii button's job (lib/bindings.h: 2 = gas / OK,
 // 1 = brake / back, + = pause, - , the D-pad = turbo, A, B, HOME) on the device used last (keyboard or pad;
@@ -333,9 +334,8 @@ void prompts_note_input(bool keys, bool pad) {
 }
 
 void prompts_arc_file(const char* name, const void* start, u32 length) {
-    int w = !_stricmp(name, "th_homeBtnImg_a.tpl") ? WHOME : !_stricmp(name, "th_plsIcon_a.tpl") ? WPLUS
-          : !_stricmp(name, "th_mnsIcon_a.tpl") ? WMINUS : -1;
-    if (w < 0) return;
+    if (_stricmp(name, "th_homeBtnImg_a.tpl")) return;
+    const int w = WHOME;
     g_hbmSpot[w].end = 0;
     g_hbmSpot[w].start = PhysOf(start);
     g_hbmSpot[w].end = PhysOf(start) + length;
