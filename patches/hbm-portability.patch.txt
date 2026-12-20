@@ -51,14 +51,3 @@ extern "C" int port_hbm_sound_enabled(void);
 ===
             mState = 5;
 >>>
-
-@@@ tp:nw4hbm/db/assert.h | the same pointer check in the library's other half
-<<<
-#define POINTER_VALID_TEST(ptr_)                                                                             \
-    (((unsigned long)ptr_ & 0xFF000000) == 0x80000000 || ((unsigned long)ptr_ & 0xFF800000) == 0x81000000 || \
-     ((unsigned long)ptr_ & 0xF8000000) == 0x90000000 || ((unsigned long)ptr_ & 0xFF000000) == 0xC0000000 || \
-     ((unsigned long)ptr_ & 0xFF800000) == 0xC1000000 || ((unsigned long)ptr_ & 0xF8000000) == 0xD0000000 || \
-     ((unsigned long)ptr_ & 0xFFFFC000) == 0xE0000000)
-===
-#define POINTER_VALID_TEST(ptr_) ((ptr_) != 0)
->>>

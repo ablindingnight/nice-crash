@@ -7,7 +7,8 @@
 //   Shift + Up/Down (or W/S) leans the truck (the remote tilted forward/back); Left/Right (A/D) steer.
 // NICECRASH_INPUT="<frame>:<button>[,...]" presses buttons on given retrace frames (held for 6 frames), for
 // scripted bring-up runs. Buttons: A B 1 2 PLUS MINUS HOME UP DOWN LEFT RIGHT (screen directions), or KEY_<name> /
-// PAD_<name> (lib/bindings.h names) for a key or pad 1 button that goes through the mappings.
+// PAD_<name> (lib/bindings.h names) for a key or pad 1 button that goes through the mappings; PAD_DUP / PAD_DDOWN /
+// PAD_DLEFT / PAD_DRIGHT for pad 1's D-pad.
 // POINT_<x>_<y> puts the pointer there, in percent of the screen, until the next POINT (the HOME menu).
 #define WIN32_LEAN_AND_MEAN
 #define DIRECTINPUT_VERSION 0x0800
@@ -114,6 +115,10 @@ static int ParseScript(const char* s, Scripted* out, int cap) {
         out[n].bits = ButtonBits(c + 1);
         out[n].key = !_strnicmp(c + 1, "KEY_", 4) ? bind::Code(false, c + 5) : 0;
         out[n].pad = !_strnicmp(c + 1, "PAD_", 4) ? bind::Code(true, c + 5) & 0xFFFF : 0;
+        static const struct { const char* name; u32 bit; } dpad[] = {  // the pad's D-pad (no mapping name of its own)
+            {"PAD_DUP", 0x1}, {"PAD_DDOWN", 0x2}, {"PAD_DLEFT", 0x4}, {"PAD_DRIGHT", 0x8}};
+        for (const auto& d : dpad)
+            if (!_stricmp(c + 1, d.name)) out[n].pad = d.bit;
         int x, y;
         if (sscanf(c + 1, "POINT_%d_%d", &x, &y) == 2) {
             out[n].point = true;
@@ -249,6 +254,13 @@ typedef DWORD(WINAPI* XGetCaps)(DWORD, DWORD, XCaps*);
 static XGetCaps p_XInputGetCapabilities;
 static XGetState p_XInputGetState;
 static XSetState p_XInputSetState;
+// XInputGetCapabilitiesEx: exported by number only (108, xinput1_4.dll); unlike the rest of XInput it names the maker.
+struct XCapsEx {
+    BYTE caps[20];  // XINPUT_CAPABILITIES
+    WORD vendor, product, version, pad;
+    DWORD id;
+};
+static DWORD(WINAPI* p_XInputGetCapabilitiesEx)(DWORD one, DWORD user, DWORD flags, XCapsEx* out);
 enum : WORD { XDUP = 0x1, XDDOWN = 0x2, XDLEFT = 0x4, XDRIGHT = 0x8, XSTART = 0x10, XBACK = 0x20, XLB = 0x100,
               XRB = 0x200, XA = 0x1000, XB = 0x2000, XX = 0x4000, XY = 0x8000 };
 
@@ -261,10 +273,21 @@ static bool LoadXInput() {
         p_XInputGetState = (XGetState)(void*)GetProcAddress(m, "XInputGetState");
         p_XInputGetCapabilities = (XGetCaps)(void*)GetProcAddress(m, "XInputGetCapabilities");
         p_XInputSetState = (XSetState)(void*)GetProcAddress(m, "XInputSetState");
+        if (GetModuleHandleA("xinput1_4.dll") == m)
+            p_XInputGetCapabilitiesEx = (decltype(p_XInputGetCapabilitiesEx))(void*)GetProcAddress(m, (LPCSTR)(uintptr_t)108);
     }
     ok = p_XInputGetState != nullptr;
     sdk_log("XInput %s", ok ? "available" : "not found");
     return ok;
+}
+
+// Who made XInput pad `user`: vendor and product id. False where Windows doesn't say (Wine, xinput9_1_0).
+static bool XInputMaker(int user, WORD* vendor, WORD* product) {
+    XCapsEx x{};
+    if (!p_XInputGetCapabilitiesEx || p_XInputGetCapabilitiesEx(1, (DWORD)user, 0, &x) != 0 || !x.vendor) return false;
+    *vendor = x.vendor;
+    *product = x.product;
+    return true;
 }
 
 // DirectInput 8 (dinput8.dll; its data format: lib/dijoy.h).
@@ -279,6 +302,7 @@ struct DiPad {
     bool bt;        // connected over Bluetooth (its device path names the Bluetooth HID service)
     bool isWheel;   // a steering wheel (lib/wheel.h)
     wheel::State wheel;
+    bool supplemental;  // DirectInput calls it an extra part of something, not a pad (see SeenPad)
 };
 static DiPad g_diPads[4];
 static bool IsDs4Product(DWORD pr) { return pr == 0x05C4054C || pr == 0x09CC054C || pr == 0x0BA0054C; }
@@ -304,8 +328,25 @@ static bool LoadDInput() {
     return ok;
 }
 
+// Some pads and receivers (8BitDo Pro 3) are several devices to Windows: the pad, and its media keys or settings channel,
+// which DirectInput lists as "supplemental" game controllers under the same product id. Those are no players of their own.
+// The scan's devices are gathered first, as the extra parts may be listed before the pad.
+static std::vector<DIDEVICEINSTANCEA> g_seenPads;  // scanner thread only
+static BOOL CALLBACK SeenPad(LPCDIDEVICEINSTANCEA inst, LPVOID) {
+    g_seenPads.push_back(*inst);
+    return DIENUM_CONTINUE;
+}
+static bool ExtraPartOfPad(bool supplemental, DWORD product) {
+    if (!supplemental) return false;
+    for (const DIDEVICEINSTANCEA& o : g_seenPads)
+        if (o.guidProduct.Data1 == product && GET_DIDEVICE_TYPE(o.dwDevType) != DI8DEVTYPE_SUPPLEMENTAL) return true;
+    return false;
+}
+
 static BOOL CALLBACK EnumPad(LPCDIDEVICEINSTANCEA inst, LPVOID) {
     if (g_nDi >= 4) return DIENUM_STOP;
+    const bool supplemental = GET_DIDEVICE_TYPE(inst->dwDevType) == DI8DEVTYPE_SUPPLEMENTAL;
+    if (ExtraPartOfPad(supplemental, inst->guidProduct.Data1)) return DIENUM_CONTINUE;
     for (int i = 0; i < g_nDi; i++)
         if (IsEqualGUID(g_diPads[i].inst, inst->guidInstance)) return DIENUM_CONTINUE;
     IDirectInputDevice8A* d = nullptr;
@@ -337,7 +378,7 @@ static BOOL CALLBACK EnumPad(LPCDIDEVICEINSTANCEA inst, LPVOID) {
         }
     }
     const bool isWheel = GET_DIDEVICE_TYPE(inst->dwDevType) == DI8DEVTYPE_DRIVING;
-    g_diPads[g_nDi] = {d, inst->guidInstance, false, inst->guidProduct.Data1, {}, bt, isWheel, {}};
+    g_diPads[g_nDi] = {d, inst->guidInstance, false, inst->guidProduct.Data1, {}, bt, isWheel, {}, supplemental};
     if (isWheel) {
         DIDEVCAPS caps{};
         caps.dwSize = sizeof caps;
@@ -506,7 +547,9 @@ static void RefreshSlots() {
     Slot slots[4];
     PadId ids[4] = {};
     int n = 0;
-    if (LoadXInput()) {
+    // NICECRASH_NO_REAL_INPUT (testing): the pads of this PC stay out, so a scripted run is the same whoever holds one.
+    const bool realPads = !sdk_vi_no_real_input();
+    if (realPads && LoadXInput()) {
         for (int i = 0; i < 4; i++) {
             XState s;
             if (p_XInputGetState((DWORD)i, &s) == 0) {
@@ -515,7 +558,7 @@ static void RefreshSlots() {
             }
         }
     }
-    {  // a started Switch 2 Pro Controller or a Bluetooth PS4 pad (sdk/motionhid.cpp)
+    if (realPads) {  // a started Switch 2 Pro Controller or a Bluetooth PS4 pad (sdk/motionhid.cpp)
         PadReport r;
         for (int i = 0; i < 2; i++)
             if (n < 4 && sdk_hid_pad(i, &r)) {
@@ -523,10 +566,12 @@ static void RefreshSlots() {
                 slots[n++] = {3, i};
             }
     }
-    if (LoadDInput()) {
+    if (realPads && LoadDInput()) {
+        g_seenPads.clear();
+        g_di->EnumDevices(DI8DEVCLASS_GAMECTRL, SeenPad, nullptr, DIEDFL_ATTACHEDONLY);
         EnterCriticalSection(&g_devLock);
-        for (int i = 0; i < g_nDi;) {  // drop unplugged devices
-            if (g_diPads[i].lost) {
+        for (int i = 0; i < g_nDi;) {  // drop unplugged devices, and extra parts that were listed before their pad
+            if (g_diPads[i].lost || ExtraPartOfPad(g_diPads[i].supplemental, g_diPads[i].product)) {
                 sdk_log("DirectInput pad %d gone", i + 1);
                 g_diPads[i].dev->Unacquire();
                 g_diPads[i].dev->Release();
@@ -539,7 +584,8 @@ static void RefreshSlots() {
         for (int c = 0; c < 4; c++)
             if (g_slots[c].kind == 2 && g_slots[c].index >= g_nDi) g_slots[c] = {0, 0};
         LeaveCriticalSection(&g_devLock);
-        g_di->EnumDevices(DI8DEVCLASS_GAMECTRL, EnumPad, nullptr, DIEDFL_ATTACHEDONLY);  // EnumPad locks to add
+        for (const DIDEVICEINSTANCEA& i : g_seenPads)  // EnumPad locks to add
+            if (EnumPad(&i, nullptr) == DIENUM_STOP) break;
         // controls.hide_doubles: with an Xbox-type pad connected, other pads are left out. DS4Windows and Steam show
         // one PlayStation pad twice (a virtual Xbox pad plus the real one), which would drive two remotes.
         bool hide = g_hideDoubles && n > 0 && ids[0].kind == 1;
@@ -672,8 +718,12 @@ static void NoteSlotChanges(const Slot* now) {
     // In the player's log too: which controller is which player, and the way it is read (a report of "my pad does nothing"
     // needs it). Windows' own name for the model, nothing of the player's.
     fprintf(stderr, "[pad] %s |", msg.c_str());
-    for (int c = 0; c < 4; c++)
-        if (now[c].kind) fprintf(stderr, " %d: %s %d", c + 1, now[c].kind == 1 ? "XInput" : now[c].kind == 2 ? "DirectInput" : "HID", now[c].index);
+    for (int c = 0; c < 4; c++) {
+        if (!now[c].kind) continue;
+        fprintf(stderr, " %d: %s %d", c + 1, now[c].kind == 1 ? "XInput" : now[c].kind == 2 ? "DirectInput" : "HID", now[c].index);
+        WORD maker, model;
+        if (now[c].kind == 1 && XInputMaker(now[c].index, &maker, &model)) fprintf(stderr, " (%04X:%04X)", maker, model);
+    }
     fputc('\n', stderr);
     AcquireSRWLockExclusive(&g_noteLock);
     g_note = msg;
