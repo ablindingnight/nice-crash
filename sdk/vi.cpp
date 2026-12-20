@@ -1165,6 +1165,17 @@ void GXCopyDisp(void* dest, u8 clear) {
     g_speedCopies++;
     static const int slowMs = getenv("NICECRASH_SLOWMS") ? atoi(getenv("NICECRASH_SLOWMS")) : 0;  // testing: a slow PC
     if (slowMs > 0) Sleep(slowMs);
+    // NICECRASH_HITCHLOG=1 (testing): every game frame that took over 50 ms (the game held up), on stderr.
+    static const bool hitchLog = getenv("NICECRASH_HITCHLOG") != nullptr;
+    if (hitchLog) {
+        static LARGE_INTEGER f, last;
+        LARGE_INTEGER now;
+        if (!f.QuadPart) QueryPerformanceFrequency(&f);
+        QueryPerformanceCounter(&now);
+        const double ms = last.QuadPart ? (now.QuadPart - last.QuadPart) * 1000.0 / f.QuadPart : 0;
+        if (ms > 50) fprintf(stderr, "[hitch] %.0f ms before the picture of retrace %u\n", ms, g_retrace);
+        last = now;
+    }
     __sdk_unused_GXCopyDisp(dest, clear);
 }
 
