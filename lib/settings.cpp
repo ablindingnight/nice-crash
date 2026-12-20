@@ -276,13 +276,16 @@ struct FileMutex {
 bool WriteLocked() {
     FileMutex fm(g_path);
     // Take in what the other program wrote since we read the file, then put our own changes back on top.
-    if (!g_pending.empty() && LoadLocked())
+    if (!g_pending.empty()) {
+        // A temporarily unreadable file may contain another writer's changes. Keep ours pending for a retry.
+        if (!LoadLocked()) return false;
         for (auto& p : g_pending) {
             std::string sec, name;
             Split(p.key.c_str(), sec, name);
             if (p.erase) EraseLocked(sec, name);
             else SetLocked(p.key.c_str(), p.value);
         }
+    }
     std::string text = TextLocked();
     if (text.empty())
         text = std::string("# ") + PROJECT_NAME +
