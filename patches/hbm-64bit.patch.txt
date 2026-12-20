@@ -361,3 +361,23 @@ typedef struct _AXVPB {
 } AXVPB;
 #endif
 >>>
+@@@ tp:HBMGUIManager.h | PORT-ONLY (64-bit): where the list link sits in the record (8 on the Wii: a u32 or pointer, then a pointer)
+<<<
+                nw4hbm::ut::List_Init(&mIDToComponent, 8);
+===
+#ifndef PORT_FILE_SLOTS
+                nw4hbm::ut::List_Init(&mIDToComponent, 8);
+#else
+                nw4hbm::ut::List_Init(&mIDToComponent, offsetof(IDToComponent, mLink));
+#endif
+>>>
+@@@ tp:HBMGUIManager.h | (same)
+<<<
+                nw4hbm::ut::List_Init(&mPaneToComponent, 8);
+===
+#ifndef PORT_FILE_SLOTS
+                nw4hbm::ut::List_Init(&mPaneToComponent, 8);
+#else
+                nw4hbm::ut::List_Init(&mPaneToComponent, offsetof(PaneToComponent, mLink));
+#endif
+>>>

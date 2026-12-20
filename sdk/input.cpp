@@ -8,6 +8,7 @@
 // NICECRASH_INPUT="<frame>:<button>[,...]" presses buttons on given retrace frames (held for 6 frames), for
 // scripted bring-up runs. Buttons: A B 1 2 PLUS MINUS HOME UP DOWN LEFT RIGHT (screen directions), or KEY_<name> /
 // PAD_<name> (lib/bindings.h names) for a key or pad 1 button that goes through the mappings.
+// POINT_<x>_<y> puts the pointer there, in percent of the screen, until the next POINT (the HOME menu).
 #define WIN32_LEAN_AND_MEAN
 #define DIRECTINPUT_VERSION 0x0800
 #include <windows.h>
@@ -73,6 +74,8 @@ struct Scripted {
     u32 bits;
     u32 len = 6;  // frames held ("frame+len:buttons")
     u32 key = 0, pad = 0;  // KEY_ / PAD_ entries: a virtual key / lib/bindings.h pad bits
+    bool point = false;    // POINT_<x>_<y>: the pointer, in percent of the screen, until the next one
+    f32 px = 0, py = 0;
 };
 static Scripted g_script[1024];
 static int g_nscript = -1;
@@ -111,6 +114,12 @@ static int ParseScript(const char* s, Scripted* out, int cap) {
         out[n].bits = ButtonBits(c + 1);
         out[n].key = !_strnicmp(c + 1, "KEY_", 4) ? bind::Code(false, c + 5) : 0;
         out[n].pad = !_strnicmp(c + 1, "PAD_", 4) ? bind::Code(true, c + 5) & 0xFFFF : 0;
+        int x, y;
+        if (sscanf(c + 1, "POINT_%d_%d", &x, &y) == 2) {
+            out[n].point = true;
+            out[n].px = x / 50.0f - 1.0f;
+            out[n].py = y / 50.0f - 1.0f;
+        }
         n++;
     }
     return n;
@@ -1541,6 +1550,15 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
         px = padX[chan];
         py = padY[chan];
         pointing = true;
+    }
+    if (chan == 0) {  // a script's pointer (NICECRASH_INPUT POINT_<x>_<y>), for the HOME menu in hidden test runs
+        const u32 now = sdk_vi_retrace_count();
+        for (int i = 0; i < g_nscript; i++)
+            if (g_script[i].point && now >= g_script[i].frame) {
+                px = g_script[i].px;
+                py = g_script[i].py;
+                pointing = true;
+            }
     }
     XState probe;
     if (chan != 0 && !(chan == 1 && Remote2Stands()) && !PadState(PadOf(chan), &probe)) return 0;  // no pad: no remote

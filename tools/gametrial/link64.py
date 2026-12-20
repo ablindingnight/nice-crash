@@ -111,10 +111,14 @@ def main():
         for l in open(unres32, encoding='utf-8').read().splitlines()[1:]:
             p = l.split('\t')
             gen32[p[0]] = p
-    bridges32 = set()
+    bridges32 = {}
     b32 = os.path.join(os.path.dirname(a.x86syms), 'bridges.tsv')
     if os.path.exists(b32):
-        bridges32 = {l.split('\t')[0] for l in open(b32, encoding='utf-8') if l.strip()}
+        bridges32 = {p[0]: p for p in (l.rstrip('\n').split('\t') for l in open(b32, encoding='utf-8')) if len(p) > 3}
+    defined = set()  # what the x86_64 objects define: a plain name bridge needs its target there
+    if bridges32:
+        for o in objs:
+            defined.update(coffsyms.read_syms(o)['def'])
     syms = classify.load_symbols()
     units = classify.load_splits()
     failed_units = {u for _, u in failed}
@@ -175,6 +179,7 @@ def main():
 
     # Pass 2: stubs for all of them.
     asm, data, rodata = ['\t.text'], ['\t.bss'], ['\t.section .rdata,"dr"']
+    bridged = []
     for i, (cause, s, kind, why, addr, size, _) in enumerate(rows):
         q = '"%s"' % s
         if s == 'port_dolfix_table' and dolfix:
@@ -186,8 +191,15 @@ def main():
         elif kind == 'data':
             data += ['\t.balign 8', '\t.globl %s' % q, '%s:' % q, '\t.space %d' % max(size, 8)]
         else:
+            # A C name whose definition has a C++ one (or an MWCC name): one calling convention on x64, so a jump.
+            b = bridges32.get(x86_name(s))
+            if b and b[3] == 'jump' and b[1][1:] in defined:
+                asm += ['\t.globl %s' % q, '%s:' % q, '\tjmp "%s"' % b[1][1:]]
+                bridged.append(s)
+                continue
             rodata += ['Ln%d: .asciz "%s (%s)"' % (i, s.replace('"', ''), why.replace('"', ''))]
             asm += ['\t.globl %s' % q, '%s:' % q, '\tleaq Ln%d(%%rip), %%rcx' % i, '\tjmp port_unimpl']
+    print('name bridges: %d (%s)' % (len(bridged), ', '.join(bridged)))
     so = os.path.join(out, 'stubs64.s')
     open(so, 'w').write('\n'.join(asm + data + rodata) + '\n')
     r = zig('cc', '-target', 'x86_64-windows-gnu', '-c', so, '-o', so[:-2] + '.o', cache=cache)
