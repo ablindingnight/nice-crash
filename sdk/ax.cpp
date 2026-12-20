@@ -32,6 +32,7 @@ typedef void (*AXVoiceCallback)(void* vpb);
 void sdk_tl(const char* what, int v);  // sdk/renderthread.cpp (NICECRASH_STALLLOG)
 void sdk_tl_stall(double lateMs);
 int sdk_prio_mask();  // sdk/thread.cpp
+void sdk_thread_meter(const char* name);  // sdk/prof.cpp: NICECRASH_THREADLOG
 double sdk_ax_seconds();
 namespace {
 
@@ -529,7 +530,6 @@ void CloseDevice() {
 // cable pulled out) stops taking buffers or finishing them: the output is then reopened (the chosen device if it is
 // back, otherwise the system default), every 2 s until it works, instead of staying silent until a restart. An output
 // that never took a buffer is not reopened as it was: the next format/device on the ladder is tried instead.
-void sdk_thread_meter(const char* name);  // sdk/prof.cpp: NICECRASH_THREADLOG
 DWORD WINAPI Feeder(void*) {
     sdk_thread_meter("sound-feeder");
     // Ahead of other programs: this thread needs a moment every few milliseconds, whatever else the PC does. Windows'
