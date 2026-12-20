@@ -847,11 +847,14 @@ struct Ring {  // vertices or indices
     unsigned char* p;
     size_t size, at;
     void* fence[4];
-    // Room for n bytes at a multiple of `align`; returns its offset, or -1 when n is too big for the ring.
+    // Room for n bytes at a multiple of `align`; reject empty or oversized requests without moving the cursor.
     INT_PTR Take(size_t n, size_t align) {
         const size_t q = size / 4;
-        if (n + align > q) return -1;
-        size_t start = (at + align - 1) / align * align, cur = at / q;
+        if (!n || !align || align > q || n > q - align) return -1;
+        // at is the next free byte, possibly one past the ring. Fence the quarter of the last byte written,
+        // even when a draw filled that quarter exactly and the next allocation needs no padding.
+        size_t cur = at ? (at - 1) / q : 0;
+        size_t start = (at + align - 1) / align * align;
         if (start / q != (start + n - 1) / q) start = ((start / q + 1) * q + align - 1) / align * align;  // in one quarter
         if (start + n > size) start = 0;
         for (size_t to = start / q; cur != to;) {
@@ -860,7 +863,6 @@ struct Ring {  // vertices or indices
             Enter(cur);
         }
         at = start + n;
-        if (at >= size) at = size - 1;
         return (INT_PTR)start;
     }
     void Leave(size_t i) {
