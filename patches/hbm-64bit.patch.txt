@@ -421,3 +421,16 @@ u8 TaskManager::mTaskArea[0x4000 + 0x100] ALIGN(32);
     return 128;
 #endif
 >>>
+@@@ msc:../tp/include/revolution/os.h | PORT-ONLY (64-bit): the cached and uncached regions' bases as unsigned: 0x8000 << 16 is a negative int, which a 64-bit pointer sign-extends (OS_BUS_CLOCK read 0xFFFFFFFF800000F8)
+<<<
+#define OS_BASE_CACHED   (OS_CACHED_REGION_PREFIX << 16)
+#define OS_BASE_UNCACHED (OS_UNCACHED_REGION_PREFIX << 16)
+===
+#ifndef PORT_FILE_SLOTS
+#define OS_BASE_CACHED   (OS_CACHED_REGION_PREFIX << 16)
+#define OS_BASE_UNCACHED (OS_UNCACHED_REGION_PREFIX << 16)
+#else
+#define OS_BASE_CACHED   ((u32)OS_CACHED_REGION_PREFIX << 16)
+#define OS_BASE_UNCACHED ((u32)OS_UNCACHED_REGION_PREFIX << 16)
+#endif
+>>>
