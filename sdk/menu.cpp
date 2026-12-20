@@ -25,6 +25,7 @@
 #include "winraise.h"
 #include "audiodev.h"
 #include "bindings.h"
+#include "padguide.h"
 
 void sdk_perf_start(double seconds);  // sdk/perf.cpp: the performance report
 void sdk_ax_set_device(const char* name);  // sdk/ax.cpp: switch the sound output now
@@ -43,6 +44,7 @@ u32 sdk_vi_retrace_count();
 std::string sdk_input_note();   // sdk/input.cpp
 std::string sdk_pad_name(int chan);  // sdk/input.cpp
 int sdk_keys_player();               // the player the keyboard belongs to, from 0
+void prompts_device(bool* keys, bool* ps, bool* psLayout);  // sdk/prompts.cpp: the device the prompts show
 const char* sdk_hid_pad_name(int i);  // sdk/motionhid.cpp
 
 namespace {
@@ -494,8 +496,7 @@ void BuildRows() {
     Tab controls{"Controls", {}};
     controls.rows.push_back({"Controllers", "", kInfo, "What the game sees, live. Player 1 also has the keyboard. "
                              "Plug in or switch on a pad and it shows here within a second.", {}});
-    controls.rows.push_back({"What each button does", "", kButtons, "Change them, or see a picture of the pad, in the launcher: "
-                             "Settings > Controls.", {}});
+    controls.rows.push_back({"What each button does", "", kButtons, "Change them in the launcher: Settings > Controls.", {}});
     controls.rows.push_back({"Back = Nice Crash menu", "controls.back_menu", kToggle,
                              "On: Back opens this menu, like holding Start. Off: Back opens the Wii HOME menu (the original game's own menu); the launcher can give that to another button.", {}});
     controls.rows.push_back({"Steer with", "controls.steer_source", kChoice, "What turns the truck.",
@@ -897,40 +898,47 @@ void TestStep() {
         if (c == m.n) Run(m.c);
 }
 
-// What each pad button does, from the player's buttons (lib/bindings.h): one line per job, its buttons by name
-// (PlayStation names when player 1's pad is a PS4 pad). Short lines: the panel holds about eleven, and the menu's
-// font has no minus sign.
-std::vector<std::string> ButtonLines() {
-    const bool ps = sdk_pad_name(0).find("PS4") != std::string::npos;
-    auto name = [&](unsigned c) -> std::string {
-        struct N { unsigned c; const char *x, *p; };
-        static const N k[] = {{0x1000, "A", "Cross"}, {0x2000, "B", "Circle"}, {0x4000, "X", "Square"}, {0x8000, "Y", "Triangle"},
-                              {0x100, "LB", "L1"}, {0x200, "RB", "R1"}, {bind::PAD_LT, "LT", "L2"}, {bind::PAD_RT, "RT", "R2"},
-                              {0x40, "left stick click", "L3"}, {0x80, "right stick click", "R3"},
-                              {bind::PAD_START, "Start", "Options"}, {0x20, "Back", "Share"}};
-        for (const N& n : k)
-            if (n.c == c) return ps ? n.p : n.x;
-        return bind::WheelCode(c) ? "Wheel " + std::to_string(c - bind::WHEEL_FIRST + 1) : bind::NameOf(true, c);
-    };
-    const auto pad = bind::Load(true, [](const char* k) { return Settings_Get(k); });
-    const bool backMenu = Settings_GetInt("controls.back_menu") != 0;
-    struct J { int a; const char* what; };
-    static const J jobs[] = {{bind::GAS, "Accelerate (OK in menus)"}, {bind::BRAKE, "Brake (back in menus)"}, {bind::UP, "Turbo"},
-                             {bind::SPIN, "Air spin: hold in a jump, then steer"},
-                             {bind::PLUS, "Pause (a tap)"}, {bind::HOME, "Wii HOME menu"}, {bind::RA, "Wii Remote A"},
-                             {bind::RB, "Wii Remote B"}, {bind::MINUS, "Wii Remote minus"}};
-    std::vector<std::string> out;
-    for (const J& j : jobs) {
-        std::string b;
-        for (unsigned c : pad[j.a])
-            if (!(backMenu && c == 0x20)) b += (b.empty() ? "" : ", ") + name(c);
-        if (!b.empty()) out.push_back(b + ": " + j.what);
+// The button guide (sdk/padguide.cpp) in the panel's (x, y, w, h), design units: drawn again when the device, the
+// bindings or the window's scale change. Drawn at least at the 1280x720 size, so in a small window it shrinks
+// whole rather than being laid out again with unreadable text.
+void DrawGuide(float x, float y, float w, float h) {
+    static GLuint tex;
+    static std::string drawn;
+    PadGuideLook l;
+    prompts_device(&l.keys, &l.ps, &l.psLayout);
+    if (g_padLast && l.keys) l.keys = false;  // the menu was opened or driven by a pad
+    l.nin = Settings_GetInt("controls.nintendo_layout") != 0;
+    l.backMenu = Settings_GetInt("controls.back_menu") != 0;
+    // The picture keeps its shape, as large as the space allows.
+    const float a = padguide_aspect(l);
+    float dw = w, dh = w / a;
+    if (dh > h) dh = h, dw = h * a;
+    const float sc = fmaxf(g_s, 1.0f);
+    const int pw = (int)(dw * sc + 0.5f), ph = (int)(dh * sc + 0.5f);
+    if (pw < 8 || ph < 8) return;
+    const std::string state = padguide_state(l) + "@" + std::to_string(pw) + "x" + std::to_string(ph);
+    if (!tex || state != drawn) {
+        std::vector<u8> rgba;
+        padguide_image(l, pw, ph, rgba);
+        if (!tex) glGenTextures(1, &tex);
+        glBindTexture(GL_TEXTURE_2D, tex);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, 0x812F);  // GL_CLAMP_TO_EDGE
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, 0x812F);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, pw, ph, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+        drawn = state;
     }
-    out.push_back("Left stick: steer, and lean in the air");
-    out.push_back("Right stick: lean in the air");
-    out.push_back("D-pad: menus; up is turbo too");
-    out.push_back(std::string("Hold ") + name(bind::PAD_START) + (backMenu ? ", or press " + name(0x20) : std::string()) + ": this menu");
-    return out;
+    const float x0 = x + (w - dw) / 2;
+    glEnable(GL_TEXTURE_2D);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glColor4f(1, 1, 1, 1);
+    glBegin(GL_QUADS);
+    glTexCoord2f(0, 0); glVertex2f(X(x0), Y(y));
+    glTexCoord2f(1, 0); glVertex2f(X(x0 + dw), Y(y));
+    glTexCoord2f(1, 1); glVertex2f(X(x0 + dw), Y(y + dh));
+    glTexCoord2f(0, 1); glVertex2f(X(x0), Y(y + dh));
+    glEnd();
 }
 
 // ---- drawing ----
@@ -969,7 +977,7 @@ void DrawValue(Row& r, float x, float y, float w, float h, bool sel) {
         float tw = TextW(fRow, n.c_str());
         Text(fRow, n.c_str(), x + w - tw, cy, kFg);
     } else if (r.kind == kButtons) {
-        const char* n = "See the list";
+        const char* n = "See the picture";
         Text(fRow, n, x + w - TextW(fRow, n), cy, kDim);
     } else if (r.kind == kToggle) {
         bool on = Settings_GetInt(r.key) != 0;
@@ -1081,8 +1089,7 @@ void Draw() {
         yy += TextWrap(fSmall, m ? std::string("Tilt steering reads: ") + m : std::string("Tilt steering: no PS4 pad or Switch 2 Pro found"),
                        px + 22, yy, pw - 44, kDim) + 6;
     }
-    if (r.kind == kButtons)
-        for (const std::string& l : ButtonLines()) yy += TextWrap(fHelp, l, px + 22, yy, pw - 44, kTilt) + 3;
+    if (r.kind == kButtons) DrawGuide(px + 8, yy, pw - 16, py + 440 - 10 - yy);
     if (r.kind == kChoice) {
         const Choice& c = r.choices[ChoiceIndex(r)];
         if (c.effect && c.effect[0]) yy += TextWrap(fHelp, std::string(c.label) + ": " + c.effect, px + 22, yy, pw - 44, kTilt) + 10;

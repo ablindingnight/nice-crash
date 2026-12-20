@@ -1,0 +1,150 @@
+@@@ locale.cpp | PORT-ONLY: PC words for the text about the Wii Remote (sdk/words.cpp, display.button_prompts): the port answers first for the keys it words for the keyboard or pad in use
+<<<
+const char* LookupLocalizedString(const char* key) {
+    if (s_lang.file) {
+===
+const char* port_words(const char* key);  // sdk/words.cpp: nullptr = the game's own text
+
+const char* LookupLocalizedString(const char* key) {
+    if (const char* pc = port_words(key)) {
+        return pc;
+    }
+    if (s_lang.file) {
+>>>
+@@@ tutorial.cpp | PORT-ONLY: PC pictures (sdk/lessonpic.cpp): the port learns which lesson page each overlay belongs to
+<<<
+#include "game/gart.h"
+===
+#include "game/gart.h"
+#include "game/texture.h"
+#include "game/gxtex.h"
+extern "C" void port_lesson_page(void* cmd, const char* name);  // sdk/lessonpic.cpp
+extern "C" void port_lesson_tex(int pic, const void* data);       // sdk/lessonpic.cpp
+// The textures the port draws its lesson pictures on (ovlayout.cpp), one per picture (16 on: their alpha maps): made with the Tutorial's
+// other assets, while the loading may still allocate.
+extern "C" s32 gPortLessonTex[32];
+s32 gPortLessonTex[32];
+>>>
+@@@ tutorial.cpp | PORT-ONLY: PC pictures: the textures for the port's lesson pictures, made and dropped with the Tutorial's assets
+<<<
+    gTutorialBoxArt = gArtGet("tut_box.art");
+    for (i = 0; i < gTutorialChallenges.count; i++) {
+        gTutorialChallenges[i]->Load();
+    }
+===
+    gTutorialBoxArt = gArtGet("tut_box.art");
+    for (i = 1; i < 16; i++) {  // each picture, and its alpha map (the game's art keeps alpha in a second texture)
+        gPortLessonTex[i] = CreateRenderTargetTexture(64, 64, 0, 1);
+        gPortLessonTex[i + 16] = CreateRenderTargetTexture(64, 64, 0, 1);
+        GXTex* t = GetGxTexture(gPortLessonTex[i]);
+        t->obj2 = GetGxTexture(gPortLessonTex[i + 16])->obj;
+        t->hasAlpha = 1;
+        port_lesson_tex(i, t->data);
+        port_lesson_tex(i + 16, GetGxTexture(gPortLessonTex[i + 16])->data);
+    }
+    for (i = 0; i < gTutorialChallenges.count; i++) {
+        gTutorialChallenges[i]->Load();
+    }
+>>>
+@@@ tutorial.cpp | PORT-ONLY: PC pictures: drop the lesson pictures' textures
+<<<
+    gArtForget(gTutorialBoxArt);
+    if (gChallengeListLayout) {
+===
+    gArtForget(gTutorialBoxArt);
+    for (i = 1; i < 32; i++) {
+        if (gPortLessonTex[i]) {
+            port_lesson_tex(i, 0);
+            DestroyTextureEntry(gPortLessonTex[i]);
+            gPortLessonTex[i] = 0;
+        }
+    }
+    if (gChallengeListLayout) {
+>>>
+@@@ tutorial.cpp | PORT-ONLY: PC pictures: tell the port the page's overlay (tutcmd.val's name: tu1_1-1 ...)
+<<<
+                        page->lyt = CreateOverlayLayoutCmd(gTutorialOverlayLayout, d);
+===
+                        page->lyt = CreateOverlayLayoutCmd(gTutorialOverlayLayout, d);
+                        port_lesson_page(page->lyt, name);
+>>>
+@@@ gart.cpp | PORT-ONLY: PC pictures (sdk/lessonpic.cpp): a texture of the port's drawn in a layout box the way a gArt picture is
+<<<
+    DrawRect(draw_color, x, y, z, w, h, u0, v0, u1, v1);
+}
+===
+    DrawRect(draw_color, x, y, z, w, h, u0, v0, u1, v1);
+}
+
+extern "C" void port_draw_tex_rect(s32 tex, int color, f32 x, f32 y, f32 w, f32 h) {
+    const UIContext* cam = GetTopUIContext();
+    BeginTexturedDrawWithMatrix(tex, &cam->xf);
+    u32 draw_color = ApplyTopUIAlpha(color);
+    if (!NearZero(cam->scale - 1.0f)) {
+        x += 0.5f * (w * (1.0f - cam->scale));
+        y -= 0.5f * (h * (1.0f - cam->scale));
+        w *= cam->scale;
+        h *= cam->scale;
+    }
+    DrawRect(draw_color, x, y, 0.0f, w, h, 0.0f, 0.0f, 1.0f, 1.0f);
+}
+
+extern "C" s32 port_art_tex(gArtSet* art_set) { return art_set ? art_set->tex : -1; }
+>>>
+@@@ ovlayout.cpp | PORT-ONLY: PC pictures (sdk/lessonpic.cpp): textures for the port's own pictures
+<<<
+#include "game/strcopy.h"
+===
+#include "game/strcopy.h"
+#include "game/texture.h"
+#include "game/gxtex.h"
+extern "C" s32 port_art_tex(gArtSet* art_set);                                                      // gart.cpp
+extern "C" int port_lesson_art(void* cmd, const char* elem, const char* art, const char** where);  // sdk/lessonpic.cpp
+extern "C" s32 gPortLessonTex[32];                                                                 // tutorial.cpp
+extern "C" void port_draw_tex_rect(s32 tex, int color, f32 x, f32 y, f32 w, f32 h);                // gart.cpp
+>>>
+@@@ ovlayout.cpp | PORT-ONLY: PC pictures: in a lesson page's overlay, the port may draw its own picture of the player's keys or pad in the place of the Wii Remote's (and leave out that picture's own labels); 0 = the game's art as ever
+<<<
+    for (i = 0; i < garts->count; i++) {
+        GartCmd* c = &garts->data[i];
+        DrawLayoutArtByName(layout, c->elem, c->art, c->idx);
+    }
+    for (i = 0; i < texts->count; i++) {
+        TextCmd* c = &texts->data[i];
+        DrawLayoutTextF(layout, c->elem, "%s", c->text);
+    }
+===
+    for (i = 0; i < garts->count; i++) {
+        GartCmd* c = &garts->data[i];
+        const char* where = c->elem;
+        const int pic = port_lesson_art(this, c->elem, c->art, &where);
+        if (pic > 0 && pic < 16 && gPortLessonTex[pic]) {  // the port's picture, in the box `where`, on its texture
+            GartElem* b = layout->FindBox(where);
+            const s32 like = port_art_tex(layout->FindSet(c->art));
+            if (like >= 0) {  // drawn as the picture it replaces is: its blend, depth and alpha test
+                GXTex* t = GetGxTexture(gPortLessonTex[pic]);
+                const GXTex* o = GetGxTexture(like);
+                t->zhint = o->zhint;
+                t->flags = o->flags;
+                t->alphaRef = o->alphaRef;  // (hasAlpha stays: ours always has its alpha map)
+            }
+            if (b) {  // as DrawGartElemPart places a picture
+                port_draw_tex_rect(gPortLessonTex[pic], b->color, OverlayToScreenX(b->pos.x, b->elemJust), OverlayToScreenY(b->pos.y),
+                                   ScaleOverlayWidth(b->w, b->elemJust), b->h);
+            }
+            continue;
+        }
+        if (pic < 0) {
+            continue;
+        }
+        DrawLayoutArtByName(layout, c->elem, c->art, c->idx);
+    }
+    for (i = 0; i < texts->count; i++) {
+        TextCmd* c = &texts->data[i];
+        const char* where = c->elem;
+        if (port_lesson_art(this, c->elem, 0, &where) < 0) {
+            continue;
+        }
+        DrawLayoutTextF(layout, c->elem, "%s", c->text);
+    }
+>>>
