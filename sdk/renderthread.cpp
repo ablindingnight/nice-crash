@@ -9,6 +9,9 @@
 #include "renderthread.h"
 void sdk_prof_thread(const char* name);  // sdk/prof.cpp: NICECRASH_PROFILE
 void sdk_thread_meter(const char* name);  // sdk/prof.cpp: NICECRASH_THREADLOG
+namespace glq {
+void Kick();  // sdk/glq.cpp
+}
 
 extern "C" void sdk_vi_poll();// sdk/vi.cpp: the retrace, when due
 bool sdk_cpu_held();            // sdk/thread.cpp: this thread holds the Wii CPU
@@ -170,6 +173,7 @@ DWORD WINAPI Main(void*) {
             carry.erase(carry.begin(), carry.begin() + used);
             gxi_job_done();
         }
+        glq::Kick();  // what the job queued for the GL thread, before this thread may sleep
         sdk_tl("r.done", 0);
         QueryPerformanceCounter(&t1);
         InterlockedAdd64(&g_busyTicks, t1.QuadPart - t0.QuadPart);

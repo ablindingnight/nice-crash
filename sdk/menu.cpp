@@ -10,6 +10,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <GL/gl.h>
+#include "glq.h"  // after gl.h: the calls go through the GL thread's wrappers
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>

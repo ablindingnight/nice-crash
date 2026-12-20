@@ -1022,9 +1022,10 @@ int Vertices(int vat, int count, const u8* data, u8* out, int stride, bool tev, 
     static const bool noReuse = NC_ENV("NICECRASH_VTXNOREUSE") != nullptr;  // experiment: workers do repeats too
     const bool reuse = remap && L.size <= 16 && !(noReuse && vpool::g_workers > 0);
     // A worker takes the draw when it is a batch draw with the default matrices only.
-    // Draws with per-vertex matrices (skinned meshes) go to the workers only with two or more of them
-    // (NICECRASH_VTXROWS=1/0 forces it): with one it gained nothing, also with the rows' copies shared (g_rowTab;
-    // laptop, 2026-12-19, three pairs: 55.1-55.9 fps with, 55.3-56.2 without).
+    // Draws with per-vertex matrices (skinned meshes) go to the workers too (NICECRASH_VTXROWS=0: they stay on this
+    // thread, as they did with one worker). With a record and a copy of its rows per draw that cost this thread more
+    // than one worker saved; in run records with the shared row table it gains a little (laptop, 2026-12-19, three
+    // pairs with one worker: 57.0-57.5 fps and pacing 84-85% with, 56.1-57.2 and 76-83% without).
     static const char* rowsEnv = NC_ENV("NICECRASH_VTXROWS");
     const bool rowsWanted = c.pnDirect || c.perVtxTm;
     // With GPU transform and lighting the workers only decode, which cost the render thread more in records than it
@@ -1032,7 +1033,7 @@ int Vertices(int vat, int count, const u8* data, u8* out, int stride, bool tev, 
     static const bool gpuWorkers = NC_ENV("NICECRASH_GPUTLWORKERS") != nullptr;
     const bool deferred = remap && (gpuTL ? gpuWorkers && !gpu::g_check : true) && vpool::On() &&
                           (gpuTL ? true
-                                 : (!rowsWanted || (rowsEnv ? *rowsEnv == '1' : vpool::g_workers >= 2)));
+                                 : (!rowsWanted || (rowsEnv ? *rowsEnv == '1' : true)));
     u32* jobs = nullptr;
     bool roomy = deferred && vpool::Reserve((size_t)count * 12 + sizeof(Rec) + sizeof(Head) + (size_t)(count > kRunCap ? count : kRunCap) * (L.size + (g_threadCheck ? stride : 0)) + 16 + sizeof(Setup) +
                                             (rowsWanted ? 64 * (sizeof(RowSnap) + 64) + 64 * sizeof(void*) : 0) +

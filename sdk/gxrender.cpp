@@ -8,6 +8,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <GL/gl.h>
+#include "glq.h"  // after gl.h: the calls go through the GL thread's wrappers
 #include "gxsync.h"
 #include <algorithm>
 #include <cmath>
@@ -3104,6 +3105,25 @@ static void CopyImpl(u32 bp52) {
                                 InterlockedExchange64(&fastv::vpool::g_drainWaitTsc, 0) * k);
                     void sdk_thread_meter_log();
                     sdk_thread_meter_log();
+                    glq::FrameLog(n);
+                    // NICECRASH_GLCALLCOST=1: what one GL call costs here whatever it does (under Wine each one
+                    // crosses into the host's driver), from a query that changes nothing.
+                    static int costLeft = NC_ENV("NICECRASH_GLCALLCOST") ? 3 : 0;
+                    if (costLeft > 0 && g_frameNo > 3000) {
+                        costLeft--;
+                        LARGE_INTEGER q0, q1, q2, qf;
+                        QueryPerformanceFrequency(&qf);
+                        QueryPerformanceCounter(&q0);
+                        unsigned on = 0;
+                        for (int i = 0; i < 100000; i++) on += glIsEnabled(GL_BLEND);
+                        QueryPerformanceCounter(&q1);
+                        for (int i = 0; i < 100000; i++) glDepthMask(GL_TRUE), glDepthMask(GL_FALSE);
+                        QueryPerformanceCounter(&q2);
+                        gxr_state_dirty();
+                        g_glUnknown = true;
+                        fprintf(stderr, "[glcall] glIsEnabled %.0f ns a call, glDepthMask %.0f ns a call (%u)\n",
+                                (double)(q1.QuadPart - q0.QuadPart) * 1e4 / qf.QuadPart, (double)(q2.QuadPart - q1.QuadPart) * 5e3 / qf.QuadPart, on);
+                    }
                 }
                 fprintf(stderr, "[ft] retrace %u: work %.1f ms/frame; <16.7 ms %d, <33.3 ms %d, more %d\n",
                         sdk_vi_retrace_count(), sum / n, under16, under33, over);
