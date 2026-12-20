@@ -1,0 +1,28 @@
+--- a/src/game/betarace.cpp
++++ b/src/game/betarace.cpp
+@@ -1647,4 +1647,5 @@
+         StartActionSequenceWithRumble(star, 1, 1, &lastPos);
+ #if defined(_WIN64) || defined(__LP64__)
++        fprintf(stderr, "[award] send car=%d seq=%p bytes=%zu\n", id, (void*)star, sizeof(star));
+         AwardBetaCar(id, 3, 0.0f);
+ #else
+--- a/src/game/stunts.cpp
++++ b/src/game/stunts.cpp
+@@ -5,4 +5,5 @@
+ // Talks to: amaster and betarace (scoring), awards, tutorial, sound, locale.
+ #include "game/actseq.h"
++#include <stdio.h>
+ #if defined(_WIN64) || defined(__LP64__)
+ extern "C" ActionSequence* PortBetaStarForAward(int id);
+@@ -932,4 +933,5 @@
+ #if defined(_WIN64) || defined(__LP64__)
+             handle = PortBetaStarForAward(race_car->index);
++            fprintf(stderr, "[award] receive car=%d seq=%p\n", race_car->index, (void*)handle);
+             active = 1;
+ #else
+@@ -1401,4 +1403,5 @@
+         int i;
+         int alive = ActSeqIsRunning(handle);
++        fprintf(stderr, "[award] rate car=%d seq=%p alive=%d\n", race_car->index, (void*)handle, alive);
+         active = alive;
+         for (i = 0; i < kRaceCarSlots; i++) {
