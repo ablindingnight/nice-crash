@@ -888,6 +888,14 @@ static DWORD WINAPI ScanThread(void*) {
     return 0;
 }
 
+static std::wstring WorkerError(DWORD code) {
+    wchar_t msg[512];
+    DWORD n = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, code, 0,
+                             msg, 512, nullptr);
+    while (n && (msg[n - 1] == L'\r' || msg[n - 1] == L'\n')) --n;
+    return n ? std::wstring(msg, n) : std::to_wstring(code);
+}
+
 void StartDiscScan() {
     {
         Lk lk;
@@ -896,7 +904,14 @@ void StartDiscScan() {
         s_scanSummary = L"Searching Downloads, Desktop, Documents…";
     }
     HANDLE t = CreateThread(nullptr, 0, ScanThread, nullptr, 0, nullptr);
-    if (t) CloseHandle(t);
+    if (t) {
+        CloseHandle(t);
+    } else {
+        auto why = WorkerError(GetLastError());
+        Lk lk;
+        s_scanSummary = why;
+        s_scanRunning = false;
+    }
 }
 bool DiscScanRunning() { Lk lk; return s_scanRunning; }
 std::vector<Candidate> DiscScanResults() { Lk lk; return s_cands; }
@@ -1233,6 +1248,22 @@ out: {
     return 0;
 }
 
+// The UI polls the checklist until the worker finishes. On startup failure nobody else can finish it.
+static bool StartCheckWorker(LPTHREAD_START_ROUTINE worker, CheckArgs* args = nullptr) {
+    HANDLE t = CreateThread(nullptr, 0, worker, args, 0, nullptr);
+    if (t) {
+        CloseHandle(t);
+        return true;
+    }
+    DWORD error = GetLastError();
+    delete args;
+    Fail(0, WorkerError(error));
+    Lk lk;
+    s_check.running = false;
+    s_check.finished = true;
+    return false;
+}
+
 void StartChecklist(const std::string& dumpPath, bool rebuild) {
     const update::Hold hold;
     if (!hold) return;
@@ -1255,8 +1286,7 @@ void StartChecklist(const std::string& dumpPath, bool rebuild) {
         s_check.running = true;
         s_cancel = 0;
     }
-    HANDLE t = CreateThread(nullptr, 0, CheckThread, new CheckArgs{dumpPath, rebuild}, 0, nullptr);
-    if (t) CloseHandle(t);
+    StartCheckWorker(CheckThread, new CheckArgs{dumpPath, rebuild});
 }
 
 void CancelChecklist() {
@@ -1648,9 +1678,8 @@ void StartEnhanceUi() {
         s_cancel = 0;
         s_lastUi = true;
     }
-    HANDLE t = CreateThread(nullptr, 0, EnhanceUiThread, nullptr, 0, nullptr);
-    if (t) CloseHandle(t);
-    t = CreateThread(nullptr, 0, PauseWatch, nullptr, 0, nullptr);
+    if (!StartCheckWorker(EnhanceUiThread)) return;
+    HANDLE t = CreateThread(nullptr, 0, PauseWatch, nullptr, 0, nullptr);
     if (t) CloseHandle(t);
 }
 
@@ -1676,9 +1705,8 @@ void StartEnhance() {
         s_check.running = true;
         s_cancel = 0;
     }
-    HANDLE t = CreateThread(nullptr, 0, EnhanceThread, nullptr, 0, nullptr);
-    if (t) CloseHandle(t);
-    t = CreateThread(nullptr, 0, PauseWatch, nullptr, 0, nullptr);
+    if (!StartCheckWorker(EnhanceThread)) return;
+    HANDLE t = CreateThread(nullptr, 0, PauseWatch, nullptr, 0, nullptr);
     if (t) CloseHandle(t);
 }
 
