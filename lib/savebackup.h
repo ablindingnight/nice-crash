@@ -211,7 +211,7 @@ inline void RecoverInterrupted() {
 // Puts a backup back. The save it replaces is backed up first; nothing changes if that fails.
 inline bool Restore(const std::string& name, std::string& err) {
     Files f;
-    if (!IsBackupName(name) || !Load(Dir() + "\\" + name, f) || !HasSave(f)) {
+    if (!IsBackupName(name) || !Load(Dir() + "\\" + name, f) || !HasSave(f) || Damaged(f)) {
         err = "That backup couldn't be read.";
         return false;
     }
