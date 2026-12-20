@@ -27,6 +27,12 @@ int main(int argc, char** argv) {
         return 2;
     if (GetFileAttributesA(f) != INVALID_FILE_ATTRIBUTES) return 3;
     printf("settings %s\n", Settings_Path());
+    if (!strcmp(argv[1], "disk")) {
+        // Repainting immediately must not keep trying to create a thread, nor leave the measure stuck.
+        if (tasks::BuildDiskUse() != -1 || tasks::BuildDiskUse() != -1 || calls != 1) return 1;
+        Sleep(2200);
+        return tasks::BuildDiskUse() != -1 || calls != 2;
+    }
     bool ok = true;
     for (int i = 1; i <= 2; ++i) {
         unsigned before = calls;

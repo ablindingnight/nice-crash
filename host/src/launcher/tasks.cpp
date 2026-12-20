@@ -2092,12 +2092,19 @@ static DWORD WINAPI DiskUseThread(void*) {
 }
 long long BuildDiskUse() {
     Lk lk;
-    if (s_diskUse == -2) {
+    static ULONGLONG retryAt;
+    if (s_diskUse == -2 && GetTickCount64() >= retryAt) {
         s_diskUse = -1;
         HANDLE t = CreateThread(nullptr, 0, DiskUseThread, nullptr, 0, nullptr);
-        if (t) CloseHandle(t);
+        if (t) {
+            CloseHandle(t);
+        } else {
+            // The Builds page polls every frame while measuring. Back off before a new attempt.
+            s_diskUse = -2;
+            retryAt = GetTickCount64() + 2000;
+        }
     }
-    return s_diskUse;
+    return s_diskUse < 0 ? -1 : s_diskUse;
 }
 void ForgetDiskUse() {
     Lk lk;
