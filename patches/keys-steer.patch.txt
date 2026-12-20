@@ -1,8 +1,20 @@
-@@@ physdriver.cpp | PORT-ONLY (keyboard): tells sdk/input.cpp that remote 1 is driving. The game takes any direction of the remote's D-pad as turbo; the keyboard's Left, Right and Down are D-pad directions for the menus, so steering with them burnt turbo and overheated the truck (2026-12-16)
+@@@ physdriver.cpp | PORT-ONLY (keyboard): tells sdk/input.cpp that remote 1 is driving. The game takes any direction of the remote's D-pad as turbo; the keyboard's Left, Right and Down are D-pad directions for the menus, so steering with them burnt turbo and overheated the truck (2026-12-16). Not while the Tutorial lesson list is open or after the finish line (the results menu): there Down must reach the menu (2026-12-19)
 <<<
 void PhysDriver::Update(f32 dt) {
 ===
 void PhysDriver::Update(f32 dt) {
     extern void port_driving(int chan);  // sdk/input.cpp
-    port_driving(GetPlayerController(car));
+    extern int IsChalListOpen(void);     // game/phystask.cpp
+    // Menus shown while the trucks tick on: the Tutorial's lesson list, and the results (Next / Retry / View Replay)
+    // after the finish line, while the truck drives itself.
+    if (!IsChalListOpen() && !IsCarFinished(car)) {
+        port_driving(GetPlayerController(car));
+    }
+>>>
+@@@ physdriver.cpp | PORT-ONLY (keyboard): IsCarFinished for the hunk above
+<<<
+#include "game/phystask.h"
+===
+#include "game/phystask.h"
+#include "game/deity.h"
 >>>

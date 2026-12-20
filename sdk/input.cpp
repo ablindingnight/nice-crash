@@ -7,7 +7,8 @@
 //   Shift + Up/Down (or W/S) leans the truck (the remote tilted forward/back); Left/Right (A/D) steer.
 // NICECRASH_INPUT="<frame>:<button>[,...]" presses buttons on given retrace frames (held for 6 frames), for
 // scripted bring-up runs. Buttons: A B 1 2 PLUS MINUS HOME UP DOWN LEFT RIGHT (screen directions), or KEY_<name> /
-// PAD_<name> (lib/bindings.h names) for a key or pad 1 button that goes through the mappings.
+// PAD_<name> (lib/bindings.h names) for a key or pad 1 button that goes through the mappings; PAD_DUP / PAD_DDOWN /
+// PAD_DLEFT / PAD_DRIGHT for pad 1's D-pad.
 #define WIN32_LEAN_AND_MEAN
 #define DIRECTINPUT_VERSION 0x0800
 #include <windows.h>
@@ -112,6 +113,10 @@ static int ParseScript(const char* s, Scripted* out, int cap) {
         out[n].bits = ButtonBits(c + 1);
         out[n].key = !_strnicmp(c + 1, "KEY_", 4) ? bind::Code(false, c + 5) : 0;
         out[n].pad = !_strnicmp(c + 1, "PAD_", 4) ? bind::Code(true, c + 5) & 0xFFFF : 0;
+        static const struct { const char* name; u32 bit; } dpad[] = {  // the pad's D-pad (no mapping name of its own)
+            {"PAD_DUP", 0x1}, {"PAD_DDOWN", 0x2}, {"PAD_DLEFT", 0x4}, {"PAD_DRIGHT", 0x8}};
+        for (const auto& d : dpad)
+            if (!_stricmp(c + 1, d.name)) out[n].pad = d.bit;
         n++;
     }
     return n;
