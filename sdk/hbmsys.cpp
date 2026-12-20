@@ -95,7 +95,7 @@ s32 WPADSendStreamData(s32, void*, u16) { return -1; }  // WPAD_ERR_NO_CONTROLLE
 s32 WENCGetEncodeData(void*, u32, const s16*, s32, u8*) { return 0; }
 
 // HOME's "Reconnect" (simple sync): nothing to pair on the host. It starts, and reports its end (result 1) when HOME
-// stops it, after the menu's own minute.
+// stops it: on a button press, or after the menu's own minute.
 typedef void (*SimpleSyncCallback)(s32 result, s32 num);
 static SimpleSyncCallback g_syncCb;
 SimpleSyncCallback WPADSetSimpleSyncCallback(SimpleSyncCallback cb) {

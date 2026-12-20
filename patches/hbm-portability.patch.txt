@@ -35,3 +35,14 @@ extern "C" int port_hbm_sound_enabled(void);
 ===
 #define POINTER_VALID_TEST(ptr_) ((ptr_) != 0)
 >>>
+@@@ tp:HBMBase.cpp | Reconnect disconnects every remote and waits until all are gone; pads and the keyboard never go, so the menu stayed on its message for good. Nothing to wait for on the host
+<<<
+            for (i = 0; i < WPAD_MAX_CONTROLLERS; i++) {
+                u32 type;
+                if (WPADProbe(i, &type) != WPAD_ENODEV) {
+                    break;
+                }
+            }
+===
+            i = WPAD_MAX_CONTROLLERS;
+>>>
