@@ -30,7 +30,7 @@ void FrameLog(double frames);    // NICECRASH_FRAMETIME: calls queued, calls wai
     X(A, void, glBindTexture, (GLenum a, GLuint b), (a, b))                                                            \
     X(A, void, glTexCoord2f, (GLfloat a, GLfloat b), (a, b))                                                           \
     X(A, void, glPixelStorei, (GLenum a, GLint b), (a, b))                                                             \
-    X(S, void, glTexImage2D,                                                                                           \
+    X(H, void, glTexImage2D,                                                                                           \
       (GLenum a, GLint b, GLint c, GLsizei d, GLsizei e, GLint f, GLenum g, GLenum h, const GLvoid* i),                \
       (a, b, c, d, e, f, g, h, i))                                                                                     \
     X(S, void, glGenTextures, (GLsizei a, GLuint* b), (a, b))                                                          \

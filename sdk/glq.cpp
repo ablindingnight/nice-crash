@@ -45,6 +45,16 @@ alignas(64) u32 g_at;                  // written up to here (writer only)
 u32 g_pending;                         // calls written since the last hand-over
 u32 g_rdSeen;                          // g_rd when the writer last looked (looking moves its cache line here)
 unsigned long long g_nQueued, g_nWaited, g_waitTsc;
+// NICECRASH_FRAMETIME: the waits by call: how long until the GL thread reached the call (what was queued before
+// it), and how long the call itself took there.
+struct WaitStat {
+    const char* name;
+    unsigned long long n, before, during;
+};
+WaitStat g_waits[48];
+int g_nWaits;
+const char* g_why = "?";                // the call being waited for
+volatile unsigned long long g_reached;  // TSC when the GL thread reached it
 
 typedef BOOL(WINAPI* WaitOnAddress_t)(volatile void*, void*, SIZE_T, DWORD);
 typedef void(WINAPI* WakeByAddress_t)(void*);
@@ -153,7 +163,17 @@ void Finish() {
         if ((u32)seen != want) p_wait(&g_rd, &seen, sizeof seen, 1);
         InterlockedExchange(&g_waiter, 0);
     }
-    g_waitTsc += __builtin_ia32_rdtsc() - t0;
+    const unsigned long long t1 = __builtin_ia32_rdtsc(), at = g_reached;
+    g_waitTsc += t1 - t0;
+    int i = 0;
+    while (i < g_nWaits && g_waits[i].name != g_why) i++;
+    if (i < 48) {
+        if (i == g_nWaits) g_waits[g_nWaits++] = {g_why, 0, 0, 0};
+        g_waits[i].n++;
+        if (at > t0 && at <= t1) g_waits[i].before += at - t0, g_waits[i].during += t1 - at;
+        else g_waits[i].during += t1 - t0;
+    }
+    g_why = "?";
 }
 
 template <class T> struct Same { typedef T type; };
@@ -188,6 +208,7 @@ template <class R, class... A> inline R SyncR(R(APIENTRY* f)(A...), typename Sam
         R* out;
         static u32 Run(void* p) {
             C* c = (C*)((Head*)p - 1);
+            g_reached = __builtin_ia32_rdtsc();
             *c->out = std::apply(c->f, c->a);
             return 0;
         }
@@ -204,7 +225,23 @@ template <class R, class... A> inline R SyncR(R(APIENTRY* f)(A...), typename Sam
     return out;
 }
 template <class... A> inline void SyncV(void(APIENTRY* f)(A...), typename Same<A>::type... a) {
-    Async<A...>(f, a...);
+    struct C {
+        Head h;
+        void(APIENTRY* f)(A...);
+        std::tuple<A...> a;
+        static u32 Run(void* p) {
+            C* c = (C*)((Head*)p - 1);
+            g_reached = __builtin_ia32_rdtsc();
+            std::apply(c->f, c->a);
+            return 0;
+        }
+    };
+    const u32 n = (sizeof(C) + 7) & ~7u;
+    C* c = (C*)Reserve(n);
+    c->h.run = C::Run;
+    c->h.size = n;
+    c->f = f;
+    new (&c->a) std::tuple<A...>(a...);
     Finish();
 }
 template <class... A, class... X> inline void QA(void(APIENTRY* f)(A...), X... x) { Async<A...>(f, x...); }
@@ -261,6 +298,7 @@ void Kick() {
 
 BOOL Swap(HDC dc) {
     if (!On()) return ::SwapBuffers(dc);
+    g_why = "SwapBuffers";
     return SyncR<BOOL, HDC>(&::SwapBuffers, dc);
 }
 BOOL MakeCurrent(HDC dc, HGLRC rc) {
@@ -279,6 +317,13 @@ void FrameLog(double frames) {
     const double msPerTick = t0 && t > t0 ? (double)(q.QuadPart - (LONGLONG)q0) * 1000.0 / f.QuadPart / (double)(t - t0) : 0;
     fprintf(stderr, "[ft] GL thread: %.0f calls queued a frame, %.1f waited for, %.2f ms a frame waiting\n",
             g_nQueued / frames, g_nWaited / frames, g_waitTsc * msPerTick / frames);
+    for (int i = 0; i < g_nWaits; i++) {
+        WaitStat& w = g_waits[i];
+        if (w.n)
+            fprintf(stderr, "[ft]   waited for %s: %.1f a frame, %.2f ms a frame for what was queued before it, %.2f ms in it\n",
+                    w.name, w.n / frames, w.before * msPerTick / frames, w.during * msPerTick / frames);
+        w.n = w.before = w.during = 0;
+    }
     g_nQueued = g_nWaited = g_waitTsc = 0;
     t0 = t;
     q0 = (unsigned long long)q.QuadPart;
@@ -299,15 +344,26 @@ using namespace glq;
 #define GLQ_S(ret, name, params, args)         \
     ret APIENTRY glq_##name params {           \
         if (!On()) return ::name args;         \
+        g_why = #name;                         \
         return QS(&::name GLQ_ARGS args);      \
     }
 #define GLQ_DEF(kind, ret, name, params, args) GLQ_##kind(ret, name, params, args)
 GLQ_CORE(GLQ_DEF)
 
+void APIENTRY glq_glTexImage2D(GLenum target, GLint level, GLint internal, GLsizei w, GLsizei h, GLint border, GLenum format,
+                               GLenum type, const GLvoid* pixels) {
+    if (!On()) return ::glTexImage2D(target, level, internal, w, h, border, format, type, pixels);
+    if (!pixels && !g_unpackBuf) {  // storage only: nothing of the caller's is read
+        QA(&::glTexImage2D, target, level, internal, w, h, border, format, type, pixels);
+        return;
+    }
+    g_why = "glTexImage2D";
+    QS(&::glTexImage2D, target, level, internal, w, h, border, format, type, pixels);
+}
 void APIENTRY glq_glReadPixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format, GLenum type, GLvoid* pixels) {
     if (!On()) return ::glReadPixels(x, y, w, h, format, type, pixels);
     if (g_packBuf) QA(&::glReadPixels, x, y, w, h, format, type, pixels);  // into the bound buffer: an offset
-    else QS(&::glReadPixels, x, y, w, h, format, type, pixels);
+    else g_why = "glReadPixels", QS(&::glReadPixels, x, y, w, h, format, type, pixels);
 }
 void APIENTRY glq_glDeleteTextures(GLsizei n, const GLuint* ids) {
     if (!On()) return ::glDeleteTextures(n, ids);
@@ -373,19 +429,19 @@ typedef void* GLsync_;
     X(H, void, glBufferStorage, (GLenum a, GLsizeiptr_ b, const void* c, GLbitfield d), (a, b, c, d))                  \
     X(S, GLenum, glCheckFramebufferStatus, (GLenum a), (a))                                                            \
     X(H, void, glClientActiveTexture, (GLenum a), (a))                                                                 \
-    X(S, GLenum, glClientWaitSync, (GLsync_ a, GLbitfield b, GLuint64_ c), (a, b, c))                                  \
+    X(H, GLenum, glClientWaitSync, (GLsync_ a, GLbitfield b, GLuint64_ c), (a, b, c))                                  \
     X(A, void, glCompileShader, (GLuint a), (a))                                                                       \
     X(S, GLuint, glCreateProgram, (void), ())                                                                          \
     X(S, GLuint, glCreateShader, (GLenum a), (a))                                                                      \
     X(S, void, glDebugMessageCallback, (void* a, const void* b), (a, b))                                               \
-    X(A, void, glDeleteSync, (GLsync_ a), (a))                                                                         \
+    X(H, void, glDeleteSync, (GLsync_ a), (a))                                                                         \
     X(A, void, glDisableVertexAttribArray, (GLuint a), (a))                                                            \
     X(H, void, glDrawRangeElements, (GLenum a, GLuint b, GLuint c, GLsizei d, GLenum e, const void* f),                \
       (a, b, c, d, e, f))                                                                                              \
     X(H, void, glDrawRangeElementsBaseVertex,                                                                          \
       (GLenum a, GLuint b, GLuint c, GLsizei d, GLenum e, const void* f, GLint g), (a, b, c, d, e, f, g))              \
     X(A, void, glEnableVertexAttribArray, (GLuint a), (a))                                                             \
-    X(S, GLsync_, glFenceSync, (GLenum a, GLbitfield b), (a, b))                                                       \
+    X(H, GLsync_, glFenceSync, (GLenum a, GLbitfield b), (a, b))                                                       \
     X(A, void, glFramebufferRenderbuffer, (GLenum a, GLenum b, GLenum c, GLuint d), (a, b, c, d))                      \
     X(A, void, glFramebufferTexture2D, (GLenum a, GLenum b, GLenum c, GLuint d, GLint e), (a, b, c, d, e))             \
     X(S, void, glGenBuffers, (GLsizei a, GLuint* b), (a, b))                                                           \
@@ -437,6 +493,7 @@ GLQ_EXT(GLQ_PTR)
 #define GLQ_XS(ret, name, params, args)        \
     ret APIENTRY x_##name params {             \
         if (!On()) return r_##name args;       \
+        g_why = #name;                         \
         return QS(r_##name GLQ_ARGS args);     \
     }
 #define GLQ_XH(ret, name, params, args) ret APIENTRY x_##name params;
@@ -494,6 +551,46 @@ void APIENTRY x_glDrawRangeElementsBaseVertex(GLenum mode, GLuint lo, GLuint hi,
         Publish();
     } else {
         QS(r_glDrawRangeElementsBaseVertex, mode, lo, hi, count, type, indices, base);
+    }
+}
+// Fences: the caller gets a slot at once and the GL thread puts the real fence in it when it gets there, so making
+// one does not wait for everything queued before it. Waiting on a fence still waits (that is its purpose).
+GLsync_ g_fenceSlots[256];
+int g_fenceFree[256], g_nFenceFree = -1;
+void APIENTRY FenceInto(GLsync_* slot, GLenum cond, GLbitfield flags) { *slot = r_glFenceSync(cond, flags); }
+GLenum APIENTRY WaitSlot(GLsync_* slot, GLbitfield flags, GLuint64_ timeout) { return r_glClientWaitSync(*slot, flags, timeout); }
+void APIENTRY DeleteSlot(GLsync_* slot) {
+    r_glDeleteSync(*slot);
+    *slot = nullptr;
+}
+GLsync_ APIENTRY x_glFenceSync(GLenum cond, GLbitfield flags) {
+    if (!On()) return r_glFenceSync(cond, flags);
+    if (g_nFenceFree < 0) {
+        g_nFenceFree = 0;
+        for (int i = 255; i >= 0; i--) g_fenceFree[g_nFenceFree++] = i;
+    }
+    if (!g_nFenceFree) {  // none left (never seen): the plain way, the handle told apart by its address
+        g_why = "glFenceSync";
+        return QS(r_glFenceSync, cond, flags);
+    }
+    GLsync_* slot = &g_fenceSlots[g_fenceFree[--g_nFenceFree]];
+    QA(&FenceInto, slot, cond, flags);
+    return (GLsync_)slot;
+}
+inline bool IsSlot(GLsync_ s) { return (GLsync_*)s >= g_fenceSlots && (GLsync_*)s < g_fenceSlots + 256; }
+GLenum APIENTRY x_glClientWaitSync(GLsync_ s, GLbitfield flags, GLuint64_ timeout) {
+    if (!On()) return r_glClientWaitSync(s, flags, timeout);
+    g_why = "glClientWaitSync";
+    if (IsSlot(s)) return QS(&WaitSlot, (GLsync_*)s, flags, timeout);
+    return QS(r_glClientWaitSync, s, flags, timeout);
+}
+void APIENTRY x_glDeleteSync(GLsync_ s) {
+    if (!On()) return r_glDeleteSync(s);
+    if (IsSlot(s)) {
+        QA(&DeleteSlot, (GLsync_*)s);
+        g_fenceFree[g_nFenceFree++] = (int)((GLsync_*)s - g_fenceSlots);  // free for a later fence: queued after this
+    } else {
+        QA(r_glDeleteSync, s);
     }
 }
 #define GLQ_UNIFORM(name, T, per)                                                    \
