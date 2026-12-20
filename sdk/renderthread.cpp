@@ -256,8 +256,18 @@ static void Start() {
     if (started) return;
     started = true;
     g_idle = CreateEventA(nullptr, FALSE, FALSE, nullptr);
+    if (!g_idle) {
+        fprintf(stderr, "[rt] CreateEvent failed for render idle (error %lu)\n", GetLastError());
+        fflush(stderr);
+        ExitProcess(96);
+    }
     HANDLE h = CreateThread(nullptr, 4 << 20, Main, nullptr, 0, &g_tid);
-    if (h) CloseHandle(h);
+    if (!h) {
+        fprintf(stderr, "[rt] CreateThread failed for render worker (error %lu)\n", GetLastError());
+        fflush(stderr);
+        ExitProcess(96);
+    }
+    CloseHandle(h);
     fprintf(stderr, "[rt] render thread on\n");
 }
 bool rt_here() { return !rt_on() || GetCurrentThreadId() == g_tid; }
