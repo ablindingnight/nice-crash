@@ -174,9 +174,9 @@ Exit ExitOf(unsigned part, float px, float py, bool arrowBelow) {
     case padpic::LSTICK:
     case padpic::RSTICK: return {px, py + (arrowBelow ? 80.0f : 38.0f), px};
     case bind::PAD_LT:
-    case 0x100: return {part == 0x100 ? -202.0f : -190.0f, py, -272};
+    case 0x100: return {part == 0x100 ? -192.0f : -172.0f, py, -244};
     case bind::PAD_RT:
-    case 0x200: return {part == 0x200 ? 202.0f : 190.0f, py, 272};
+    case 0x200: return {part == 0x200 ? 192.0f : 172.0f, py, 244};
     case 0x20:
     case bind::PAD_START: return {px, py + 8, px};
     }

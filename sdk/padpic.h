@@ -18,8 +18,8 @@ struct Style {
     bool dark = false;      // drawn for a dark background (the menu): a darker body
 };
 
-// The pad spans x -262 .. 262, y -174 .. 170 in its own units around its centre.
-constexpr float kLeft = -262, kTop = -174, kRight = 262, kBottom = 170;
+// The pad spans x -230 .. 230, y -176 .. 182 in its own units around its centre.
+constexpr float kLeft = -230, kTop = -176, kRight = 230, kBottom = 182;
 
 // Where a part is, in pad units (false: no such part).
 bool Where(unsigned part, const Style& st, float& x, float& y);

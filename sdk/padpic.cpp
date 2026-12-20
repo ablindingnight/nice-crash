@@ -13,16 +13,18 @@ struct Spot {
     float x, y;
 };
 // Xbox layout: left stick high left, D-pad low left, right stick low right, face buttons high right.
-const Spot kLsX{-140, -38}, kDpX{-72, 26}, kRsX{72, 26}, kFace{140, -38};
+const Spot kLsX{-130, -36}, kDpX{-62, 38}, kRsX{62, 38}, kFace{130, -36};
 // PlayStation layout.
-const Spot kDpP{-140, -38}, kLsP{-72, 26}, kRsP{72, 26};
+const Spot kDpP{-130, -36}, kLsP{-62, 38}, kRsP{62, 38};
 
 struct Shoulder {
     unsigned part;
     float x, y, w, h, r;
+    float labelY;  // the middle of what shows above the part in front
 };
-const Shoulder kShoulders[] = {{bind::PAD_LT, -190, -170, 92, 40, 12}, {bind::PAD_RT, 98, -170, 92, 40, 12},
-                               {0x100, -202, -128, 124, 26, 11},       {0x200, 78, -128, 124, 26, 11}};
+// The triggers stand behind the shoulder buttons, those behind the body's top edge.
+const Shoulder kShoulders[] = {{bind::PAD_LT, -172, -172, 84, 70, 18, -153}, {bind::PAD_RT, 88, -172, 84, 70, 18, -153},
+                               {0x100, -192, -134, 124, 60, 20, -118},       {0x200, 68, -134, 124, 60, 20, -118}};
 
 // The face buttons around kFace: A bottom, B right, X left, Y top; the Nintendo layout swaps them as the game does.
 Spot FaceOffset(unsigned part, const Style& st) {
@@ -38,12 +40,12 @@ Spot FaceOffset(unsigned part, const Style& st) {
 
 // The outline: the right half from the middle of the top edge round the grip to the middle of the bottom edge, then
 // the left half, mirrored.
-const float kBody[] = {0,    -106, 50,   -106, 90,   -110, 128,  -103, 172,  -96,  206,  -86,  218,  -52,  236,  0,
-                       258,  66,   254,  116,  252,  152,  228,  170,  204,  165,  176,  159,  162,  124,  140,  100,
-                       122,  81,   100,  75,   72,   75,   48,   75,   24,   75,   0,    75,   -24,  75,   -48,  75,
-                       -72,  75,   -100, 75,   -122, 81,   -140, 100,  -162, 124,  -176, 159,  -204, 165,  -228, 170,
-                       -252, 152,  -254, 116,  -258, 66,   -236, 0,    -218, -52,  -206, -86,  -172, -96,  -128, -103,
-                       -90,  -110, -50,  -106, 0,    -106};
+const float kBody[] = {0,    -100, 40,   -100, 70,   -104, 110,  -104, 150,  -104, 184,  -96,  196,  -62,  208,  -24,
+                       226,  54,   226,  108,  226,  152,  206,  178,  180,  178,  152,  178,  140,  146,  122,  118,
+                       108,  97,   92,   88,   66,   88,   44,   88,   22,   88,   0,    88,   -22,  88,   -44,  88,
+                       -66,  88,   -92,  88,   -108, 97,   -122, 118,  -140, 146,  -152, 178,  -180, 178,  -206, 178,
+                       -226, 152,  -226, 108,  -226, 54,   -208, -24,  -196, -62,  -184, -96,  -150, -104, -110, -104,
+                       -70,  -104, -40,  -100, 0,    -100};
 
 bool Has(const std::vector<unsigned>& v, unsigned p) {
     for (unsigned x : v)
@@ -111,14 +113,14 @@ bool Where(unsigned part, const Style& st, float& x, float& y) {
     for (const Shoulder& s : kShoulders)
         if (s.part == part) {  // the part that shows above the body
             x = s.x + s.w / 2;
-            y = s.y + (s.h > 30 ? 14 : 9);
+            y = s.labelY;
             return true;
         }
     switch (part) {
     case LSTICK: x = ls.x, y = ls.y; return true;
     case RSTICK: x = rs.x, y = rs.y; return true;
     case DPAD: x = dp.x, y = dp.y; return true;
-    case 0x20: x = -30, y = -62; return true;
+    case 0x20: x = -28, y = -58; return true;
     case 0x1000: case 0x2000: case 0x4000: case 0x8000: {
         const Spot o = FaceOffset(part, st);
         x = kFace.x + o.x, y = kFace.y + o.y;
@@ -126,7 +128,7 @@ bool Where(unsigned part, const Style& st, float& x, float& y) {
     }
     }
     if (part == bind::PAD_START) {
-        x = 30, y = -62;
+        x = 28, y = -58;
         return true;
     }
     return false;
@@ -148,11 +150,11 @@ void Draw(Canvas& c, float ox, float oy, float k, const Style& st, const std::ve
     for (const Shoulder& s : kShoulders) {  // their names, in the part that shows
         float lx, ly;
         Where(s.part, st, lx, ly);
-        Text(c, ShortName(s.part, st), X(lx), Y(ly), s.w * k * 0.6f, (s.h > 30 ? 20 : 14) * k, (int)(20 * k + 3), Has(lit, s.part) ? ink : cl.text);
+        Text(c, ShortName(s.part, st), X(lx), Y(ly), s.w * k * 0.6f, 19 * k, (int)(21 * k + 3), Has(lit, s.part) ? ink : cl.text);
     }
     {
         const std::vector<float> poly = Beziers(kBody, (int)(sizeof kBody / sizeof kBody[0] / 2), k, k, ox, oy);
-        Shape(c, X(-262), Y(-110), X(262), Y(170), [&](float x, float y) { return Polygon(x, y, poly); }, cl.top, cl.bottom, cl.edge, stroke, rim, cl.rim);
+        Shape(c, X(-226), Y(-104), X(226), Y(178), [&](float x, float y) { return Polygon(x, y, poly); }, cl.top, cl.bottom, cl.edge, stroke, rim, cl.rim);
     }
     const Spot ls = st.psLayout ? kLsP : kLsX, rs = st.psLayout ? kRsP : kRsX, dp = st.psLayout ? kDpP : kDpX;
     auto disc = [&](float cx, float cy, float r, Col top, Col bottom, Col edge, float w, float in = 0) {

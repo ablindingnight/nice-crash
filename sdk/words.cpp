@@ -70,7 +70,7 @@ Table Build(const WordsState& w) {
     put("Tutorial:T2_2_DESC1", "When jumping, you can get an extra lift by tapping \\dpad just after you take off.");
     put("Tutorial:T3_1_DESC3", "Use your turbo to jump at full speed, and lean back to extend your air time.");
     put("Tutorial:T3_4_DESC2", "While airborne, press and hold " + spin + ", then " + steerDo + ".");
-    put("Tutorial:T4_3_DESC2", "When your first spin ends, " + steerDo + " again to perform another spin.");
+    put("Tutorial:T4_3_DESC2", "When your first spin ends, keep holding " + (w.spin.empty() ? "the button" : spin) + " and " + steerDo + " again to spin once more.");
     put("Pause:MISSING_CTRL_TITLE", "Missing Controller");
     put("Pause:MISSING_CTRL_0", "A controller has been disconnected!");
     put("Pause:MISSING_CTRL_1", "A controller has been disconnected!");

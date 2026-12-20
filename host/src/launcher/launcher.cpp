@@ -2396,35 +2396,33 @@ void FaceMark(unsigned code, float x, float y, float r, bool ps, const Color& c)
 // PlayStation layout (D-pad and face buttons high, both sticks low side by side); else the Xbox one.
 // Its parts' places (the in-game drawing, sdk/padpic.cpp, uses the same).
 struct PadSpots { float lsx, lsy, rsx, rsy, dpx, dpy; };
-PadSpots SpotsOf(bool psShape) { return psShape ? PadSpots{-72, 28, 72, 28, -140, -40} : PadSpots{-140, -40, 72, 28, -72, 28}; }
+PadSpots SpotsOf(bool psShape) { return psShape ? PadSpots{-62, 38, 62, 38, -130, -36} : PadSpots{-130, -36, 62, 38, -62, 38}; }
 
 void DrawPadShape(float cx, float cy, bool ps, bool nin, unsigned lit, bool psShape) {
     const PadSpots sp = SpotsOf(psShape);
     auto P = [&](float x, float y) { return Gdiplus::PointF(cx + x, cy + y); };
     const Color body = Mix(col::panelHi, col::fg, 0.08f), edge = Alpha(col::fg, 0.55f);
-    auto shoulder = [&](float x, float y, float w, float h, float r, unsigned code) {
+    auto shoulder = [&](float x, float y, float w, float h, float r, float labelY, unsigned code) {
         FillRound(cx + x, cy + y, w, h, r, lit == code ? Alpha(col::gold, 0.35f) : Mix(col::panel, col::fg, 0.06f));
         StrokeRound(cx + x, cy + y, w, h, r, lit == code ? col::gold : edge, 1.6f);
-        Text(PadName(code, ps), F_BODY_SEMI, 13, cx + x + w / 2, cy + y + (h < 30 ? 3 : 6), lit == code ? col::fg : col::dim, CENTER);
+        Text(PadName(code, ps), F_BODY_SEMI, 13, cx + x + w / 2, cy + labelY - 10, lit == code ? col::fg : col::dim, CENTER);
     };
     // Triggers behind the shoulder buttons, then the body over both.
-    shoulder(-190, -170, 92, 40, 12, bind::PAD_LT);
-    shoulder(98, -170, 92, 40, 12, bind::PAD_RT);
-    shoulder(-202, -128, 124, 26, 11, G_LB);
-    shoulder(78, -128, 124, 26, 11, G_RB);
+    shoulder(-172, -172, 84, 70, 18, -153, bind::PAD_LT);
+    shoulder(88, -172, 84, 70, 18, -153, bind::PAD_RT);
+    shoulder(-192, -134, 124, 60, 20, -118, G_LB);
+    shoulder(68, -134, 124, 60, 20, -118, G_RB);
     {
         Gdiplus::GraphicsPath path;
-        Gdiplus::PointF pts[] = {
-            P(-120, -104), P(-40, -112), P(40, -112), P(120, -104),  //
-            P(180, -98), P(212, -70), P(222, -20),                    //
-            P(240, 50), P(258, 120), P(222, 146),                     //
-            P(192, 166), P(160, 148), P(140, 118),                    //
-            P(120, 90), P(100, 72), P(60, 72),                        //
-            P(20, 72), P(-20, 72), P(-60, 72),                        //
-            P(-100, 72), P(-120, 90), P(-140, 118),                   //
-            P(-160, 148), P(-192, 166), P(-222, 146),                 //
-            P(-258, 120), P(-240, 50), P(-222, -20),                  //
-            P(-212, -70), P(-180, -98), P(-120, -104)};
+        Gdiplus::PointF pts[] = {  // the in-game drawing's outline (sdk/padpic.cpp kBody)
+            P(0, -100), P(40, -100), P(70, -104), P(110, -104), P(150, -104), P(184, -96),
+            P(196, -62), P(208, -24), P(226, 54), P(226, 108), P(226, 152), P(206, 178),
+            P(180, 178), P(152, 178), P(140, 146), P(122, 118), P(108, 97), P(92, 88),
+            P(66, 88), P(44, 88), P(22, 88), P(0, 88), P(-22, 88), P(-44, 88),
+            P(-66, 88), P(-92, 88), P(-108, 97), P(-122, 118), P(-140, 146), P(-152, 178),
+            P(-180, 178), P(-206, 178), P(-226, 152), P(-226, 108), P(-226, 54), P(-208, -24),
+            P(-196, -62), P(-184, -96), P(-150, -104), P(-110, -104), P(-70, -104), P(-40, -100),
+            P(0, -100)};
         path.AddBeziers(pts, (int)(sizeof pts / sizeof pts[0]));
         path.CloseFigure();
         Gdiplus::SolidBrush b(body);
@@ -2453,11 +2451,11 @@ void DrawPadShape(float cx, float cy, bool ps, bool nin, unsigned lit, bool psSh
     }
     auto pill = [&](float x, unsigned code) {
         const bool on = lit == code;
-        FillRound(cx + x - 15, cy - 69, 30, 14, 7, on ? Alpha(col::gold, 0.5f) : Mix(col::panel, col::fg, 0.12f));
-        StrokeRound(cx + x - 15, cy - 69, 30, 14, 7, on ? col::gold : edge, 1.2f);
+        FillRound(cx + x - 15, cy - 65, 30, 14, 7, on ? Alpha(col::gold, 0.5f) : Mix(col::panel, col::fg, 0.12f));
+        StrokeRound(cx + x - 15, cy - 65, 30, 14, 7, on ? col::gold : edge, 1.2f);
     };
-    pill(-30, G_BACK);
-    pill(30, bind::PAD_START);
+    pill(-28, G_BACK);
+    pill(28, bind::PAD_START);
     // Face buttons: Xbox-style places (A bottom, B right, X left, Y top); "Nintendo button layout" swaps them as the
     // game does (A right, B bottom, X top, Y left).
     struct F { unsigned c; float x, y; };
@@ -2465,7 +2463,7 @@ void DrawPadShape(float cx, float cy, bool ps, bool nin, unsigned lit, bool psSh
     const F faceN[] = {{G_A, 30, 0}, {G_B, 0, 30}, {G_X, 0, -30}, {G_Y, -30, 0}};
     for (int i = 0; i < 4; i++) {
         const F& f = nin && !ps ? faceN[i] : face[i];
-        const float x = cx + 140 + f.x, y = cy - 40 + f.y;
+        const float x = cx + 130 + f.x, y = cy - 36 + f.y;
         const bool on = lit == f.c;
         Circle(x, y, 15, on ? Alpha(col::gold, 0.45f) : Mix(col::panel, col::fg, 0.12f));
         Ring(x, y, 15, on ? col::gold : edge, 1.4f);
@@ -2577,18 +2575,18 @@ void GuideScreen() {
         rs.detail = L"Up / down, like the left stick";
         // Lines meet the stick and the D-pad at their left edges; the higher of the two is listed first.
         const Item lsItem{G_LS, ls, sp.lsx - 20, sp.lsy}, dpItem{1, dp, sp.dpx - 24, sp.dpy};
-        left = {{bind::PAD_LT, GuideFor(bind::PAD_LT, pad, ps), -182, -150},
-                {G_LB, GuideFor(G_LB, pad, ps), -194, -115},
+        left = {{bind::PAD_LT, GuideFor(bind::PAD_LT, pad, ps), -164, -153},
+                {G_LB, GuideFor(G_LB, pad, ps), -184, -118},
                 psShape ? dpItem : lsItem,
                 psShape ? lsItem : dpItem};
-        right = {{bind::PAD_RT, GuideFor(bind::PAD_RT, pad, ps), 182, -150},
-                 {G_RB, GuideFor(G_RB, pad, ps), 194, -115},
+        right = {{bind::PAD_RT, GuideFor(bind::PAD_RT, pad, ps), 164, -153},
+                 {G_RB, GuideFor(G_RB, pad, ps), 184, -118},
                  {G_Y, GuideFor(G_Y, pad, ps), 0, 0},
                  {G_B, GuideFor(G_B, pad, ps), 0, 0},
                  {G_A, GuideFor(G_A, pad, ps), 0, 0},
                  {G_X, GuideFor(G_X, pad, ps), 0, 0},
-                 {G_RS, rs, 92, 40}};
-        bottom = {{G_BACK, GuideFor(G_BACK, pad, ps), -30, -62}, {bind::PAD_START, GuideFor(bind::PAD_START, pad, ps), 30, -62}};
+                 {G_RS, rs, 82, 50}};
+        bottom = {{G_BACK, GuideFor(G_BACK, pad, ps), -28, -58}, {bind::PAD_START, GuideFor(bind::PAD_START, pad, ps), 28, -58}};
         // A stick click with a job of its own says so.
         for (Item* it : {psShape ? &left[3] : &left[2], &right[6]}) {
             GuideEntry c = GuideFor(it->code, pad, ps);
