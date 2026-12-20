@@ -303,7 +303,9 @@ def main():
         _g.glob(os.path.join(PORT, 'sdk', '*.cpp')) + [os.path.join(PORT, 'lib', 'portconfig.cpp'), os.path.join(PORT, 'lib', 'texture.cpp'), os.path.join(PORT, 'lib', 'settings.cpp')] if os.path.basename(p) not in ('port_main.cpp', 'unimpl.cpp'))
     for src in srcs:
         o = os.path.join(B, 'rt_' + src.replace('/', '_') + '.o')
-        r = zig('c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-fno-omit-frame-pointer', '-g', '-c', '-I', 'lib', '-I', 'sdk', '-fno-sanitize=all', *trial.PATH_MAPS, src, '-o', o)
+        # An undefined file-local function in the port would otherwise become an exit-99 game stub.
+        r = zig('c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-fno-omit-frame-pointer', '-g', '-c',
+                '-I', 'lib', '-I', 'sdk', '-fno-sanitize=all', '-Werror=undefined-internal', *trial.PATH_MAPS, src, '-o', o)
         if r.returncode:
             print(r.stderr)
             sys.exit(1)
@@ -639,6 +641,7 @@ def main():
     print('link', 'OK' if r.returncode == 0 else 'FAILED', '(%d game objects)' % len(good))
     if r.returncode:
         print(out[:4000])
+        sys.exit(1)
 
 
 if __name__ == '__main__':
