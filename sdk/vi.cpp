@@ -344,6 +344,17 @@ static int SwapInterval() {
     return 1;
 }
 
+// The performance report runs on the same rendering thread. Remember the interval accepted by WGL,
+// including the slow-display and test overrides. The driver may still impose its own pacing.
+static int s_reportInterval = -1;
+int sdk_vi_swap_interval() { return s_reportInterval; }
+static void ApplySwapInterval() {
+    typedef BOOL(WINAPI * SwapIntervalFn)(int);
+    auto si = (SwapIntervalFn)(void*)wglGetProcAddress("wglSwapIntervalEXT");
+    const int interval = si ? SwapInterval() : -1;
+    s_reportInterval = si && si(interval) ? interval : -1;
+}
+
 void sdk_claim_save();  // sdk/nand.cpp: a second copy of the game on the same save leaves here
 
 static void CreateGameWindow() {
@@ -441,13 +452,7 @@ static void CreateGameWindow() {
             fprintf(stderr, "[gl] no glDebugMessageCallback\n");
         }
     }
-    // NICECRASH_NOVSYNC=1: swap without waiting for the monitor (the VI retrace is timed on the performance counter;
-    // measured 2026-11-16: no frame-rate difference in the race, so the driver default stays).
-    typedef BOOL(WINAPI * SwapIntervalFn)(int);
-    // display.vsync (settings.ini; NICECRASH_NOVSYNC=1 also turns it off).
-    // A display slower than the game (a TV or 4K mode at 50 or 30 Hz, a power-saving laptop panel at 48): V-sync would
-    // hold every picture for the display, and the game, which waits for its pictures, would run slow. V-sync off there.
-    if (auto si = (SwapIntervalFn)(void*)wglGetProcAddress("wglSwapIntervalEXT")) si(SwapInterval());
+    ApplySwapInterval();
     });
     QueryPerformanceFrequency(&g_freq);
     QueryPerformanceCounter(&g_last);
@@ -872,10 +877,7 @@ static void RunMenu() {
 void sdk_vi_apply_display() {
     if (!g_hwnd) return;
     ApplyWindowMode(host_cfg().windowMode == 0);
-    rt_run([] {
-        typedef BOOL(WINAPI * SwapIntervalFn)(int);
-        if (auto si = (SwapIntervalFn)(void*)wglGetProcAddress("wglSwapIntervalEXT")) si(SwapInterval());
-    });
+    rt_run([] { ApplySwapInterval(); });
 }
 
 extern "C" s32 gPhysicsFrame;           // game physics.cpp: the race's tick count
