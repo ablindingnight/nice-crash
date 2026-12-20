@@ -94,9 +94,11 @@ def apply_patch(patch, gamesrc):
     tmp = os.path.join(gamesrc, '..', os.path.basename(patch) + '.mapped')
     open(tmp, 'w', encoding='utf-8', newline='\n').write(text)
     git = ['git', 'apply', '--ignore-whitespace']
-    if subprocess.run(git + ['--check', '-R', tmp], cwd=gamesrc, capture_output=True).returncode == 0:
+    # Inside another git checkout, git apply skips these files without a word: stop it from finding one.
+    env = dict(os.environ, GIT_CEILING_DIRECTORIES=os.path.dirname(os.path.abspath(gamesrc)).replace(os.sep, '/'))
+    if subprocess.run(git + ['--check', '-R', tmp], cwd=gamesrc, env=env, capture_output=True).returncode == 0:
         return 'already in'
-    r = subprocess.run(git + [tmp], cwd=gamesrc, capture_output=True, text=True)
+    r = subprocess.run(git + [tmp], cwd=gamesrc, env=env, capture_output=True, text=True)
     return 'applied' if r.returncode == 0 else 'FAILED: ' + r.stderr.strip().splitlines()[0]
 
 
