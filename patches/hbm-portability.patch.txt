@@ -15,7 +15,8 @@ extern "C" void port_hbm_text_fix(void* text);
 extern "C" void port_hbm_text_fix(void* text);
 extern "C" int port_hbm_sound_enabled(void);
 >>>
-@@@ msc:include/revolution/hbm/HBMAssert.hpp | The pointer checks know only the Wii's memory, but a text writer lives on the host's stack: every dialog with text (Reset, Wii Menu, Reconnect) ended the game. Off the Wii a pointer is valid when it is not NULL
+
+@@@ msc:include/revolution/hbm/HBMAssert.hpp | the "valid pointer" asserts test for the Wii's address ranges, which no host pointer is in: Wii Remote Settings > Reconnect ended the game (2026-12-19)
 <<<
 #define POINTER_VALID_TEST(ptr_)                                                                             \
     (((unsigned long)ptr_ & 0xFF000000) == 0x80000000 || ((unsigned long)ptr_ & 0xFF800000) == 0x81000000 || \
@@ -25,24 +26,39 @@ extern "C" int port_hbm_sound_enabled(void);
 ===
 #define POINTER_VALID_TEST(ptr_) ((ptr_) != 0)
 >>>
-@@@ tp:nw4hbm/db/assert.h | (same)
+
+@@@ tp:HBMBase.cpp | Reconnect waits for Wii Remotes to pair (3600 frames; with four players, for a sound the host never plays). No remotes here: it ends by itself after a few seconds
 <<<
-#define POINTER_VALID_TEST(ptr_)                                                                             \
-    (((unsigned long)ptr_ & 0xFF000000) == 0x80000000 || ((unsigned long)ptr_ & 0xFF800000) == 0x81000000 || \
-     ((unsigned long)ptr_ & 0xF8000000) == 0x90000000 || ((unsigned long)ptr_ & 0xFF000000) == 0xC0000000 || \
-     ((unsigned long)ptr_ & 0xFF800000) == 0xC1000000 || ((unsigned long)ptr_ & 0xF8000000) == 0xD0000000 || \
-     ((unsigned long)ptr_ & 0xFFFFC000) == 0xE0000000)
+            if (mControllerFlag[3]) {
+                if (mState != 6) {
 ===
-#define POINTER_VALID_TEST(ptr_) ((ptr_) != 0)
+            if (false) {
+                if (mState != 6) {
 >>>
-@@@ tp:HBMBase.cpp | Reconnect disconnects every remote and waits until all are gone; pads and the keyboard never go, so the menu stayed on its message for good. Nothing to wait for on the host
+@@@ tp:HBMBase.cpp | (same)
 <<<
-            for (i = 0; i < WPAD_MAX_CONTROLLERS; i++) {
-                u32 type;
-                if (WPADProbe(i, &type) != WPAD_ENODEV) {
-                    break;
-                }
+                if (mMsgCount > 3600) {
+===
+                if (mMsgCount > 90) {
+>>>
+@@@ tp:HBMBase.cpp | Reconnect first waits until every remote is gone; a pad or the keyboard never is, so the menu hung there
+<<<
+            if (i < WPAD_MAX_CONTROLLERS) {
+                break;
             }
+
+            mState = 5;
 ===
-            i = WPAD_MAX_CONTROLLERS;
+            mState = 5;
+>>>
+
+@@@ tp:nw4hbm/db/assert.h | the same pointer check in the library's other half
+<<<
+#define POINTER_VALID_TEST(ptr_)                                                                             \
+    (((unsigned long)ptr_ & 0xFF000000) == 0x80000000 || ((unsigned long)ptr_ & 0xFF800000) == 0x81000000 || \
+     ((unsigned long)ptr_ & 0xF8000000) == 0x90000000 || ((unsigned long)ptr_ & 0xFF000000) == 0xC0000000 || \
+     ((unsigned long)ptr_ & 0xFF800000) == 0xC1000000 || ((unsigned long)ptr_ & 0xF8000000) == 0xD0000000 || \
+     ((unsigned long)ptr_ & 0xFFFFC000) == 0xE0000000)
+===
+#define POINTER_VALID_TEST(ptr_) ((ptr_) != 0)
 >>>
