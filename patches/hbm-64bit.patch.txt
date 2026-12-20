@@ -381,3 +381,43 @@ typedef struct _AXVPB {
                 nw4hbm::ut::List_Init(&mPaneToComponent, offsetof(PaneToComponent, mLink));
 #endif
 >>>
+@@@ msc:include/revolution/hbm/nw4hbm/snd/TaskManager.h | PORT-ONLY (64-bit): sound tasks are built in fixed 64-byte blocks; with 8-byte pointers the largest (StrmDataLoadTask) is 104 bytes, so the blocks are 128 bytes: 128 of them and the heap's own header
+<<<
+    static u8 mTaskArea[0x2000 + 0x44];
+===
+#ifndef PORT_FILE_SLOTS
+    static u8 mTaskArea[0x2000 + 0x44];
+#else
+    static u8 mTaskArea[0x4000 + 0x100];
+#endif
+>>>
+@@@ msc:src/nw4hbm/snd/snd_TaskManager.cpp | (same)
+<<<
+u8 TaskManager::mTaskArea[0x2000 + 0x44] ALIGN(32);
+===
+#ifndef PORT_FILE_SLOTS
+u8 TaskManager::mTaskArea[0x2000 + 0x44] ALIGN(32);
+#else
+u8 TaskManager::mTaskArea[0x4000 + 0x100] ALIGN(32);
+#endif
+>>>
+@@@ msc:src/nw4hbm/snd/snd_TaskManager.cpp | (same)
+<<<
+    mHeapHandle = MEMCreateUnitHeap(mTaskArea, sizeof(mTaskArea), 64);
+===
+#ifndef PORT_FILE_SLOTS
+    mHeapHandle = MEMCreateUnitHeap(mTaskArea, sizeof(mTaskArea), 64);
+#else
+    mHeapHandle = MEMCreateUnitHeap(mTaskArea, sizeof(mTaskArea), 128);
+#endif
+>>>
+@@@ msc:src/nw4hbm/snd/snd_TaskManager.cpp | (same): word 0x10 of the heap is its block size only with 4-byte pointers
+<<<
+    return *((u32*)mHeapHandle + 0x10);
+===
+#ifndef PORT_FILE_SLOTS
+    return *((u32*)mHeapHandle + 0x10);
+#else
+    return 128;
+#endif
+>>>
