@@ -241,3 +241,63 @@ void sdk_prof_thread(const char* name) {
     g_targets.push_back(t);
     LeaveCriticalSection(&g_lock);
 }
+
+// NICECRASH_THREADLOG=1: how much of a core each of the game's own threads uses. A thread adds itself with
+// sdk_thread_meter(name); sdk_thread_meter_log() prints each one's share since the last call, and what the rest of the
+// process used (the graphics driver's, Wine's and the sound system's threads).
+namespace {
+struct Metered {
+    HANDLE h;
+    char name[32];
+    ULONGLONG last;
+};
+Metered g_metered[32];
+volatile LONG g_nMetered;
+ULONGLONG Cpu100ns(HANDLE h, bool process) {
+    FILETIME c, e, k, u;
+    if (!(process ? GetProcessTimes(h, &c, &e, &k, &u) : GetThreadTimes(h, &c, &e, &k, &u))) return 0;
+    return ((ULONGLONG)k.dwHighDateTime << 32 | k.dwLowDateTime) + ((ULONGLONG)u.dwHighDateTime << 32 | u.dwLowDateTime);
+}
+}  // namespace
+void sdk_thread_meter(const char* name) {
+    static const bool on = getenv("NICECRASH_THREADLOG") != nullptr;
+    if (!on) return;
+    LONG i = InterlockedIncrement(&g_nMetered) - 1;
+    if (i >= 32) return;
+    Metered& m = g_metered[i];
+    snprintf(m.name, sizeof m.name, "%s", name);
+    m.last = 0;
+    HANDLE h = nullptr;
+    DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &h, 0, FALSE, DUPLICATE_SAME_ACCESS);
+    m.h = h;  // set last: the log skips an entry without it
+}
+void sdk_thread_meter_log() {
+    static const bool on = getenv("NICECRASH_THREADLOG") != nullptr;
+    if (!on) return;
+    static LARGE_INTEGER q0, f;
+    static ULONGLONG p0;
+    LARGE_INTEGER q1;
+    QueryPerformanceCounter(&q1);
+    if (!f.QuadPart) QueryPerformanceFrequency(&f);
+    const ULONGLONG p1 = Cpu100ns(GetCurrentProcess(), true);
+    const double wall = q0.QuadPart ? (double)(q1.QuadPart - q0.QuadPart) / f.QuadPart : 0;
+    char line[900];
+    int at = 0;
+    ULONGLONG named = 0;
+    const LONG n = g_nMetered < 32 ? g_nMetered : 32;
+    for (LONG i = 0; i < n; i++) {
+        Metered& m = g_metered[i];
+        if (!m.h) continue;
+        const ULONGLONG c = Cpu100ns(m.h, false), d = c - m.last;
+        const bool first = !m.last;
+        m.last = c;
+        if (first || wall <= 0) continue;
+        named += d;
+        if (d / 1e7 / wall >= 0.005 && at < 800) at += snprintf(line + at, sizeof line - at, " %s %.0f%%", m.name, d / 1e5 / wall);
+    }
+    if (wall > 0)
+        fprintf(stderr, "[threads] retrace %u, %.2f s:%s; the process's other threads %.0f%%; all %.0f%% (of one core)\n",
+                sdk_vi_retrace_count(), wall, at ? line : " -", ((p1 - p0) > named ? (p1 - p0 - named) : 0) / 1e5 / wall, (p1 - p0) / 1e5 / wall);
+    q0 = q1;
+    p0 = p1;
+}

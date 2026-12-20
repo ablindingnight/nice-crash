@@ -19,6 +19,7 @@ static void* s_mem2Lo = (void*)(uintptr_t)(WII_MEM2_BASE + 0x800);
 static void* s_mem2Hi = (void*)(uintptr_t)(WII_MEM2_BASE + 0x033E0000);
 
 void sdk_prof_thread(const char* name);  // sdk/prof.cpp: NICECRASH_PROFILE
+void sdk_thread_meter(const char* name);  // sdk/prof.cpp: NICECRASH_THREADLOG
 
 extern "C" {
 
@@ -28,6 +29,7 @@ void PPCHalt(void);
 void OSInit(void) {
     sdk_log("OSInit");
     sdk_prof_thread("game");
+    sdk_thread_meter("game");
     if (getenv("NICECRASH_HALTTEST")) {  // test: a report, then the halt path (see PPCHalt)
         OSReport("halt test: line %d\n", 1);
         OSReport("halt test: %s\n", "the reason would be here");

@@ -3098,6 +3098,12 @@ static void CopyImpl(u32 bp52) {
                     fprintf(stderr, "[ft] render parts ms/frame: draw calls %.1f, texture binds %.1f, vertices (draw code after state) %.1f, state %.1f, copies %.1f, resolves %.1f\n",
                             g_sec[0] * k, g_sec[1] * k, g_sec[2] * k, g_sec[3] * k, g_sec[4] * k, g_sec[5] * k);
                     memset(g_sec, 0, sizeof g_sec);
+                    if (fastv::vpool::g_workers > 0)
+                        fprintf(stderr, "[ft] vertex workers: on records %.1f ms/frame; the render thread on records itself %.1f, waiting for the workers %.1f\n",
+                                InterlockedExchange64(&fastv::vpool::g_workTsc, 0) * k, InterlockedExchange64(&fastv::vpool::g_helpTsc, 0) * k,
+                                InterlockedExchange64(&fastv::vpool::g_drainWaitTsc, 0) * k);
+                    void sdk_thread_meter_log();
+                    sdk_thread_meter_log();
                 }
                 fprintf(stderr, "[ft] retrace %u: work %.1f ms/frame; <16.7 ms %d, <33.3 ms %d, more %d\n",
                         sdk_vi_retrace_count(), sum / n, under16, under33, over);

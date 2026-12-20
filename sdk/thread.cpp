@@ -153,8 +153,14 @@ void sdk_no_power_saving() {
     set(GetCurrentProcess(), 4, &off, sizeof off);
 }
 
+void sdk_thread_meter(const char* name);  // sdk/prof.cpp: NICECRASH_THREADLOG
 static DWORD WINAPI ThreadMain(void* p) {
     HostThread* t = (HostThread*)p;
+    {
+        char name[32];
+        snprintf(name, sizeof name, "game-thread(prio %d)", t->prio);
+        sdk_thread_meter(name);
+    }
     sdk_game_thread_priority();
     sdk_cpu_acquire();
     sdk_log("thread %p (prio %d) starts", t->wii, t->prio);

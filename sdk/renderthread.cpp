@@ -8,6 +8,7 @@
 #include <vector>
 #include "renderthread.h"
 void sdk_prof_thread(const char* name);  // sdk/prof.cpp: NICECRASH_PROFILE
+void sdk_thread_meter(const char* name);  // sdk/prof.cpp: NICECRASH_THREADLOG
 
 extern "C" void sdk_vi_poll();// sdk/vi.cpp: the retrace, when due
 bool sdk_cpu_held();            // sdk/thread.cpp: this thread holds the Wii CPU
@@ -47,7 +48,9 @@ struct TlEv {
     int v;
     DWORD tid;
 };
-TlEv g_tl[6000];
+// NICECRASH_TIMELINE_N=<events>: more than 6000 (some 100 a frame in a race).
+const LONG g_tlMax = getenv("NICECRASH_TIMELINE_N") ? atoi(getenv("NICECRASH_TIMELINE_N")) : 6000;
+TlEv* g_tl = (TlEv*)calloc((size_t)g_tlMax, sizeof(TlEv));
 volatile LONG g_tlN = -1;
 // NICECRASH_STALLLOG=<ms>: the last events are always kept, and when a retrace is delivered that late, the log says
 // what each thread did meanwhile: every step of 2 ms or more (sdk_tl_stall, from sdk_vi_poll).
@@ -98,20 +101,20 @@ void sdk_tl(const char* what, int v) {
         g_ev[(InterlockedIncrement(&g_evN) - 1) & 16383] = {t.QuadPart, what, v, GetCurrentThreadId()};
     }
     static const int from = getenv("NICECRASH_TIMELINE") ? atoi(getenv("NICECRASH_TIMELINE")) : -1;
-    if (from < 0 || g_tlN >= 6000) return;
+    if (from < 0 || g_tlN >= g_tlMax) return;
     if (g_tlN < 0) {
         if ((int)sdk_vi_retrace_count() < from) return;
         InterlockedCompareExchange(&g_tlN, 0, -1);
     }
     LONG i = InterlockedIncrement(&g_tlN) - 1;
-    if (i >= 6000) return;
+    if (i >= g_tlMax) return;
     LARGE_INTEGER t;
     QueryPerformanceCounter(&t);
     g_tl[i] = {t.QuadPart, what, v, GetCurrentThreadId()};
-    if (i == 5999) {
+    if (i == g_tlMax - 1) {
         LARGE_INTEGER f;
         QueryPerformanceFrequency(&f);
-        for (int k = 0; k < 6000; k++)
+        for (int k = 0; k < g_tlMax; k++)
             fprintf(stderr, "[tl] %.3f %u %s %d\n", (g_tl[k].t - g_tl[0].t) * 1000.0 / f.QuadPart, (unsigned)g_tl[k].tid,
                     g_tl[k].what, g_tl[k].v);
     }
@@ -120,6 +123,7 @@ namespace {
 DWORD WINAPI Main(void*) {
     sdk_game_thread_priority();
     sdk_prof_thread("render");
+    sdk_thread_meter("render");
     static const bool late = getenv("NICECRASH_RACECHECK") != nullptr;
     std::vector<u8> carry;  // a command cut off at the end of a run waits here for the rest
     for (;;) {
