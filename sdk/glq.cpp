@@ -558,9 +558,12 @@ void APIENTRY x_glDrawRangeElementsBaseVertex(GLenum mode, GLuint lo, GLuint hi,
 GLsync_ g_fenceSlots[256];
 int g_fenceFree[256], g_nFenceFree = -1;
 void APIENTRY FenceInto(GLsync_* slot, GLenum cond, GLbitfield flags) { *slot = r_glFenceSync(cond, flags); }
-GLenum APIENTRY WaitSlot(GLsync_* slot, GLbitfield flags, GLuint64_ timeout) { return r_glClientWaitSync(*slot, flags, timeout); }
+GLenum APIENTRY WaitSlot(GLsync_* slot, GLbitfield flags, GLuint64_ timeout) {
+    // The writer received its slot before the driver tried to create the fence.
+    return *slot ? r_glClientWaitSync(*slot, flags, timeout) : 0x911d /* GL_WAIT_FAILED */;
+}
 void APIENTRY DeleteSlot(GLsync_* slot) {
-    r_glDeleteSync(*slot);
+    if (*slot) r_glDeleteSync(*slot);
     *slot = nullptr;
 }
 GLsync_ APIENTRY x_glFenceSync(GLenum cond, GLbitfield flags) {

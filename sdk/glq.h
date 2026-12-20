@@ -56,6 +56,7 @@ void FrameLog(double frames);    // NICECRASH_FRAMETIME: calls queued, calls wai
       (a, b, c, d, e, f, g, h, i))                                                                                     \
     X(A, void, glReadBuffer, (GLenum a), (a))                                                                          \
     X(A, void, glFlush, (void), ())                                                                                    \
+    X(S, void, glFinish, (void), ())                                                                                   \
     X(A, void, glDepthMask, (GLboolean a), (a))                                                                        \
     X(A, void, glBlendFunc, (GLenum a, GLenum b), (a, b))                                                              \
     X(H, void, glVertexPointer, (GLint a, GLenum b, GLsizei c, const GLvoid* d), (a, b, c, d))                         \
@@ -117,6 +118,7 @@ GLQ_CORE(GLQ_DECL)
 #define glTexSubImage2D glq_glTexSubImage2D
 #define glReadBuffer glq_glReadBuffer
 #define glFlush glq_glFlush
+#define glFinish glq_glFinish
 #define glDepthMask glq_glDepthMask
 #define glBlendFunc glq_glBlendFunc
 #define glVertexPointer glq_glVertexPointer
