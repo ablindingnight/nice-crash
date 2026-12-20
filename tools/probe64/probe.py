@@ -106,7 +106,7 @@ def jobs_list(groups, zig, scratch):
         d = os.path.join(decomp.root(), 'src', 'sdk_mp3')
         inc = os.path.join(mp3build.SRC, 'include', 'sdk_mp3')
         for s in sorted(glob.glob(os.path.join(d, '*.c'))):
-            src = mp3build.prepared(s)
+            src = mp3build.prepared(s, meter=True)
             cmd = [zig, 'cc', '-target', 'x86-windows-gnu', *trial.HOST_TRIPLE, '-std=gnu99', '-O2', '-fno-sanitize=all',
                    '-fno-strict-aliasing', '-fwrapv', '-c', '-I', d, '-I', inc, src, '-o', 'x.o']  # as mp3build.main
             jobs.append(('mp3', os.path.basename(s), src, lambda c=cmd: subprocess.run(c, env=dict(os.environ))))

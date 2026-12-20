@@ -34,18 +34,44 @@ FIXES = [('mp3decode.c',
 """)]
 
 
-def prepared(path):
+# The meter builds both targets from one source. Keep the ordinary x86 build
+# on its original paths. Both levels of the DOL table are unsigned Wii addresses.
+METER_FIXES = [
+    ('mp3dec.h', '    u16** nodes;', '''#if defined(_WIN64) || defined(__LP64__)
+    u32 nodes;
+#else
+    u16** nodes;
+#endif'''),
+    ('mp3layer3.c', '#include "mp3layer3_tables.inc"', '''#include "mp3layer3_tables.inc"
+_Static_assert(sizeof(gMp3HuffmanPairTables[0]) == 4, "DOL HuffTable stride");'''),
+    ('mp3layer3.c', '        u16 e = t->nodes[node][(bits >> shift) & mask];',
+     '''#if defined(_WIN64) || defined(__LP64__)
+        const u32* nodes = (const u32*)(__UINTPTR_TYPE__)t->nodes;
+        const u16* row = (const u16*)(__UINTPTR_TYPE__)nodes[node];
+        u16 e = row[(bits >> shift) & mask];
+#else
+        u16 e = t->nodes[node][(bits >> shift) & mask];
+#endif'''),
+]
+
+
+def prepared(path, meter=False):
     """The source to compile: the decomp's file, or a copy in build/mp3src with FIXES applied."""
     b = os.path.basename(path)
     t = open(path, encoding='utf-8', newline='').read().replace('\r\n', '\n')
-    todo = [f for f in FIXES if f[0] == b]
+    todo = [f for f in (FIXES + METER_FIXES if meter else FIXES) if f[0] == b]
     if not todo:
         return path
     for _, old, new in todo:
         if t.count(old) != 1:
             sys.exit('mp3build: a fix for %s matches %d times, not once' % (b, t.count(old)))
         t = t.replace(old, new)
-    out = os.path.join(SRC, b)
+    folder = os.path.join(SRC, 'meter') if meter else SRC
+    if meter:
+        os.makedirs(folder, exist_ok=True)
+        if b == 'mp3layer3.c':
+            prepared(os.path.join(os.path.dirname(path), 'mp3dec.h'), meter=True)
+    out = os.path.join(folder, b)
     open(out, 'w', encoding='utf-8', newline='\n').write(t)
     return out
 
