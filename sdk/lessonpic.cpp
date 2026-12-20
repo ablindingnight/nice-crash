@@ -147,12 +147,42 @@ void Tag(Canvas& c, const std::wstring& s, float cx, float cy, float th) {
 }
 float TagWidth(const std::wstring& s, float th) { return TextWidth(s, (int)(th * 0.62f)) + th * 0.8f; }
 
-// A leader line with a light edge (it crosses the pad and the scenery), a dot at its start.
-void Leader(Canvas& c, float ax, float ay, float bx, float by, float wd) {
-    const float x0 = fminf(ax, bx) - 8, x1 = fmaxf(ax, bx) + 8, y0 = fminf(ay, by) - 8, y1 = fmaxf(ay, by) + 8;
-    c.FillIn(x0, y0, x1, y1, [&](float x, float y) { return Segment(x, y, ax, ay, bx, by) - wd * 1.4f; }, kWhite, 0.85f);
-    c.FillIn(x0, y0, x1, y1, [&](float x, float y) { return Segment(x, y, ax, ay, bx, by) - wd * 0.5f; }, kInk);
-    c.FillIn(ax - 8, ay - 8, ax + 8, ay + 8, [&](float x, float y) { return Circle(x, y, ax, ay, wd * 1.6f); }, kInk);
+// A leader line with a light edge (it crosses the pad and the scenery) through `n` points, a dot at its start.
+void Leader(Canvas& c, const float (*p)[2], int n, float wd) {
+    float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+    for (int i = 0; i < n; i++) x0 = fminf(x0, p[i][0]), x1 = fmaxf(x1, p[i][0]), y0 = fminf(y0, p[i][1]), y1 = fmaxf(y1, p[i][1]);
+    auto d = [&](float x, float y) {
+        float m = 1e9f;
+        for (int i = 0; i + 1 < n; i++) {
+            if (Len(p[i + 1][0] - p[i][0], p[i + 1][1] - p[i][1]) < 0.01f) continue;
+            m = fminf(m, Segment(x, y, p[i][0], p[i][1], p[i + 1][0], p[i + 1][1]));
+        }
+        return m;
+    };
+    auto dot = [&](float x, float y) { return Circle(x, y, p[0][0], p[0][1], wd * 1.5f); };
+    c.FillIn(x0 - 8, y0 - 8, x1 + 8, y1 + 8, [&](float x, float y) { return fminf(d(x, y) - wd * 1.3f, dot(x, y) - wd * 0.8f); }, kWhite);
+    c.FillIn(x0 - 8, y0 - 8, x1 + 8, y1 + 8, [&](float x, float y) { return fminf(d(x, y) - wd * 0.5f, dot(x, y)); }, kInk);
+}
+
+// Where a button's leader leaves it (pad units), and how far to the side it goes before it turns down: from the button's
+// edge, so that its name stays readable, and clear of the other buttons.
+struct Exit {
+    float x, y, turn;
+};
+Exit ExitOf(unsigned part, float px, float py, bool arrowBelow) {
+    switch (part) {
+    case padpic::LSTICK:
+    case padpic::RSTICK: return {px, py + (arrowBelow ? 80.0f : 38.0f), px};
+    case bind::PAD_LT:
+    case 0x100: return {part == 0x100 ? -202.0f : -190.0f, py, -272};
+    case bind::PAD_RT:
+    case 0x200: return {part == 0x200 ? 202.0f : 190.0f, py, 272};
+    case 0x20:
+    case bind::PAD_START: return {px, py + 8, px};
+    }
+    // A face button. The top one of the four goes round the right one.
+    if (py < -48) return {px + 21, py, px + 64};
+    return {px, py + 21, px};
 }
 
 void DrawPadScene(Canvas& c, const Scene& sc, const LessonState& s) {
@@ -171,14 +201,16 @@ void DrawPadScene(Canvas& c, const Scene& sc, const LessonState& s) {
     padpic::Draw(c, ox, oy, k, st, lit);
     // Tags along the bottom, in the order of their buttons, each under its button as far as room allows.
     struct T {
-        float ax, ay, x, w;
+        float ax, ay, sx, sy, x, w;  // where its leader turns down, where it starts; the tag's centre and width
         const Callout* co;
     };
     std::vector<T> tags;
     for (const Callout& co : sc.pad) {
         float px = 0, py = 0;
         if (!padpic::Where(co.parts[0], st, px, py)) continue;
-        tags.push_back({ox + px * k, oy + py * k, ox + px * k, TagWidth(co.label, th), &co});
+        const Exit e = ExitOf(co.parts[0], px, py, sc.down);
+        const float tx = fmaxf(W * 0.03f, fminf(W * 0.97f, ox + e.turn * k));
+        tags.push_back({tx, oy + e.y * k, ox + e.x * k, oy + e.y * k, tx, TagWidth(co.label, th), &co});
     }
     std::sort(tags.begin(), tags.end(), [](const T& a, const T& b) { return a.ax < b.ax; });
     const float gap = th * 0.3f, margin = W * 0.02f;
@@ -191,7 +223,11 @@ void DrawPadScene(Canvas& c, const Scene& sc, const LessonState& s) {
         tags[i].x = fminf(tags[i].x, hi);
     }
     const float wd = fmaxf(1.5f, H * 0.008f);
-    for (const T& t : tags) Leader(c, t.ax, t.ay, t.x, tagY - th / 2, wd);
+    for (const T& t : tags) {  // straight down onto the tag where it reaches that far, else slanting to it
+        const float in = fmaxf(0, t.w / 2 - th * 0.3f), ex = fmaxf(t.x - in, fminf(t.x + in, t.ax));
+        const float p[4][2] = {{t.sx, t.sy}, {t.ax, t.ay}, {t.ax, tagY - th * 0.5f - fabsf(ex - t.ax) * 0.5f}, {ex, tagY - th / 2}};
+        Leader(c, p, 4, wd);
+    }
     padpic::StickArrows(c, ox, oy, k, st, padpic::LSTICK, sc.lr, sc.up, sc.down);  // over the lines
     for (const T& t : tags) Tag(c, t.co->label, t.x, tagY, th);
 }
@@ -243,7 +279,8 @@ void DrawKeyScene(Canvas& c, const Scene& sc) {
             DrawButton(c, KEY | kg.keys[i], kx, rowY - kh / 2, w, kh, true);
             kx += w;
         }
-        Leader(c, gc, rowY + kh * 0.46f, gc, tagY - th / 2, wd);
+        const float p[2][2] = {{gc, rowY + kh * 0.46f}, {gc, tagY - th / 2}};
+        Leader(c, p, 2, wd);
         Tag(c, kg.label, gc, tagY, th);
         x += gw;
     }

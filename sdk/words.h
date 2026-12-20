@@ -15,5 +15,8 @@ void words_update(const WordsState& s);
 
 // patches/pc-words.patch.txt (game/locale.cpp): the text for `key`, or nullptr for the game's own.
 extern "C" const char* port_words(const char* key);
+// patches/pc-words.patch.txt (game/tutorial.cpp): a text of ours the game looked up earlier, in the words for the device
+// in use now; any other text as it is.
+extern "C" const char* port_words_now(const char* text);
 // Whether the PC words are on now (display.button_prompts = auto, English): the lesson pictures follow them.
 bool words_active();

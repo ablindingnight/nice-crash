@@ -711,8 +711,32 @@ std::string sdk_pad_name(int chan) {
 }
 
 // Whether player `chan`'s pad has the PlayStation layout (D-pad top left, both sticks low side by side): a PS4 or
-// PS5 pad, or a Logitech pad read through DirectInput (F310 / F710 in D mode, Dual Action, RumblePad: Logitech's vendor
-// id 046D). An XInput pad can't be told apart (a Logitech in X mode reads as any Xbox-style pad): the Xbox layout.
+// PS5 pad, or a Logitech pad: through DirectInput (F310 / F710 in D mode, Dual Action, RumblePad: Logitech's vendor id
+// 046D), or in X mode. XInput itself doesn't say whose pad it is, but Windows also lists each XInput pad as a raw input
+// device with "IG_" in its name: when every one of those is a Logitech pad, so is this one.
+static bool XInputPadsAreLogitech() {
+    UINT n = 0;
+    if (GetRawInputDeviceList(nullptr, &n, sizeof(RAWINPUTDEVICELIST)) != 0 || n == 0) return false;
+    std::vector<RAWINPUTDEVICELIST> list(n);
+    n = GetRawInputDeviceList(list.data(), &n, sizeof(RAWINPUTDEVICELIST));
+    if (n == (UINT)-1) return false;
+    bool any = false;
+    for (UINT i = 0; i < n; i++) {
+        if (list[i].dwType != RIM_TYPEHID) continue;
+        char name[512] = "";
+        UINT len = sizeof name - 1;
+        if (GetRawInputDeviceInfoA(list[i].hDevice, RIDI_DEVICENAME, name, &len) == (UINT)-1) continue;
+        for (char* c = name; *c; c++) *c = (char)toupper((unsigned char)*c);
+        if (!strstr(name, "IG_")) continue;
+        // F310, F510, F710 and the ChillStream in X mode (a Logitech wheel has the same vendor id).
+        static const char* const kPads[] = {"VID_046D&PID_C21D", "VID_046D&PID_C21E", "VID_046D&PID_C21F", "VID_046D&PID_C242"};
+        bool ours = false;
+        for (const char* p : kPads) ours = ours || strstr(name, p);
+        if (!ours) return false;
+        any = true;
+    }
+    return any;
+}
 bool sdk_pad_ps_layout(int chan) {
     chan = PadOf(chan);
     if (chan < 0 || chan > 3) return false;
@@ -729,6 +753,12 @@ bool sdk_pad_ps_layout(int chan) {
         if (sl.index >= 0 && sl.index < g_nDi) pr = g_diPads[sl.index].product, n = g_diPads[sl.index].name;
         LeaveCriticalSection(&g_devLock);
         if ((pr & 0xFFFF) == 0x046D || IsDs4Product(pr) || n.find("Logitech") != std::string::npos) return true;
+    }
+    if (sl.kind == 1) {  // asked twice a second (sdk/prompts.cpp, the game's thread): looked up again every 3 s
+        static ULONGLONG at;
+        static bool logitech;
+        if (!at || GetTickCount64() - at > 3000) at = GetTickCount64(), logitech = XInputPadsAreLogitech();
+        return logitech;
     }
     const std::string n = SlotName(sl);
     return n.find("PS4") != std::string::npos || n.find("PS5") != std::string::npos || n.find("DualSense") != std::string::npos;

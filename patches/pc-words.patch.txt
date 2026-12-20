@@ -148,3 +148,13 @@ extern "C" void port_draw_tex_rect(s32 tex, int color, f32 x, f32 y, f32 w, f32 
         DrawLayoutTextF(layout, c->elem, "%s", c->text);
     }
 >>>
+@@@ tutorial.cpp | PORT-ONLY: PC words: a lesson page's text in the words for the keyboard or pad in use as it is drawn (it was looked up when the lessons loaded)
+<<<
+void DrawTutorialPopup(const char* title, const char* msg) {
+    if (gChallengeListLayout) {
+===
+extern "C" const char* port_words_now(const char* text);  // sdk/words.cpp
+void DrawTutorialPopup(const char* title, const char* msg) {
+    msg = port_words_now(msg);
+    if (gChallengeListLayout) {
+>>>

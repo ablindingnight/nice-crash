@@ -13,10 +13,12 @@
 #include <atomic>
 #include <cstring>
 #include <map>
+#include <mutex>
 #include <set>
 #include "sdk.h"
 
-extern "C" void BumpLocaleVersion(void);  // game/locale.cpp
+extern "C" void BumpLocaleVersion(void);                     // game/locale.cpp
+extern "C" const char* LookupLocalizedString(const char* key);  // game/locale.cpp
 const char* port_language_code();         // sdk/language.cpp
 
 namespace {
@@ -24,9 +26,16 @@ namespace {
 typedef std::map<std::string, const char*> Table;
 std::atomic<const Table*> g_table{nullptr};
 
-const char* Keep(const std::string& s) {  // texts live for the whole run: the game may hold a pointer
-    static std::set<std::string> pool;
-    return pool.insert(s).first->c_str();
+// Texts live for the whole run: the game may hold a pointer. Each key has its own copies, so a text leads back to its
+// key (port_words_now).
+std::mutex g_poolLock;
+std::set<std::pair<std::string, std::string>> g_pool;  // key, text
+std::map<const void*, const char*> g_keyOf;            // text -> key
+const char* Keep(const char* key, const std::string& s) {
+    std::lock_guard<std::mutex> l(g_poolLock);
+    const auto& e = *g_pool.insert({key, s}).first;
+    g_keyOf[e.second.c_str()] = e.first.c_str();
+    return e.second.c_str();
 }
 
 std::string Cap(std::string s) {
@@ -36,7 +45,7 @@ std::string Cap(std::string s) {
 
 Table Build(const WordsState& w) {
     Table t;
-    auto put = [&](const char* key, const std::string& s) { t[key] = Keep(s); };
+    auto put = [&](const char* key, const std::string& s) { t[key] = Keep(key, s); };
     const bool keys = w.device == 1;
     // How to steer, lean and spin, in words.
     std::string steer;  // "the Left or Right arrow" / "A or D"
@@ -93,4 +102,17 @@ extern "C" const char* port_words(const char* key) {
     if (!t || !key) return nullptr;
     auto it = t->find(key);
     return it == t->end() ? nullptr : it->second;
+}
+
+// The Tutorial looks its pages' texts up once, when the lessons load, and keeps them: a player who then takes the pad
+// after the keyboard would read the keyboard's words beside the pad's picture. So a page asks here as it is drawn.
+extern "C" const char* port_words_now(const char* text) {
+    const char* key = nullptr;
+    {
+        std::lock_guard<std::mutex> l(g_poolLock);
+        auto it = g_keyOf.find(text);
+        if (it != g_keyOf.end()) key = it->second;
+    }
+    const char* now = key ? LookupLocalizedString(key) : nullptr;
+    return now ? now : text;
 }
