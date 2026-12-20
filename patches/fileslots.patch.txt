@@ -106,7 +106,7 @@ SolGroup* LoadSolFile(const char* name) {
 // PORT (64-bit, plans B2 and B3a): the same steps through 4-byte file slots (solgroup.h). Offsets are fixed against
 // the resource's own range. The objects are not built in place on the file data as on the Wii, because a 64-bit
 // StaticCollObject and its shape are bigger than the 32-bit records: each is built in one game-heap block per group,
-// from the record's fields, and items[i] points there. The block goes with the group's last release.
+// from the record's fields, and items[i] points there. The block lives as long as the fixed-up file data.
 static void PortSoblPrefill(StaticCollObject* o, u8* shp, const u8* rec, bool swap) {
     memcpy(&o->pose, rec + 0x4, 0x30);
     memcpy(&o->event_id, rec + 0x34, 4);
@@ -158,17 +158,18 @@ static_assert(sizeof(TubeShape) <= kPortSoblShapeMax && sizeof(RingVol) <= kPort
                   sizeof(MeshShape) <= kPortSoblShapeMax,
               "every SOBL shape fits a block slot");
 
-// The group's last release: the objects leave the lists, then their block is freed (block = items[0]).
-static void PortSolGroupGone(void* resource, void* user) {
+// A resident group can be fetched again without another fix-up. Only discard the block
+// when PortResourceGone reports that the file data itself is going away.
+extern "C" void PortSolGroupGone(void* resource) {
     SolGroup* group = (SolGroup*)resource;
     u8* block = group->count > 0 ? (u8*)group->items[0].Get() : 0;
-    NotifySolGroupRemoved(resource, user);
     if (block) {
+        group->items[0].Set(0);
         operator delete(block);
     }
 }
 
-static void PortReleaseSolGroup(SolGroup* group) { ReleaseResourceWithCallback(group, PortSolGroupGone, 0); }
+static void PortReleaseSolGroup(SolGroup* group) { ReleaseSolGroup(group); }
 
 SolGroup* LoadSolFile(const char* name) {
     u32 info;
