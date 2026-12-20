@@ -127,8 +127,22 @@ def build64(work, patches, jobs):
     return linked, exe, notes, log
 
 
+def wait_free(quiet=20, most=7200):
+    """Wait until no other NiceCrashGame.exe has run for `quiet` seconds (test runs take turns on this PC)."""
+    t0 = last = time.time()
+    while time.time() - last < quiet:
+        out = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq NiceCrashGame.exe', '/NH'], capture_output=True, text=True,
+                             errors='replace').stdout
+        if 'NiceCrashGame' in out:
+            last = time.time()
+        if time.time() - t0 > most:
+            sys.exit('x64check: another NiceCrashGame.exe has been running for %d min: no race started' % (most / 60))
+        time.sleep(2)
+
+
 def race(work, tag, exe, nand, secs, extra=()):
     """One scripted race in a portable test folder; returns (finished, problems, pictures, sheet)."""
+    wait_free()
     d = os.path.join(work, 'run' + tag)
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(os.path.join(d, 'build'))
