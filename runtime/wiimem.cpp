@@ -20,10 +20,14 @@ bool g_wiimemOk;
 
 static void Fail(const char* what, u32 addr, u32 size) {
     DWORD err = GetLastError();
+#ifdef _WIN64
+    fprintf(stderr, "[wiimem] 64-bit Nice Crash could not map %s at 0x%08X (Windows error %lu). "
+                    "The game needs this address range to start.\n", what, addr, err);
+#else
     fprintf(stderr, "[wiimem] could not map %s at 0x%08X (error %lu). The exe must be 32-bit, /LARGEADDRESSAWARE, "
                     "/DYNAMICBASE:NO, on 64-bit Windows.\n", what, addr, err);
-    // Usually something else got there first: a DLL another program puts into every process (antivirus, overlays,
-    // screen recorders). Name it, so the player knows what to close or to exclude Nice Crash from.
+#endif
+    // Report the first occupied part of the range. A private reservation has no file name.
     for (u32 a = addr; a - addr < size;) {
         MEMORY_BASIC_INFORMATION mi;
         if (!VirtualQuery((void*)(uintptr_t)a, &mi, sizeof mi)) break;
@@ -31,8 +35,12 @@ static void Fail(const char* what, u32 addr, u32 size) {
             char name[MAX_PATH] = "";
             if (!GetModuleFileNameA((HMODULE)mi.AllocationBase, name, sizeof name))
                 K32GetMappedFileNameA(GetCurrentProcess(), mi.BaseAddress, name, sizeof name);
+#ifdef _WIN64
+            fprintf(stderr, "[wiimem] 0x%08X is already in use%s%s\n", a, name[0] ? " by " : "", name);
+#else
             fprintf(stderr, "[wiimem] 0x%08X is already used by %s\n", a,
                     name[0] ? name : (mi.Type == MEM_IMAGE ? "a program file" : "memory another program put there"));
+#endif
             break;
         }
         u32 next = (u32)((uintptr_t)mi.BaseAddress + mi.RegionSize);
