@@ -57,12 +57,77 @@ static void MapPlain(const char* what, u32 addr, u32 size) {
         Fail(what, addr, size);
 }
 
+#ifdef _WIN64
+// Test only. Keep newly allocated host addresses out of the range of a Wii
+// pointer. Existing mappings (including the CRT heap) must stay where they are.
+static DWORD WINAPI CheckWorkerStack(void*) {
+    int local;
+    fprintf(stderr, "[highaddr] worker stack %p\n", (void*)&local);
+    return (uintptr_t)&local >> 32 ? 0 : 1;
+}
+
+static void TestHighAddresses() {
+    const char* enable = getenv("NICECRASH_HIGHADDR");
+    if (!enable || strcmp(enable, "1")) return;
+    SYSTEM_INFO sys;
+    GetSystemInfo(&sys);
+    const uintptr_t limit = 1ULL << 32;
+    const uintptr_t mask = sys.dwAllocationGranularity - 1;
+    size_t reserved = 0;
+    for (uintptr_t a = (uintptr_t)sys.lpMinimumApplicationAddress; a < limit;) {
+        MEMORY_BASIC_INFORMATION m;
+        if (!VirtualQuery((void*)a, &m, sizeof m) || !m.RegionSize) {
+            fprintf(stderr, "[highaddr] query failed at %p\n", (void*)a);
+            exit(97);
+        }
+        uintptr_t end = (uintptr_t)m.BaseAddress + m.RegionSize;
+        if (end > limit) end = limit;
+        uintptr_t start = (a + mask) & ~mask;
+        if (m.State == MEM_FREE && start < end) {
+            // Reserve address space only. Windows releases it at process exit.
+            if (!VirtualAlloc((void*)start, end - start, MEM_RESERVE, PAGE_NOACCESS)) {
+                fprintf(stderr, "[highaddr] reserve failed at %p, error %lu\n", (void*)start, GetLastError());
+                exit(97);
+            }
+            reserved += end - start;
+        }
+        a = end;
+    }
+
+    HANDLE heap = HeapCreate(0, 0, 0);
+    void* block = heap ? HeapAlloc(heap, 0, 64) : nullptr;
+    void* small = malloc(64);
+    void* big = malloc(8 << 20);
+    void* pages = VirtualAlloc(nullptr, 32 << 20, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    fprintf(stderr, "[highaddr] reserved %zu MiB, main stack %p, exe %p, existing malloc %p, "
+                    "new heap block %p, large malloc %p, VirtualAlloc %p\n",
+            reserved >> 20, (void*)&sys, (void*)&g_wiimemOk, small, block, big, pages);
+    HANDLE thread = CreateThread(nullptr, 0, CheckWorkerStack, nullptr, 0, nullptr);
+    DWORD result = 1;
+    if (thread) {
+        if (WaitForSingleObject(thread, 10000) == WAIT_OBJECT_0) GetExitCodeThread(thread, &result);
+        CloseHandle(thread);
+    }
+    bool ok = !result && (uintptr_t)block >= limit && (uintptr_t)big >= limit && (uintptr_t)pages >= limit;
+    if (heap) HeapDestroy(heap);
+    free(small);
+    free(big);
+    if (pages) VirtualFree(pages, 0, MEM_RELEASE);
+    fprintf(stderr, "[highaddr] probe %s\n", ok ? "passed" : "failed");
+    fflush(stderr);
+    if (!ok) exit(97);
+}
+#endif
+
 __attribute__((constructor(102))) static void MapWiiMemory() {
     MapTwice("MEM1", WII_MEM1_BASE, WII_MEM1_UNCACHED, WII_MEM1_SIZE);
     MapTwice("MEM2", WII_MEM2_BASE, WII_MEM2_UNCACHED, WII_MEM2_SIZE);
     MapPlain("hardware registers", 0xCC000000u, 0x10000);
     MapPlain("Hollywood registers", 0xCD000000u, 0x10000);
     MapPlain("locked cache", 0xE0000000u, 0x4000);  // the L1 data cache locked as 16 KB scratch (LCEnable)
+#ifdef _WIN64
+    TestHighAddresses();
+#endif
     // OS globals the game reads directly (values as on retail Wii hardware).
     Put32(0x80000028, WII_MEM1_SIZE);  // physical MEM1 size
     Put32(0x800000F0, WII_MEM1_SIZE);  // simulated memory size
