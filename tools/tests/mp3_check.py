@@ -10,7 +10,9 @@ real input, network, or shipped game data needed by the signal analysis.
 """
 import argparse
 import hashlib
+from itertools import groupby
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -100,6 +102,20 @@ def check(path, refs):
     return okay
 
 
+def previews_started(log):
+    """Allow a song to loop. Reject a menu walk that never reached the previews."""
+    events = re.findall(r'mp3: file /T(\d+)\.MP3|channelCount = ([12])', log)
+    track = None
+    starts = []
+    for number, channels in events:
+        if number:
+            track = int(number)
+        elif track:
+            starts.append((track, int(channels)))
+    sequence = [start for start, _ in groupby(starts)]
+    return sequence[:4] == [(1, 1), (2, 2), (3, 2), (2, 2)]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--exe', type=Path, action='append', default=[])
@@ -134,6 +150,11 @@ def main():
             if errors or count != 6 or not sheet:
                 print('FAIL game stopped or pictures missing')
                 okay = False
+                continue
+            if not previews_started((work / f'run{i}' / 'out.txt').read_text(errors='replace')):
+                print('FAIL missing song previews. Check the menu walk before judging the audio.')
+                okay = False
+                continue
             args.wav.append(mix)
     for wav in args.wav:
         try:
