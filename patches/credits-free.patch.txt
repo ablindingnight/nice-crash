@@ -1,0 +1,6 @@
+@@@ credits.cpp | The game stopped when a credits page ended: the Wii's compiler keeps a 16-byte header in front of this array and the code frees from there, but here the array has none. Fixed in the decomp after this pin (delete[] items): drop this file with the next pin
+<<<
+    if (items) operator delete[]((char*)items - 16);
+===
+    delete[] items;
+>>>
