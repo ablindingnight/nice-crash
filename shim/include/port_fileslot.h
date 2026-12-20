@@ -107,6 +107,8 @@ struct GameRef {
     T* operator->() const { return Get(); }
     // The game casts some slots to the type it reads there ((SkinVtx*)s->verts): a C-style cast to another pointer.
     template <class U> explicit operator U*() const { return (U*)Get(); }
+    // The HOME menu library's asserts test a slot's address as a u32 (unsigned long).
+    explicit operator unsigned long() const { return v; }
     GameRef& operator=(T* p) { v = ToGameAddr(p); return *this; }
 };
 

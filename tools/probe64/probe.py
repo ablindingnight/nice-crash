@@ -30,6 +30,13 @@ WARNINGS = ['-Wno-everything'] + ['-W' + w for w in (
 DIAG = ['-ferror-limit=0', '-fno-caret-diagnostics', '-fno-color-diagnostics']
 
 
+# The HOME button library keeps game addresses in u32 (callback arguments, its pointer asserts): every one of them
+# points into game memory, which a 64-bit build keeps at the Wii addresses (Option L), so the cut to 32 bits loses
+# nothing. Clang makes such casts an error unless Microsoft extensions are on; they stay warnings in the log.
+# The helpers that go back from number to pointer use uintptr_t (hbmbuild.py PTR_HELPERS).
+X64_HBM = ['-fms-extensions']
+
+
 def adapt(cmd, arch, extra):
     """A build script's compiler command, retargeted."""
     out, i = [], 0
@@ -164,7 +171,7 @@ def main():
             g, u, src, cmd, env = job
             d = os.path.join(out, name, g)
             os.makedirs(d, exist_ok=True)
-            c = adapt(cmd, arch, WARNINGS + a.extra.split())
+            c = adapt(cmd, arch, WARNINGS + a.extra.split() + (X64_HBM if arch == 'x64' and g == 'hbm' else []))
             o = c.index('-o')
             del c[o:o + 2]
             if '-fsyntax-only' in c:

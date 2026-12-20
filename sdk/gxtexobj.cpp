@@ -5,7 +5,7 @@
 namespace {
 struct TexObjInt {
     u32 mode0, mode1, image0, image3;
-    void* userData;
+    u32 userData;  // a game address: the object is 32 bytes on both builds (sdkbuild.py)
     u32 fmt, tlutName;
     u16 loadCnt;
     u8 loadFmt, flags;

@@ -9,6 +9,7 @@ namespace std { using ::va_list; }
 #ifndef DEG_TO_RAD
 #define DEG_TO_RAD(degrees) (degrees * (3.14159265358979323846 / 180.0f))
 #endif
+#include "../include/port_fileslot.h"  /* 4-byte slots for the files (patches/hbm-64bit.patch.txt) */
 /* nw4hbm::ut::FileStream names its seek origins SEEK_BEG/SEEK_CUR/SEEK_END: the host's <stdio.h> macros must go. */
 #include <stdio.h>
 #undef SEEK_CUR

@@ -1,0 +1,363 @@
+@@@ msc:include/revolution/hbm/nw4hbm/ut/fontResources.h | PORT-ONLY (64-bit): the RFNT font file is fixed up in place (ut_ResFont.cpp ResolveOffset); its pointers into itself are 4-byte game-address slots (port_fileslot.h)
+<<<
+    /* 0x04 */ FontWidth* pNext;
+===
+#ifndef PORT_FILE_SLOTS
+    /* 0x04 */ FontWidth* pNext;
+#else
+    /* 0x04 */ GameRef<FontWidth> pNext;
+#endif
+>>>
+@@@ msc:include/revolution/hbm/nw4hbm/ut/fontResources.h | (same)
+<<<
+    /* 0x14 */ u8* sheetImage;
+===
+#ifndef PORT_FILE_SLOTS
+    /* 0x14 */ u8* sheetImage;
+#else
+    /* 0x14 */ GameRef<u8> sheetImage;
+#endif
+>>>
+@@@ msc:include/revolution/hbm/nw4hbm/ut/fontResources.h | (same)
+<<<
+    /* 0x08 */ FontCodeMap* pNext;
+===
+#ifndef PORT_FILE_SLOTS
+    /* 0x08 */ FontCodeMap* pNext;
+#else
+    /* 0x08 */ GameRef<FontCodeMap> pNext;
+#endif
+>>>
+@@@ msc:include/revolution/hbm/nw4hbm/ut/fontResources.h | (same)
+<<<
+    /* 0x08 */ FontTextureGlyph* pGlyph;
+===
+#ifndef PORT_FILE_SLOTS
+    /* 0x08 */ FontTextureGlyph* pGlyph;
+#else
+    /* 0x08 */ GameRef<FontTextureGlyph> pGlyph;
+#endif
+>>>
+@@@ msc:include/revolution/hbm/nw4hbm/ut/fontResources.h | (same)
+<<<
+    /* 0x0C */ FontWidth* pWidth;
+===
+#ifndef PORT_FILE_SLOTS
+    /* 0x0C */ FontWidth* pWidth;
+#else
+    /* 0x0C */ GameRef<FontWidth> pWidth;
+#endif
+>>>
+@@@ msc:include/revolution/hbm/nw4hbm/ut/fontResources.h | (same)
+<<<
+    /* 0x10 */ FontCodeMap* pMap;
+===
+#ifndef PORT_FILE_SLOTS
+    /* 0x10 */ FontCodeMap* pMap;
+#else
+    /* 0x10 */ GameRef<FontCodeMap> pMap;
+#endif
+>>>
+@@@ tp:nw4hbm/ut/fontResources.h | PORT-ONLY (64-bit): the RFNT font file is fixed up in place (ut_ResFont.cpp ResolveOffset); its pointers into itself are 4-byte game-address slots (port_fileslot.h)
+<<<
+            /* 0x04 */ FontWidth* pNext;
+===
+#ifndef PORT_FILE_SLOTS
+            /* 0x04 */ FontWidth* pNext;
+#else
+            /* 0x04 */ GameRef<FontWidth> pNext;
+#endif
+>>>
+@@@ tp:nw4hbm/ut/fontResources.h | (same)
+<<<
+            /* 0x14 */ u8* sheetImage;
+===
+#ifndef PORT_FILE_SLOTS
+            /* 0x14 */ u8* sheetImage;
+#else
+            /* 0x14 */ GameRef<u8> sheetImage;
+#endif
+>>>
+@@@ tp:nw4hbm/ut/fontResources.h | (same)
+<<<
+            /* 0x08 */ FontCodeMap* pNext;
+===
+#ifndef PORT_FILE_SLOTS
+            /* 0x08 */ FontCodeMap* pNext;
+#else
+            /* 0x08 */ GameRef<FontCodeMap> pNext;
+#endif
+>>>
+@@@ tp:nw4hbm/ut/fontResources.h | (same)
+<<<
+            /* 0x08 */ FontTextureGlyph* pGlyph;
+===
+#ifndef PORT_FILE_SLOTS
+            /* 0x08 */ FontTextureGlyph* pGlyph;
+#else
+            /* 0x08 */ GameRef<FontTextureGlyph> pGlyph;
+#endif
+>>>
+@@@ tp:nw4hbm/ut/fontResources.h | (same)
+<<<
+            /* 0x0C */ FontWidth* pWidth;
+===
+#ifndef PORT_FILE_SLOTS
+            /* 0x0C */ FontWidth* pWidth;
+#else
+            /* 0x0C */ GameRef<FontWidth> pWidth;
+#endif
+>>>
+@@@ tp:nw4hbm/ut/fontResources.h | (same)
+<<<
+            /* 0x10 */ FontCodeMap* pMap;
+===
+#ifndef PORT_FILE_SLOTS
+            /* 0x10 */ FontCodeMap* pMap;
+#else
+            /* 0x10 */ GameRef<FontCodeMap> pMap;
+#endif
+>>>
+@@@ msc:src/nw4hbm/ut/ut_ResFont.cpp | PORT-ONLY (64-bit): the slots of fontResources.h: the file's game address is added to the offset
+<<<
+template <typename T> void ResolveOffset(T*& ptr, void* base) {
+    *reinterpret_cast<u32*>(&ptr) = reinterpret_cast<u32>(base) + reinterpret_cast<u32>(ptr);
+}
+===
+#ifndef PORT_FILE_SLOTS
+template <typename T> void ResolveOffset(T*& ptr, void* base) {
+    *reinterpret_cast<u32*>(&ptr) = reinterpret_cast<u32>(base) + reinterpret_cast<u32>(ptr);
+}
+#else
+template <typename T> void ResolveOffset(GameRef<T>& ptr, void* base) {
+    ptr.v = ToGameAddr(base) + ptr.v;
+}
+#endif
+>>>
+@@@ msc:include/revolution/tpl/TPLTypes.h | PORT-ONLY (64-bit): a TPL file is bound in place (sdk/hbmres.cpp TPLBind); its pointers are 4-byte game-address slots
+<<<
+    char* data;            // at 0x8
+===
+#ifndef PORT_FILE_SLOTS
+    char* data;            // at 0x8
+#else
+    GameRef<char> data;
+#endif
+>>>
+@@@ msc:include/revolution/tpl/TPLTypes.h | (same)
+<<<
+    char* data;       // at 0x8
+===
+#ifndef PORT_FILE_SLOTS
+    char* data;       // at 0x8
+#else
+    GameRef<char> data;
+#endif
+>>>
+@@@ msc:include/revolution/tpl/TPLTypes.h | (same)
+<<<
+    TPLHeader* textureHeader;  // at 0x0
+===
+#ifndef PORT_FILE_SLOTS
+    TPLHeader* textureHeader;  // at 0x0
+#else
+    GameRef<TPLHeader> textureHeader;
+#endif
+>>>
+@@@ msc:include/revolution/tpl/TPLTypes.h | (same)
+<<<
+    TPLClutHeader* CLUTHeader; // at 0x4
+===
+#ifndef PORT_FILE_SLOTS
+    TPLClutHeader* CLUTHeader; // at 0x4
+#else
+    GameRef<TPLClutHeader> CLUTHeader;
+#endif
+>>>
+@@@ msc:include/revolution/tpl/TPLTypes.h | (same)
+<<<
+    TPLDescriptor* descriptorArray; // at 0x8
+===
+#ifndef PORT_FILE_SLOTS
+    TPLDescriptor* descriptorArray; // at 0x8
+#else
+    GameRef<TPLDescriptor> descriptorArray;
+#endif
+>>>
+@@@ tp:../include/revolution/tpl.h | PORT-ONLY (64-bit): a TPL file is bound in place (sdk/hbmres.cpp TPLBind); its pointers are 4-byte game-address slots
+<<<
+    GXTlutFmt format;
+    char* data;
+===
+#ifndef PORT_FILE_SLOTS
+    GXTlutFmt format;
+    char* data;
+#else
+    GXTlutFmt format;
+    GameRef<char> data;
+#endif
+>>>
+@@@ tp:../include/revolution/tpl.h | (same)
+<<<
+    u32 format;
+    char* data;
+===
+#ifndef PORT_FILE_SLOTS
+    u32 format;
+    char* data;
+#else
+    u32 format;
+    GameRef<char> data;
+#endif
+>>>
+@@@ tp:../include/revolution/tpl.h | (same)
+<<<
+    TPLHeaderPtr textureHeader;
+    TPLClutHeaderPtr CLUTHeader;
+===
+#ifndef PORT_FILE_SLOTS
+    TPLHeaderPtr textureHeader;
+    TPLClutHeaderPtr CLUTHeader;
+#else
+    GameRef<TPLHeader> textureHeader;
+    GameRef<TPLClutHeader> CLUTHeader;
+#endif
+>>>
+@@@ tp:../include/revolution/tpl.h | (same)
+<<<
+    TPLDescriptorPtr descriptorArray;
+===
+#ifndef PORT_FILE_SLOTS
+    TPLDescriptorPtr descriptorArray;
+#else
+    GameRef<TPLDescriptor> descriptorArray;
+#endif
+>>>
+@@@ msc:include/revolution/ax/AXVPB.h | PORT-ONLY (64-bit): the host's AX (sdk/ax.cpp) keeps every voice block in the Wii layout (parameter block at 0x138), so the library-private pointers in front of it stay 4 bytes
+<<<
+typedef struct _AXVPB {
+    void* next;               // at 0x0
+    void* prev;               // at 0x4
+    void* next1;              // at 0x8
+    u32 priority;             // at 0xC
+    AXVoiceCallback callback; // at 0x10
+    u32 userContext;          // at 0x14
+    u32 index;                // at 0x18
+    u32 sync;                 // at 0x1C
+    u32 depop;                // at 0x20
+#ifdef GAME_REXE01  // Excite Truck's older AX keeps per-voice parameter updates here
+    u32 updateMS;             // at 0x24
+    u32 updateCounter;        // at 0x28
+    u32 updateTotal;          // at 0x2C
+    u16* updateWrite;         // at 0x30
+    u16 updateData[128];      // at 0x34
+#endif
+    void* itdBuffer;          // at 0x24
+    AXPB pb;                  // at 0x28
+} AXVPB;
+===
+#ifndef PORT_FILE_SLOTS
+typedef struct _AXVPB {
+    void* next;               // at 0x0
+    void* prev;               // at 0x4
+    void* next1;              // at 0x8
+    u32 priority;             // at 0xC
+    AXVoiceCallback callback; // at 0x10
+    u32 userContext;          // at 0x14
+    u32 index;                // at 0x18
+    u32 sync;                 // at 0x1C
+    u32 depop;                // at 0x20
+#ifdef GAME_REXE01  // Excite Truck's older AX keeps per-voice parameter updates here
+    u32 updateMS;             // at 0x24
+    u32 updateCounter;        // at 0x28
+    u32 updateTotal;          // at 0x2C
+    u16* updateWrite;         // at 0x30
+    u16 updateData[128];      // at 0x34
+#endif
+    void* itdBuffer;          // at 0x24
+    AXPB pb;                  // at 0x28
+} AXVPB;
+#else
+typedef struct _AXVPB {
+    unsigned int next;               // at 0x0
+    unsigned int prev;               // at 0x4
+    unsigned int next1;              // at 0x8
+    u32 priority;             // at 0xC
+    unsigned int callback; // at 0x10
+    u32 userContext;          // at 0x14
+    u32 index;                // at 0x18
+    u32 sync;                 // at 0x1C
+    u32 depop;                // at 0x20
+#ifdef GAME_REXE01  // Excite Truck's older AX keeps per-voice parameter updates here
+    u32 updateMS;             // at 0x24
+    u32 updateCounter;        // at 0x28
+    u32 updateTotal;          // at 0x2C
+    unsigned int updateWrite;         // at 0x30
+    u16 updateData[128];      // at 0x34
+#endif
+    unsigned int itdBuffer;          // at 0x24
+    AXPB pb;                  // at 0x28
+} AXVPB;
+#endif
+>>>
+@@@ tp:../include/revolution/ax.h | PORT-ONLY (64-bit): the host's AX (sdk/ax.cpp) keeps every voice block in the Wii layout (parameter block at 0x138), so the library-private pointers in front of it stay 4 bytes
+<<<
+typedef struct _AXVPB {
+    /* 0x000 */ void* next;
+    /* 0x004 */ void* prev;
+    /* 0x008 */ void* next1;
+    /* 0x00C */ u32 priority;
+    /* 0x010 */ void (*callback)(void*);
+    /* 0x014 */ u32 userContext;
+    /* 0x018 */ u32 index;
+    /* 0x01C */ u32 sync;
+    /* 0x020 */ u32 depop;
+    /* 0x024 */ u32 updateMS;
+    /* 0x028 */ u32 updateCounter;
+    /* 0x02C */ u32 updateTotal;
+    /* 0x030 */ u16* updateWrite;
+    /* 0x034 */ u16 updateData[128];
+    /* 0x134 */ void* itdBuffer;
+    /* 0x138 */ AXPB pb;
+} AXVPB;
+===
+#ifndef PORT_FILE_SLOTS
+typedef struct _AXVPB {
+    /* 0x000 */ void* next;
+    /* 0x004 */ void* prev;
+    /* 0x008 */ void* next1;
+    /* 0x00C */ u32 priority;
+    /* 0x010 */ void (*callback)(void*);
+    /* 0x014 */ u32 userContext;
+    /* 0x018 */ u32 index;
+    /* 0x01C */ u32 sync;
+    /* 0x020 */ u32 depop;
+    /* 0x024 */ u32 updateMS;
+    /* 0x028 */ u32 updateCounter;
+    /* 0x02C */ u32 updateTotal;
+    /* 0x030 */ u16* updateWrite;
+    /* 0x034 */ u16 updateData[128];
+    /* 0x134 */ void* itdBuffer;
+    /* 0x138 */ AXPB pb;
+} AXVPB;
+#else
+typedef struct _AXVPB {
+    /* 0x000 */ unsigned int next;
+    /* 0x004 */ unsigned int prev;
+    /* 0x008 */ unsigned int next1;
+    /* 0x00C */ u32 priority;
+    /* 0x010 */ unsigned int callback;
+    /* 0x014 */ u32 userContext;
+    /* 0x018 */ u32 index;
+    /* 0x01C */ u32 sync;
+    /* 0x020 */ u32 depop;
+    /* 0x024 */ u32 updateMS;
+    /* 0x028 */ u32 updateCounter;
+    /* 0x02C */ u32 updateTotal;
+    /* 0x030 */ unsigned int updateWrite;
+    /* 0x034 */ u16 updateData[128];
+    /* 0x134 */ unsigned int itdBuffer;
+    /* 0x138 */ AXPB pb;
+} AXVPB;
+#endif
+>>>
