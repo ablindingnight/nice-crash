@@ -387,6 +387,7 @@ unsigned g_nDeferred, g_nInline;  // vertices computed by the workers / on the r
 int g_spin = NC_ENV("NICECRASH_VTXSPIN") ? atoi(NC_ENV("NICECRASH_VTXSPIN")) : 20000;
 
 }  // namespace fastv
+void sdk_prof_thread(const char* name);   // sdk/prof.cpp: NICECRASH_PROFILE
 void sdk_thread_meter(const char* name);  // sdk/prof.cpp: NICECRASH_THREADLOG
 namespace fastv {
 namespace vpool {
@@ -471,6 +472,7 @@ bool TakeOne() {
 DWORD WINAPI Worker(void*) {
     t_worker = true;
     sdk_thread_meter("vertex-worker");
+    sdk_prof_thread("vertex-worker");
     for (;;) {
         if (TakeOne()) continue;
         bool got = false;
