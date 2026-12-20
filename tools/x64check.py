@@ -29,6 +29,8 @@ import sys
 import tarfile
 import io
 import time
+import msvcrt
+import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOW = 0x00004000  # BELOW_NORMAL_PRIORITY_CLASS
@@ -127,9 +129,34 @@ def build64(work, patches, jobs):
     return linked, exe, notes, log
 
 
+_slot = None  # the open lock file while this process may run a test game
+
+
+def slot_done():
+    """Let the next waiting test start its game."""
+    global _slot
+    if _slot is not None:
+        _slot.close()
+        _slot = None
+
+
 def wait_free(quiet=20, most=7200):
-    """Wait until no other NiceCrashGame.exe has run for `quiet` seconds (test runs take turns on this PC)."""
+    """Wait until no other NiceCrashGame.exe has run for `quiet` seconds (test runs take turns on this PC). Scripts that
+    wait here also hold a lock, so that two of them never start together; it goes with slot_done() or the process."""
+    global _slot
     t0 = last = time.time()
+    if _slot is None:
+        _slot = open(os.path.join(tempfile.gettempdir(), 'nicecrash_test_slot.lock'), 'a+')
+        while True:
+            try:
+                _slot.seek(0)
+                msvcrt.locking(_slot.fileno(), msvcrt.LK_NBLCK, 1)
+                break
+            except OSError:
+                if time.time() - t0 > most:
+                    sys.exit('x64check: another test has held the game slot for %d min' % (most / 60))
+                time.sleep(2)
+        last = time.time()
     while time.time() - last < quiet:
         out = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq NiceCrashGame.exe', '/NH'], capture_output=True, text=True,
                              errors='replace').stdout
@@ -173,6 +200,7 @@ def race(work, tag, exe, nand, secs, extra=()):
         except subprocess.TimeoutExpired:
             p.kill()
             p.wait()
+    slot_done()
     text = open(os.path.join(d, 'out.txt'), errors='replace').read() + open(os.path.join(d, 'err.txt'), errors='replace').read()
     finished = len(re.findall(r'car 0 finishes', text))
     problems = sorted(set(m.strip()[:120] for m in re.findall(r'^.*(?:\[crash\]|PANIC|ABEND|\[unimpl\]).*$', text, re.M)))
