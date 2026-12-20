@@ -192,7 +192,8 @@ bool LoadLocked() {
         g_lines.clear();
         return true;
     }
-    g_lines.clear();
+    // A read can fail after a valid prefix. Never merge changes into a partial file.
+    std::vector<Line> loaded;
     std::string sec;
     char buf[4096];
     bool first = true;
@@ -220,9 +221,11 @@ bool LoadLocked() {
             l.section = sec;
             l.raw = s;
         }
-        g_lines.push_back(l);
+        loaded.push_back(l);
     }
-    fclose(f);
+    bool ok = !ferror(f);
+    if (fclose(f) != 0 || !ok) return false;
+    g_lines.swap(loaded);
     return true;
 }
 
