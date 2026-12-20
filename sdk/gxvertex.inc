@@ -194,6 +194,30 @@ struct Seen {
 };
 Seen g_seen[512];
 
+// A short indexed vertex fits in the first word of the normal reuse key.
+// Keep the same hash, collisions and batch indices, and copy only the FIFO bytes
+// the worker will read. The last vertex needs no padding on the input side.
+template <int Bytes>
+static int ShortRun(int count, const u8* data, u8* dst, unsigned* remap, unsigned first) {
+    int written = 0;
+    for (int n = 0; n < count; ++n, data += Bytes) {
+        u32 key = 0;
+        memcpy(&key, data, Bytes);
+        u32 h = key * 0x9E3779B1u;
+        Seen& e = g_seen[(h ^ h >> 15) >> 6 & 511];
+        if (e.epoch == g_reuse && e.key[0] == key && !(e.key[1] | e.key[2] | e.key[3])) {
+            remap[n] = e.index;
+            continue;
+        }
+        e = {{key, 0, 0, 0}, g_reuse, first + written};
+        remap[n] = first + written;
+        memcpy(dst, &key, Bytes);
+        dst += Bytes;
+        ++written;
+    }
+    return written;
+}
+
 // What one vertex's arithmetic needs. The main thread's form reads matrices live (per-vertex matrix indices) and
 // caches the eye-space matrices in g_setup.lights; a worker's form has them copied (Rec).
 // A matrix row as a worker needs it: the columns, and for lighting the eye-space matrices of that row.
@@ -1094,7 +1118,15 @@ int Vertices(int vat, int count, const u8* data, u8* out, int stride, bool tev, 
         for (int i = 0; i < S.nGens; i++) gpuRows[i] = (u8)L.defTex[S.g[i].gen];
         if (!rowsWanted) gpuBase = gpu::Block(L.defPn, gpuRows, S.nGens);
     }
-    for (int n = 0; n < count; n++, data += L.size) {
+    static const char* shortRun = NC_ENV("NICECRASH_VTXSHORT");
+    if (shortRun && *shortRun == '1' && run && reuse && !rowsWanted && L.size >= 1 && L.size <= 4) {
+        switch (L.size) {
+        case 1: written = ShortRun<1>(count, data, runAt, remap, first); break;
+        case 2: written = ShortRun<2>(count, data, runAt, remap, first); break;
+        case 3: written = ShortRun<3>(count, data, runAt, remap, first); break;
+        case 4: written = ShortRun<4>(count, data, runAt, remap, first); break;
+        }
+    } else for (int n = 0; n < count; n++, data += L.size) {
         u32 k[4];
         if (reuse) {
             // Whole words, masked to the vertex's size (gxi_flush pads its buffer, so the last one may read past the
