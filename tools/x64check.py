@@ -118,7 +118,7 @@ def build64(work, patches, jobs):
     meter = os.path.join(work, 'meter64')
     log = os.path.join(work, 'build64.log')
     py = sys.executable
-    rc = run([py, '-I', 'tools/probe64/probe.py', meter, '--jobs', str(jobs), '--only', 'game,sdk,hbm,host', '--arch', 'x64',
+    rc = run([py, '-I', 'tools/probe64/probe.py', meter, '--jobs', str(jobs), '--only', 'game,sdk,hbm,mp3,host', '--arch', 'x64',
               '--nolayout', '--noprep'], log, cwd=tree)
     rc2 = run([py, '-I', 'tools/gametrial/link64.py', meter, '--x86syms', os.path.join(ROOT, 'build', 'syms.json')],
               log + '.link', cwd=tree)
