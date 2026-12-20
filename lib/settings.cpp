@@ -266,7 +266,9 @@ struct FileMutex {
         char name[64];
         snprintf(name, sizeof name, "Local\\NiceCrashSettings_%08X", hash);
         h = CreateMutexA(nullptr, FALSE, name);
-        if (h && WaitForSingleObject(h, 2000) == WAIT_TIMEOUT) {  // a stuck writer: go ahead rather than hang
+        if (!h) return;
+        DWORD result = WaitForSingleObject(h, 2000);
+        if (result != WAIT_OBJECT_0 && result != WAIT_ABANDONED) {
             CloseHandle(h);
             h = nullptr;
         }
@@ -278,6 +280,7 @@ struct FileMutex {
 
 bool WriteLocked() {
     FileMutex fm(g_path);
+    if (!fm.h) return false;  // Keep edits pending until we can merge and replace under the same lock.
     // Take in what the other program wrote since we read the file, then put our own changes back on top.
     if (!g_pending.empty()) {
         // A temporarily unreadable file may contain another writer's changes. Keep ours pending for a retry.
