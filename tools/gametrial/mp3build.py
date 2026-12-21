@@ -55,12 +55,51 @@ _Static_assert(sizeof(gMp3HuffmanPairTables[0]) == 4, "DOL HuffTable stride");''
 ]
 
 
+def wide_dequant(source):
+    """Keep the large-coefficient product wide through the gain shift on both PC targets."""
+    header = '#include "mp3dequant_tables.inc"'
+    if source.count(header) != 1:
+        sys.exit('mp3build: missing or repeated dequantizer table include')
+    # Long and short blocks each occur in the ordinary and mixed paths. Match all four
+    # or fail preparation so a new pin cannot silently leave one path uncorrected.
+    for adjust, exponent in [('e -= 8', 'e'), ('e2 = e - 8', 'e2')]:
+        block = f'''{adjust};
+t = (s32)(((s64)p * r) >> 8);
+if ({exponent} < 20) {{
+    t <<= 20 - {exponent};
+}} else {{
+    t >>= {exponent} - 20;
+}}'''
+        pattern = r'(?m)^([ ]*)' + r'\n\1'.join(re.escape(line) for line in block.splitlines())
+        source, n = re.subn(pattern, r'\1t = PortScaleLarge(p, r, e);', source)
+        if n != 2:
+            sys.exit(f'mp3build: expected two large-coefficient shifts for {exponent}, found {n}')
+    return source.replace(header, header + '''
+
+/* The product can still exceed 32 bits after the first shift. Retain that
+ * rounding step, then scale by 20 - (e - 8). The caller applies the sign. */
+static inline s32 PortScaleLarge(s32 gain, s32 power, u16 e) {
+    s64 value = ((s64)gain * power) >> 8;
+    if (value <= 0) return 0;
+    if (e >= 28) {
+        if (e - 28 >= 63) return 0;
+        value >>= e - 28;
+    } else {
+        if (value > (0x7fffffff >> (28 - e))) return 0x7fffffff;
+        value <<= 28 - e;
+    }
+    return value > 0x7fffffff ? 0x7fffffff : (s32)value;
+}''')
+
+
 def prepared(path, meter=False):
     """The source to compile: the decomp's file, or a copy in build/mp3src with FIXES applied."""
     b = os.path.basename(path)
     t = open(path, encoding='utf-8', newline='').read().replace('\r\n', '\n')
     todo = [f for f in (FIXES + METER_FIXES if meter else FIXES) if f[0] == b]
-    if not todo:
+    if b == 'mp3dequant.c':
+        t = wide_dequant(t)
+    elif not todo:
         return path
     for _, old, new in todo:
         if t.count(old) != 1:
