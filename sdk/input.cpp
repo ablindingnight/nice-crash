@@ -577,13 +577,17 @@ static void RefreshSlots() {
                 g_diPads[i].dev->Unacquire();
                 g_diPads[i].dev->Release();
                 g_diPads[i] = g_diPads[--g_nDi];
+                // Polling resumes before enumeration finishes. Keep each surviving
+                // device on its remote even when it takes the removed one's index.
+                for (Slot& slot : g_slots) {
+                    if (slot.kind != 2) continue;
+                    if (slot.index == i) slot = {};
+                    else if (slot.index == g_nDi) slot.index = i;
+                }
             } else {
                 i++;
             }
         }
-        // The slot table must not name a dropped device index until it is rebuilt below.
-        for (int c = 0; c < 4; c++)
-            if (g_slots[c].kind == 2 && g_slots[c].index >= g_nDi) g_slots[c] = {0, 0};
         LeaveCriticalSection(&g_devLock);
         for (const DIDEVICEINSTANCEA& i : g_seenPads)  // EnumPad locks to add
             if (EnumPad(&i, nullptr) == DIENUM_STOP) break;
