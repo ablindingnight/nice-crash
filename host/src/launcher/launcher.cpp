@@ -3628,7 +3628,7 @@ int LauncherShot(const std::string& which, const std::string& out, int w, int h)
     }
     printf("page %d, focus %d of %d\n", A.page, g.focus, g.focusCount);
     bool ok = SaveBmp(out);
-    Settings_Flush();
+    Settings_FlushWithRetry();
     printf("%s %s (fonts: %ls / %ls / %ls)\n", ok ? "saved" : "could not write", out.c_str(), FontName(F_DISPLAY),
            FontName(F_BODY), FontName(F_MONO));
     printf("dump: configured %d found %d verified %d imported %d (%s) built %d; settings %s\n", A.st.haveDump,
@@ -3714,7 +3714,7 @@ int LauncherEnhanceTest(bool menus) {
 int LauncherSetupTest(const char* path, bool rebuild) {
     tasks::StartChecklist(path, rebuild);
     int r = FollowChecklist(false);
-    Settings_Flush();
+    Settings_FlushWithRetry();
     if (r) {
         tasks::Checklist c = tasks::Snapshot();
         printf("---- log (last %d lines)\n", (int)c.log.size());
@@ -3742,7 +3742,7 @@ int LauncherPrepare(const char* path) {
     fflush(stdout);
     tasks::StartChecklist(path, false);
     int r = FollowChecklist(true);
-    Settings_Flush();  // the disc's path: written later in the background, after this process is gone
+    Settings_FlushWithRetry();  // the disc's path: written later in the background, after this process is gone
     if (r) {
         tasks::Checklist c = tasks::Snapshot();
         for (auto& l : c.log) printf("%s\n", l.c_str());
@@ -3968,7 +3968,7 @@ int LauncherMain(bool play, unsigned long afterUpdate) {
             MsgWaitForMultipleObjects(0, nullptr, FALSE, 200, QS_ALLINPUT);
         }
     }
-    Settings_Flush();
+    Settings_FlushWithRetry();
     BB.Free();
     ui::Shutdown();
     CoUninitialize();

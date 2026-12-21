@@ -176,16 +176,16 @@ void Split(const char* key, std::string& sec, std::string& name) {
 }
 
 // False (and g_lines kept) when the file is there but can't be read, e.g. a virus scanner holding it for a moment.
-bool LoadLocked() {
+bool LoadLocked(int attempts = 5) {
     if (g_path.empty()) {
         const char* e = getenv("NICECRASH_SETTINGS_FILE");  // tests and debugging: another file
         g_path = e && *e ? e : portcfg::Dir() + "\\settings.ini";
     }
     g_loaded = true;
     FILE* f = nullptr;
-    for (int i = 0; i < 5 && !(f = fopen(g_path.c_str(), "rb")); i++) {
+    for (int i = 0; i < attempts && !(f = fopen(g_path.c_str(), "rb")); i++) {
         if (GetFileAttributesA(g_path.c_str()) == INVALID_FILE_ATTRIBUTES) break;  // no file: nothing to read
-        Sleep(20);
+        if (i + 1 < attempts) Sleep(20);
     }
     if (!f) {
         if (GetFileAttributesA(g_path.c_str()) != INVALID_FILE_ATTRIBUTES) return false;
@@ -267,7 +267,8 @@ struct FileMutex {
         snprintf(name, sizeof name, "Local\\NiceCrashSettings_%08X", hash);
         h = CreateMutexA(nullptr, FALSE, name);
         if (!h) return;
-        DWORD result = WaitForSingleObject(h, 2000);
+        // Menu and game reads also need g_lock. Retry outside it if another writer is busy.
+        DWORD result = WaitForSingleObject(h, 0);
         if (result != WAIT_OBJECT_0 && result != WAIT_ABANDONED) {
             CloseHandle(h);
             h = nullptr;
@@ -284,7 +285,7 @@ bool WriteLocked() {
     // Take in what the other program wrote since we read the file, then put our own changes back on top.
     if (!g_pending.empty()) {
         // A temporarily unreadable file may contain another writer's changes. Keep ours pending for a retry.
-        if (!LoadLocked()) return false;
+        if (!LoadLocked(1)) return false;
         for (auto& p : g_pending) {
             std::string sec, name;
             Split(p.key.c_str(), sec, name);
@@ -312,17 +313,21 @@ bool WriteLocked() {
 }
 
 DWORD WINAPI Writer(void*) {
+    const DWORD delays[] = {1000, 2000, 5000, 10000};
+    unsigned retry = 0;
+    DWORD wait = INFINITE;
     for (;;) {
-        WaitForSingleObject(g_wake, INFINITE);
-        for (;;) {  // wait until 300 ms have passed since the last change
-            DWORD since;
-            {
-                Lock lk;
-                if (!g_dirty) break;
-                since = GetTickCount() - g_lastChange;
-                if (since >= 300) { WriteLocked(); break; }
-            }
-            Sleep(300 - since);
+        // A new edit interrupts even the longest retry and starts a fresh debounce.
+        if (WaitForSingleObject(g_wake, wait) == WAIT_OBJECT_0) retry = 0;
+        Lock lk;
+        wait = INFINITE;
+        if (!g_dirty) continue;
+        DWORD since = GetTickCount() - g_lastChange;
+        if (since < 300) {
+            wait = 300 - since;
+        } else if (!WriteLocked()) {
+            wait = delays[retry];
+            if (retry + 1 < sizeof delays / sizeof delays[0]) ++retry;
         }
     }
     return 0;
@@ -333,8 +338,14 @@ void ScheduleWrite() {  // with the lock held
     g_lastChange = GetTickCount();
     if (!g_wake) {
         g_wake = CreateEventA(nullptr, FALSE, FALSE, nullptr);
+        if (!g_wake) return;
         HANDLE t = CreateThread(nullptr, 0, Writer, nullptr, 0, nullptr);
-        if (t) CloseHandle(t);
+        if (!t) {
+            CloseHandle(g_wake);
+            g_wake = nullptr;
+            return;
+        }
+        CloseHandle(t);
     }
     SetEvent(g_wake);
 }
@@ -570,10 +581,22 @@ bool Settings_IsSetInFile(const char* key) {
     return FindLine(sec, name) != nullptr;
 }
 
-void Settings_Flush(void) {
+static bool TryFlush() {
     EnsureLoaded();
     Lock lk;
-    if (g_dirty) WriteLocked();
+    return !g_dirty || WriteLocked();
+}
+
+void Settings_Flush(void) { TryFlush(); }
+
+void Settings_FlushWithRetry(void) {
+    // Only for shutdown and process handoffs. Never sleep with the settings lock held.
+    const DWORD start = GetTickCount();
+    for (DWORD due : {0u, 300u, 600u, 900u}) {
+        DWORD elapsed = GetTickCount() - start;
+        if (elapsed < due) Sleep(due - elapsed);
+        if (GetTickCount() - start >= 1000 || TryFlush()) return;
+    }
 }
 
 void Settings_Reload(void) {

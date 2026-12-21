@@ -1862,7 +1862,7 @@ bool StartGame(std::string& err) {
     if (!hold) { err = "The new version is being put in place. One moment."; return false; }
     std::string exe = GameExe();
     if (!IsFile(exe)) { err = "NiceCrashGame.exe isn't built yet."; return false; }
-    Settings_Flush();
+    Settings_FlushWithRetry();
     // The game reads the console's aspect at boot from NICECRASH_ASPECT (sdk/sys.cpp). "native" is the 16:9 game
     // mode; the host's stretch to the window shape comes with the live settings (handoff step 2).
     std::string aspect = Settings_Get("display.aspect");

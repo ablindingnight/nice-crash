@@ -501,7 +501,7 @@ std::wstring Work(const Result& r) {
     const std::wstring why = Swap(items);
     if (!why.empty()) return why;
     Set(STARTING, L"Starting the new version");
-    Settings_Flush();
+    Settings_FlushWithRetry();
     if (StartNew()) return L"";
     tasks::LogLine("[update] the new version did not start: putting the old one back");
     return RollBack() ? L"The new version didn't start, so the one you had is back in place."
