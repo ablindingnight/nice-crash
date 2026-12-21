@@ -499,6 +499,8 @@ static bool DiRead(int i, XState* x, WheelRead* wr) {
 struct Slot {
     int kind;  // 0 none, 1 XInput, 2 DirectInput, 3 Switch 2 Pro Controller (sdk/motionhid.cpp)
     int index;
+    DWORD product;  // DirectInput identity at scan time. The device array can move before the next poll.
+    char name[sizeof(DiPad::name)];
 };
 static Slot g_slots[4];             // pad thread's table
 static Slot g_slotsPub[4];          // published copy (under g_padLock)
@@ -663,6 +665,12 @@ static void RefreshSlots() {
             break;
         }
     }
+    for (Slot& sl : out) {
+        if (sl.kind != 2) continue;
+        const DiPad& pad = g_diPads[sl.index];
+        sl.product = pad.product;
+        memcpy(sl.name, pad.name, sizeof sl.name);
+    }
     memcpy(slots, out, sizeof slots);
     memcpy(g_slots, slots, sizeof g_slots);
     LeaveCriticalSection(&g_devLock);
@@ -692,16 +700,8 @@ static std::string SlotName(Slot sl) {
         return n ? n : "Controller";
     }
     if (sl.kind == 2) {
-        std::string n;
-        DWORD pr = 0;
-        EnterCriticalSection(&g_devLock);
-        if (sl.index >= 0 && sl.index < g_nDi) {
-            n = g_diPads[sl.index].name;
-            pr = g_diPads[sl.index].product;
-        }
-        LeaveCriticalSection(&g_devLock);
-        if (IsDs4Product(pr)) return "PS4 pad (USB)";  // Windows calls every DS4 "Wireless Controller"
-        return n.empty() ? "Controller" : n;
+        if (IsDs4Product(sl.product)) return "PS4 pad (USB)";  // Windows calls every DS4 "Wireless Controller"
+        return sl.name[0] ? sl.name : "Controller";
     }
     return "";
 }
@@ -809,12 +809,7 @@ bool sdk_pad_ps_layout(int chan) {
     LeaveCriticalSection(&g_padLock);
     if (!on) return false;
     if (sl.kind == 2) {
-        DWORD pr = 0;
-        std::string n;
-        EnterCriticalSection(&g_devLock);
-        if (sl.index >= 0 && sl.index < g_nDi) pr = g_diPads[sl.index].product, n = g_diPads[sl.index].name;
-        LeaveCriticalSection(&g_devLock);
-        if ((pr & 0xFFFF) == 0x046D || IsDs4Product(pr) || n.find("Logitech") != std::string::npos) return true;
+        if ((sl.product & 0xFFFF) == 0x046D || IsDs4Product(sl.product) || strstr(sl.name, "Logitech")) return true;
     }
     if (sl.kind == 1) {  // asked twice a second (sdk/prompts.cpp, the game's thread): looked up again every 3 s
         static ULONGLONG at[4];

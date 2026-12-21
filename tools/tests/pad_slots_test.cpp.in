@@ -38,6 +38,7 @@ struct DiPad {
     bool lost, supplemental;
     DWORD product;
     bool isWheel, bt;
+    char name[64];
 };
 static Device devices[4];
 static DiPad g_diPads[4];
