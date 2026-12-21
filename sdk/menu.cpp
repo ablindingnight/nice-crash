@@ -652,7 +652,7 @@ void ResetRow(Row& r) {
 // it is told to come back (a second one would only poke it and leave), and it ends the game itself if this process
 // hangs on the way out. On Batocera it did: a black screen, with the game still there.
 [[noreturn]] void EndFromMenu(NiceCrashEnd how) {
-    Settings_Flush();
+    Settings_FlushWithRetry();  // The background writer cannot retry after ExitProcess.
     fprintf(stderr, "[menu] %s\n",
             how == NC_TO_LAUNCHER ? "quit to launcher" : how == NC_EXIT_ALL ? "Select + Start held: exit" : "quit game");
     if (HWND w = FindWindowW(L"NiceCrashLauncher", nullptr)) {
