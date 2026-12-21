@@ -33,14 +33,17 @@ s32 gPortLessonTex[32];
     }
 ===
     gTutorialBoxArt = gArtGet("tut_box.art");
-    for (i = 1; i < 16; i++) {  // each picture, and its alpha map (the game's art keeps alpha in a second texture)
-        gPortLessonTex[i] = CreateRenderTargetTexture(64, 64, 0, 1);
-        gPortLessonTex[i + 16] = CreateRenderTargetTexture(64, 64, 0, 1);
-        GXTex* t = GetGxTexture(gPortLessonTex[i]);
-        t->obj2 = GetGxTexture(gPortLessonTex[i + 16])->obj;
-        t->hasAlpha = 1;
-        port_lesson_tex(i, t->data);
-        port_lesson_tex(i + 16, GetGxTexture(gPortLessonTex[i + 16])->data);
+    // Normal races also load this overlay. Leave their limited texture slots for the track and HUD.
+    if (IsTutorialTaskActive()) {
+        for (i = 1; i < 16; i++) {  // each picture, and its alpha map (the game's art keeps alpha in a second texture)
+            gPortLessonTex[i] = CreateRenderTargetTexture(64, 64, 0, 1);
+            gPortLessonTex[i + 16] = CreateRenderTargetTexture(64, 64, 0, 1);
+            GXTex* t = GetGxTexture(gPortLessonTex[i]);
+            t->obj2 = GetGxTexture(gPortLessonTex[i + 16])->obj;
+            t->hasAlpha = 1;
+            port_lesson_tex(i, t->data);
+            port_lesson_tex(i + 16, GetGxTexture(gPortLessonTex[i + 16])->data);
+        }
     }
     for (i = 0; i < gTutorialChallenges.count; i++) {
         gTutorialChallenges[i]->Load();
