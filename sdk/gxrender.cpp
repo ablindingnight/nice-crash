@@ -422,10 +422,35 @@ int UploadGameMips(int fmt, const u8* src, size_t bytes, int w, int h, u32 mode1
     return n;
 }
 
-// Bind texture map `m` (0-7) from the BP registers. Returns false when there is nothing usable.
 static unsigned g_nTexUp, g_nTexSum, g_nTexBind;  // textures decoded and uploaded, checksummed, bound (the same)
 static size_t g_texUpBytes, g_texSumBytes;  // per display frame (NICECRASH_FRAMETIME)
-std::vector<GLuint> g_swapped;  // textures a pack image took the place of
+std::vector<GLuint> g_swapped;  // replaced or expired textures, deleted at the next draw set-up
+
+// Track and truck loads give the same pictures new addresses. Retire unused entries a few
+// at a time. Keep enough history for two 90-second races at 60 Hz so the returning
+// track, its menus and their scaled artwork can reuse textures instead of re-uploading.
+void RetireTextures() {
+    constexpr int keepFrames = 12000;
+    if (g_frameNo <= keepFrames || g_frameNo % 8) return;
+    int budget = 8;
+    for (auto it = g_texCache.begin(); it != g_texCache.end();) {
+        const GLTex& t = it->second;
+        if (g_frameNo - t.frame <= keepFrames) {
+            ++it;
+            continue;
+        }
+        // The content may have changed since the worker was queued. Cancel by key even
+        // if the current image no longer has the pending flag.
+        uiscale_forget(it->first);
+        texpack_forget(it->first);
+        if (t.id) g_swapped.push_back(t.id);
+        it = g_texCache.erase(it);
+        memset(g_bindTok, 0, sizeof g_bindTok);
+        if (!--budget) break;
+    }
+}
+
+// Bind texture map `m` (0-7) from the BP registers. Returns false when there is nothing usable.
 bool BindTexMap(int m) {
     u32 img0 = g_gx.bp[(m < 4 ? 0x88 : 0xA8) + (m & 3)];
     u32 img3 = g_gx.bp[(m < 4 ? 0x94 : 0xB4) + (m & 3)];
@@ -3024,6 +3049,10 @@ static void CopyImpl(u32 bp52) {
             sdk_vi_present_now();
         }
         g_frameNo++;
+        // Display boundary on the render thread. AtCopy has replayed held draws and
+        // end_batch drained the vertex workers. The next set-up clears all bound units
+        // before deleting the retired names, so GL cannot reuse one with a saved token.
+        if (!reuse::g_cap && !g_batchValid) RetireTextures();
         if (g_breakLog && g_frameNo % 600 == 0) BreakLogDump();
     }
     if (clear) {

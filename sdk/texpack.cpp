@@ -422,6 +422,22 @@ int texpack_replace(const std::string& name, int fmt, unsigned long long id, u32
     return 1;
 }
 
+void texpack_forget(unsigned long long id) {
+    GLuint partial = 0;
+    AcquireSRWLockExclusive(&g_lock);
+    auto f = g_packs.find(id);
+    if (f != g_packs.end()) {
+        PackP p = f->second;
+        if (!p->dead) Forget(p);
+        partial = p->id;
+        p->id = 0;
+        g_packs.erase(f);
+        WakeConditionVariable(&g_work);
+    }
+    ReleaseSRWLockExclusive(&g_lock);
+    if (partial) glDeleteTextures(1, &partial);
+}
+
 int texpack_take(unsigned long long id, u32 sum, int frame, unsigned* tex) {
     static int at = -1;
     static size_t bytes;
