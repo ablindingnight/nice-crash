@@ -250,6 +250,13 @@ bool uiscale_upload(const std::vector<u8>& rgba, int w, int h, u32 mode0, int fm
     return false;
 }
 
+void uiscale_forget(unsigned long long key) {
+    AcquireSRWLockExclusive(&g_lock);
+    auto f = g_items.find(key);
+    if (f != g_items.end()) Drop(ItemP(f->second));  // workers can still hold their own reference
+    ReleaseSRWLockExclusive(&g_lock);
+}
+
 int uiscale_take(unsigned long long key, u32 sum, int frame) {
     // At most 8 MB a picture (an upload of 4 MB takes 1-2 ms), so many finished at once don't hold one picture up.
     static int at = -1;

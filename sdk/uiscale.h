@@ -12,3 +12,4 @@ bool uiscale_upload(const std::vector<u8>& rgba, int w, int h, u32 mode0, int fm
                     bool* pending);
 // 1: the bigger image is now in the bound texture. 0: not ready yet. -1: dropped, decode and upload it again.
 int uiscale_take(unsigned long long key, u32 sum, int frame);
+void uiscale_forget(unsigned long long key);
