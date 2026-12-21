@@ -1,0 +1,155 @@
+// Compiled by pad_slots_test.py. The marked sections come from sdk/input.cpp.
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+using DWORD = unsigned;
+using LONG = int;
+using WORD = unsigned short;
+using BYTE = unsigned char;
+using SHORT = short;
+using f32 = float;
+using u32 = unsigned;
+using GUID = unsigned;
+using CRITICAL_SECTION = bool;
+
+static bool IsEqualGUID(GUID a, GUID b) { return a == b; }
+static void EnterCriticalSection(bool* lock) {
+    if (*lock) abort();
+    *lock = true;
+}
+static void LeaveCriticalSection(bool* lock) {
+    if (!*lock) abort();
+    *lock = false;
+}
+static DWORD nowMs = 1000;
+static DWORD GetTickCount() { return nowMs; }
+static void sdk_log(const char*, ...) {}
+
+struct Device {
+    void Release() {}
+    void Unacquire() {}
+};
+struct DiPad {
+    Device* dev;
+    GUID inst;
+    bool lost, supplemental;
+    DWORD product;
+    bool isWheel, bt;
+};
+static Device devices[4];
+static DiPad g_diPads[4];
+static int g_nDi;
+static bool g_devLock, g_versus = true, g_apart = false, g_pad2Used;
+// Simulate the scanner deciding to remove the supplemental interface.
+static bool ExtraPartOfPad(bool supplemental, DWORD) { return supplemental; }
+static bool IsDs4Product(DWORD) { return false; }
+static bool sdk_hid_reads_ds4() { return false; }
+
+// @types
+// @slots
+// @owners
+// @touch
+
+// The input identifies the original device even when its storage index changes.
+static bool tap;
+static bool DiRead(int i, XState* x, WheelRead* wheel) {
+    if (i < 0 || i >= g_nDi) abort();
+    if (tap) {
+        x->buttons = 1u << (g_diPads[i].inst - 1);
+        x->lt = g_diPads[i].inst;
+        wheel->own = x->buttons;
+    }
+    return true;
+}
+
+static void Poll() {
+    XState st[4] = {};
+    bool on[4] = {};
+    WheelRead wr[4] = {};
+    bool rescan = false;
+    EnterCriticalSection(&g_devLock);
+    for (int c = 0; c < 4; c++) {
+        if (g_slots[c].kind == 2) {
+// @read_di
+        }
+    }
+// @snapshot
+// @publish
+}
+
+static bool Read(int chan, XState* s, WheelRead* w) {
+    bool consume = true;
+// @consume
+    return on;
+}
+
+static void Refresh(bool interleave) {
+    Slot slots[4] = {};
+    PadId ids[4] = {};
+    int n = 0;
+    {  // DirectInput enabled. The rebuild block closes this scope.
+// @compact
+        LeaveCriticalSection(&g_devLock);
+        if (interleave) {
+            tap = true;
+            Poll();
+            tap = false;
+        }
+// @rebuild
+}
+
+int main(int argc, char** argv) {
+    if (argc != 4) return 2;
+    const int n = atoi(argv[1]), mask = atoi(argv[2]);
+    const bool extra = atoi(argv[3]) != 0;
+    if (n < 1 || n > 4) return 2;
+    g_nDi = n;
+    for (int i = 0; i < n; i++) g_diPads[i] = {devices + i, unsigned(i + 1)};
+    Refresh(false);
+    Poll();
+    tap = true;
+    Poll();
+    tap = false;
+    for (int i = 0; i < n; i++) {
+        XState x;
+        WheelRead w;
+        if (!Read(i, &x, &w) || x.buttons != (1 << i)) abort();
+        if (mask & (1 << i)) {
+            g_diPads[i].lost = !extra;
+            g_diPads[i].supplemental = extra;
+        }
+    }
+    Poll();
+    Refresh(true);
+    int failures = 0;
+    for (int i = 0; i < n; i++) {
+        int expected = mask & (1 << i) ? 0 : 1 << i;
+        if (g_padState[i].buttons != expected || g_padOn[i] != bool(expected)) {
+            printf("P%d press=%d expected=%d\n", i + 1, g_padState[i].buttons, expected);
+            ++failures;
+        }
+        if (g_owner[i].guid != unsigned(i + 1) || bool(g_goneSince[i]) == bool(expected)) ++failures;
+    }
+    Poll();  // The press is over before the next game read. Check the latches.
+    for (int i = 0; i < n; i++) {
+        XState x;
+        WheelRead w;
+        int expected = mask & (1 << i) ? 0 : 1 << i;
+        bool on = Read(i, &x, &w);
+        if (on != bool(expected) || x.buttons != expected || w.own != unsigned(expected) ||
+            x.lt != (expected ? i + 1 : 0)) ++failures;
+        Read(i, &x, &w);
+        if (x.buttons || x.lt || w.own) ++failures;
+    }
+    nowMs += kGoneMs + 1;
+    Refresh(false);
+    for (int i = 0; i < g_nDi; i++) {
+        Slot s = g_slots[i];
+        if (s.kind != 2 || s.index < 0 || s.index >= g_nDi ||
+            g_diPads[s.index].inst != g_owner[i].guid) ++failures;
+    }
+    return failures != 0;
+}
