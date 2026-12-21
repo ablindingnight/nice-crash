@@ -250,6 +250,7 @@ struct EfbCopy {
     int pending = 0;  // GPU copies whose RAM image is still being read back (see ResolveCopies)
     int tw = 0, th = 0;  // host texture size
     int frame = -1;  // display frame the RAM was last found unchanged
+    int written = -1;  // last copy into this texture, independent of the last bind
     u32 serial = 0;  // copies made into it
 };
 u32 g_bindTok[4];  // what the last texture bind bound: kind, GL texture, content (checksum or copy serial), sampling
@@ -1613,6 +1614,27 @@ bool AtCopy(bool toXfb, bool clear, const Rect& r, int pw, int ph) {
     }
     return false;
 }
+
+// A copy can be the only full resolution picture. Even after a long absence, keep it
+// unless BindEfbCopy would reject it because the game wrote over its RAM image.
+void RetireOverwrittenCopies() {
+    if (g_frameNo % 64) return;
+    int budget = 4;
+    for (auto it = g_efbCopies.begin(); it != g_efbCopies.end();) {
+        const EfbCopy& c = it->second;
+        const u8* ram = Phys(it->first);
+        if (!c.id || c.pending || g_frameNo - c.frame <= 600 || g_frameNo - c.written <= 600 ||
+            !c.bytes || !HostOk(ram, c.bytes) || Checksum(ram, c.bytes) == c.ramSum) {
+            ++it;
+            continue;
+        }
+        g_made.erase(it->first);
+        g_swapped.push_back(c.id);
+        it = g_efbCopies.erase(it);
+        memset(g_bindTok, 0, sizeof g_bindTok);
+        if (!--budget) break;
+    }
+}
 }  // namespace reuse
 
 // ---- Repeated batches (CPU vertex path) ----
@@ -2759,6 +2781,7 @@ bool GpuCopy(EfbCopy& c, u32 dst, int real, bool inten, int px0, int py0, int pw
     gxt_copy_end();
     xfb_bind_efb(ww, wh);
     c.serial++;
+    c.written = g_frameNo;
     c.bytes = (size_t)((tw + 7) & ~7) * ((th + 7) & ~7) * kCopyBpp[real] / 8;
     if (!c.pending && PhysOk("copy", dst, c.bytes)) c.ramSum = Checksum(Phys(dst), c.bytes);
     gxr_state_dirty();
@@ -2967,6 +2990,7 @@ static void CopyImpl(u32 bp52) {
         }
         EfbCopy& c = g_efbCopies[dst];
         c.serial++;
+        c.written = g_frameNo;
         if (!c.id) glGenTextures(1, &c.id);
         glBindTexture(GL_TEXTURE_2D, c.id);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -3102,7 +3126,10 @@ static void CopyImpl(u32 bp52) {
         // Display boundary on the render thread. AtCopy has replayed held draws and
         // end_batch drained the vertex workers. The next set-up clears all bound units
         // before deleting the retired names, so GL cannot reuse one with a saved token.
-        if (!reuse::g_cap && !g_batchValid) RetireTextures();
+        if (!reuse::g_cap && !g_batchValid) {
+            RetireTextures();
+            reuse::RetireOverwrittenCopies();
+        }
         if (g_breakLog && g_frameNo % 600 == 0) BreakLogDump();
     }
     if (clear) {
