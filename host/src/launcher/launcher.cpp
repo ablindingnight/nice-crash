@@ -276,8 +276,6 @@ void DrawToast() {
     Text(A.toast, F_BODY_SEMI, 15, 640, y + 11, Alpha(col::fg, a), CENTER);
 }
 
-void StarBullet(float x, float y, const Color& c) { Star(x + 7, y + 7, 7, c); }
-
 // ---------------------------------------------------------------- actions
 
 void StartChecklist(bool rebuild) {
@@ -550,296 +548,226 @@ void ApplyPicked(const tasks::Candidate& c, const std::string& path) {
 
 // ---------------------------------------------------------------- Home
 
-void HomeRow(float y, float h, const Color& star, const std::wstring& key, const std::function<void(float, float)>& body) {
-    StarBullet(84, y + 22, star);
-    Text(Up(key), F_DISPLAY_CAPS, 14, 84 + 26, y + 19, col::dim, LEFT, 0.2f);
-    body(84 + 196 + 18, y + 18);
-    Line(84, y + h, 84 + 650, y + h, col::rule, 1);
+// Home's 2x2 grid: one tile (icon, title, a line of status). Returns true when chosen.
+bool ArcadeTile(float x, float y, float w, float h, const char* icon, const std::wstring& title,
+                const std::wstring& sub, const Color& accent) {
+    int f = TakeFocus(x, y, w, h);
+    bool hov = Hover(x, y, w, h);
+    bool foc = Focused(f) && g.focusVisible;
+    PushSkew(x + w / 2, y + h / 2, -6);
+    FillRound(x, y, w, h, 6, hov ? col::panelHi : Alpha(col::panel, 0.92f));
+    StrokeRound(x, y, w, h, 6, hov ? col::gold : Alpha(col::fg, 0.14f), hov ? 2.f : 1.f);
+    FillRect(x, y + 10, 5, h - 20, accent);
+    if (foc) StrokeRound(x - 4, y - 4, w + 8, h + 8, 9, col::tilt, 2.5f);
+    Pop();
+    Icon(icon, x + 22, y + 18, 22, accent, 2.f);
+    Text(Up(title), F_DISPLAY, 20, x + 54, y + 14, col::fg, LEFT, 0.08f);
+    Text(Ellipsize(sub, F_BODY_SEMI, 13, w - 38), F_BODY_SEMI, 13, x + 22, y + 48, col::dim);
+    bool act = !g.consumed && (Clicked(x, y, w, h) || (Focused(f) && g.in.accept));
+    if (act) g.consumed = true;
+    return act;
+}
+
+// Home's alert banner: a tinted card with a title, a wrapped line under it and links down its right edge (drawn by
+// links, at the right edge x and the first link's y, one link every step). As tall as its text, so larger launcher
+// text never runs out of it. Returns the height it took, with the gap under it.
+float HomeBanner(float x, float y, float w, const Color& c, const std::wstring& title, const std::wstring& body, float linksW,
+                 int nLinks, const std::function<void(float, float, float)>& links) {
+    const float step = g.textBoost > 1 ? 28.f : 23.f, tw = w - 32 - linksW;
+    const float th = TextWrap(title, F_BODY_SEMI, 14.5f, 0, 0, tw, col::fg, 1.3f, false);
+    const float bh = body.empty() ? 0 : TextWrap(body, F_BODY, 13, 0, 0, tw, col::dim, 1.35f, false);
+    const float h = std::max(12 + th + (bh > 0 ? 4 + bh : 0) + 12, 10 + nLinks * step + 6);
+    FillRound(x, y, w, h, 6, Alpha(c, 0.15f));
+    StrokeRound(x, y, w, h, 6, c, 1.4f);
+    TextWrap(title, F_BODY_SEMI, 14.5f, x + 16, y + 12, tw, col::fg, 1.3f);
+    if (bh > 0) TextWrap(body, F_BODY, 13, x + 16, y + 12 + th + 4, tw, col::dim, 1.35f);
+    if (links) links(x + w - 16, y + 10, step);
+    return h + 12;
 }
 
 void HomeScreen() {
     const State& s = A.st;
     PlayAction act = CurrentAction();
-    tasks::Run lastRun;
     if (!A.runsLoaded) {  // the run history only changes when a run ends: read it once, not every frame
         A.lastFailed = tasks::LastRunFailed(&A.lastRun);
         A.runsLoaded = true;
     }
     bool crashed = A.lastFailed;
-    lastRun = A.lastRun;
+    const tasks::Run lastRun = A.lastRun;
     // The 64-bit game didn't start, or stopped at start-up for want of its fixed addresses: say so plainly, with the
     // way back to the 32-bit game (it doesn't need those addresses in the same way and is the tested one).
     const bool noRoom64 = crashed && tasks::NoRoomFor64(lastRun) && tasks::Use64();  // back on 32-bit: the usual row
     const bool fail64 = !A.start64Error.empty() || noRoom64;
-    if (fail64) crashed = false;  // this row takes the "Last run" row's place
+    if (fail64) crashed = false;  // this banner takes the "Last run" one's place
+    const bool longPath = tasks::ExeDir().size() > 190;  // the deepest files then pass Windows' 260 characters
+    const bool gameGone = GameFileGone();  // the ready-made game's exe is gone (an antivirus may have taken it)
+    const bool badDisc = s.haveDump && act == ACT_SELECT_DISC;
+    tasks::Checklist ec = tasks::Snapshot();
+    const bool enhancing = ec.kind == 1 && ec.running && ec.steps.size() > 2;
+    update::Start();
+    const update::Result up = update::Get();
+    const update::Progress ip = update::InstallProgress();
+    const bool avail = up.state == update::AVAILABLE;
+    const bool updating = ip.Busy() || ip.phase == update::HANDED_OVER;
+    const bool stopped = ip.phase == update::STOPPED && !ip.text.empty() && avail;
 
-    // Hero: emblem, wordmark, tagline.
-    float spin = fmodf(g_animClock * 9.f, 360.f);
-    // Design v8: emblem 360 px from y 58, the Speed stack wordmark 350 px wide 22 px up into it, tagline below.
-    const float heroCx = 1280 - 56 - 220, emblemTop = 58, emblemSize = 360, wmW = 350;
+    // Right showcase: emblem, wordmark, tagline.
+    float spin = fmodf(g_animClock * 11.f, 360.f);
+    const float heroCx = 1280 - 60 - 225, emblemTop = 64, emblemSize = 376, wmW = 372;  // MovingAreas() repaints this
     Emblem(heroCx - emblemSize / 2, emblemTop, emblemSize, spin);
-    float wmY = emblemTop + emblemSize - 22;
+    float wmY = emblemTop + emblemSize - 24;
     Wordmark(heroCx - wmW / 2, wmY, wmW);
     {
-        float ty = wmY + 120 * wmW / 440 + 12, cx = heroCx;
-        std::wstring tag = L"YOUR DISC \u00B7 OUR ENGINE";
-        float tw = TextWidth(tag, F_DISPLAY_CAPS, 12, 0.3f);
-        Text(tag, F_DISPLAY_CAPS, 12, cx, ty, col::dim, CENTER, 0.3f);
-        FillRect(cx - tw / 2 - 12 - 54, ty + 7, 54, 2, col::rule);
-        FillRect(cx + tw / 2 + 12, ty + 7, 54, 2, col::rule);
+        float ty = wmY + 120 * wmW / 440 + 14;
+        Text(L"YOUR DISC  \u00B7  OUR ENGINE  \u00B7  V" NICECRASH_VERSION, F_DISPLAY_CAPS, 12, heroCx, ty, col::dim, CENTER, 0.24f);
     }
 
-    // Left column.
-    float x = 84, y = 92;
-    std::wstring eyebrow, head1, head2, lede;
-    if (act == ACT_PLAY) {
-        eyebrow = L"Ready to race";
-        head1 = L"Welcome back, ";
-        head2 = L"driver.";
-        lede = L"Your disc checks out and your build is current. In game, press Tab or Esc, or hold Start on a controller, for display, sound and controls.";
-    } else if (!s.haveDump) {
-        eyebrow = L"First run";
-        head1 = L"Let's find your ";
-        head2 = L"disc.";
-        lede = L"Nice Crash plays from your own Wii disc dump. Choose the folder you extracted it to.";
-    } else if (act == ACT_SELECT_DISC) {
-        eyebrow = L"Check your disc";
-        head1 = L"Let's find your ";
-        head2 = L"disc.";
-        lede = s.dump.found ? L"This disc doesn't match a retail Excite Truck disc (USA, Europe or Japan), so Nice "
-                              L"Crash can't run it. Dump or extract it again."
-                            : L"Nice Crash can't find your disc dump where it was. Choose the folder you extracted it to.";
-    } else if (act == ACT_BUILD && GameFileGone()) {
-        eyebrow = L"A file is missing";
-        head1 = L"The game file is ";
-        head2 = L"gone.";
-        lede = L"NiceCrashGame.exe is missing. An antivirus program may have removed it: allow it there, then get Nice Crash "
-               L"again and unzip it over this folder. Your saves and settings stay.";
-    } else {
-        eyebrow = L"Almost ready";
-        head1 = L"Almost there, ";
-        head2 = L"driver.";
-        lede = act == ACT_BUILD ? L"Your disc checks out. Next, Nice Crash builds the game on this PC. It takes a few minutes."
-                                : L"Your disc checks out. Nice Crash needs to index its files once before you play.";
-    }
-    if (tasks::ExeDir().size() > 190) {  // the deepest files then pass Windows' 260 characters
-        eyebrow = L"Move this folder";
-        lede = L"Nice Crash is in a folder with a very long path, and Windows can't open all of its files there. Close it and "
-               L"move the whole folder somewhere short, such as C:\\Games\\NiceCrash.";
-    }
-    Eyebrow(eyebrow, x, y);
-    float hs = FitSize(head1 + head2, F_DISPLAY, 64, 650);
-    float w1 = Text(head1, F_DISPLAY, hs, x, y + 26, col::fg);
-    Text(head2, F_DISPLAY, hs, x + w1, y + 26, col::gold);
-    float ly = y + 26 + hs * 0.95f + 12;
-    if (!crashed && !fail64) ly += TextWrap(lede, F_BODY, 18, x, ly, 650, col::dim, 1.45f) + 22;
-    else ly += 6;
+    // Left column: status badge and headline.
+    float x = 76, y = 80;
+    std::wstring badge = longPath ? L"MOVE THIS FOLDER"
+                       : gameGone ? L"FILE MISSING"
+                       : fail64 || crashed ? L"LAST RUN STOPPED"
+                       : act == ACT_PLAY ? L"ALL SYSTEMS GO"
+                       : !s.haveDump ? L"PIT STOP \u00B7 FIRST RUN"
+                       : act == ACT_SELECT_DISC ? L"CHECK YOUR DISC"
+                                                : L"ALMOST READY";
+    Color badgeCol = longPath ? col::warn : gameGone || fail64 || crashed ? col::bad : act == ACT_PLAY ? col::ok : col::boost;
+    Color badgeTxt = longPath ? col::warn : gameGone || fail64 || crashed ? col::bad : act == ACT_PLAY ? col::ok : col::gold;
+    float bw = TextWidth(badge, F_DISPLAY_CAPS, 11.5f, 0.18f) + 24;
+    PushSkew(x + 90, y + 12, -16);
+    FillRound(x, y, bw, 24, 3, Alpha(badgeCol, act == ACT_PLAY ? 0.18f : 0.22f));
+    StrokeRound(x, y, bw, 24, 3, badgeCol, 1.2f);
+    Pop();
+    Text(badge, F_DISPLAY_CAPS, 11.5f, x + 12, y + 5, badgeTxt, LEFT, 0.18f);
 
-    // Status rows.
-    float ry = ly;
-    Line(x, ry, x + 650, ry, col::rule, 1);
-    const float rowH = crashed || fail64 ? 74 : 80;
-    if (fail64) {
-        HomeRow(ry, 100, col::bad, L"64-bit game", [&](float vx, float vy) {
-            Text(noRoom64 ? L"The 64-bit game couldn't start on this PC." : L"The 64-bit game didn't start.", F_BODY, 18, vx, vy, col::bad);
-            std::wstring d = noRoom64 ? L"Windows didn't give it the memory it needs. The 32-bit game "
-                                        L"should work here."
-                                      : A.start64Error;
-            TextWrap(d, F_BODY, 14, vx, vy + 26, 330, col::dim, 1.4f);
+    std::wstring h1 = L"GET READY TO ";
+    std::wstring h2 = L"RACE";
+    float hs = FitSize(h1 + h2, F_DISPLAY, 62, 650);
+    float w1 = Text(h1, F_DISPLAY, hs, x, y + 32, col::fg);
+    Text(h2, F_DISPLAY, hs, x + w1, y + 32, col::boost);
+    float py = y + 106;
+
+    // One banner, the most pressing, only while something needs saying.
+    const float bannerW = 648;
+    auto safeSettings = [] {
+        Settings_Set("graphics.msaa", "0");
+        Settings_Set("graphics.internal_scale", "1");
+        Settings_Set("graphics.enhanced_assets", "0");
+        Toast(L"Safe settings on: anti-aliasing off, render resolution 1x, enhanced files off. Change them in Graphics.");
+    };
+    if (longPath) {
+        py += HomeBanner(x, py, bannerW, col::warn, L"Move this folder somewhere shorter.",
+                         L"Nice Crash is in a folder with a very long path, and Windows can't open all of its files there. Close "
+                         L"it and move the whole folder somewhere short, such as C:\\Games\\NiceCrash.",
+                         0, 0, nullptr);
+    } else if (gameGone) {
+        py += HomeBanner(x, py, bannerW, col::bad, L"NiceCrashGame.exe is missing.",
+                         update::Managed() ? L"It isn't in the build folder. Repair Nice Crash in your game launcher."
+                                           : L"It isn't in the build folder. An antivirus program may have taken it: put it back "
+                                             L"there, or get Nice Crash again. Your saves and settings stay.",
+                         TextWidth(L"Windows Security", F_BODY_SEMI, 15) + 24, 2,
+                         [](float rx, float ly, float) { MissingGameLinks(rx, ly, RIGHT); });
+    } else if (fail64) {
+        py += HomeBanner(x, py, bannerW, col::bad,
+                         noRoom64 ? L"The 64-bit game couldn't start on this PC." : L"The 64-bit game didn't start.",
+                         noRoom64 ? L"Windows didn't give it the memory it needs. The 32-bit game should work here." : A.start64Error,
+                         TextWidth(L"Use 32-bit", F_BODY_SEMI, 13.5f) + 24, noRoom64 && lastRun.logged ? 2 : 1,
+                         [&](float rx, float ly, float step) {
+            if (Link(L"Use 32-bit", rx, ly, 13.5f, col::gold, true, nullptr, RIGHT)) {
+                Settings_Set("launcher.game_bits", "32");
+                A.start64Error.clear();
+                A.lastFailed = false;
+                A.runsLoaded = true;
+                Toast(L"PLAY starts the 32-bit game again. You can change it in Builds.");
+            }
+            if (noRoom64 && lastRun.logged && Link(L"View log", rx, ly + step, 13.5f, col::tilt, true, nullptr, RIGHT))
+                Reveal(tasks::LogPath());
         });
-        float vy = ry + 18;
-        if (Link(L"Use 32-bit", 734, vy, 15, col::tilt, true, nullptr, RIGHT)) {
-            Settings_Set("launcher.game_bits", "32");
-            A.start64Error.clear();
-            A.lastFailed = false;
-            A.runsLoaded = true;
-            Toast(L"PLAY starts the 32-bit game again. You can change it in Builds.");
-        }
-        if (noRoom64 && lastRun.logged && Link(L"View log", 734, vy + 26, 15, col::tilt, true, nullptr, RIGHT)) Reveal(tasks::LogPath());
-        ry += 100;
-    }
-    if (crashed) {
+    } else if (crashed) {
         // Safe settings after a crash: the heaviest graphics options off (anti-aliasing, high render resolution,
         // enhanced files). Offered only while one of them is on.
-        bool risky = Settings_GetInt("graphics.msaa") > 1 || std::string(Settings_Get("graphics.internal_scale")) != "1" ||
-                     Settings_GetInt("graphics.enhanced_assets") != 0;
+        const bool risky = Settings_GetInt("graphics.msaa") > 1 || std::string(Settings_Get("graphics.internal_scale")) != "1" ||
+                           Settings_GetInt("graphics.enhanced_assets") != 0;
         const bool was64 = lastRun.bits == 64 && tasks::Use64();
-        std::wstring d = tasks::DescribeExit(lastRun.code) + L" \u00B7 " + ui::W(lastRun.when);
-        if (!lastRun.logged) d = L"Turn on error logs to keep details next time.";
-        // Wrapped beside the links (a long reason ran under them), the row as tall as it needs.
-        const float dh = TextWrap(d, F_BODY, 14, 0, 0, 300, col::dim, 1.35f, false);
-        const float crashH = std::max(risky && was64 ? 126.f : risky || was64 ? 100.f : rowH, 18 + 26 + dh + 14);
-        HomeRow(ry, crashH, col::bad, L"Last run", [&](float vx, float vy) {
-            Text(L"Last run stopped unexpectedly.", F_BODY, 18, vx, vy, col::bad);
-            TextWrap(d, F_BODY, 14, vx, vy + 26, 300, col::dim, 1.35f);
-        });
-        float vy = ry + 18;
-        if (lastRun.logged) {
-            if (Link(L"View log", 734, vy, 15, col::tilt, true, nullptr, RIGHT)) Reveal(tasks::LogPath());
-            if (Link(L"Copy report", 734, vy + 26, 15, col::tilt, true, nullptr, RIGHT) &&
-                tasks::CopyToClipboard(A.hwnd, tasks::BugReport()))
-                Toast(L"Report copied. Paste it wherever you send it.");
-        } else {
-            if (Link(L"Turn on", 734, vy, 15, col::tilt, true, nullptr, RIGHT)) {
-                Settings_Set("launcher.error_log", "1");
-                Toast(L"Error logs are on. The next run keeps its details.");
-            }
-        }
-        if (risky && Link(L"Use safe settings", 734, vy + 52, 15, col::tilt, true, nullptr, RIGHT)) {
-            Settings_Set("graphics.msaa", "0");
-            Settings_Set("graphics.internal_scale", "1");
-            Settings_Set("graphics.enhanced_assets", "0");
-            Toast(L"Safe settings on: anti-aliasing off, render resolution 1x, enhanced files off. Change them in Graphics.");
-        }
-        if (was64 && Link(L"Use 32-bit", 734, vy + (risky ? 78 : 52), 15, col::tilt, true, nullptr, RIGHT)) {
-            Settings_Set("launcher.game_bits", "32");
-            Toast(L"PLAY starts the 32-bit game again. You can change it in Builds.");
-        }
-        ry += crashH;
-    }
-    // Your game.
-    HomeRow(ry, rowH, !s.haveDump || !s.dump.verified ? (s.haveDump ? col::bad : col::warn) : col::gold, L"Your game",
-            [&](float vx, float vy) {
-                std::wstring v1, v2;
-                Color c2 = col::dim;
-                if (!s.haveDump) {
-                    v1 = L"No disc selected yet";
-                    v2 = L"Choose the folder you extracted your Wii disc to.";
-                    float w = Text(v1, F_BODY, 18, vx, vy, col::fg);
-                    Badge(L"Not found", vx + w + 10, vy + 1, col::warn, false);
-                } else if (!s.dump.found) {
-                    float w = Text(L"Wii disc", F_BODY, 18, vx, vy, col::fg);
-                    Badge(L"Not found", vx + w + 10, vy + 1, col::bad, false);
-                    v2 = ui::W(s.dump.why);
-                    c2 = col::bad;
-                } else if (!s.dump.verified) {
-                    float w = Text(s.dump.gameId.empty() ? L"Wii disc" : L"Wii disc (" + ui::W(s.dump.gameId) + L")", F_BODY, 18, vx, vy, col::fg);
-                    Badge(L"Unknown build", vx + w + 10, vy + 1, col::bad, false);
-                    v2 = L"This isn't a retail Excite Truck disc (USA, Europe or Japan).";
-                    c2 = col::bad;
-                } else {
-                    std::string rid = s.dump.gameId.empty() ? std::string("REXE01") : s.dump.gameId;
-                    float w = Text(L"Wii disc, " + ui::W(RegionName(rid)) + L" (" + ui::W(rid) + L")", F_BODY, 18, vx, vy, col::fg);
-                    if (s.imported) Badge(L"Verified", vx + w + 10, vy + 1, col::ok, true);
-                    else Badge(L"Not checked", vx + w + 10, vy + 1, col::warn, false);
+        std::wstring d = lastRun.logged ? tasks::DescribeExit(lastRun.code) + L" \u00B7 " + ui::W(lastRun.when)
+                                        : L"Turn on error logs to keep details next time.";
+        const int n = (lastRun.logged ? 2 : 1) + (risky ? 1 : 0) + (was64 ? 1 : 0);
+        py += HomeBanner(x, py, bannerW, col::bad, L"Last run stopped unexpectedly.", d,
+                         TextWidth(L"Use safe settings", F_BODY_SEMI, 13.5f) + 24, n, [&](float rx, float ly, float step) {
+            if (lastRun.logged) {
+                if (Link(L"View log", rx, ly, 13.5f, col::tilt, true, nullptr, RIGHT)) Reveal(tasks::LogPath());
+                ly += step;
+                if (Link(L"Copy report", rx, ly, 13.5f, col::tilt, true, nullptr, RIGHT) &&
+                    tasks::CopyToClipboard(A.hwnd, tasks::BugReport()))
+                    Toast(L"Report copied. Paste it wherever you send it.");
+                ly += step;
+            } else {
+                if (Link(L"Turn on", rx, ly, 13.5f, col::tilt, true, nullptr, RIGHT)) {
+                    Settings_Set("launcher.error_log", "1");
+                    Toast(L"Error logs are on. The next run keeps its details.");
                 }
-                if (s.dump.found && s.dump.verified) {
-                    std::wstring p = Ellipsize(ui::W(s.dump.path), F_BODY, 14, 240);
-                    float w = Text(p + L"  \u00B7  ", F_BODY, 14, vx, vy + 26, col::dim);
-                    Text(L"main.dol " + ui::W(tasks::ShortHash(s.dump.sha1)), F_MONO, 12.5f, vx + w, vy + 27, col::dim);
-                } else if (!v2.empty()) {
-                    float sz = FitSize(v2, F_BODY, 14, 330);
-                    Text(v2, F_BODY, sz, vx, vy + 26, c2);
-                }
-            });
-    if (Link(s.haveDump ? L"Change" : L"Select", 734, ry + 18, 15, col::tilt, true, nullptr, RIGHT)) Go(DISC);
-    ry += rowH;
-    // Your build.
-    const bool gone = GameFileGone();
-    const float buildH = gone ? std::max(rowH, 100.f) : rowH;
-    HomeRow(ry, buildH, s.built ? col::gold : col::warn, L"Your build", [&](float vx, float vy) {
-        if (s.built) {
-            Text(L"Nice Crash " NICECRASH_VERSION, F_BODY, 18, vx, vy, col::fg);
-            float w = 0;
-            if (!s.decompRef.empty()) {
-                w = Text(L"decomp ", F_BODY, 14, vx, vy + 26, col::dim);
-                w += Text(ui::W(s.decompRef), F_MONO, 12.5f, vx + w, vy + 27, col::dim);
-                w += Text(L"  \u00B7  ", F_BODY, 14, vx + w, vy + 26, col::dim);
+                ly += step;
             }
-            Text(L"built " + ui::W(s.builtWhen), F_BODY, 14, vx + w, vy + 26, col::dim);
-        } else {
-            float w = Text(L"Nice Crash", F_BODY, 18, vx, vy, col::fg);
-            Badge(L"Missing", vx + w + 10, vy + 1, col::warn, false);
-            if (gone)
-                TextWrap(update::Managed() ? L"NiceCrashGame.exe isn't in the build folder. Repair Nice Crash in your game launcher."
-                                           : L"NiceCrashGame.exe isn't in the build folder. An antivirus program may have taken it: "
-                                             L"put it back there, or get Nice Crash again.",
-                         F_BODY, 14, vx, vy + 26, 290, col::warn, 1.35f);
-            else Text(L"Not built yet. It takes about two minutes.", F_BODY, 14, vx, vy + 26, col::warn);
-        }
-    });
-    if (gone) MissingGameLinks(734, ry + 18 + (update::Managed() ? 0 : 26), RIGHT);
-    if (!(gone && update::Managed()) &&  // a game launcher's install: repaired there (the row says so)
-        Link(s.prebuilt ? L"Check again" : s.built ? L"Rebuild" : GameFileGone() ? L"Get it again" : L"Build", 734, ry + 18, 15,
-             col::tilt, true, nullptr, RIGHT)) {
-        if (GameFileGone()) GetAgain();
-        else if (s.dump.verified) StartChecklist(s.built);
-        else Go(DISC);
-    }
-    ry += buildH;
-    // Newest version, or the intro video while "Enhance my game" runs in the background.
-    tasks::Checklist ec = tasks::Snapshot();
-    if (ec.kind == 1 && ec.running && ec.steps.size() > 2) {
-        HomeRow(ry, rowH, col::gold, ec.title.find(L"menus") != std::wstring::npos ? L"Menus and HUD" : L"Intro video",
-                [&](float vx, float vy) {
-            const tasks::Step& sc = ec.steps[2];
-            float w = Text(L"Enhancing in the background", F_BODY, 18, vx, vy, col::fg);
-            if (ec.paused) Badge(L"Paused while you play", vx + w + 10, vy + 1, col::warn, false);
-            std::wstring d = sc.state == tasks::ACTIVE && !sc.detail.empty() ? sc.detail : L"Getting ready…";
-            Text(Ellipsize(d, F_BODY, 14, 330), F_BODY, 14, vx, vy + 26, col::dim);
-        });
-        if (Link(L"Details", 734, ry + 18, 15, col::tilt, true, nullptr, RIGHT)) Go(FIRSTRUN);
-    } else {
-        update::Start();
-        const update::Result up = update::Get();
-        const update::Progress ip = update::InstallProgress();
-        const bool avail = up.state == update::AVAILABLE, stopped = ip.phase == update::STOPPED && !ip.text.empty();
-        HomeRow(ry, rowH, stopped ? col::warn : avail ? col::gold : col::dim, L"Newest version", [&](float vx, float vy) {
-            auto two = [&](const std::wstring& a, const std::wstring& b) {
-                Text(a, F_BODY, 18, vx, vy, col::fg);
-                Text(b, F_BODY, FitSize(b, F_BODY, 14, 400), vx, vy + 26, col::dim);
-            };
-            if (ip.Busy() || ip.phase == update::HANDED_OVER) {
-                two(L"Updating to " + ip.tag, ip.text);
-                if (ip.part >= 0) Meter(vx + 230, vy + 33, 170, 6, ip.part);
-                return;
+            if (risky) {
+                if (Link(L"Use safe settings", rx, ly, 13.5f, col::gold, true, nullptr, RIGHT)) safeSettings();
+                ly += step;
             }
-            switch (up.state) {
-            case update::AVAILABLE: {
-                float w = Text(L"Nice Crash " + up.tag, F_BODY, 18, vx, vy, col::fg);
-                Badge(stopped ? L"Not updated" : L"New", vx + w + 10, vy + 1, stopped ? col::warn : col::gold, false);
-                if (stopped) TextWrap(ip.text, F_BODY, 13, vx, vy + 25, 400, col::dim, 1.3f);
-                else Text(L"A newer version is out. You have " + update::OurVersion() + L".", F_BODY, 14, vx, vy + 26, col::dim);
-                break;
-            }
-            case update::UP_TO_DATE: {
-                float w = Text(L"Nice Crash " + update::OurVersion(), F_BODY, 18, vx, vy, col::fg);
-                Badge(L"Up to date", vx + w + 10, vy + 1, col::ok, true);
-                Text(L"The newest release on GitHub is " + NoV(up.tag) + L".", F_BODY, 14, vx, vy + 26, col::dim);
-                break;
-            }
-            case update::CHECKING: two(L"Checking GitHub…", L"Looking for a newer release."); break;
-            case update::FAILED: two(L"Couldn't check", update::Describe(up.why)); break;
-            default:
-                if (update::Managed()) two(L"Updates", L"They come from the game launcher that started Nice Crash.");
-                else two(L"Update check is off", L"Turn it on in Settings > Builds.");
-                break;
+            if (was64 && Link(L"Use 32-bit", rx, ly, 13.5f, col::gold, true, nullptr, RIGHT)) {
+                Settings_Set("launcher.game_bits", "32");
+                Toast(L"PLAY starts the 32-bit game again. You can change it in Builds.");
             }
         });
-        if (ip.Busy()) {
-            if (!ip.Final() && Link(L"Cancel", 734, ry + 18, 15, ip.CancelReady() ? col::tilt : col::dim, true, nullptr, RIGHT) &&
-                ip.CancelReady())
+    } else if (badDisc) {
+        py += HomeBanner(x, py, bannerW, col::bad, s.dump.found ? L"This disc can't be used." : L"Your disc dump isn't there.",
+                         s.dump.found ? L"It doesn't match a retail Excite Truck disc (USA, Europe or Japan), so Nice Crash can't "
+                                        L"run it. Dump or extract it again."
+                                      : L"Nice Crash can't find it where it was. Choose your disc image or dump folder again.",
+                         0, 0, nullptr);
+    } else if (enhancing) {
+        const tasks::Step& sc = ec.steps[2];
+        std::wstring d = sc.state == tasks::ACTIVE && !sc.detail.empty() ? sc.detail : L"Getting ready\u2026";
+        const std::wstring t = ec.title.find(L"menus") != std::wstring::npos ? L"Menus and HUD: enhancing in the background"
+                                                                              : L"Intro video: enhancing in the background";
+        const float by = py;
+        py += HomeBanner(x, py, bannerW, col::gold, t, Ellipsize(d, F_BODY, 13, bannerW - 140),
+                         TextWidth(L"Details", F_BODY_SEMI, 14) + 24, 1, [](float rx, float ly, float) {
+            if (Link(L"Details", rx, ly, 14, col::gold, true, nullptr, RIGHT)) Go(FIRSTRUN);
+        });
+        if (ec.paused)
+            Badge(L"Paused while you play", x + 16 + TextWidth(t, F_BODY_SEMI, 14.5f) + 10, by + 12, col::warn, false);
+    } else if (updating) {
+        py += HomeBanner(x, py, bannerW, col::gold, L"Updating to " + ip.tag, ip.text, 190, 2,
+                         [&](float rx, float ly, float step) {
+            if (ip.Busy() && !ip.Final() &&
+                Link(L"Cancel", rx, ly, 14, ip.CancelReady() ? col::tilt : col::dim, true, nullptr, RIGHT) && ip.CancelReady())
                 update::CancelInstall();
-        } else if (avail) {
-            if (update::CanInstall(up)) {
-                if (Link(stopped ? L"Try again" : L"Update", 734, ry + 18, 15, col::tilt, true, nullptr, RIGHT)) update::Install(up);
-                if (!stopped && Link(L"What's new", 734, ry + 44, 15, col::tilt, true, nullptr, RIGHT)) OpenReleasePage(up);
-            } else if (Link(L"Get it", 734, ry + 18, 15, col::tilt, true, nullptr, RIGHT)) {
-                OpenReleasePage(up);
+            if (ip.part >= 0) Meter(rx - 170, ly + step + 6, 170, 6, ip.part);
+        });
+    } else if (avail) {
+        const bool can = update::CanInstall(up);
+        py += HomeBanner(x, py, bannerW, stopped ? col::warn : col::gold,
+                         stopped ? L"Not updated to Nice Crash " + up.tag : L"Update ready: Nice Crash " + up.tag,
+                         stopped ? ip.text : L"A newer version is out. You have " + update::OurVersion() + L".",
+                         TextWidth(L"Update now", F_BODY_SEMI, 14) + 24, can && !stopped ? 2 : 1,
+                         [&](float rx, float ly, float step) {
+            if (!can) {
+                if (Link(L"Get it", rx, ly, 14, col::gold, true, nullptr, RIGHT)) OpenReleasePage(up);
+            } else if (stopped) {
+                if (Link(L"Try again", rx, ly, 14, col::gold, true, nullptr, RIGHT)) update::Install(up);
+            } else {
+                if (Link(L"Update now", rx, ly, 14, col::gold, true, nullptr, RIGHT)) update::Install(up);
+                if (Link(L"What's new", rx, ly + step, 14, col::tilt, true, nullptr, RIGHT)) OpenReleasePage(up);
             }
-        } else if (up.state == update::FAILED) {
-            if (Link(L"Check now", 734, ry + 18, 15, col::tilt, true, nullptr, RIGHT)) update::CheckNow();
-        } else if (Link(L"Builds", 734, ry + 18, 15, col::tilt, true, nullptr, RIGHT)) {
-            GoPage(P_BUILDS);
-        }
-        // Say so once per launcher start.
-        static bool toldNew;
-        if (avail && !toldNew) {
-            toldNew = true;
-            Toast(L"Nice Crash " + up.tag + (update::CanInstall(up) ? L" is out. \"Update\" downloads and installs it."
-                                                                     : OwnPicker() ? L" is out. \"Get it\" shows its address."
-                                                                   : L" is out. \"Get it\" opens its page on GitHub."));
-        }
+        });
+    }
+
+    // Say so once per launcher start.
+    static bool toldNew;
+    if (avail && !toldNew) {
+        toldNew = true;
+        Toast(L"Nice Crash " + up.tag + (update::CanInstall(up) ? L" is out. \"Update now\" downloads and installs it."
+                                                                 : OwnPicker() ? L" is out. \"Get it\" shows its address."
+                                                                               : L" is out. \"Get it\" opens its page on GitHub."));
     }
     // Finished in the background: say so once.
     static bool wasRunning;
@@ -847,34 +775,71 @@ void HomeScreen() {
         Toast(L"Your enhanced intro video is ready. It plays from the next game start.");
     wasRunning = ec.kind == 1 && ec.running;
 
-    // Bottom bar.
-    float by = 720 - 46 - 74;
-    float lx = 84, lw;
-    if (NavLink(L"Settings", "gear", lx, by + 26, &lw)) GoPage(P_DISPLAY);
-    lx += lw + 24;
-    if (NavLink(L"Change buttons", "pad", lx, by + 26, &lw)) GoButtons();
-    lx += lw + 24;
-    if (NavLink(L"Logs", "logs", lx, by + 26, &lw)) GoPage(P_LOGS);
-    lx += lw + 24;
-    if (NavLink(L"About", "about", lx, by + 26, &lw)) GoPage(P_ABOUT);
-
+    // The big button.
     const wchar_t* label = act == ACT_PLAY ? L"PLAY" : act == ACT_SELECT_DISC ? L"SELECT YOUR DISC"
-                         : act == ACT_BUILD ? (GameFileGone() ? L"GET IT AGAIN" : L"BUILD NICE CRASH") : L"GET READY";
-    float pw = act == ACT_PLAY ? 300 : 400;
-    float px = 1280 - 84 - pw;
-    {
-        float kx = px - 28 - 150;
-        float kw;
-        Key(L"A", kx, by + 26, &kw);
-        float tx = kx + kw + 6;
-        tx += Text(L"/", F_BODY_SEMI, 12, tx, by + 29, col::dim) + 6;
-        Key(L"ENTER", tx, by + 26, &kw);
-        Text(act == ACT_PLAY ? L"play" : L"continue", F_BODY_SEMI, 12, tx + kw + 6, by + 29, col::dim);
-    }
+                         : act == ACT_BUILD ? (gameGone ? L"GET IT AGAIN" : L"BUILD NICE CRASH") : L"GET READY";
     bool running = tasks::GameRunning();
     int playIdx = g.focusCount;
-    if (PlayButton(running ? L"RUNNING" : label, px, by, pw, 74, act == ACT_PLAY, false) && !running) DoPlayAction();
+    if (PlayButton(running ? L"RUNNING" : label, x + 8, py + 6, 480, 82, act == ACT_PLAY, false) && !running) DoPlayAction();
     DefaultFocus(playIdx);
+    {
+        float kw;
+        Key(g_padLast ? L"START" : L"ENTER", x + 516, py + 36, &kw);
+        Text(act == ACT_PLAY ? L"to play" : L"to continue", F_BODY_SEMI, 13, x + 516 + kw + 8, py + 38, col::dim);
+    }
+
+    // 2x2 grid: where to go, each with its state.
+    float ty = py + 114, tw = 312, th = 84, gap = 22;
+    const std::string rid = s.dump.gameId.empty() ? std::string("REXE01") : s.dump.gameId;
+    std::wstring discSub = !s.haveDump        ? L"No disc chosen yet  \u00B7  Pick an image or folder"
+                         : !s.dump.found      ? L"Not found  \u00B7  Choose it again"
+                         : !s.dump.verified   ? L"Not a retail disc  \u00B7  Choose another"
+                         : !s.imported        ? ui::W(RegionName(rid)) + L"  \u00B7  Not checked yet"
+                                              : L"Verified  \u00B7  " + ui::W(RegionName(rid)) + L" (" + ui::W(rid) + L")";
+    auto asp = ui::W(Settings_Get("display.aspect"));
+    int pIdx = preset::Current();
+    const wchar_t* pName = pIdx == 0 ? L"Low" : pIdx == 1 ? L"Balanced" : pIdx == 2 ? L"Medium" : pIdx == 3 ? L"High" : L"Custom";
+    std::wstring dispSub = asp + L"  \u00B7  " + pName + L"  \u00B7  Volume " + std::to_wstring(Settings_GetInt("audio.master")) + L"%";
+    std::wstring upWord = up.state == update::AVAILABLE    ? L"Update out"
+                        : up.state == update::UP_TO_DATE   ? L"Up to date"
+                        : up.state == update::CHECKING     ? L"Checking\u2026"
+                        : up.state == update::FAILED       ? L"Couldn't check"
+                        : update::Managed()                ? L"Updates by your game launcher"
+                                                           : L"Update check off";
+    std::wstring buildSub = gameGone   ? L"Game file missing  \u00B7  See above"
+                          : s.built    ? std::wstring(L"Nice Crash " NICECRASH_VERSION L"  \u00B7  ") + upWord
+                          : s.prebuilt ? L"Missing  \u00B7  Check again"
+                                       : L"Not built yet  \u00B7  About two minutes";
+
+    int tile0 = g.focusCount;
+    if (ArcadeTile(x, ty, tw, th, "gear", L"Settings", dispSub, col::gold)) GoPage(P_DISPLAY);
+    if (ArcadeTile(x + tw + gap, ty, tw, th, "pad", L"Change buttons", L"Keyboard, pad and wheel", col::tilt)) GoButtons();
+    if (ArcadeTile(x, ty + th + 16, tw, th, "disc", L"Game files", discSub, s.dump.verified ? col::ok : col::warn)) {
+        if (!s.haveDump || !s.dump.found || !s.dump.verified) Go(DISC);
+        else GoPage(P_FILES);
+    }
+    if (ArcadeTile(x + tw + gap, ty + th + 16, tw, th, "builds", L"Builds", buildSub, s.built ? col::ok : col::boost))
+        GoPage(P_BUILDS);
+
+    // Bottom links.
+    float by = 648, lx = x, lw;
+    int nav0 = g.focusCount;
+    if (NavLink(L"Button guide", "pad", lx, by, &lw)) OpenGuide();
+    lx += lw + 28;
+    if (NavLink(L"Logs", "logs", lx, by, &lw)) GoPage(P_LOGS);
+    lx += lw + 28;
+    if (NavLink(L"About", "about", lx, by, &lw)) GoPage(P_ABOUT);
+
+    // Left / Right: across the grid's columns and along the bottom links (Up / Down go through everything in order).
+    if ((g.in.left || g.in.right) && !g.consumed) {
+        if (g.focus >= tile0 && g.focus < tile0 + 4) {
+            g.focus = tile0 + ((g.focus - tile0) ^ 1);
+            g.consumed = true;
+        } else if (g.focus >= nav0 && g.focus < nav0 + 3) {
+            g.focus = nav0 + (g.focus - nav0 + (g.in.right ? 1 : 2)) % 3;
+            g.consumed = true;
+        }
+    }
     if (g.in.start && !g.consumed && !running) { g.consumed = true; DoPlayAction(); }
     if (g.in.settings && !g.consumed) { g.consumed = true; GoPage(P_DISPLAY); }
 }
@@ -3191,11 +3156,11 @@ std::vector<RECT> MovingAreas() {
     std::vector<RECT> r;
     float x0, y0, x1, y1;
     if (truckrun::Bounds(g_runL, g_runSx, &x0, &y0, &x1, &y1)) r.push_back(CanvasToWindow(x0, y0, x1, y1));
-    // The star ring turns 9 degrees a second: repainting it 10 times a second looks the same as 30 and costs a third.
+    // The star ring turns 11 degrees a second: repainting it 10 times a second looks the same as 30 and costs a third.
     static int tick = 0;
     if (tick++ % 3 == 0) {
-        const float heroCx = 1280 - 56 - 220;
-        r.push_back(CanvasToWindow(heroCx - 182, 56, heroCx + 182, 58 + 362));
+        const float heroCx = 1280 - 60 - 225;
+        r.push_back(CanvasToWindow(heroCx - 190, 62, heroCx + 190, 64 + 378));
     }
     return r;
 }
