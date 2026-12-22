@@ -7,6 +7,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <GL/gl.h>
+#include "glq.h"  // after gl.h: the calls go through the GL thread's wrappers
 
 #include <algorithm>
 #include <cmath>

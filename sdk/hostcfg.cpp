@@ -4,6 +4,9 @@
 #include <cstring>
 #include "settings.h"
 
+// sdk/glq.cpp asks before the first GL call: GL calls on a thread of their own.
+bool sdk_draw_thread_setting() { return Settings_GetInt("graphics.draw_thread") != 0; }
+
 static HostCfg Load() {
     HostCfg c{};
     const char* m = Settings_Get("display.window_mode");

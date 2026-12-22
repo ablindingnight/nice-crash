@@ -1,5 +1,5 @@
 // Waiting for the GPU before the CPU touches memory it may still use (sdk/gxrender.cpp readbacks, sdk/gxtev.cpp rings).
-// Call on the thread that owns the GL context: glFinish drains that context.
+// Include after glq.h: with the GL thread on, glFinish must run on that thread, which owns the context.
 #pragma once
 #include <cstdio>
 
