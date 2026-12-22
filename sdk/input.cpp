@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <vector>
 #include "kiosk.h"
 #include "sdk.h"
 #include "hostcfg.h"
@@ -1516,6 +1517,66 @@ static void FpTrapCheck() {
     if (want >= 0 && (int)sdk_vi_retrace_count() >= want) port_fptrap_rearm();
 }
 
+// A player's races, frame by frame, for tests that drive like a person (tools/tests/racerec.md).
+// NICECRASH_INPUT_RECORD=<file>: remote 1 as the game reads it (buttons and tilt), from the first frame of each race
+// (port_driving) to its end; one "race" line, then one line per frame. NICECRASH_INPUT_REPLAY=<file>: the same frames
+// replace remote 1 in the same order (race 1 of the file in this run's first race, and so on), counted in the game's
+// own reads, so a slower load or a hitch doesn't shift them. The menus around the races are not recorded.
+struct RecFrame {
+    u32 hold;
+    f32 x, y, z;
+};
+static void RecordOrReplay(KStatus* k) {
+    static const char* recPath = getenv("NICECRASH_INPUT_RECORD");
+    static const char* playPath = getenv("NICECRASH_INPUT_REPLAY");
+    if (!recPath && !playPath) return;
+    static FILE* rec;
+    static std::vector<std::vector<RecFrame>> races;
+    static bool loaded, wasDriving;
+    static int race = -1;
+    static size_t frame;
+    static u32 prevHold;
+    if (playPath && !loaded) {
+        loaded = true;
+        if (FILE* f = fopen(playPath, "r")) {
+            char line[128];
+            while (fgets(line, sizeof line, f)) {
+                RecFrame r;
+                if (!strncmp(line, "race", 4)) races.emplace_back();
+                else if (!races.empty() && sscanf(line, "%x %f %f %f", &r.hold, &r.x, &r.y, &r.z) == 4) races.back().push_back(r);
+            }
+            fclose(f);
+            fprintf(stderr, "[replay] %zu race(s) from %s\n", races.size(), playPath);
+        } else fprintf(stderr, "[replay] can't read %s\n", playPath);
+    }
+    const bool driving = Driving();
+    if (driving && !wasDriving) {
+        race++;
+        frame = 0;
+        if (recPath) {
+            if (!rec) rec = fopen(recPath, "w");
+            if (rec) fprintf(rec, "race %d at retrace %u\n", race + 1, sdk_vi_retrace_count());
+        }
+    }
+    wasDriving = driving;
+    if (!driving) return;
+    if (rec) {
+        fprintf(rec, "%x %.4f %.4f %.4f\n", k->hold, k->accX, k->accY, k->accZ);
+        if ((frame & 63) == 0) fflush(rec);
+    }
+    if (race >= 0 && race < (int)races.size() && frame < races[race].size()) {
+        const RecFrame& r = races[race][frame];
+        k->hold = r.hold;
+        k->trig = r.hold & ~prevHold;
+        k->release = prevHold & ~r.hold;
+        k->accX = r.x;
+        k->accY = r.y;
+        k->accZ = r.z;
+        prevHold = r.hold;
+    }
+    frame++;
+}
+
 s32 KPADRead(s32 chan, void* buf, u32 n) {
     if (chan == 0) FpTrapCheck();
     if (chan < 0 || chan > 3 || !buf || !n) return 0;
@@ -1666,6 +1727,7 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
     k->posX = px;
     k->posY = py;
     k->dpdValid = pointing ? 1 : 0;
+    if (chan == 0) RecordOrReplay(k);
     return 1;
 }
 
