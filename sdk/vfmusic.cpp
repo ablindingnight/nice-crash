@@ -263,6 +263,14 @@ s32 VFDetachDrive(char) { return 0; }
 
 s32 VFFindFirst(const char* pattern, s32, void* fdp) {
     FindData* fd = (FindData*)fdp;
+    // A listing left unfinished with this FindData: closed now. Anything else in h (the game's memory, never ours) is
+    // left alone.
+    auto prev = fd->h ? g_findDir.find(fd->h) : g_findDir.end();
+    if (prev != g_findDir.end()) {
+        FindClose(prev->first);
+        g_findDir.erase(prev);
+    }
+    fd->h = nullptr;
     std::string pat = pattern ? pattern : "";
     size_t star = pat.rfind("/*");
     std::string dir = star == std::string::npos ? pat : pat.substr(0, star);
@@ -296,8 +304,10 @@ s32 VFFindNext(void* fdp) {
         while (more && !Wanted(w)) more = FindNextFileW(fd->h, &w) != 0;
     }
     if (!more) {
-        if (fd->h) FindClose(fd->h);
-        if (dir != g_findDir.end()) g_findDir.erase(dir);
+        if (dir != g_findDir.end()) {  // only a handle of ours
+            FindClose(fd->h);
+            g_findDir.erase(dir);
+        }
         fd->h = nullptr;
         return -1;
     }
