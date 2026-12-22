@@ -22,6 +22,9 @@ struct FontPick {
 static FontPick s_fonts[F_COUNT];
 static std::map<long long, std::unique_ptr<Gdiplus::Font>> s_cache;
 static std::vector<GraphicsState> s_states;
+// Each Push's clip, if it was a PushClip (canvas coordinates: no clip is pushed under a transform while widgets
+// test the mouse): what is clipped away can't be hovered or clicked (Settings rows scrolled under the footer).
+static std::vector<std::pair<bool, RectF>> s_clips;
 static float s_pressX = -1, s_pressY = -1;
 static int s_drag = -1;  // focus index of the slider being dragged
 
@@ -336,6 +339,7 @@ void BeginFrame(Graphics* gr, int w, int h, float t, const Input& in) {
     gr->TranslateTransform(g.ox, g.oy);
     gr->ScaleTransform(g.scale, g.scale);
     s_states.clear();
+    s_clips.clear();
 }
 
 void EndFrame() {
@@ -418,6 +422,7 @@ void Star(float cx, float cy, float r, const Color& c) {
 
 void PushSkew(float cx, float cy, float deg) {
     s_states.push_back(g.g->Save());
+    s_clips.push_back({false, RectF()});
     float k = tanf(deg * kPi / 180);
     Matrix m(1, 0, k, 1, -k * cy, 0);  // x' = x + k*(y - cy)
     g.g->MultiplyTransform(&m);
@@ -425,12 +430,14 @@ void PushSkew(float cx, float cy, float deg) {
 }
 void PushClip(float x, float y, float w, float h) {
     s_states.push_back(g.g->Save());
+    s_clips.push_back({true, RectF(x, y, w, h)});
     g.g->IntersectClip(RectF(x, y, w, h));
 }
 void Pop() {
     if (s_states.empty()) return;
     g.g->Restore(s_states.back());
     s_states.pop_back();
+    if (!s_clips.empty()) s_clips.pop_back();
 }
 
 GraphicsPath* SvgPath(const char* d) {
@@ -562,6 +569,10 @@ void Icon(const char* name, float x, float y, float size, const Color& c, float 
 // ---------------------------------------------------------------- widgets
 
 bool Hover(float x, float y, float w, float h) {
+    for (const auto& c : s_clips)
+        if (c.first && (g.mx < c.second.X || g.mx >= c.second.X + c.second.Width || g.my < c.second.Y ||
+                        g.my >= c.second.Y + c.second.Height))
+            return false;
     return g.mx >= x && g.mx < x + w && g.my >= y && g.my < y + h;
 }
 
