@@ -46,3 +46,13 @@
         DrawFormattedText(t->scale, t->color, t->just, x, y, box ? box->w - 34.0f : 400.0f, "%s", msg);
         DrawLayoutTextF(gChallengeListLayout, "popup_title_elem", "%s", title);
 >>>
+@@@ aicar.cpp | (same): every other reader of gAiDrivers tests for an empty slot; a thrown car without an AI driver (a parked car, an arena's or a null driver) would be read through null
+<<<
+    AIDriver* driver = gAiDrivers[car];
+    if (driver->connected) {
+        ReactToAICarThrown(driver);
+===
+    AIDriver* driver = gAiDrivers[car];
+    if (driver && driver->connected) {
+        ReactToAICarThrown(driver);
+>>>
