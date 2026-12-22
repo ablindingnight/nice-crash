@@ -304,7 +304,8 @@ def main():
                 for f in fs:
                     p = os.path.join(r, f)
                     z.write(p, os.path.relpath(p, OUT))
-        check_update_rules(zp)
+        if a.prebuilt:  # only a ready-made game is an update the launcher installs (a source package has no game)
+            check_update_rules(zp)
         log('zip                %s, %.0f MB' % (zp, os.path.getsize(zp) / 1048576))
 
 
