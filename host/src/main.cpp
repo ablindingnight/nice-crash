@@ -21,6 +21,8 @@
 #include <string>
 #include "launcher/launcher.h"
 #include "launcher/tasks.h"
+#include "launcher/uisound.h"
+#include <algorithm>
 
 int ViewerMain(int argc, char** argv);
 
@@ -58,6 +60,28 @@ int main(int argc, char** argv) {
                m.exists, m.isDefault, m.songs, m.exciteTruck ? " (EXCITE TRUCK)" : "", m.tooMany ? " (more than 100)" : "",
                m.notMp3, m.lowRate, m.notReally);
         for (auto& e : m.examples) printf("  won't play: %s\n", e.c_str());
+        return 0;
+    }
+    if (argc >= 3 && std::string(argv[1]) == "--ui-cues") {  // the launcher's sound cues as .wav files (tests)
+        AttachParentConsole();
+        for (int c = 0; c < uisound::COUNT; c++) {
+            size_t n;
+            const short* s = uisound::Samples((uisound::Cue)c, &n);
+            int peak = 0;
+            for (size_t i = 0; i < n * 2; i++) peak = std::max(peak, abs((int)s[i]));
+            std::string path = std::string(argv[2]) + "\\cue_" + uisound::Name((uisound::Cue)c) + ".wav";
+            FILE* f = fopen(path.c_str(), "wb");
+            if (!f) return 1;
+            const unsigned data = (unsigned)(n * 4), riff = 36 + data, fmt = 16, rate = 48000, bps = rate * 4;
+            const unsigned short pcm = 1, ch = 2, align = 4, bits = 16;
+            fwrite("RIFF", 1, 4, f), fwrite(&riff, 4, 1, f), fwrite("WAVEfmt ", 1, 8, f), fwrite(&fmt, 4, 1, f);
+            fwrite(&pcm, 2, 1, f), fwrite(&ch, 2, 1, f), fwrite(&rate, 4, 1, f), fwrite(&bps, 4, 1, f);
+            fwrite(&align, 2, 1, f), fwrite(&bits, 2, 1, f), fwrite("data", 1, 4, f), fwrite(&data, 4, 1, f);
+            fwrite(s, 2, n * 2, f);
+            fclose(f);
+            printf("%s: %.1f ms, peak %d at full volume (Test sound: 10000), first %d last %d\n", path.c_str(), n * 1000.0 / 48000,
+                   peak, s[0], s[n * 2 - 1]);
+        }
         return 0;
     }
     if (argc >= 2 && std::string(argv[1]) == "--start-test") {  // PLAY without the window (tests)

@@ -22,6 +22,7 @@
 #include <thread>
 #include "portconfig.h"
 #include "winraise.h"
+#include "uisound.h"
 #include "project.h"
 #include "dumpcheck.h"
 #include "settings.h"
@@ -112,6 +113,8 @@ const UINT WM_UPDATED = WM_APP + 9;  // the new version runs: leave
 double Now() { return (GetTickCount64() - A.t0) / 1000.0; }
 
 bool g_padLast = false;  // the last button came from the pad: hints show pad glyphs
+bool g_uiShot = false;   // --ui-shot: a picture, not a window (no sound; transitions drawn finished unless asked)
+void UiCue(uisound::Cue c);
 
 // Background animation (design 3.2 and display.background_animation): the Home truck run and the emblem's turning
 // star ring. "auto" follows Windows' "Show animations in Windows" (SPI_GETCLIENTAREAANIMATION).
@@ -292,6 +295,8 @@ void Play() {
     A.playError.clear();
     A.start64Error.clear();
     const bool b64 = tasks::Use64();
+    UiCue(uisound::LAUNCH);
+    uisound::Close(150);  // the cue finishes and the output is let go before the game opens its own
     if (!tasks::StartGame(err)) {
         A.playError = ui::W(err);
         if (b64) A.start64Error = A.playError;  // Home shows it, with "Use 32-bit"
@@ -1989,12 +1994,27 @@ float MusicAside(float x, float y, float w) {
     return y;
 }
 
+// Sound cues (launcher.ui_sounds): only when asked for; never while the game runs, in a picture or out of sight; muted
+// when the game would be (audio.mute_unfocused); at the game's master volume, on the output the game uses.
+void UiCue(uisound::Cue c) {
+    if (g_uiShot || !Settings_GetInt("launcher.ui_sounds") || A.gameRunning || tasks::GameRunning()) return;
+    if (!A.hwnd || !IsWindowVisible(A.hwnd) || IsIconic(A.hwnd)) return;
+    if (Settings_GetInt("audio.mute_unfocused") && GetForegroundWindow() != A.hwnd) return;
+    const int master = Settings_GetInt("audio.master");
+    if (master <= 0) return;
+    LoadModes();
+    const int play = AudioDev_GameChoice(M.audioDevs, Settings_Get("audio.device"), M.audioWine);
+    uisound::Play(c, play >= 0 ? M.audioDevs[play].id : WAVE_MAPPER, master / 100.f);
+}
+
 void PageAudio() {
     LoadModes();
     SliderRow(L"Master volume", "audio.master", 0, 100, 5, L"%", L"The final level of everything the game plays.");
     // Wii Remote speaker (audio.remote_speaker) isn't offered: the game doesn't play the remote's sounds at all yet
     // (sdk/ax.cpp: AXRmtGetSamples has none), so neither choice changed anything.
     ToggleRow(L"Mute in background", "audio.mute_unfocused", L"Silence the game while another window has focus.");
+    ToggleRow(L"Launcher sound cues", "launcher.ui_sounds",
+              L"Soft ticks as you move through this launcher, at the master volume. Silent while the game runs.");
     AudioDeviceRow();
     if (g_compact) {  // no side column: the music folder goes under the rows
         SubHead(L"Custom music");
@@ -3250,6 +3270,9 @@ void Render(HWND hw, bool full = true) {
         return;
     }
     inRender = true;
+    const Screen screen0 = A.screen;
+    const int page0 = A.page, focus0 = g.focus;
+    bool keyNav = false, keyLR = false, accepted = false, backed = false, clicked = false, consumed = false;
     if (BB.w != w || BB.h != h || A.resetFocus || A.pendingFocus || !g_nav.empty()) full = true;
     BB.Ensure(wdc, w, h);
     bool acted = false;  // this frame had a press or a click: what it changed may only show in the next one
@@ -3273,6 +3296,11 @@ void Render(HWND hw, bool full = true) {
         bool settling = SettleOrNav(in);
         acted |= in.up || in.dn || in.left || in.right || in.accept || in.back || in.start || in.settings || in.prevTab ||
                  in.nextTab || in.reset || in.pressed || in.released || in.rclick || in.wheel != 0;
+        keyNav |= in.up || in.dn || in.left || in.right;
+        keyLR |= in.left || in.right;
+        accepted |= in.accept || in.start;
+        backed |= in.back || in.rclick;
+        clicked |= in.released;
         Gdiplus::Graphics gr(BB.dc);
         if (settling && pass < 3) {
             Gdiplus::Region none;
@@ -3291,6 +3319,7 @@ void Render(HWND hw, bool full = true) {
         LARGE_INTEGER q0, q1, fq;
         QueryPerformanceCounter(&q0);
         Frame(&gr, w, h, in);
+        consumed |= g.consumed;
         QueryPerformanceCounter(&q1);
         QueryPerformanceFrequency(&fq);
         static double tSum = 0;
@@ -3322,6 +3351,17 @@ void Render(HWND hw, bool full = true) {
         }
     }
     ReleaseDC(hw, wdc);
+    // A sound cue for what this frame did (launcher.ui_sounds; UiCue decides whether it sounds at all). The mouse
+    // moving over things is no cue; its clicks are.
+    if (acted) {
+        int cue = -1;
+        if (A.screen != screen0) cue = A.screen == HOME ? uisound::BACK : uisound::CONFIRM;
+        else if (A.screen == SETTINGS && A.page != page0) cue = uisound::TAB;
+        else if (consumed && backed) cue = uisound::BACK;
+        else if (g.focus != focus0 && keyNav && g.focusVisible) cue = uisound::MOVE;
+        else if (consumed && (accepted || clicked || keyLR)) cue = uisound::CONFIRM;
+        if (cue >= 0) UiCue((uisound::Cue)cue);
+    }
     g_dirty = acted || A.pendingFocus || A.resetFocus;
     // Clear the one-frame events.
     Input keep;
@@ -3917,6 +3957,7 @@ std::wstring FontDir() {
 //   NiceCrash --ui-shot <home|disc|firstrun|firstrun:done|padguide[:ps|:xbox]|settings:<page>> <out.bmp> [width height]
 //   (padguide: NICECRASH_GUIDE_PSSHAPE=0|1 sets the pad's layout)
 int LauncherShot(const std::string& which, const std::string& out, int w, int h) {
+    g_uiShot = true;
     MakeDpiAware();
     A.t0 = GetTickCount64();
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
