@@ -127,6 +127,22 @@ bool AnimationOn() {
     return on != FALSE;
 }
 
+// Short transitions (the Settings tab, the row highlight, Home's tile ring): about a tenth of a second, eased, only
+// while animations are on; off, everything moves at once as before. --ui-shot draws them finished, or, with
+// NICECRASH_UISHOT_ANIM=<seconds>, every transition that far in (for pictures of one in motion).
+float g_shotAnim = -1;
+double g_slideUntil = 0;  // a transition runs until then: frames keep coming (ContinuousFull)
+unsigned g_frameNo = 0;   // Frame() calls: "drawn in the frame before this one" tells a move from a new screen
+bool SlidesOn() { return g_uiShot ? g_shotAnim >= 0 : AnimationOn(); }
+float Slide(double start, float dur) {  // 0..1, ease-out cubic
+    if (!SlidesOn()) return 1;
+    float t = g_uiShot ? g_shotAnim / dur : (float)((Now() - start) / dur);
+    t = std::max(0.f, std::min(1.f, t));
+    if (t < 1 && !g_uiShot) g_slideUntil = std::max(g_slideUntil, start + dur + 0.02);
+    const float u = 1 - t;
+    return 1 - u * u * u;
+}
+
 float g_runL = 0, g_runSx = 1;  // the hills mapping the truck was last drawn with
 float g_animClock = 0;      // seconds of animation shown (stands still while the animation is off or paused)
 double g_animLast = -1;
@@ -579,7 +595,7 @@ bool ArcadeTile(float x, float y, float w, float h, const char* icon, const std:
     FillRound(x, y, w, h, 6, hov ? col::panelHi : Alpha(col::panel, 0.92f));
     StrokeRound(x, y, w, h, 6, hov ? col::gold : Alpha(col::fg, 0.14f), hov ? 2.f : 1.f);
     FillRect(x, y + 10, 5, h - 20, accent);
-    if (foc) StrokeRound(x - 4, y - 4, w + 8, h + 8, 9, col::tilt, 2.5f);
+    if (foc && !SlidesOn()) StrokeRound(x - 4, y - 4, w + 8, h + 8, 9, col::tilt, 2.5f);  // else HomeScreen slides it
     Pop();
     Icon(icon, x + 22, y + 18, 22, accent, 2.f);
     Text(Up(title), F_DISPLAY, 20, x + 54, y + 14, col::fg, LEFT, 0.08f);
@@ -841,6 +857,28 @@ void HomeScreen() {
     }
     if (ArcadeTile(x + tw + gap, ty + th + 16, tw, th, "builds", L"Builds", buildSub, s.built ? col::ok : col::boost))
         GoPage(P_BUILDS);
+    // The focus ring slides from tile to tile (it appears in place when the focus comes from elsewhere).
+    if (SlidesOn()) {
+        static float rx = 0, ry = 0, fx = 0, fy = 0;
+        static double start = 0;
+        static int tile = -1;
+        static unsigned frame = 0;
+        const int t = g.focus - tile0;
+        if (t >= 0 && t < 4 && g.focusVisible) {
+            const float tx = x + (t & 1) * (tw + gap), tyy = ty + (t >> 1) * (th + 16);
+            if (tile < 0 || frame + 1 != g_frameNo) fx = rx = tx, fy = ry = tyy;
+            else if (tile != t) fx = rx, fy = ry, start = Now();
+            const float k = Slide(start, 0.10f);
+            rx = fx + (tx - fx) * k, ry = fy + (tyy - fy) * k;
+            tile = t;
+            PushSkew(rx + tw / 2, ry + th / 2, -6);
+            StrokeRound(rx - 4, ry - 4, tw + 8, th + 8, 9, col::tilt, 2.5f);
+            Pop();
+        } else {
+            tile = -1;
+        }
+        frame = g_frameNo;
+    }
 
     // Bottom links.
     const float ns = ui::Compact() ? 19.f : 15.f;  // a small screen: larger, as small text is there
@@ -1341,6 +1379,20 @@ void UpdateSettingsLayout() {
 }
 float g_rowY;
 bool g_rowsClipped = false;
+// The row highlight, sliding from row to row (content coordinates; SettingsScreen moves it at the end of a frame).
+struct Band {
+    bool on = false;
+    int page = -1;
+    unsigned frame = 0;
+    float y = 0, h = 0, fy = 0, fh = 0, ty = 0, th = 0;
+    double start = 0;
+} g_band;
+void RowHighlight(float y, float h) {
+    FillRect(kMainX - 16, y, kMainW + 16, h, Alpha(col::panelHi, 0.50f));
+    PushSkew(kMainX - 12, y + h / 2, -14);
+    FillRect(kMainX - 14, y + 10, 5, h - 20, col::boost);
+    Pop();
+}
 void EndRows() {
     if (g_rowsClipped) { Pop(); g_rowsClipped = false; }
 }
@@ -1359,11 +1411,14 @@ int Row(const std::wstring& label, const std::wstring& help, const char* key, fl
     float y = g_rowY;
     int idx = TakeFocus(kMainX - 16, y, kMainW + 16, h);
     g_rowRects.push_back({idx, {y + A.scroll, h}});
-    if (Focused(idx)) {
-        FillRect(kMainX - 16, y, kMainW + 16, h, Alpha(col::panelHi, 0.50f));
-        PushSkew(kMainX - 12, y + h / 2, -14);
-        FillRect(kMainX - 14, y + 10, 5, h - 20, col::boost);
-        Pop();
+    if (SlidesOn() && g_band.page == A.page && g_band.frame + 1 == g_frameNo) {
+        if (g_band.on) {  // the part of the sliding highlight over this row, under its text
+            PushClip(kMainX - 16, y, kMainW + 16, h);
+            RowHighlight(g_band.y - A.scroll, g_band.h);
+            Pop();
+        }
+    } else if (Focused(idx)) {
+        RowHighlight(y, h);
     }
     Text(label, F_BODY_SEMI, lf, kMainX, y + kPad + std::max(0.f, (ctlH - lf - 6) / 2) - (labelExtra > 0 ? 4 : 0),
          dimmed ? Alpha(col::fg, 0.5f) : col::fg);
@@ -2486,23 +2541,36 @@ void SettingsScreen() {
     bx += kw + 14;
     float tabAreaW = 1280 - 48 - 48 - kw * 2 - 28;
     float tabW = tabAreaW / P_COUNT;
+    // The orange plate under the page's tab slides to a new page's tab (from wherever it is now).
+    static float plateX = 0, plateFrom = 0;
+    static double plateStart = 0;
+    static int platePage = -1;
+    static unsigned plateFrame = 0;
+    {
+        const float target = bx + A.page * tabW;
+        if (plateFrame + 1 != g_frameNo || platePage < 0 || !SlidesOn()) plateFrom = plateX = target, platePage = A.page;
+        else if (platePage != A.page) plateFrom = plateX, plateStart = Now(), platePage = A.page;
+        plateX = plateFrom + (target - plateFrom) * Slide(plateStart, 0.11f);
+        plateFrame = g_frameNo;
+    }
     for (int i = 0; i < P_COUNT; i++) {
         float tx = bx + i * tabW;
-        bool on = A.page == i;
         bool hov = Hover(tx, barY, tabW - 4, barH);
         PushSkew(tx + tabW / 2, barY + barH / 2, -12);
-        if (on) {
-            FillRound(tx + 2, barY, tabW - 8, barH, 4, col::boost);
-            FillRect(tx + 2, barY + barH - 4, tabW - 8, 4, col::gold);
-        } else if (hov) {
-            FillRound(tx + 2, barY, tabW - 8, barH, 4, Alpha(col::panelHi, 0.9f));
-        } else {
-            FillRound(tx + 2, barY, tabW - 8, barH, 4, Alpha(col::panel, 0.55f));
-        }
+        FillRound(tx + 2, barY, tabW - 8, barH, 4, hov && A.page != i ? Alpha(col::panelHi, 0.9f) : Alpha(col::panel, 0.55f));
         Pop();
+    }
+    PushSkew(plateX + tabW / 2, barY + barH / 2, -12);
+    FillRound(plateX + 2, barY, tabW - 8, barH, 4, col::boost);
+    FillRect(plateX + 2, barY + barH - 4, tabW - 8, 4, col::gold);
+    Pop();
+    for (int i = 0; i < P_COUNT; i++) {
+        float tx = bx + i * tabW;
+        bool hov = Hover(tx, barY, tabW - 4, barH);
+        const bool onPlate = fabsf(tx - plateX) < tabW / 2;  // dark ink on the orange
         const float fs = 13.f;
         Text(Up(shortLabels[i]), F_DISPLAY_CAPS, fs, tx + (tabW - 4) / 2, barY + 13,
-             on ? col::playFg : hov ? col::fg : col::dim, CENTER, 0.12f);
+             onPlate ? col::playFg : hov ? col::fg : col::dim, CENTER, 0.12f);
         if (hov) g.hotCursor = 1;
         if (Clicked(tx, barY, tabW - 4, barH) && !g.consumed) { g.consumed = true; GoPage(i); }
     }
@@ -2557,6 +2625,23 @@ void SettingsScreen() {
         float th = std::max(28.f, sbH * sbH / contentH);
         float ty = kTop + (sbH - th) * (A.scroll / maxScroll);
         FillRound(sbX, ty, 5, th, 2.5f, col::boost);
+    }
+    // The row highlight for the next frame: on the focused row, sliding there from where it was.
+    {
+        Band& b = g_band;
+        const bool was = b.on && b.page == A.page && b.frame + 1 == g_frameNo;
+        b.on = false;
+        for (auto& r : g_rowRects)
+            if (r.first == g.focus) {
+                const float ty = r.second.first, th = r.second.second;
+                if (!was) b.fy = b.ty = b.y = ty, b.fh = b.th = b.h = th;
+                else if (ty != b.ty || th != b.th) b.fy = b.y, b.fh = b.h, b.ty = ty, b.th = th, b.start = Now();
+                const float k = Slide(b.start, 0.095f);
+                b.y = b.fy + (b.ty - b.fy) * k, b.h = b.fh + (b.th - b.fh) * k;
+                b.on = true;
+            }
+        b.page = A.page;
+        b.frame = g_frameNo;
     }
 
     // Footer.
@@ -3055,6 +3140,7 @@ void BrowseScreen() {
 long long g_tStart, g_tBack, g_tScreen;
 void Frame(Gdiplus::Graphics* gr, int w, int h, const Input& in) {
     LARGE_INTEGER qs; QueryPerformanceCounter(&qs); g_tStart = qs.QuadPart;
+    g_frameNo++;
     Input none;  // while a disc image is unpacked, the screen underneath takes no input
     BeginFrame(gr, w, h, (float)Now(), DiscJobRunning() ? none : in);
     // Text size (launcher.text_size): Auto makes small text larger once the window shrinks the canvas below 80%
@@ -3229,6 +3315,7 @@ bool ContinuousFull() {
     if (update::InstallProgress().Busy() || update::Get().state == update::CHECKING) return true;
     if (A.screen == DISC && tasks::DiscScanRunning()) return true;
     if (!A.toast.empty() && Now() < A.toastUntil + 0.1) return true;
+    if (Now() < g_slideUntil) return true;
     if (A.screen == SETTINGS && A.page == P_BUILDS && tasks::BuildDiskUse() < 0) return true;
     return false;
 }
@@ -3958,6 +4045,9 @@ std::wstring FontDir() {
 //   (padguide: NICECRASH_GUIDE_PSSHAPE=0|1 sets the pad's layout)
 int LauncherShot(const std::string& which, const std::string& out, int w, int h) {
     g_uiShot = true;
+    // NICECRASH_UISHOT_ANIM=<seconds>: transitions (tab, row highlight, tile ring, toast, key glyphs) drawn that far
+    // in, as if animations were on; with NICECRASH_UISHOT_KEY, a picture of one in motion.
+    if (const char* e = getenv("NICECRASH_UISHOT_ANIM")) g_shotAnim = (float)atof(e);
     MakeDpiAware();
     A.t0 = GetTickCount64();
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -4420,8 +4510,8 @@ int LauncherMain(bool play, unsigned long afterUpdate) {
             } else if (moving) {
                 Render(A.hwnd, false);
             }
-            if (!g_dirty && g_nav.empty())
-                MsgWaitForMultipleObjects(g_padEvent ? 1 : 0, &g_padEvent, FALSE, 30, QS_ALLINPUT);
+            if (!g_dirty && g_nav.empty())  // a transition running: frames closer together, so it moves smoothly
+                MsgWaitForMultipleObjects(g_padEvent ? 1 : 0, &g_padEvent, FALSE, Now() < g_slideUntil ? 8 : 30, QS_ALLINPUT);
         } else {
             g_padWatch = false;
             MsgWaitForMultipleObjects(0, nullptr, FALSE, 200, QS_ALLINPUT);
