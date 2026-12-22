@@ -6,6 +6,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <GL/gl.h>
+#include "gxsync.h"
 #include <cstdio>
 #include <cstdlib>
 #include <iterator>
@@ -868,11 +869,12 @@ struct Ring {  // vertices or indices
     void Leave(size_t i) {
         if (fence[i]) s_del(fence[i]);
         fence[i] = s_fence(0x9117 /* SYNC_GPU_COMMANDS_COMPLETE */, 0);
+        // A null entry means this quarter is safe to enter without a wait.
+        if (!fence[i]) gx_finish_pending("ring", 0);
     }
     void Enter(size_t i) {
         if (!fence[i]) return;
-        s_wait(fence[i], 1 /* flush */, 1000000000ull);
-        s_del(fence[i]);
+        gx_wait_fence(fence[i], s_wait, s_del, 1000000000ull, "ring");
         fence[i] = nullptr;
     }
 };

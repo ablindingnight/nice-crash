@@ -8,6 +8,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <GL/gl.h>
+#include "gxsync.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -2551,8 +2552,7 @@ static void ResolveImpl(int before) {
         if (pc.mapped) {
             auto it = g_efbCopies.find(pc.dst);
             sdk_tl("r.map", pc.tw << 16 | pc.th);
-            p_wait2(pc.fence, 1 /* flush */, 2000000000ull);
-            p_delSync2(pc.fence);
+            gx_wait_fence(pc.fence, p_wait2, p_delSync2, 2000000000ull, "readback");
             sdk_tl("r.mapped", pc.frame);
             if (it != g_efbCopies.end()) {
                 bool okDst = PhysOk("copy", pc.dst, it->second.bytes);

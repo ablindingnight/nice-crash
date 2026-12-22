@@ -50,6 +50,8 @@ static unsigned s_wait(void* handle, unsigned, unsigned long long) {
     return 0x911c;  // GL_CONDITION_SATISFIED
 }
 static void s_del(void*) { ++deletes; }
+static void glFinish() { CHECK(false); }  // all fences in this test succeed
+#include "gxsync.h"
 
 @RING@
 
@@ -114,7 +116,7 @@ def main():
         exe = Path(tmp) / "check.exe"
         cpp.write_text(HARNESS.replace("@RING@", source[start:end]), encoding="utf-8")
         compiler = [os.environ["CXX"]] if "CXX" in os.environ else ["zig", "c++", "-target", "x86-windows-gnu"]
-        subprocess.run([*compiler, "-std=c++17", "-O2", str(cpp), "-o", str(exe)], check=True)
+        subprocess.run([*compiler, "-std=c++17", "-O2", "-I", str(ROOT / "sdk"), str(cpp), "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
 
 
