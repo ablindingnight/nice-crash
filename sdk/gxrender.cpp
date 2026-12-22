@@ -1523,7 +1523,9 @@ void Record(int prim, int vat, int count, const u8* data) {
     if (g_recs.size() <= g_nRec) g_recs.resize(g_nRec + 1);
     Rec& r = g_recs[g_nRec++];
     r.prim = prim, r.vat = vat, r.count = count;
-    r.data.assign(data, data + bytes);
+    r.data.resize(bytes + 16);  // 16-byte tail slack for fastv::Vertices 4-byte reads (matches renderthread.cpp:163)
+    if (bytes) memcpy(r.data.data(), data, bytes);
+    memset(r.data.data() + bytes, 0, 16);
     if (!g_nSnap || g_bpWritten || g_snapVer[0] != g_cpVer || g_snapVer[1] != g_xfVer || g_snapVer[2] != g_xfSetVer) {
         if (g_snaps.size() <= g_nSnap) g_snaps.resize(g_nSnap + 1);
         g_snaps[g_nSnap++] = g_gx;
