@@ -1102,23 +1102,34 @@ void FirstRunScreen() {
 
     }
     float x = 96, y = 84, w = 1088;
-    int cur = 0, done = 0;
+    // The steps shown. The ready-made download never unpacks tools, gets the source or builds, and shaders are
+    // always made as the game runs: those rows (and any other skipped one) go under Show details. A step that
+    // failed is always shown. tasks.cpp's order: find, verify, tools, source, index, build, shaders, ready.
+    std::vector<size_t> vis;
+    const bool packaged = A.st.prebuilt || A.demoChecklist;
     for (size_t i = 0; i < c.steps.size(); i++) {
-        if (c.steps[i].state == tasks::DONE || c.steps[i].state == tasks::SKIPPED) done++;
-        if (c.steps[i].state == tasks::ACTIVE || c.steps[i].state == tasks::FAILED) cur = (int)i;
-        else if (c.steps[i].state != tasks::PENDING) cur = std::max(cur, (int)i);
+        const tasks::StepState st = c.steps[i].state;
+        const bool notHere = c.kind == 0 && c.steps.size() == 8 && (i == 6 || (packaged && (i == 2 || i == 3 || i == 5)));
+        if (A.showDetails || st == tasks::FAILED || st == tasks::ACTIVE || (st != tasks::SKIPPED && !notHere)) vis.push_back(i);
+    }
+    int cur = 0, done = 0;
+    for (size_t k = 0; k < vis.size(); k++) {
+        const tasks::StepState st = c.steps[vis[k]].state;
+        if (st == tasks::DONE || st == tasks::SKIPPED) done++;
+        if (st == tasks::ACTIVE || st == tasks::FAILED) cur = (int)k;
+        else if (st != tasks::PENDING) cur = std::max(cur, (int)k);
     }
     wchar_t eb[64];
     if (c.finished && !c.failed) swprintf(eb, 64, L"All set");
-    else swprintf(eb, 64, L"First run \u00B7 step %d of %d", cur + 1, (int)c.steps.size());
+    else swprintf(eb, 64, L"First run \u00B7 step %d of %d", cur + 1, (int)vis.size());
     Eyebrow(c.failed ? (c.cancelled ? L"Cancelled" : L"Something went wrong") : eb, x, y, c.failed ? col::bad : col::gold);
     Text(c.title, F_DISPLAY, 48, x, y + 22, col::fg);
     Text(c.sub, F_BODY, 17, x, y + 22 + 56, col::dim);
     // Overall bar with boost stripes.
     float by = y + 22 + 56 + 34;
-    float frac = c.steps.empty() ? 0 : (float)done / c.steps.size();
-    for (auto& s : c.steps)
-        if (s.state == tasks::ACTIVE) frac += (s.progress >= 0 ? s.progress : 0.5f) / c.steps.size();
+    float frac = vis.empty() ? 0 : (float)done / vis.size();
+    for (size_t i : vis)
+        if (c.steps[i].state == tasks::ACTIVE) frac += (c.steps[i].progress >= 0 ? c.steps[i].progress : 0.5f) / vis.size();
     FillRound(x, by, w, 10, 5, col::faint);
     if (frac > 0) {
         float fw = std::max(10.f, w * frac);
@@ -1143,15 +1154,16 @@ void FirstRunScreen() {
     float py = by + 26;
     bool compact = A.showDetails;
     float stepH = compact ? 34 : g.textBoost > 1 ? 50 : 46;  // larger text: room for the bigger detail line
-    float ph = c.steps.size() * stepH + 16;
+    float ph = vis.size() * stepH + 16;
     FillRound(x, py, w, ph, 10, Alpha(col::panel, 0.85f));
     StrokeRound(x, py, w, ph, 10, col::faint, 1);
     double now = GetTickCount64() / 1000.0;
-    for (size_t i = 0; i < c.steps.size(); i++) {
+    for (size_t k = 0; k < vis.size(); k++) {
+        const size_t i = vis[k];
         const tasks::Step& s = c.steps[i];
-        float sy = py + 8 + i * stepH, dx = x + 28 + 16, dy = sy + 16;
+        float sy = py + 8 + k * stepH, dx = x + 28 + 16, dy = sy + 16;
         bool fin = s.state == tasks::DONE || s.state == tasks::SKIPPED;
-        if (i + 1 < c.steps.size()) Line(dx, dy + 18, dx, dy + stepH - 16, fin ? col::gold : col::faint, 2);
+        if (k + 1 < vis.size()) Line(dx, dy + 18, dx, dy + stepH - 16, fin ? col::gold : col::faint, 2);
         float r = compact ? 12 : 15;
         if (fin) {
             Circle(dx, dy, r, col::gold);
