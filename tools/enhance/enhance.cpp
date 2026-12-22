@@ -363,7 +363,8 @@ int main(int argc, char** argv) {
     auto full = [](std::string& p) {  // the upscaler runs from its own folder: every path absolute
         if (p.empty()) return;
         char b[MAX_PATH];
-        if (GetFullPathNameA(p.c_str(), MAX_PATH, b, nullptr)) p = b;
+        DWORD n = GetFullPathNameA(p.c_str(), MAX_PATH, b, nullptr);  // too long: the size it needs, b untouched
+        if (n && n < MAX_PATH) p = b;
     };
     full(frames);
     full(out);
