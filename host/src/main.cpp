@@ -49,6 +49,11 @@ int main(int argc, char** argv) {
         fputs(tasks::BugReport().c_str(), stdout);
         return 0;
     }
+    if (argc >= 2 && std::string(argv[1]) == "--start-test") {  // PLAY without the window (tests)
+        AttachParentConsole();
+        int LauncherStartTest(int seconds);
+        return LauncherStartTest(argc >= 3 ? atoi(argv[2]) : 30);
+    }
     if (argc >= 3 && std::string(argv[1]) == "--judge") {  // what the launcher makes of a folder or disc image
         AttachParentConsole();
         int LauncherJudgeTest(const char* path);

@@ -97,6 +97,12 @@ std::string GameExe() {
     if (const char* e = getenv("NICECRASH_GAME_EXE")) return e;  // debugging: run a game built elsewhere
     return ExeDir() + "NiceCrashGame.exe";
 }
+std::string GameExe64() {
+    if (const char* e = getenv("NICECRASH_GAME64_EXE")) return e;
+    return ExeDir() + "NiceCrashGame64.exe";
+}
+bool Have64() { return IsFile(GameExe64()); }
+bool Use64() { return Settings_Get("launcher.game_bits") == std::string("64") && Have64(); }
 
 std::string LogDir() {
     std::string d = portcfg::Dir() + "\\logs";
@@ -1741,11 +1747,12 @@ std::vector<Run> Runs() {
     while (fgets(line, sizeof line, f)) {
         Run x;
         char when[64] = {}, status[64] = {};
-        int logged = 0;
-        if (sscanf(line, "%63[^\t]\t%d\t%x\t%63[^\t]\t%d", when, &x.seconds, &x.code, status, &logged) >= 4) {
+        int logged = 0, bits = 32;  // older lists have no bits column: those runs were all 32-bit
+        if (sscanf(line, "%63[^\t]\t%d\t%x\t%63[^\t]\t%d\t%d", when, &x.seconds, &x.code, status, &logged, &bits) >= 4) {
             x.when = when;
             x.status = status;
             x.logged = logged != 0;
+            x.bits = bits == 64 ? 64 : 32;
             r.push_back(x);
         }
     }
@@ -1764,7 +1771,7 @@ static void AddRun(const Run& x) {
     FILE* f = fopen(tmp.c_str(), "w");
     if (!f) return;
     for (auto& e : r)
-        fprintf(f, "%s\t%d\t%08x\t%s\t%d\n", e.when.c_str(), e.seconds, e.code, e.status.c_str(), e.logged ? 1 : 0);
+        fprintf(f, "%s\t%d\t%08x\t%s\t%d\t%d\n", e.when.c_str(), e.seconds, e.code, e.status.c_str(), e.logged ? 1 : 0, e.bits);
     fclose(f);
     MoveFileExA(tmp.c_str(), RunsPath().c_str(), MOVEFILE_REPLACE_EXISTING);
 }
@@ -1775,6 +1782,8 @@ bool LastRunFailed(Run* run) {
     if (run) *run = r[0];
     return true;
 }
+
+bool NoRoomFor64(const Run& r) { return r.bits == 64 && r.code == 98; }
 
 std::wstring DescribeExit(unsigned code) {
     wchar_t b[96];
@@ -1833,6 +1842,7 @@ struct GameWait {
     double t0;
     std::string when;
     bool logged;
+    int bits;
 };
 
 static DWORD WINAPI WaitThread(void* p) {
@@ -1848,8 +1858,9 @@ static DWORD WINAPI WaitThread(void* p) {
     r.code = code;
     r.status = code == 0 ? "OK" : code >= 0xC0000000 ? "Crashed" : "Stopped";
     r.logged = w.logged;
+    r.bits = w.bits;
     AddRun(r);
-    if (w.logged) LogLine("[launcher] game exited after %d s: %s", r.seconds, A(DescribeExit(code)).c_str());
+    if (w.logged) LogLine("[launcher] %d-bit game exited after %d s: %s", r.bits, r.seconds, A(DescribeExit(code)).c_str());
     {
         Lk lk;
         CloseHandle(s_game);
@@ -1863,7 +1874,9 @@ bool StartGame(std::string& err) {
     if (GameRunning()) { err = "The game is already running."; return false; }
     const update::Hold hold;
     if (!hold) { err = "The new version is being put in place. One moment."; return false; }
-    std::string exe = GameExe();
+    const bool b64 = Use64();
+    std::string exe = b64 ? GameExe64() : GameExe();
+    const char* exeName = b64 ? "NiceCrashGame64.exe" : "NiceCrashGame.exe";
     if (!IsFile(exe)) { err = "NiceCrashGame.exe isn't built yet."; return false; }
     Settings_FlushWithRetry();
     // The game reads display.aspect from settings.ini itself (sdk/hostcfg.cpp). Setting NICECRASH_ASPECT here made the
@@ -1881,7 +1894,8 @@ bool StartGame(std::string& err) {
         FILE* f = fopen(LogPath().c_str(), "w");
         if (f) {
             fprintf(f, "%s %s %s, launcher %s\n", Stamp().c_str(), PROJECT_NAME, NICECRASH_VERSION, LAUNCHER_VERSION);
-            fprintf(f, "%s [launcher] starting %s (aspect %s)\n", Stamp().c_str(), "NiceCrashGame.exe", Settings_Get("display.aspect"));
+            fprintf(f, "%s [launcher] starting %s, the %s game (aspect %s)\n", Stamp().c_str(), exeName, b64 ? "64-bit" : "32-bit",
+                    Settings_Get("display.aspect"));
             fclose(f);
         }
         out = CreateFileA(LogPath().c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_ALWAYS,
@@ -1907,10 +1921,11 @@ bool StartGame(std::string& err) {
     CloseHandle(nul);
     if (!ok) {
         char b[200];
-        // 193 not a program any more (cut off), 225 and 226 stopped by an antivirus program, 5 not allowed, 2 gone
-        const bool file = e == ERROR_BAD_EXE_FORMAT || e == 225 || e == 226 || e == ERROR_ACCESS_DENIED || e == ERROR_FILE_NOT_FOUND;
-        snprintf(b, sizeof b, "Couldn't start the game (Windows error %lu).%s", e,
-                 file ? " NiceCrashGame.exe is damaged or blocked, maybe by an antivirus program. Get Nice Crash again." : "");
+        // 193 not a program any more (cut off), 216 not one for this PC, 225 and 226 stopped by an antivirus program,
+        // 5 not allowed, 2 gone
+        const bool file = e == ERROR_BAD_EXE_FORMAT || e == ERROR_EXE_MACHINE_TYPE_MISMATCH || e == 225 || e == 226 || e == ERROR_ACCESS_DENIED || e == ERROR_FILE_NOT_FOUND;
+        snprintf(b, sizeof b, "Couldn't start the %s game (Windows error %lu).%s%s%s", b64 ? "64-bit" : "32-bit", e,
+                 file ? " " : "", file ? exeName : "", file ? " is damaged or blocked, maybe by an antivirus program. Get Nice Crash again." : "");
         err = b;
         LogLine("[launcher] %s", b);
         return false;
@@ -1925,7 +1940,7 @@ bool StartGame(std::string& err) {
     strftime(when, sizeof when, "%Y-%m-%d %H:%M", localtime(&t));
     HANDLE dup;
     DuplicateHandle(GetCurrentProcess(), pi.hProcess, GetCurrentProcess(), &dup, 0, FALSE, DUPLICATE_SAME_ACCESS);
-    HANDLE th = CreateThread(nullptr, 0, WaitThread, new GameWait{dup, Now(), when, logOn}, 0, nullptr);
+    HANDLE th = CreateThread(nullptr, 0, WaitThread, new GameWait{dup, Now(), when, logOn, b64 ? 64 : 32}, 0, nullptr);
     if (th) CloseHandle(th);
     return true;
 }
@@ -1968,7 +1983,7 @@ std::string BugReport() {
     std::vector<Run> runs = Runs();
     r += "\n## Last runs\n";
     for (auto& x : runs)
-        r += x.when + "  " + std::to_string(x.seconds) + " s  " + A(DescribeExit(x.code)) + "\n";
+        r += x.when + "  " + std::to_string(x.seconds) + " s  " + std::to_string(x.bits) + "-bit  " + A(DescribeExit(x.code)) + "\n";
     r += "\n## settings.ini (changed values only)\n" + settings::FileText();
     r += "\n## nicecrash_log.txt (last 200 lines)\n";
     // All of it has to fit a GitHub issue (65,536 characters).

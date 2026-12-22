@@ -106,6 +106,8 @@ const Def kDefs[] = {
     {"launcher.update_url", "", 0, nullptr},
     {"launcher.error_log", nullptr, 0, "NICECRASH_ERROR_LOG"},
     {"launcher.last_seen_version", "", 0, nullptr},
+    // Which game exe PLAY starts: 32 (NiceCrashGame.exe) | 64 (NiceCrashGame64.exe, offered only when it is there).
+    {"launcher.game_bits", "32", 0, nullptr},
 };
 
 const Def* FindDef(const char* key) {

@@ -10,6 +10,9 @@ namespace tasks {
 std::string ExeDir();       // folder of NiceCrash.exe, with a trailing backslash
 std::string RepoRoot();     // the source checkout (has tools/gametrial/link.py), or "" in a player install
 std::string GameExe();      // ExeDir() + "NiceCrashGame.exe" (NICECRASH_GAME_EXE overrides, for debugging)
+std::string GameExe64();    // ExeDir() + "NiceCrashGame64.exe" (NICECRASH_GAME64_EXE overrides)
+bool Have64();              // the 64-bit game is there, so the launcher offers it
+bool Use64();               // launcher.game_bits is 64 and the 64-bit game is there: PLAY starts it
 std::string LogDir();       // %LOCALAPPDATA%\NiceCrash\logs (created)
 std::string LogPath();      // LogDir() + "\nicecrash_log.txt"
 
@@ -114,9 +117,12 @@ struct Run {
     unsigned code = 0;
     std::string status;        // "OK", "Crashed", "Stopped"
     bool logged = false;
+    int bits = 32;             // which game ran: 32 (NiceCrashGame.exe) or 64 (NiceCrashGame64.exe)
 };
 std::vector<Run> Runs();       // newest first, at most 10
 bool LastRunFailed(Run* run);
+// The 64-bit game stopped at start-up because Windows wouldn't give it the fixed memory addresses it needs (exit 98).
+bool NoRoomFor64(const Run& r);
 std::wstring DescribeExit(unsigned code);
 
 void LogLine(const char* fmt, ...);   // the launcher's errors and warnings, when "Save error logs" is on

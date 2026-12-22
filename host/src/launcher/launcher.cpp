@@ -77,6 +77,7 @@ struct App {
     std::wstring toast;
     double toastUntil = 0;
     std::wstring playError;
+    std::wstring start64Error;  // the 64-bit game didn't start: Home says so and offers the 32-bit one
     bool gameRunning = false;
     Screen browseFrom = DISC;                                // our own file chooser: where it returns to
     Screen guideFrom = HOME;                                 // the button guide: where Done goes back to
@@ -253,13 +254,16 @@ void StartChecklist(bool rebuild) {
 void Play() {
     std::string err;
     A.playError.clear();
+    A.start64Error.clear();
+    const bool b64 = tasks::Use64();
     if (!tasks::StartGame(err)) {
         A.playError = ui::W(err);
-        Toast(A.playError);
+        if (b64) A.start64Error = A.playError;  // Home shows it, with "Use 32-bit"
+        else Toast(A.playError);
         return;
     }
     A.gameRunning = true;
-    tasks::LogLine("[launcher] game started");
+    tasks::LogLine("[launcher] %s game started", b64 ? "64-bit" : "32-bit");
     // "Enhance my game" still running in the background (it pauses while the game runs): the launcher only minimises,
     // and stays after the game, or the upscale would die with it.
     if (Settings_GetInt("launcher.close_on_play") && !tasks::Snapshot().running) {
@@ -525,6 +529,11 @@ void HomeScreen() {
     }
     bool crashed = A.lastFailed;
     lastRun = A.lastRun;
+    // The 64-bit game didn't start, or stopped at start-up for want of its fixed addresses: say so plainly, with the
+    // way back to the 32-bit game (it doesn't need those addresses in the same way and is the tested one).
+    const bool noRoom64 = crashed && tasks::NoRoomFor64(lastRun);
+    const bool fail64 = !A.start64Error.empty() || noRoom64;
+    if (fail64) crashed = false;  // this row takes the "Last run" row's place
 
     // Hero: emblem, wordmark, tagline.
     float spin = fmodf(g_animClock * 9.f, 360.f);
@@ -585,19 +594,39 @@ void HomeScreen() {
     float w1 = Text(head1, F_DISPLAY, hs, x, y + 26, col::fg);
     Text(head2, F_DISPLAY, hs, x + w1, y + 26, col::gold);
     float ly = y + 26 + hs * 0.95f + 12;
-    if (!crashed) ly += TextWrap(lede, F_BODY, 18, x, ly, 650, col::dim, 1.45f) + 22;
+    if (!crashed && !fail64) ly += TextWrap(lede, F_BODY, 18, x, ly, 650, col::dim, 1.45f) + 22;
     else ly += 6;
 
     // Status rows.
     float ry = ly;
     Line(x, ry, x + 650, ry, col::rule, 1);
-    const float rowH = crashed ? 74 : 80;
+    const float rowH = crashed || fail64 ? 74 : 80;
+    if (fail64) {
+        HomeRow(ry, 100, col::bad, L"64-bit game", [&](float vx, float vy) {
+            Text(noRoom64 ? L"The 64-bit game couldn't start on this PC." : L"The 64-bit game didn't start.", F_BODY, 18, vx, vy, col::bad);
+            std::wstring d = noRoom64 ? L"Windows didn't give it the memory it needs. The 32-bit game "
+                                        L"should work here."
+                                      : A.start64Error;
+            TextWrap(d, F_BODY, 14, vx, vy + 26, 330, col::dim, 1.4f);
+        });
+        float vy = ry + 18;
+        if (Link(L"Use 32-bit", 734, vy, 15, col::tilt, true, nullptr, RIGHT)) {
+            Settings_Set("launcher.game_bits", "32");
+            A.start64Error.clear();
+            A.lastFailed = false;
+            A.runsLoaded = true;
+            Toast(L"PLAY starts the 32-bit game again. You can change it in Builds.");
+        }
+        if (noRoom64 && lastRun.logged && Link(L"View log", 734, vy + 26, 15, col::tilt, true, nullptr, RIGHT)) Reveal(tasks::LogPath());
+        ry += 100;
+    }
     if (crashed) {
         // Safe settings after a crash: the heaviest graphics options off (anti-aliasing, high render resolution,
         // enhanced files). Offered only while one of them is on.
         bool risky = Settings_GetInt("graphics.msaa") > 1 || std::string(Settings_Get("graphics.internal_scale")) != "1" ||
                      Settings_GetInt("graphics.enhanced_assets") != 0;
-        const float crashH = risky ? 100 : rowH;
+        const bool was64 = lastRun.bits == 64 && tasks::Use64();
+        const float crashH = risky && was64 ? 126 : risky || was64 ? 100 : rowH;
         HomeRow(ry, crashH, col::bad, L"Last run", [&](float vx, float vy) {
             Text(L"Last run stopped unexpectedly.", F_BODY, 18, vx, vy, col::bad);
             std::wstring d = tasks::DescribeExit(lastRun.code) + L" \u00B7 " + ui::W(lastRun.when);
@@ -621,6 +650,10 @@ void HomeScreen() {
             Settings_Set("graphics.internal_scale", "1");
             Settings_Set("graphics.enhanced_assets", "0");
             Toast(L"Safe settings on: anti-aliasing off, render resolution 1x, enhanced files off. Change them in Graphics.");
+        }
+        if (was64 && Link(L"Use 32-bit", 734, vy + (risky ? 78 : 52), 15, col::tilt, true, nullptr, RIGHT)) {
+            Settings_Set("launcher.game_bits", "32");
+            Toast(L"PLAY starts the 32-bit game again. You can change it in Builds.");
         }
         ry += crashH;
     }
@@ -2006,6 +2039,11 @@ void PageBuilds() {
     SegRow(L"When the game starts", "launcher.close_on_play", {{"1", L"Close the launcher"}, {"0", L"Minimise it"}},
            L"Minimise brings the launcher back when the game exits.");
     SubHead(L"Advanced");
+    if (tasks::Have64())
+        SegRow(L"Game version", "launcher.game_bits", {{"32", L"32-bit (default)"}, {"64", L"64-bit"}},
+               Settings_Get("launcher.game_bits") == std::string("64")
+                   ? L"New and less tested. The same game and the same save; switch back here any time."
+                   : L"The tested game. 64-bit is new: your save is backed up before it first starts.");
     PickerRow(L"Renderer", "graphics.renderer", {"gl"}, {L"OpenGL"}, L"Only one backend for now.");
     EndRows();
     AsideTitle(L"Builds", kTop);
@@ -2048,8 +2086,9 @@ void PageLogs() {
         swprintf(len, 32, L"%d:%02d", r.seconds / 60, r.seconds % 60);
         Text(len, F_MONO, 12.5f, kMainX + 170, g_rowY + 2, col::dim);
         Color c = r.status == "OK" ? col::ok : r.status == "Crashed" ? col::bad : col::warn;
-        float dsz = FitSize(tasks::DescribeExit(r.code), F_BODY_SEMI, 14, kMainW - 240 - 70);
-        Text(tasks::DescribeExit(r.code), F_BODY_SEMI, dsz, kMainX + 240, g_rowY, c);
+        const std::wstring desc = (r.bits == 64 ? L"64-bit \u00B7 " : L"") + tasks::DescribeExit(r.code);
+        float dsz = FitSize(desc, F_BODY_SEMI, 14, kMainW - 240 - 70);
+        Text(desc, F_BODY_SEMI, dsz, kMainX + 240, g_rowY, c);
         std::string log = tasks::RunLogPath((int)i);
         if (!log.empty()) {
             if (Link(L"Open", kMainX + kMainW, g_rowY - 1, 14, col::tilt, false, nullptr, RIGHT)) Reveal(log);
@@ -3635,6 +3674,8 @@ int LauncherShot(const std::string& which, const std::string& out, int w, int h)
     // Testing the Controls page: NICECRASH_UISHOT_SCROLL=<y>, NICECRASH_UISHOT_WAIT=<row> (its key box waits for a
     // key) and NICECRASH_UISHOT_KEY=<hex virtual key> (pressed after that). Use NICECRASH_SETTINGS_FILE with it.
     if (const char* e = getenv("NICECRASH_UISHOT_SCROLL")) A.scroll = (float)atof(e);
+    // NICECRASH_UISHOT_START64=<message>: Home as after PLAY failed to start the 64-bit game with that message.
+    if (const char* e = getenv("NICECRASH_UISHOT_START64")) A.start64Error = ui::W(e);
     if (const char* e = getenv("NICECRASH_UISHOT_WAIT")) {
         int a = atoi(e);
         if (a >= 0 && a < bind::COUNT) {
@@ -3705,6 +3746,29 @@ int LauncherLaunchTest(int seconds) {
     if (!runs.empty())
         printf("recorded: %s, %d s, %ls, log %s\n", runs[0].when.c_str(), runs[0].seconds,
                tasks::DescribeExit(runs[0].code).c_str(), runs[0].logged ? "kept" : "off");
+    return 0;
+}
+
+// --start-test [seconds]: what PLAY does, without the window: starts the chosen game (32- or 64-bit), waits for it to
+// end (stopping it after <seconds>) and prints the run as the Logs page records it.
+int LauncherStartTest(int seconds) {
+    std::string err;
+    printf("starting the %s game\n", tasks::Use64() ? "64-bit" : "32-bit");
+    if (!tasks::StartGame(err)) {
+        printf("didn't start: %s\n", err.c_str());
+        return 1;
+    }
+    for (int i = 0; i < seconds * 10 && tasks::GameRunning(); i++) Sleep(100);
+    if (tasks::GameRunning()) {
+        printf("still running after %d s: stopping it\n", seconds);
+        tasks::StopGame(1);
+    }
+    for (int i = 0; i < 100 && tasks::GameRunning(); i++) Sleep(100);
+    std::vector<tasks::Run> runs = tasks::Runs();
+    if (runs.empty()) return 1;
+    const tasks::Run& r = runs[0];
+    printf("run: %s, %d s, %d-bit, code %u: %ls%s\n", r.when.c_str(), r.seconds, r.bits, r.code, tasks::DescribeExit(r.code).c_str(),
+           tasks::NoRoomFor64(r) ? " (Home offers the 32-bit game)" : "");
     return 0;
 }
 
