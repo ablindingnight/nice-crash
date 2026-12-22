@@ -244,13 +244,13 @@ def main():
     if not a.skip32:
         ok, exe32, obj, log = build32(a.work, a.jobs)
         line(ok, '32-bit build (%s)' % log)
-        if a.save_ref:
+        if a.save_ref and ok:  # a failed build saves nothing to compare with later
             shutil.rmtree(a.save_ref, ignore_errors=True)
             shutil.copytree(obj, a.save_ref)
             print('      objects saved as the reference: %s' % a.save_ref)
         if a.ref:
             same, differ, only = compare(a.ref, obj)
-            line(not differ and not only, '32-bit objects vs the reference: %d same, %d differ%s%s' % (
+            line(same > 0 and not differ and not only, '32-bit objects vs the reference: %d same, %d differ%s%s' % (
                 same, len(differ), (': ' + ' '.join(differ[:12])) if differ else '',
                 ('; in one folder only: ' + ' '.join(only[:8])) if only else ''))
         if ok:
