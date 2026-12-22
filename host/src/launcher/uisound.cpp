@@ -117,10 +117,16 @@ void Write(int cue, UINT dev, float vol) {
         }
         g_openDev = dev;
     }
+    // Under Wine (PulseAudio) a stream starts playing only once it holds about its latency's worth of sound
+    // (PULSE_LATENCY_MSEC, 60 ms in our packages): a lone 18 ms tick waited there unheard until the next cue pushed
+    // both out together. So every cue goes out at least 80 ms long, the rest silence, and a new cue replaces what is
+    // still queued (by then only that silence, or the end of a cue the new one cuts short) instead of waiting behind it.
+    const size_t minSamples = (size_t)kRate * 80 / 1000 * 2;
+    if (!AllDone()) waveOutReset(g_h);
     Slot* use = nullptr;
     for (Slot& s : g_slots)
         if (!s.prepared || (s.hdr.dwFlags & WHDR_DONE)) { use = &s; break; }
-    if (!use) {  // four still playing (they are short: a held key): cut them
+    if (!use) {  // not expected after the reset; just in case
         waveOutReset(g_h);
         use = &g_slots[0];
     }
@@ -128,7 +134,7 @@ void Write(int cue, UINT dev, float vol) {
         if (s.prepared && (s.hdr.dwFlags & WHDR_DONE)) Unprepare(s);
     Unprepare(*use);
     const Clip& k = Get((Cue)cue);
-    use->pcm.resize(k.pcm.size());
+    use->pcm.assign(std::max(k.pcm.size(), minSamples), 0);
     for (size_t i = 0; i < k.pcm.size(); i++) use->pcm[i] = (short)(k.pcm[i] * vol);
     use->hdr = WAVEHDR{};
     use->hdr.lpData = (LPSTR)use->pcm.data();
