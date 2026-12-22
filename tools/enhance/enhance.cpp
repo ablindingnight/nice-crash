@@ -393,8 +393,7 @@ int main(int argc, char** argv) {
     if (out.empty()) {
         char* la = getenv("LOCALAPPDATA");
         std::string dir = std::string(la ? la : ".") + "\\NiceCrash\\cache\\enhanced";
-        CreateDirectoryA((std::string(la ? la : ".") + "\\NiceCrash\\cache").c_str(), nullptr);
-        CreateDirectoryA(dir.c_str(), nullptr);
+        MakeDirs(dir);  // NiceCrash too, when the launcher never ran on this PC
         out = dir + "\\" + name + ".mp4";
     }
     std::vector<std::string> in = Frames(frames, name, "bmp");
