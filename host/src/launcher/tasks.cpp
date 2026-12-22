@@ -14,6 +14,7 @@
 #include "dumpcheck.h"
 #include "portconfig.h"
 #include "project.h"
+#include "savebackup.h"
 #include "settings.h"
 
 namespace tasks {
@@ -1870,6 +1871,28 @@ static DWORD WINAPI WaitThread(void* p) {
     return 0;
 }
 
+// Before the 64-bit game first starts, the save is backed up (lib/savebackup.h), so trying it never risks the
+// progress made with the 32-bit one. Once: launcher.game64_backup remembers when. No save yet: nothing to keep, and
+// asked again next time. A test run on its own save folder (NICECRASH_NAND) is left alone, as the game does.
+static bool BackUpBefore64(std::string& err) {
+    if (Settings_Get("launcher.game64_backup")[0] || !savebackup::Guarded()) return true;
+    savebackup::RecoverInterrupted();
+    savebackup::Files now;
+    const bool have = savebackup::Load(savebackup::SaveDir(), now) && savebackup::HasSave(now);
+    const int r = savebackup::BackUp();
+    if (r < 0) {
+        err = "Your save couldn't be backed up, so the 64-bit game didn't start. Try again, or use the 32-bit game.";
+        LogLine("[launcher] save backup before the first 64-bit start failed");
+        return false;
+    }
+    if (r > 0 || have) {  // 0 with a save: an identical backup is there already
+        Settings_Set("launcher.game64_backup", Stamp().c_str());
+        Settings_Flush();
+        LogLine("[launcher] save backed up before the first 64-bit start (%s)", r > 0 ? "new backup" : "already in the backups");
+    }
+    return true;
+}
+
 bool StartGame(std::string& err) {
     if (GameRunning()) { err = "The game is already running."; return false; }
     const update::Hold hold;
@@ -1878,6 +1901,7 @@ bool StartGame(std::string& err) {
     std::string exe = b64 ? GameExe64() : GameExe();
     const char* exeName = b64 ? "NiceCrashGame64.exe" : "NiceCrashGame.exe";
     if (!IsFile(exe)) { err = "NiceCrashGame.exe isn't built yet."; return false; }
+    if (b64 && savebackup::GameHasSave()) { err = "The game is already running."; return false; }
     Settings_FlushWithRetry();
     // The game reads display.aspect from settings.ini itself (sdk/hostcfg.cpp). Setting NICECRASH_ASPECT here made the
     // game's own menu show the setting as overridden for the whole run.
@@ -1900,6 +1924,10 @@ bool StartGame(std::string& err) {
         }
         out = CreateFileA(LogPath().c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_ALWAYS,
                           FILE_ATTRIBUTE_NORMAL, nullptr);
+    }
+    if (b64 && !BackUpBefore64(err)) {  // after the log is started, so its lines land in this run's log
+        if (out != INVALID_HANDLE_VALUE) CloseHandle(out);
+        return false;
     }
     HANDLE nul = CreateFileA("NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
                              OPEN_EXISTING, 0, nullptr);

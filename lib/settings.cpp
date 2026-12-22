@@ -108,6 +108,8 @@ const Def kDefs[] = {
     {"launcher.last_seen_version", "", 0, nullptr},
     // Which game exe PLAY starts: 32 (NiceCrashGame.exe) | 64 (NiceCrashGame64.exe, offered only when it is there).
     {"launcher.game_bits", "32", 0, nullptr},
+    // When the save was backed up before the 64-bit game's first start ("" = not yet): once per save folder.
+    {"launcher.game64_backup", "", 0, nullptr},
 };
 
 const Def* FindDef(const char* key) {
