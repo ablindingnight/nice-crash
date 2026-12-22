@@ -171,7 +171,7 @@ HANDLE OpenFirstPad(Kind* kind, int slot, bool* bt) {
                         }
                         pFreePreparsed(pp);
                     }
-                    if (slot == 0) {  // the output handle (rumble, light bar) belongs to the first reader
+                    if (slot == 0 && *kind == DS4) {  // a PS4 pad's output handle (rumble, light bar): reader 0's
                         AcquireSRWLockExclusive(&g_outLock);
                         g_outLen = outLen;
                         g_outBt = *bt;
