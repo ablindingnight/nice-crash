@@ -321,7 +321,9 @@ struct AudioDevTone {
 };
 inline DWORD WINAPI AudioDev_ToneThread(LPVOID p) {
     AudioDevTone* t = (AudioDevTone*)p;
-    while (!(t->hdr.dwFlags & WHDR_DONE)) Sleep(20);
+    // A driver that stalls (a Bluetooth headset going away) may never finish it: stopped after 5 s.
+    for (DWORD t0 = GetTickCount(); !(t->hdr.dwFlags & WHDR_DONE) && GetTickCount() - t0 < 5000;) Sleep(20);
+    if (!(t->hdr.dwFlags & WHDR_DONE)) waveOutReset(t->h);
     waveOutUnprepareHeader(t->h, &t->hdr, sizeof t->hdr);
     waveOutClose(t->h);
     delete t;
@@ -345,12 +347,20 @@ inline bool AudioDev_PlayTone(UINT dev, float volume) {
     }
     t->hdr.lpData = (LPSTR)t->pcm.data();
     t->hdr.dwBufferLength = (DWORD)(t->pcm.size() * sizeof(short));
-    if (waveOutPrepareHeader(t->h, &t->hdr, sizeof t->hdr) != MMSYSERR_NOERROR ||
-        waveOutWrite(t->h, &t->hdr, sizeof t->hdr) != MMSYSERR_NOERROR) {
+    if (waveOutPrepareHeader(t->h, &t->hdr, sizeof t->hdr) != MMSYSERR_NOERROR) {
         waveOutClose(t->h);
         delete t;
         return false;
     }
-    if (HANDLE th = CreateThread(nullptr, 0, AudioDev_ToneThread, t, 0, nullptr)) CloseHandle(th);
+    HANDLE th = nullptr;
+    if (waveOutWrite(t->h, &t->hdr, sizeof t->hdr) != MMSYSERR_NOERROR ||
+        !(th = CreateThread(nullptr, 0, AudioDev_ToneThread, t, 0, nullptr))) {
+        waveOutReset(t->h);
+        waveOutUnprepareHeader(t->h, &t->hdr, sizeof t->hdr);
+        waveOutClose(t->h);
+        delete t;
+        return false;
+    }
+    CloseHandle(th);
     return true;
 }
