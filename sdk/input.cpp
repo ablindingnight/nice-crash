@@ -1556,7 +1556,9 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
     if (keyLean != 0) lean = keyLean;  // Shift + Up/Down (W/S)
     // Menus read the remote's tilt as arrows (patches/pad-stick-menus, for the pad's stick); a tilt that came from
     // the pad's motion sensor must not scroll them (port_tilt_is_motion, read by joy.cpp).
-    if (chan >= 0 && chan < 4) g_tiltIsMotion[chan] = motionSteer || motionLean || isWheel;
+    // Only when both came from it: the stick pushed one way leaves the other axis to the motion, and would otherwise
+    // never move a menu (only diagonals did).
+    if (chan >= 0 && chan < 4) g_tiltIsMotion[chan] = (motionSteer && motionLean) || isWheel;
     // Scripted stick (NICECRASH_INPUT STICKUP/STICKDOWN/STICKLEFT/STICKRIGHT): full deflection, for tests.
     if (hold & STICK_UP) lean = -1;
     if (hold & STICK_DOWN) lean = 1;
