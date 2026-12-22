@@ -845,7 +845,8 @@ bool Slider(int* v, int lo, int hi, int step, float x, float y, float w, int idx
     float tw = w - 56, ty = y + 13;
     int old = *v;
     if (g.in.pressed && Hover(x - 10, y, tw + 20, 34)) s_drag = idx;
-    if (s_drag == idx && g.in.down) {
+    // While held, and on the release too: a quick click or a tap can press and let go within one frame.
+    if (s_drag == idx && (g.in.down || g.in.released)) {
         float t = std::max(0.f, std::min(1.f, (g.mx - x) / tw));
         int nv = lo + (int)floorf(t * (hi - lo) / step + 0.5f) * step;
         *v = std::max(lo, std::min(hi, nv));
