@@ -209,126 +209,14 @@ SolGroup* LoadSolFile(const char* name) {
 }
 #endif
 >>>
-@@@ sphcoll.cpp | PORT-ONLY (64-bit, plan B3a): a 'SOBL' object is built in a game-heap block, owner = its game address (live form)
-<<<
-StaticCollObject::StaticCollObject(bool swap, u8* vol) {
-    if (swap) {
-        SwapWord(&this->event_id);
-        SwapWord(&this->id);
-        SwapWords(&this->pose, sizeof(ValMatrix) / sizeof(u32));
-    }
-    node = 0;
-    s32 tag = ((CollShape*)vol)->type;
-    if (swap) {
-        SwapWord(&tag);
-    }
-    switch (tag) {
-    case 'BOX ':
-        this->shape = new (vol) BoxShape((u32)this, swap);
-        break;
-    case 'SPHR':
-        this->shape = new (vol) SphereShape((u32)this, swap);
-        break;
-    case 'TUBE':
-        this->shape = new (vol) TubeShape((u32)this, swap);
-        break;
-    case 'RING':
-        this->shape = new (vol) RingVol((u32)this, swap);
-        break;
-    case 'PMSH':
-        this->shape = new (vol) MeshShape((u32)this, swap);
-        break;
-    default:
-        this->shape = 0;
-        break;
-    }
-    DropAttachedVolumeToGround(this);
-}
-===
-#ifndef PORT_FILE_SLOTS
-StaticCollObject::StaticCollObject(bool swap, u8* vol) {
-    if (swap) {
-        SwapWord(&this->event_id);
-        SwapWord(&this->id);
-        SwapWords(&this->pose, sizeof(ValMatrix) / sizeof(u32));
-    }
-    node = 0;
-    s32 tag = ((CollShape*)vol)->type;
-    if (swap) {
-        SwapWord(&tag);
-    }
-    switch (tag) {
-    case 'BOX ':
-        this->shape = new (vol) BoxShape((u32)this, swap);
-        break;
-    case 'SPHR':
-        this->shape = new (vol) SphereShape((u32)this, swap);
-        break;
-    case 'TUBE':
-        this->shape = new (vol) TubeShape((u32)this, swap);
-        break;
-    case 'RING':
-        this->shape = new (vol) RingVol((u32)this, swap);
-        break;
-    case 'PMSH':
-        this->shape = new (vol) MeshShape((u32)this, swap);
-        break;
-    default:
-        this->shape = 0;
-        break;
-    }
-    DropAttachedVolumeToGround(this);
-}
-#else
-StaticCollObject::StaticCollObject(bool swap, u8* vol) {
-    if (swap) {
-        SwapWord(&this->event_id);
-        SwapWord(&this->id);
-        SwapWords(&this->pose, sizeof(ValMatrix) / sizeof(u32));
-    }
-    node = 0;
-    s32 tag = ((CollShape*)vol)->type;
-    if (swap) {
-        SwapWord(&tag);
-    }
-    u32 self = (u32)ToGameAddr(this);
-    switch (tag) {
-    case 'BOX ':
-        this->shape = new (vol) BoxShape(self, swap);
-        break;
-    case 'SPHR':
-        this->shape = new (vol) SphereShape(self, swap);
-        break;
-    case 'TUBE':
-        this->shape = new (vol) TubeShape(self, swap);
-        break;
-    case 'RING':
-        this->shape = new (vol) RingVol(self, swap);
-        break;
-    case 'PMSH':
-        this->shape = new (vol) MeshShape(self, swap);
-        break;
-    default:
-        this->shape = 0;
-        break;
-    }
-    // The shape's owner pointers: the 32-bit constructor puts the pose at owner + 4, which is not so on 64-bit.
-    if (this->shape) {
-        this->shape->data = (u8*)this;
-        this->shape->frame = &this->pose;
-    }
-    DropAttachedVolumeToGround(this);
-}
-#endif
->>>
 @@@ sphcoll.cpp | PORT-ONLY (64-bit, plan B3a): the mesh pointer comes from the file record (live form)
 <<<
-MeshShape::MeshShape(u32 a, u32 b) : CollShape(a, b) {
-    if (b) {
+MeshShape::MeshShape(StaticCollObject* obj, u32 swap) : CollShape(obj, swap) {
+    if (swap) {
         this->mesh = (PMesh*)(this + 1);
 ===
-MeshShape::MeshShape(u32 a, u32 b) : CollShape(a, b) {
-    if (b) {
+MeshShape::MeshShape(StaticCollObject* obj, u32 swap) : CollShape(obj, swap) {
+    if (swap) {
 #ifndef PORT_FILE_SLOTS
         this->mesh = (PMesh*)(this + 1);
 #endif
@@ -428,7 +316,7 @@ struct GTextFont {
     {
         QuadTree root;
         gSolEntriesUsed = 0;
-        gSolEntries = (SolEntry*)new ("sobjlnode") u8[0x8000 * sizeof(SolEntry)];
+        gSolEntries = new ("sobjlnode") SolEntry[0x8000];
         InsertSolObjects(&root, t->items, t->count);
 ===
 #ifndef PORT_FILE_SLOTS
@@ -444,7 +332,7 @@ struct GTextFont {
     {
         QuadTree root;
         gSolEntriesUsed = 0;
-        gSolEntries = (SolEntry*)new ("sobjlnode") u8[0x8000 * sizeof(SolEntry)];
+        gSolEntries = new ("sobjlnode") SolEntry[0x8000];
         InsertSolObjects(&root, t->items, t->count);
 #else
     SolGroup* t = (SolGroup*)MemAlloc("SOL", sizeof(SolGroup) + n * sizeof(FileRel<StaticCollObject>) +
@@ -464,7 +352,7 @@ struct GTextFont {
     {
         QuadTree root;
         gSolEntriesUsed = 0;
-        gSolEntries = (SolEntry*)new ("sobjlnode") u8[0x8000 * sizeof(SolEntry)];
+        gSolEntries = new ("sobjlnode") SolEntry[0x8000];
         InsertSolObjects(&root, plain, t->count);
         delete[] plain;
 #endif

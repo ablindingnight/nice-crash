@@ -4,6 +4,7 @@
 
 struct ResEntry;
 
+// Loaded resource payload header ('MGI!') stored inside a mounted ResourceSet.
 struct ResData {
     ResEntry* entry;  // offset 0x0
 ===
@@ -12,6 +13,7 @@ struct ResData {
 
 struct ResEntry;
 
+// Loaded resource payload header ('MGI!') stored inside a mounted ResourceSet.
 struct ResData {
     GameRef<ResEntry> entry;  // offset 0x0 (PORT: a game address, 4 bytes on every PC build)
 >>>
