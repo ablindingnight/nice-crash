@@ -63,6 +63,7 @@ struct Ctx {
     Gdiplus::Graphics* g = nullptr;
     int winW = 1280, winH = 720;
     float scale = 1, ox = 0, oy = 0;    // canvas -> window
+    float textBoost = 1;                // > 1: text under 15 units drawn that much larger (launcher.text_size)
     float viewL = 0, viewR = 1280;      // the canvas x range the window shows (wider windows show more sky)
     float time = 0;                     // seconds since start, for animation
     Input in;

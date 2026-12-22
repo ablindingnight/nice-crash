@@ -212,7 +212,12 @@ static float Measure(const std::wstring& s, Font f, float size) {
     return r.Width;
 }
 
-float TextWidth(const std::wstring& s, Font f, float size, float tracking) {
+// Larger text (g.textBoost, launcher.text_size): every size under 15 canvas units grows by the factor, so hints,
+// help lines and labels stay readable in a small window. Applied once, where a size comes in from the screens.
+static float Big(float size) { return g.textBoost > 1 && size < 15 ? size * g.textBoost : size; }
+static float Small(float big) { return g.textBoost > 1 && big < 15 * g.textBoost ? big / g.textBoost : big; }  // Big's inverse
+
+static float Width(const std::wstring& s, Font f, float size, float tracking) {
     if (s.empty()) return 0;
     if (tracking == 0) return Measure(s, f, size);
     float w = 0;
@@ -220,8 +225,10 @@ float TextWidth(const std::wstring& s, Font f, float size, float tracking) {
     return w - tracking * size;
 }
 
-float Text(const std::wstring& s, Font f, float size, float x, float y, const Color& c, Align a, float tracking) {
-    float w = TextWidth(s, f, size, tracking);
+float TextWidth(const std::wstring& s, Font f, float size, float tracking) { return Width(s, f, Big(size), tracking); }
+
+static float Draw(const std::wstring& s, Font f, float size, float x, float y, const Color& c, Align a, float tracking) {
+    float w = Width(s, f, size, tracking);
     if (a == CENTER) x -= w / 2;
     else if (a == RIGHT) x -= w;
     // Outside the area being repainted (a partial frame): nothing to draw.
@@ -240,8 +247,13 @@ float Text(const std::wstring& s, Font f, float size, float x, float y, const Co
     return w;
 }
 
+float Text(const std::wstring& s, Font f, float size, float x, float y, const Color& c, Align a, float tracking) {
+    return Draw(s, f, Big(size), x, y, c, a, tracking);
+}
+
 float TextWrap(const std::wstring& s, Font f, float size, float x, float y, float w, const Color& c, float lh,
                bool draw) {
+    size = Big(size);
     // Greedy word wrap, so the line height is ours (CSS-like) rather than the font's.
     std::vector<std::wstring> lines;
     std::wstring cur;
@@ -251,7 +263,7 @@ float TextWrap(const std::wstring& s, Font f, float size, float x, float y, floa
         if (j == std::wstring::npos) j = s.size();
         std::wstring word = s.substr(i, j - i);
         std::wstring trial = cur.empty() ? word : cur + L" " + word;
-        if (!cur.empty() && TextWidth(trial, f, size) > w) {
+        if (!cur.empty() && Width(trial, f, size, 0) > w) {
             lines.push_back(cur);
             cur = word;
         } else {
@@ -264,7 +276,7 @@ float TextWrap(const std::wstring& s, Font f, float size, float x, float y, floa
     float step = size * lh;
     if (draw)
         for (size_t k = 0; k < lines.size(); k++)
-            Text(lines[k], f, size, x, y + k * step + (step - size * 1.2f) / 2, c);
+            Draw(lines[k], f, size, x, y + k * step + (step - size * 1.2f) / 2, c, LEFT, 0);
     return lines.size() * step;
 }
 
@@ -280,14 +292,14 @@ std::wstring Ellipsize(const std::wstring& s, Font f, float size, float maxW) {
 }
 
 float FitSize(const std::wstring& s, Font f, float size, float maxW, float tracking) {
-    float w = TextWidth(s, f, size, tracking);
-    return w > maxW ? size * maxW / w : size;
+    const float big = Big(size), w = Width(s, f, big, tracking);
+    return w > maxW ? Small(big * maxW / w) : size;
 }
 
 void TextGradient(const std::wstring& s, Font f, float size, float cx, float y, const Color& top, const Color& bottom,
                   float tracking) {
     GraphicsPath path;
-    float w = TextWidth(s, f, size, tracking);
+    float w = Width(s, f, size, tracking);
     float x = cx - w / 2;
     y += TopPad(f, size);
     Gdiplus::Font* font = GetFont(f, size);

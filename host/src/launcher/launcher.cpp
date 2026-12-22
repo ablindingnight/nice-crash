@@ -637,12 +637,14 @@ void HomeScreen() {
         bool risky = Settings_GetInt("graphics.msaa") > 1 || std::string(Settings_Get("graphics.internal_scale")) != "1" ||
                      Settings_GetInt("graphics.enhanced_assets") != 0;
         const bool was64 = lastRun.bits == 64 && tasks::Use64();
-        const float crashH = risky && was64 ? 126 : risky || was64 ? 100 : rowH;
+        std::wstring d = tasks::DescribeExit(lastRun.code) + L" \u00B7 " + ui::W(lastRun.when);
+        if (!lastRun.logged) d = L"Turn on error logs to keep details next time.";
+        // Wrapped beside the links (a long reason ran under them), the row as tall as it needs.
+        const float dh = TextWrap(d, F_BODY, 14, 0, 0, 300, col::dim, 1.35f, false);
+        const float crashH = std::max(risky && was64 ? 126.f : risky || was64 ? 100.f : rowH, 18 + 26 + dh + 14);
         HomeRow(ry, crashH, col::bad, L"Last run", [&](float vx, float vy) {
             Text(L"Last run stopped unexpectedly.", F_BODY, 18, vx, vy, col::bad);
-            std::wstring d = tasks::DescribeExit(lastRun.code) + L" \u00B7 " + ui::W(lastRun.when);
-            if (!lastRun.logged) d = L"Turn on error logs to keep details next time.";
-            Text(d, F_BODY, 14, vx, vy + 26, col::dim);
+            TextWrap(d, F_BODY, 14, vx, vy + 26, 300, col::dim, 1.35f);
         });
         float vy = ry + 18;
         if (lastRun.logged) {
@@ -950,9 +952,15 @@ void DiscScreen() {
         Icon("folder", x + 18, dy + 20, 26, col::tilt, 1.8f);
         bool own = OwnPicker();
         pickIdx = g.focusCount;
-        Text(own ? L"Choose your disc image or dump folder" : L"Drop your disc image or dump folder here", F_BODY_SEMI, 15,
-             x + 60, dy + 14, col::fg);
-        Text(L".iso, .rvz, .wbfs and more, or a folder from Dolphin's Extract.", F_BODY, 13, x + 60, dy + 36, col::dim);
+        {  // the two lines end before the buttons (larger text on a small screen would run under them)
+            const float bwAll = own ? TextWidth(L"BROWSE\u2026", F_DISPLAY, 17, 0.12f) + 52
+                                    : TextWidth(L"FOLDER\u2026", F_DISPLAY, 17, 0.12f) + TextWidth(L"DISC IMAGE\u2026", F_DISPLAY, 17, 0.12f) + 116;
+            const float room = colW - 60 - 16 - bwAll - 14;
+            const std::wstring l1 = own ? L"Choose your disc image or dump folder" : L"Drop your disc image or dump folder here",
+                               l2 = L".iso, .rvz, .wbfs and more, or a folder from Dolphin's Extract.";
+            Text(l1, F_BODY_SEMI, FitSize(l1, F_BODY_SEMI, 15, room), x + 60, dy + 14, col::fg);
+            Text(l2, F_BODY, FitSize(l2, F_BODY, 13, room), x + 60, dy + 36, col::dim);
+        }
         if (own) {
             float ow = TextWidth(L"BROWSE\u2026", F_DISPLAY, 17, 0.12f) + 52;
             if (Button2(L"Browse\u2026", x + colW - ow - 16, dy + 11))
@@ -1134,7 +1142,7 @@ void FirstRunScreen() {
     // Checklist panel.
     float py = by + 26;
     bool compact = A.showDetails;
-    float stepH = compact ? 34 : 46;
+    float stepH = compact ? 34 : g.textBoost > 1 ? 50 : 46;  // larger text: room for the bigger detail line
     float ph = c.steps.size() * stepH + 16;
     FillRound(x, py, w, ph, 10, Alpha(col::panel, 0.85f));
     StrokeRound(x, py, w, ph, 10, col::faint, 1);
@@ -1457,8 +1465,9 @@ void LoadModes() {
 
 void AsideTitle(const wchar_t* s, float y) { Text(Up(s), F_DISPLAY_CAPS, 12, kAsideX, y, col::dim, LEFT, 0.24f); }
 
-void Note(const std::wstring& s, float y) {
+void Note(const std::wstring& s, float y, bool tip = false) {
     float h = TextWrap(s, F_BODY, 13, kAsideX + 14, 0, kAsideW - 26, col::fg, 1.45f, false) + 20;
+    if (tip && y + h > kBottom) return;  // larger text on a small screen: a tip that doesn't fit is left out
     FillRect(kAsideX, y, kAsideW, h, col::chip);
     FillRect(kAsideX, y, 3, h, col::tilt);
     TextWrap(s, F_BODY, 13, kAsideX + 14, y + 10, kAsideW - 26, col::fg, 1.45f);
@@ -1631,9 +1640,10 @@ void PageDisplay() {
                  L"for the keyboard or the controller you used last.");
     EndRows();
     AspectPreview(kTop);
-    TextWrap(L"Black bars fill whatever the picture doesn't cover. Menus and the HUD follow the same shape.", F_BODY, 13,
-             kAsideX, kTop + 26 + 169 + 12, kAsideW, col::dim, 1.5f);
-    Note(L"You can change these during a race too: press Tab or Esc, or hold Start on a controller.", kTop + 26 + 169 + 70);
+    float ny = kTop + 26 + 169 + 12;
+    ny += TextWrap(L"Black bars fill whatever the picture doesn't cover. Menus and the HUD follow the same shape.", F_BODY, 13,
+                   kAsideX, ny, kAsideW, col::dim, 1.5f) + 14;
+    Note(L"You can change these during a race too: press Tab or Esc, or hold Start on a controller.", ny, true);
 }
 
 void PageGraphics() {
@@ -2027,7 +2037,7 @@ void PageControls() {
     y += TextWrap(L"These can't be changed: the D-pad and sticks, and Esc or holding Start, which both open the Nice Crash menu. "
                   L"A wheel\u2019s main buttons go by a pad\u2019s names; the rest are Wheel 11, Wheel 12 and so on.",
                   F_BODY, 13, kAsideX, y, kAsideW, col::dim, 1.5f) + 18;
-    Note(L"New buttons work at once, even in a running game (about half a second). Reset this page brings the originals back.", y);
+    Note(L"New buttons work at once, even in a running game (about half a second). Reset this page brings the originals back.", y, true);
 }
 
 void PageLanguage() {
@@ -2143,6 +2153,8 @@ void PageBuilds() {
     }
     SegRow(L"When the game starts", "launcher.close_on_play", {{"1", L"Close the launcher"}, {"0", L"Minimise it"}},
            L"Minimise brings the launcher back when the game exits.");
+    SegRow(L"Launcher text", "launcher.text_size", {{"auto", L"Auto"}, {"normal", L"Normal"}, {"large", L"Large"}},
+           L"Large makes the small text in this launcher easier to read. Auto: large when the window is small.");
     SubHead(L"Advanced");
     if (tasks::Have64())
         SegRow(L"Game version", "launcher.game_bits", {{"32", L"32-bit (default)"}, {"64", L"64-bit"}},
@@ -2152,24 +2164,25 @@ void PageBuilds() {
     PickerRow(L"Renderer", "graphics.renderer", {"gl"}, {L"OpenGL"}, L"Only one backend for now.");
     EndRows();
     AsideTitle(L"Builds", kTop);
-    TextWrap(s.prebuilt || GameFileGone() ? L"This download comes with the game ready-made from the decomp's source. It holds no game data: "
+    const float th = TextWrap(s.prebuilt || GameFileGone() ? L"This download comes with the game ready-made from the decomp's source. It holds no game data: "
                           L"everything is read from your own disc when the game starts."
                         : L"Nice Crash is built on this PC from the decomp's source and your own disc. No game exe is downloaded.",
              F_BODY, 13, kAsideX, kTop + 26, kAsideW, col::dim, 1.5f);
     std::string root = tasks::RepoRoot();
-    if (!root.empty()) Note(L"Source: this PC's checkout, " + ui::W(root), kTop + 110);
+    if (!root.empty()) Note(L"Source: this PC's checkout, " + ui::W(root), kTop + 26 + th + 14);
 }
 
 void PageLogs() {
     float y = g_rowY;
     int idx = g.focusCount;
     bool on = Settings_GetInt("launcher.error_log") != 0;
-    TakeFocus(kMainX - 20, y, kMainW + 20, 70);
+    const std::wstring logHelp = L"Writes errors and warnings from the launcher and the game to a log file, to help track down "
+                                 L"problems. Applies from the next time the game starts.";
+    const float lh = TextWrap(logHelp, F_BODY, 13, kMainX + 36, y + 36, kMainW - 36, col::dim, 1.4f, false);
+    TakeFocus(kMainX - 20, y, kMainW + 20, 36 + lh + 6);
     if (Checkbox(&on, L"Save error logs", kMainX, y + 6, idx)) Settings_Set("launcher.error_log", on ? "1" : "0");
-    TextWrap(L"Writes errors and warnings from the launcher and the game to a log file, to help track down problems. "
-             L"Applies from the next time the game starts.",
-             F_BODY, 13, kMainX + 36, y + 36, kMainW - 36, col::dim, 1.4f);
-    float ny = y + 78;
+    TextWrap(logHelp, F_BODY, 13, kMainX + 36, y + 36, kMainW - 36, col::dim, 1.4f);
+    float ny = y + 36 + lh + 6;
     if (const char* ov = Settings_OverriddenBy("launcher.error_log")) {
         Text(L"Set by " + ui::W(ov) + L" for this session.", F_MONO, 11, kMainX + 36, ny - 6, col::tilt);
         ny += 14;
@@ -2221,7 +2234,7 @@ void PageLogs() {
     g_rowY += 60;
     EndRows();
     AsideTitle(L"Logs", kTop);
-    TextWrap(L"The log keeps the last five runs: nicecrash_log.txt and .1 to .4. A report holds the log, your settings "
+    const float th = TextWrap(L"The log keeps the last five runs: nicecrash_log.txt and .1 to .4. A report holds the log, your settings "
              L"and build info, with your home folder and name removed. Nothing is uploaded; you choose where to send it.",
              F_BODY, 13, kAsideX, kTop + 26, kAsideW, col::dim, 1.5f);
     std::wstring p = ui::W(tasks::LogDir());
@@ -2229,7 +2242,7 @@ void PageLogs() {
         std::wstring l = ui::W(la);
         if (p.compare(0, l.size(), l) == 0) p = L"%LOCALAPPDATA%" + p.substr(l.size());
     }
-    Note(Ellipsize(p, F_BODY, 13, kAsideW - 30), kTop + 160);
+    Note(Ellipsize(p, F_BODY, 13, kAsideW - 30), std::max(kTop + 160, kTop + 26 + th + 14));
 }
 
 void PageAbout() {
@@ -2270,9 +2283,9 @@ void PageAbout() {
         std::wstring l = ui::W(la);
         if (p.compare(0, l.size(), l) == 0) p = L"%LOCALAPPDATA%" + p.substr(l.size());
     }
-    TextWrap(L"The launcher and the in-game menu edit the same file. Only values you changed are written.", F_BODY, 13,
-             kAsideX, kTop + 26, kAsideW, col::dim, 1.5f);
-    Note(Ellipsize(p, F_BODY, 13, kAsideW - 30), kTop + 90);
+    const float th = TextWrap(L"The launcher and the in-game menu edit the same file. Only values you changed are written.", F_BODY, 13,
+                              kAsideX, kTop + 26, kAsideW, col::dim, 1.5f);
+    Note(Ellipsize(p, F_BODY, 13, kAsideW - 30), std::max(kTop + 90, kTop + 26 + th + 14));
     // The emblem, small.
     Emblem(kAsideX + 50, kTop + 170, 200, fmodf(g_animClock * 9.f, 360.f));
 }
@@ -2874,6 +2887,12 @@ void Frame(Gdiplus::Graphics* gr, int w, int h, const Input& in) {
     LARGE_INTEGER qs; QueryPerformanceCounter(&qs); g_tStart = qs.QuadPart;
     Input none;  // while a disc image is unpacked, the screen underneath takes no input
     BeginFrame(gr, w, h, (float)Now(), DiscJobRunning() ? none : in);
+    // Text size (launcher.text_size): Auto makes small text larger once the window shrinks the canvas below 80%
+    // (a 1024x576 window; an 800x480 screen is 62%), where 13-unit help lines fall under 10 pixels.
+    {
+        const std::string ts = Settings_Get("launcher.text_size");
+        g.textBoost = ts == "large" || (ts != "normal" && g.scale < 0.8f) ? 1.3f : 1.f;
+    }
     gr->ResetTransform();
     {
         Gdiplus::SolidBrush b(col::skyMid);

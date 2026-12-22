@@ -108,6 +108,7 @@ const Def kDefs[] = {
     {"launcher.error_log", nullptr, 0, "NICECRASH_ERROR_LOG"},
     {"launcher.last_seen_version", "", 0, nullptr},
     // Which game exe PLAY starts: 32 (NiceCrashGame.exe) | 64 (NiceCrashGame64.exe, offered only when it is there).
+    {"launcher.text_size", "auto", 0, nullptr},  // the launcher's small text: auto (large in a small window) | normal | large
     {"launcher.game_bits", "32", 0, nullptr},
     // When the save was backed up before the 64-bit game's first start ("" = not yet): once per save folder.
     {"launcher.game64_backup", "", 0, nullptr},
