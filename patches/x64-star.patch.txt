@@ -1,0 +1,55 @@
+@@@ betarace.cpp | PORT-ONLY: the throw award is synchronous. Keep the sequence in its owning car until Award returns.
+<<<
+        AwardBetaCar(id, 3, *(f32*)&star);
+===
+#if defined(_WIN64) || defined(__LP64__)
+        AwardBetaCar(id, 3, 0.0f);
+#else
+        AwardBetaCar(id, 3, *(f32*)&star);
+#endif
+>>>
+
+@@@ betarace.cpp | PORT-ONLY: typed access to the same car that AwardBetaCar selected
+<<<
+s32 GetBetaMeterTotal(int id) {
+===
+#if defined(_WIN64) || defined(__LP64__)
+ActionSequence* PortBetaStarForAward(int id) { return gBetaMaster->cars[id].star; }
+#endif
+
+s32 GetBetaMeterTotal(int id) {
+>>>
+
+@@@ stunts.cpp | PORT-ONLY: read the full sequence pointer during the kind 3 callback
+<<<
+#include "game/actseq.h"
+===
+#include "game/actseq.h"
+#if defined(_WIN64) || defined(__LP64__)
+extern "C" ActionSequence* PortBetaStarForAward(int id);
+#endif
+>>>
+
+@@@ stunts.cpp | PORT-ONLY: the original four-byte payload cannot hold a 64-bit pointer
+<<<
+            union {
+                f32 value;
+                ActionSequence* sequence;
+            } payload;
+            payload.value = v;
+            active = 1;
+            handle = payload.sequence;
+===
+#if defined(_WIN64) || defined(__LP64__)
+            handle = PortBetaStarForAward(race_car->index);
+            active = 1;
+#else
+            union {
+                f32 value;
+                ActionSequence* sequence;
+            } payload;
+            payload.value = v;
+            active = 1;
+            handle = payload.sequence;
+#endif
+>>>

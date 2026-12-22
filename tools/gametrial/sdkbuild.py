@@ -132,6 +132,18 @@ def prep():
             for name in ('uintptr_t', 'wchar_t', 'char16_t', 'register_t'):
                 t = re.sub(r'typedef [^;]*\b%s;\n' % name, '', t)
             t = t.replace('#include <decomp.h>', '#include <decomp.h>\n#include <stddef.h>\n#include <stdint.h>', 1)
+        # A GXTexObj is 32 bytes to everyone who declares one: on a 64-bit build its user pointer stays a 4-byte game
+        # address (an 8-byte one would push the last fields past the end of the object).
+        for name, old, new in (
+                ('GXInternal.h', '    void* userData;\n', '#ifndef _WIN64\n    void* userData;\n#else\n    u32 userData;\n#endif\n'),
+                ('GXTexture.c', '    t->userData = user_data;\n',
+                 '#ifndef _WIN64\n    t->userData = user_data;\n#else\n    t->userData = (u32)(uintptr_t)user_data;\n#endif\n'),
+                ('GXTexture.c', '    return t->userData;\n',
+                 '#ifndef _WIN64\n    return t->userData;\n#else\n    return (void*)(uintptr_t)t->userData;\n#endif\n')):
+            if src.replace(os.sep, '/').endswith('/gx/' + name):
+                if t.count(old) != 1:
+                    raise SystemExit('sdkbuild: %s: %r matches %d times' % (name, old, t.count(old)))
+                t = t.replace(old, new)
         if src.endswith(('GXTransform.c', 'GXLight.c')):
             t = replace_asm_helpers(t)
         if src.endswith('.c'):

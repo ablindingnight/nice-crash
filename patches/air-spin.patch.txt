@@ -6,3 +6,27 @@
     extern void port_player_air(int pad, const u8* car);  // sdk/input.cpp
     port_player_air(padIndex, (const u8*)body);
 >>>
+
+@@@ playcar.cpp | PORT-ONLY: where the CarBody fields sdk/input.cpp reads sit (the air spin's and the autopilot's), so it needs no Wii offsets: on a 64-bit PC the pointers before them move them. In the order of sdk/input.cpp's kCar* numbers
+<<<
+#include <revolution/MTX/vec.h>
+===
+#include <revolution/MTX/vec.h>
+#ifdef PORT_FILE_SLOTS
+#include <stddef.h>
+extern "C" void port_carbody_offsets(int* out) {
+    out[0] = offsetof(CarBody, mtx.rot.y);
+    out[1] = offsetof(CarBody, vel);
+    out[2] = offsetof(CarBody, def.type);
+    out[3] = offsetof(CarBody, overheatTime);
+    out[4] = offsetof(CarBody, usingBoost);
+    out[5] = offsetof(CarBody, engineHeat);
+    out[6] = offsetof(CarBody, speed);
+    out[7] = offsetof(CarBody, steerAmount);
+    out[8] = offsetof(CarBody, boostHeld);
+    out[9] = offsetof(CarBody, airTime);
+    out[10] = offsetof(CarBody, airborne);
+    out[11] = offsetof(CarBody, air_spin_direction);
+}
+#endif
+>>>

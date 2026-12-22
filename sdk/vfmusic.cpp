@@ -10,6 +10,7 @@
 // shows. Paths arrive as "<dir>/<short name>" with dir "EXCITE TRUCK", "" or a stand-in folder name.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -140,7 +141,9 @@ struct FindData {
     char shortName[0xD];
     char longName[0x20E];
 };
-static_assert(sizeof(HANDLE) == 4, "32-bit host");
+// The first 0x22C bytes are the SDK's own (the game never reads them), so the host handle fits on 64-bit too; the part
+// the game reads keeps its place.
+static_assert(offsetof(FindData, attr) == 0x22C && offsetof(FindData, shortName) == 0x22D, "the game's FindData layout");
 
 // A track's name as the game shows it: its font has only plain letters, so accents come off ("Beyoncé" -> "Beyonce",
 // "Motörhead" -> "Motorhead") and other scripts become '?'. (The game opens files by their stand-in short names, so
@@ -249,12 +252,22 @@ s32 VFSetMediaCallback(s32, void (*ins)(int), void (*rem)(int)) {
     return 0;
 }
 
+// The game's Drive (sdmp3.cpp): by name, as its pointer is wider on 64-bit.
+struct Drive {
+    u8 pad0[4];
+    void* cache;
+    char letter;
+    u8 flags;
+    u8 padA[2];
+};
+static_assert(sizeof(void*) != 4 || (offsetof(Drive, letter) == 8 && offsetof(Drive, flags) == 9), "the game's Drive layout");
+
 // The game reads the drive's "inserted" bit (flags bit 4) right after attaching.
 s32 VFAttachDrive(s32, s32, s32, void* drive) {
-    u8* d = (u8*)drive;
-    d[8] = 'A';
-    if (Inserted()) d[9] |= 0x10;
-    else d[9] &= ~0x10;
+    Drive* d = (Drive*)drive;
+    d->letter = 'A';
+    if (Inserted()) d->flags |= 0x10;
+    else d->flags &= ~0x10;
     sdk_log("VF: music folder %s %s", Utf8(Root()).c_str(), Inserted() ? "found" : "not found (no custom soundtrack)");
     return 0;
 }

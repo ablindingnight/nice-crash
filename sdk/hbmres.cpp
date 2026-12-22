@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <cstring>
 #include "sdk.h"
+#include "../shim/include/port_gameaddr.h"
 
 namespace {
 
@@ -253,11 +254,12 @@ extern "C" void port_hbm_res_fix(void* p, u32 size) {
 }
 
 // ---- TPL ----
+// The file's pointers are 4-byte game addresses on both builds (the library: patches/hbm-64bit.patch.txt).
 namespace {
 struct TPLHeader {
     u16 height, width;
     u32 format;
-    u8* data;
+    GameAddr data;
     u32 wrapS, wrapT, minFilter, magFilter;
     f32 LODBias;
     u8 edgeLODEnable, minLOD, maxLOD, unpacked;
@@ -266,18 +268,20 @@ struct TPLClutHeader {
     u16 numEntries;
     u8 unpacked, pad8;
     u32 format;
-    u8* data;
+    GameAddr data;
 };
 struct TPLDescriptor {
-    TPLHeader* textureHeader;
-    TPLClutHeader* CLUTHeader;
+    GameAddr textureHeader;  // TPLHeader
+    GameAddr CLUTHeader;     // TPLClutHeader
 };
 struct TPLPalette {
     u32 versionNumber;
     u32 numDescriptors;
-    TPLDescriptor* descriptorArray;
+    GameAddr descriptorArray;  // TPLDescriptor[]
 };
 constexpr u32 kTplVersion = 2142000;  // 0x0020AF30
+static_assert(sizeof(TPLHeader) == 0x24 && sizeof(TPLClutHeader) == 0xC && sizeof(TPLDescriptor) == 8 &&
+                  sizeof(TPLPalette) == 0xC, "TPL file layout");
 }  // namespace
 
 extern "C" {
@@ -286,36 +290,38 @@ extern "C" {
 // (native version word) is left alone.
 void TPLBind(TPLPalette* pal) {
     if (pal->versionNumber != __builtin_bswap32(kTplVersion)) return;
-    u8* base = (u8*)pal;
+    const GameAddr base = ToGameAddr(pal);
     S32n(pal, 3);
-    pal->descriptorArray = (TPLDescriptor*)(base + (uintptr_t)pal->descriptorArray);
+    pal->descriptorArray += base;
     for (u32 i = 0; i < pal->numDescriptors; i++) {
-        TPLDescriptor* d = &pal->descriptorArray[i];
+        TPLDescriptor* d = &((TPLDescriptor*)FromGameAddr(pal->descriptorArray))[i];
         S32n(d, 2);
         if (d->textureHeader) {
-            d->textureHeader = (TPLHeader*)(base + (uintptr_t)d->textureHeader);
-            TPLHeader* h = d->textureHeader;
+            d->textureHeader += base;
+            TPLHeader* h = (TPLHeader*)FromGameAddr(d->textureHeader);
             if (!h->unpacked) {
                 S16n(h, 2);
                 S32n(&h->format, 7);  // format data wrapS wrapT minFilter magFilter LODBias
-                h->data = base + (uintptr_t)h->data;
+                h->data += base;
                 h->unpacked = 1;
             }
         }
         if (d->CLUTHeader) {
-            d->CLUTHeader = (TPLClutHeader*)(base + (uintptr_t)d->CLUTHeader);
-            TPLClutHeader* c = d->CLUTHeader;
+            d->CLUTHeader += base;
+            TPLClutHeader* c = (TPLClutHeader*)FromGameAddr(d->CLUTHeader);
             if (!c->unpacked) {
                 S16(&c->numEntries);
                 S32n(&c->format, 2);
-                c->data = base + (uintptr_t)c->data;
+                c->data += base;
                 c->unpacked = 1;
             }
         }
     }
 }
 
-TPLDescriptor* TPLGet(TPLPalette* pal, u32 id) { return &pal->descriptorArray[id % pal->numDescriptors]; }
+TPLDescriptor* TPLGet(TPLPalette* pal, u32 id) {
+    return &((TPLDescriptor*)FromGameAddr(pal->descriptorArray))[id % pal->numDescriptors];
+}
 
 }  // extern "C"
 

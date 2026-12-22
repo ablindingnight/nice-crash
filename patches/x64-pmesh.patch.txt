@@ -1,0 +1,42 @@
+@@@ include/game/shapes.h | PORT-ONLY (64-bit): a PMsh resource is the 0x18-byte PMesh header followed by its tables; the three table words are 4-byte game-address slots (SwapPMesh finds the tables at mesh + 1)
+<<<
+#include "game/common.h"
+#include "game/rvec.h"
+===
+#include "game/common.h"
+#include "port_fileslot.h"  // PORT_FILE_SLOTS, GameRef
+#include "game/rvec.h"
+>>>
+
+@@@ include/game/shapes.h | (same)
+<<<
+struct PMesh {
+    PCell* cells;    // offset 0x0
+    s32 numCells;    // offset 0x4
+    ValVec3* verts;    // offset 0x8
+    s32 numVerts;    // offset 0xC
+    PTri* tris;      // offset 0x10
+    s32 numTris;     // offset 0x14
+};
+===
+struct PMesh {
+#ifndef PORT_FILE_SLOTS
+    PCell* cells;    // offset 0x0
+    s32 numCells;    // offset 0x4
+    ValVec3* verts;    // offset 0x8
+    s32 numVerts;    // offset 0xC
+    PTri* tris;      // offset 0x10
+    s32 numTris;     // offset 0x14
+#else
+    GameRef<PCell> cells;    // offset 0x0 (PORT: 4-byte slots)
+    s32 numCells;            // offset 0x4
+    GameRef<ValVec3> verts;  // offset 0x8
+    s32 numVerts;            // offset 0xC
+    GameRef<PTri> tris;      // offset 0x10
+    s32 numTris;             // offset 0x14
+#endif
+};
+#ifdef PORT_FILE_SLOTS
+static_assert(sizeof(PMesh) == 0x18, "PMesh keeps the PMsh file's header layout");
+#endif
+>>>

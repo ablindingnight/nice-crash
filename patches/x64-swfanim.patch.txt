@@ -1,0 +1,87 @@
+@@@ swfanim.cpp | PORT-ONLY (64-bit): an 'SWF2' animation is fixed up in place (LoadFile: file offsets to pointers), so its pointer words stay 4 bytes on a 64-bit PC: game addresses (GameRef, shim/include/port_fileslot.h); every use converts as before. The original stays for the 32-bit build
+<<<
+struct Sw2Frame {
+    u16 count;      // offset 0x0
+    void* extra;    // offset 0x4
+    Sw2Item* items; // offset 0x8
+};
+===
+struct Sw2Frame {
+    u16 count;      // offset 0x0
+#ifndef PORT_FILE_SLOTS
+    void* extra;    // offset 0x4
+    Sw2Item* items; // offset 0x8
+#else
+    GameRef<u8> extra;       // offset 0x4
+    GameRef<Sw2Item> items;  // offset 0x8
+#endif
+};
+>>>
+
+@@@ swfanim.cpp | (same: the header's slots)
+<<<
+    Sw2Texture* textures;   // offset 0x18
+    Sw2Shape* shapes;       // offset 0x1C
+    Sw2Cxform* cxforms;     // offset 0x20
+    Sw2Frame* frames;       // offset 0x24
+};
+===
+#ifndef PORT_FILE_SLOTS
+    Sw2Texture* textures;   // offset 0x18
+    Sw2Shape* shapes;       // offset 0x1C
+    Sw2Cxform* cxforms;     // offset 0x20
+    Sw2Frame* frames;       // offset 0x24
+#else
+    GameRef<Sw2Texture> textures;  // offset 0x18
+    GameRef<Sw2Shape> shapes;      // offset 0x1C
+    GameRef<Sw2Cxform> cxforms;    // offset 0x20
+    GameRef<Sw2Frame> frames;      // offset 0x24
+#endif
+};
+>>>
+
+@@@ swfanim.cpp | (same: the fix-up reads the file offsets out of the slots)
+<<<
+    data->textures = (Sw2Texture*)(base + (u32)data->textures);
+    data->shapes = (Sw2Shape*)(base + (u32)data->shapes);
+    data->cxforms = (Sw2Cxform*)(base + (u32)data->cxforms);
+    data->frames = (Sw2Frame*)(base + (u32)data->frames);
+    for (u32 n = 0; n < data->numFrames; n++) {
+        data->frames[n].items = (Sw2Item*)(base + (u32)data->frames[n].items);
+        if (data->frames[n].extra) {
+            data->frames[n].extra = base + (u32)data->frames[n].extra;
+        }
+    }
+===
+#ifndef PORT_FILE_SLOTS
+    data->textures = (Sw2Texture*)(base + (u32)data->textures);
+    data->shapes = (Sw2Shape*)(base + (u32)data->shapes);
+    data->cxforms = (Sw2Cxform*)(base + (u32)data->cxforms);
+    data->frames = (Sw2Frame*)(base + (u32)data->frames);
+    for (u32 n = 0; n < data->numFrames; n++) {
+        data->frames[n].items = (Sw2Item*)(base + (u32)data->frames[n].items);
+        if (data->frames[n].extra) {
+            data->frames[n].extra = base + (u32)data->frames[n].extra;
+        }
+    }
+#else
+    data->textures = (Sw2Texture*)(base + data->textures.v);
+    data->shapes = (Sw2Shape*)(base + data->shapes.v);
+    data->cxforms = (Sw2Cxform*)(base + data->cxforms.v);
+    data->frames = (Sw2Frame*)(base + data->frames.v);
+    for (u32 n = 0; n < data->numFrames; n++) {
+        data->frames[n].items = (Sw2Item*)(base + data->frames[n].items.v);
+        if (data->frames[n].extra.v) {
+            data->frames[n].extra = base + data->frames[n].extra.v;
+        }
+    }
+#endif
+>>>
+
+@@@ swfanim.cpp | (same: the slot type)
+<<<
+#include "game/halfblack.h"
+===
+#include "game/halfblack.h"
+#include "port_fileslot.h"  // PORT_FILE_SLOTS, GameRef
+>>>

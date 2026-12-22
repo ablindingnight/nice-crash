@@ -7,6 +7,7 @@
 #include <cstring>
 namespace std { using ::va_list; }
 #endif
+#include "../include/port_fileslot.h"  /* 4-byte slots for the files (patches/hbm-64bit.patch.txt) */
 #include <global.h>
 /* MSL <cmath> */
 #ifndef DEG_TO_RAD

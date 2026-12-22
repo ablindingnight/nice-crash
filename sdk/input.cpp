@@ -1030,7 +1030,49 @@ static bool g_swallowPedals[4];  // the Nice Crash menu just closed (sdk_input_s
 // ---- Trucks in the air (patches/air-spin) ----
 // Which remote drives which truck, and its jump: the air spin button and a wheel's lean act only there, so neither
 // brakes nor moves a menu's cursor on the ground.
-static inline float CarF(const u8* car, int o) { float v; memcpy(&v, car + o, 4); return v; }
+// The CarBody fields read here, by their place in the car. The game reports the places (patches/air-spin,
+// playcar.cpp port_carbody_offsets): under PORT_FILE_SLOTS (a 64-bit PC, where they move); the Wii's own places otherwise.
+static const int kCarUpY = 0;        // the collision frame's up row (0x48: CollVolume::mtx.rot.y)
+static const int kCarVel = 1;        // RigidBody::vel (0x118)
+static const int kCarWho = 2;        // CarDef::type, who drives (0x1F0: 'P' the player)
+static const int kCarOverheat = 3;   // overheatTime (0x2588)
+static const int kCarBoostOn = 4;    // usingBoost (0x259C, a byte)
+static const int kCarHeat = 5;       // engineHeat (0x25A0)
+static const int kCarSpeed = 6;      // speed (0x25D4)
+static const int kCarSteer = 7;      // steerAmount (0x25F0)
+static const int kCarBoostHeld = 8;  // boostHeld (0x260D, a byte)
+static const int kCarAirTime = 9;    // airTime (0x2618)
+static const int kCarAirborne = 10;  // airborne (0x2620): wheels on the ground
+static const int kCarSpin = 11;      // air_spin_direction (0x2638)
+static const int kCarFields = 12;
+#if defined(PORT_FILE_SLOTS) || defined(_WIN64)  // as shim/include/port_fileslot.h sets it
+extern "C" void port_carbody_offsets(int* out);  // playcar.cpp (patches/air-spin)
+static int CarOff(int field) {
+    static int off[kCarFields];
+    static bool known;
+    if (!known) {
+        port_carbody_offsets(off);
+        known = true;
+    }
+    return off[field];
+}
+#else
+static int CarOff(int field) {  // the Wii's places, which a 32-bit PC build shares
+    static const int off[kCarFields] = {0x48, 0x118, 0x1F0, 0x2588, 0x259C, 0x25A0, 0x25D4, 0x25F0, 0x260D, 0x2618, 0x2620, 0x2638};
+    return off[field];
+}
+#endif
+static inline float CarF(const u8* car, int field, int index = 0) {
+    float v;
+    memcpy(&v, car + CarOff(field) + 4 * index, 4);
+    return v;
+}
+static inline int CarI(const u8* car, int field) {
+    int v;
+    memcpy(&v, car + CarOff(field), 4);
+    return v;
+}
+static inline u8 CarB(const u8* car, int field) { return car[CarOff(field)]; }
 struct Air {
     volatile u32 when;       // retrace of the driver's last frame (menus run none)
     volatile float time;     // seconds in the air (car 0x2618)
@@ -1039,13 +1081,11 @@ struct Air {
 static Air g_air[4];
 extern "C" void port_player_air(int pad, const u8* car) {
     if (pad < 0 || pad > 3) return;
-    int spin;
-    memcpy(&spin, car + 0x2638, 4);
-    float t;
-    memcpy(&t, car + 0x2618, 4);
+    int spin = CarI(car, kCarSpin);
+    float t = CarF(car, kCarAirTime);
     static const bool log = getenv("NICECRASH_SPINLOG") != nullptr;
     // A truck parked behind a menu is off the ground too (speed ~0.5): not a jump.
-    g_air[pad].time = CarF(car, 0x25D4) > 5.0f ? t : 0;
+    g_air[pad].time = CarF(car, kCarSpeed) > 5.0f ? t : 0;
     static float was[4];
     if (log && (spin != 0) != g_air[pad].spinning)
         fprintf(stderr, "[spin] retrace %u remote %d: %.2f s into the jump, %s\n", sdk_vi_retrace_count(), pad + 1, t,
@@ -1275,23 +1315,22 @@ extern "C" int port_tilt_is_motion(int chan) { return chan >= 0 && chan < 4 && g
 extern "C" int port_autopilot_air(const u8* car) {
     // The CarBody (include/game/carbody.h): 0x25F0 steering, 0x25A0 heat, 0x2588 overheat timer, 0x260D turbo
     // held, 0x259C turbo active, 0x2618 airtime, 0x2620 wheels down, 0x25D4 speed. NICECRASH_APLOG=1 logs them.
-    int wheels;
-    memcpy(&wheels, car + 0x2620, 4);
+    int wheels = CarI(car, kCarAirborne);
     int airborne = wheels == 0;
-    float steer = CarF(car, 0x25F0), heat = CarF(car, 0x25A0), overheat = CarF(car, 0x2588);
+    float steer = CarF(car, kCarSteer), heat = CarF(car, kCarHeat), overheat = CarF(car, kCarOverheat);
     static const bool log = getenv("NICECRASH_APLOG") != nullptr;
     if (log)
         fprintf(stderr, "[ap] r %u air %d gnd %d heat %.3f oh %.2f held %d act %d airt %.2f wheels %d speed %.1f steer %.2f pitch %.2f\n",
-                sdk_vi_retrace_count(), airborne, g_apGround, heat, overheat, car[0x260D], car[0x259C], CarF(car, 0x2618),
-                wheels, CarF(car, 0x25D4), steer, g_apPitch);
+                sdk_vi_retrace_count(), airborne, g_apGround, heat, overheat, CarB(car, kCarBoostHeld), CarB(car, kCarBoostOn), CarF(car, kCarAirTime),
+                wheels, CarF(car, kCarSpeed), steer, g_apPitch);
     if (!airborne && g_apLastAI && steer == steer) g_apSteer = steer;  // the AI's steering, for the other frames
     g_apHeat = heat;
     g_apOverheat = overheat;
-    g_apSpeed = CarF(car, 0x25D4);
+    g_apSpeed = CarF(car, kCarSpeed);
     // Pitch error for leveling in the air: the car's up axis (collision frame row y, 0x48) along its velocity
     // (0x118). Positive = nose below the flight path.
-    float up[3] = {CarF(car, 0x48), CarF(car, 0x4C), CarF(car, 0x50)};
-    float v[3] = {CarF(car, 0x118), CarF(car, 0x11C), CarF(car, 0x120)};
+    float up[3] = {CarF(car, kCarUpY, 0), CarF(car, kCarUpY, 1), CarF(car, kCarUpY, 2)};
+    float v[3] = {CarF(car, kCarVel, 0), CarF(car, kCarVel, 1), CarF(car, kCarVel, 2)};
     float vm = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
     g_apPitch = vm > 1.0f ? (up[0] * v[0] + up[1] * v[1] + up[2] * v[2]) / vm : 0.0f;
     g_apAir = airborne;
@@ -1336,10 +1375,9 @@ static bool HeatTurbo(float heat, float overheat) {
 // but its turbo goes by engine heat. The AI's own policy (turbo below 55% heat, then a 4 s wait) ran out of time in
 // Power Item. Other cars keep the AI's choice.
 extern "C" int port_ai_turbo(const u8* car, int aiTurbo) {
-    int who;
-    memcpy(&who, car + 0x1F0, 4);
+    int who = CarI(car, kCarWho);
     if (AutopilotMode() != 3 || who != 0x50) return aiTurbo;  // 'P': the player's car
-    return HeatTurbo(CarF(car, 0x25A0), CarF(car, 0x2588));
+    return HeatTurbo(CarF(car, kCarHeat), CarF(car, kCarOverheat));
 }
 static bool AutopilotTurboNow() {
     if (AutopilotMode() >= 2) {

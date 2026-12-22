@@ -10,8 +10,9 @@ void HBMCreateSound(const char* path, void* buf, unsigned int size) {
 }
 
 #include <cstdlib>
-// The real HOME menu (Enter / the pad's Back). NICECRASH_NOHBM=1 turns it off (HOME is then ignored).
-int port_hbm_enabled(void) {
+// The real HOME menu (Enter / the pad's Back). NICECRASH_NOHBM=1 turns it off (HOME is then ignored). C linkage:
+// homebtn.cpp (patches/homebtn-gate) declares it inside an extern "C" block.
+extern "C" int port_hbm_enabled(void) {
     static int on = getenv("NICECRASH_NOHBM") == nullptr;
     return on;
 }

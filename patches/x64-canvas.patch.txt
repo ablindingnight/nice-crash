@@ -1,0 +1,32 @@
+@@@ include/game/gxcanvas.h | PORT-ONLY: CANV pixels begin immediately after the 36-byte record. Both the file pixels and the runtime canvas buffers live in game memory.
+<<<
+#define GAME_GXCANVAS_H
+#include "types.h"
+===
+#define GAME_GXCANVAS_H
+#include "types.h"
+#include "port_fileslot.h"
+>>>
+
+@@@ include/game/gxcanvas.h | Keep the pixel slot four bytes wide when fixing up a CANV in place
+<<<
+    void* data; // offset 0x4
+===
+#ifdef PORT_FILE_SLOTS
+    GameRef<void> data;
+#else
+    void* data; // offset 0x4
+#endif
+>>>
+
+@@@ include/game/gxcanvas.h | Check the on-disc offsets and the start of the pixels on both PC builds
+<<<
+    gxClipRect bounds;  // offset 0x14
+};
+===
+    gxClipRect bounds;  // offset 0x14
+};
+static_assert(sizeof(gxCanvas) == 0x24 && __builtin_offsetof(gxCanvas, data) == 4 &&
+              __builtin_offsetof(gxCanvas, w) == 8 && __builtin_offsetof(gxCanvas, stride) == 0x10 &&
+              __builtin_offsetof(gxCanvas, bounds) == 0x14, "gxCanvas keeps the CANV file layout");
+>>>
