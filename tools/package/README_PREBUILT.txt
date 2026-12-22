@@ -56,6 +56,7 @@ IF SOMETHING GOES WRONG
 
 WHAT'S IN THIS FOLDER
   build\NiceCrash.exe       the launcher         build\NiceCrashGame.exe   the game (no game data inside)
+  build\NiceCrashGame64.exe the 64-bit game, in builds that have it (Settings > Builds > Game version)
   build\build_info.txt      which source it was made from (github.com/ablindingnight/nice-crash)
   build\tools\              dtk (disc reader), the optional AI upscaler
   LICENSES                  licences of everything included

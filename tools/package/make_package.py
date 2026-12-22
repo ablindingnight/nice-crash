@@ -1,6 +1,7 @@
 """Assemble a Nice Crash tester package under build/package/NiceCrash/ (docs/TESTER_PACKAGE.md).
 
     python -I tools/package/make_package.py [--python-zip PATH] [--no-upscaler] [--zip] [--dol PATH --disc DIR]
+                                             [--prebuilt [--game64 PATH]]
 
 The package holds NO Nintendo data: the tester's own disc is imported on their PC, and the game exe is built there
 from the decomp source at the pinned commit plus the port source. What goes in:
@@ -24,6 +25,9 @@ from the decomp source at the pinned commit plus the port source. What goes in:
     build/NiceCrash.exe, import.exe, enhance.exe, NiceCrashGame.exe, build_info.txt (port commit, decomp pin)
     build/fonts/               the launcher's fonts (SIL OFL)
     build/tools/dtk/, build/tools/realesrgan/   as above; no zig, no Python, no source
+
+  --game64 PATH adds a ready-made 64-bit game as build/NiceCrashGame64.exe (made from this same commit by its own
+  64-bit link); the launcher offers it under Builds > Game version. It is scanned like everything else.
 
   NiceCrashGame.exe holds no game data: the decomp's data tables are read from the player's main.dol at start-up
   (tools/gametrial/dumptables.py). The build needs this PC's main.dol (--dol), and so does the scan.
@@ -202,6 +206,23 @@ def build_game(dol):
     log('game               NiceCrashGame.exe at %s; %s' % (head[:7], tables))
 
 
+def add_game64(path):
+    """--game64: the 64-bit game, built elsewhere from this commit (it has its own link step). Checked to be a 64-bit
+    Windows program, so a 32-bit exe given by mistake never ships under its name."""
+    with open(path, 'rb') as f:
+        head = f.read(4096)
+    pe = int.from_bytes(head[0x3C:0x40], 'little') if head[:2] == b'MZ' else -1
+    if pe < 0 or pe + 6 > len(head) or head[pe:pe + 4] != b'PE\0\0' or int.from_bytes(head[pe + 4:pe + 6], 'little') != 0x8664:
+        sys.exit('make_package: --game64 %s is not a 64-bit Windows program' % path)
+    shutil.copy2(path, os.path.join(PKG, 'build', 'NiceCrashGame64.exe'))
+    import hashlib
+    with open(path, 'rb') as f:
+        digest = hashlib.sha256(f.read()).hexdigest()
+    with open(os.path.join(PKG, 'build', 'build_info.txt'), 'a', newline='\r\n') as f:
+        f.write('game64=%s\n' % digest)
+    log('game64             NiceCrashGame64.exe, %.1f MB, sha256 %s' % (os.path.getsize(path) / 1048576, digest[:12]))
+
+
 def prebuilt_extras():
     """The launcher's fonts (it reads build\\fonts when there's no source) and the licences of the runtime libraries
     zig links into our exes: libc++, libc++abi, libunwind (Apache-2.0 with LLVM exception), mingw-w64's CRT, and
@@ -254,7 +275,12 @@ def main():
     ap.add_argument('--disc', help='your own extracted disc folder (DATA), for the scan (read only)')
     ap.add_argument('--prebuilt', action='store_true',
                     help='ship a ready-made NiceCrashGame.exe instead of source + zig + Python (needs --dol for the scan)')
+    ap.add_argument('--game64', help='with --prebuilt: a ready-made NiceCrashGame64.exe to ship too')
     a = ap.parse_args()
+    if a.game64 and not a.prebuilt:
+        sys.exit('make_package: --game64 goes with --prebuilt')
+    if a.game64 and not os.path.isfile(a.game64):
+        sys.exit('make_package: --game64 %s: no such file' % a.game64)
     if a.prebuilt and not a.dol:
         sys.exit('make_package: --prebuilt ships an exe, so the scan needs your main.dol: add --dol')
     if not a.python_zip and not a.prebuilt:
@@ -266,6 +292,8 @@ def main():
     build_launcher()
     if a.prebuilt:
         build_game(a.dol)
+        if a.game64:
+            add_game64(a.game64)
         prebuilt_extras()
         lic = os.path.join(decomp.LIVE, 'LICENSE')
         if os.path.exists(lic):  # the game exe is the decomp's code: CC0 1.0

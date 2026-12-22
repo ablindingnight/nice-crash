@@ -186,7 +186,8 @@ std::string Sha256(const Bytes& b) {
 }
 
 // ---- the swap, and the way back. update.old\files.txt is written before anything moves, a line for each file:
-// "<SHA-256 of the old file, or - for a file that is new> <SHA-256 of the new one> <path>". The old files go to update.old.
+// "<SHA-256 of the old file, or - for a file that is new> <SHA-256 of the new one, or - for one taken out> <path>". The old
+// files go to update.old.
 // update.old\swapped: all the new ones are in place.
 struct Item {
     bool replaced;
@@ -358,6 +359,10 @@ std::wstring Unpack(const Bytes& zip, std::vector<Item>& items) {
     }
     for (const char* need : {"NiceCrash.exe", "build/NiceCrash.exe", "build/NiceCrashGame.exe", "build/build_info.txt"})
         if (!names.count(need)) return odd;
+    // Files a release may or may not have: one the new version doesn't ship is taken out (into update.old, so that a
+    // rollback puts it back), never left behind from an older version. The 64-bit game: the launcher offers it only
+    // while it is there, and an old one doesn't belong with a newer launcher and 32-bit game.
+    static const char* const kOptional[] = {"build/NiceCrashGame64.exe"};
     ULARGE_INTEGER room{};
     if (total > (1ull << 30)) return odd;
     if (GetDiskFreeSpaceExW((Root() + L"\\").c_str(), &room, nullptr, nullptr) && room.QuadPart < total + (64ull << 20))
@@ -381,6 +386,12 @@ std::wstring Unpack(const Bytes& zip, std::vector<Item>& items) {
         }
         Set(UNPACKING, L"Unpacking", (float)++done / (float)list.size());
     }
+    for (const char* rel : kOptional) {
+        Bytes have;
+        if (names.count(rel) || !Exists(Root() + Win(rel))) continue;
+        if (!ReadWhole(Root() + Win(rel), have)) return L"Another program is using " + Wide(rel) + L". Nothing was changed.";
+        items.push_back({true, rel, Sha256(have), "-"});
+    }
     return L"";
 }
 
@@ -396,7 +407,8 @@ std::wstring Swap(const std::vector<Item>& items) {
         const std::wstring at = Root() + Win(i.rel), old = Old() + Win(i.rel);
         MakeParents(at);
         MakeParents(old);
-        if ((i.replaced && !Move(at, old)) || !Move(g_files + Win(i.rel), at)) {
+        const bool out = i.newSum == "-";  // taken out: nothing comes in its place
+        if ((i.replaced && !Move(at, old)) || (!out && !Move(g_files + Win(i.rel), at))) {
             tasks::LogLine("[update] cannot replace %s (error %lu)", i.rel.c_str(), GetLastError());
             if (RollBack()) return L"Another program is using " + Wide(i.rel) + L". The version you had is back in place.";
             return L"The update failed and some files couldn't be put back. Restart the PC, then open Nice Crash again.";
