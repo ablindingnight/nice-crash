@@ -305,7 +305,8 @@ void DrawToast() {
     if (A.toast.empty() || Now() > A.toastUntil) return;
     float a = (float)std::min(1.0, (A.toastUntil - Now()) / 0.4);
     float w = TextWidth(A.toast, F_BODY_SEMI, 15) + 40;
-    float x = 640 - w / 2, y = 662;
+    // Home has its links (Button guide, Logs, About) along the bottom: there the toast sits above them, under the tiles.
+    float x = 640 - w / 2, y = A.screen == HOME ? 590 : 662;
     if (SlidesOn()) {  // rises 16 px into place as it fades in; at the end it fades out over 0.3 s, settling 6 px
         const float in = Slide(A.toastSince, 0.16f);
         const float out = g_uiShot ? 1 : (float)std::max(0.0, std::min(1.0, (A.toastUntil - Now()) / 0.3));
