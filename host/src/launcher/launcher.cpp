@@ -1695,20 +1695,42 @@ void PageFiles() {
 
 void PageDisplay() {
     LoadModes();
-    SegRow(L"Window mode", "display.window_mode",
-           {{"windowed", L"Windowed"}, {"borderless", L"Borderless"}, {"fullscreen", L"Fullscreen"}});
     std::string mode = Settings_Get("display.window_mode");
-    PickerRow(L"Resolution", "display.resolution", M.values, M.labels,
-              mode == "borderless"   ? L"Borderless uses the desktop's size, and switching to another window is smooth."
-              : mode == "fullscreen" ? L"Fullscreen uses the desktop's size too. A little less delay and G-Sync, but the screen "
-                                       L"can blink when you switch windows."
-                                     : L"");
+    SegRow(L"Window mode", "display.window_mode",
+           {{"windowed", L"Windowed"}, {"borderless", L"Borderless"}, {"fullscreen", L"Fullscreen"}},
+           mode == "borderless"   ? L"Borderless uses the desktop's size, and switching to another window is smooth."
+           : mode == "fullscreen" ? L"Fullscreen uses the desktop's size too. A little less delay and G-Sync, but the screen "
+                                    L"can blink when you switch windows."
+                                  : L"");
+    // The game reads only the window's size (display.window_width / _height; sdk/hostcfg.cpp): Borderless and
+    // Fullscreen always use the desktop's size, so the size row is for Windowed only. Sizes as the in-game menu's.
+    if (mode == "windowed") {
+        static const int sizes[][2] = {{1280, 720}, {1600, 900}, {1920, 1080}, {2560, 1440}, {3840, 2160}};
+        const int cw = Settings_GetInt("display.window_width"), ch = Settings_GetInt("display.window_height");
+        std::vector<std::wstring> labels;
+        int sel = -1;
+        for (int i = 0; i < 5; i++) {
+            labels.push_back(std::to_wstring(sizes[i][0]) + L" \u00D7 " + std::to_wstring(sizes[i][1]));
+            if (sizes[i][0] == cw && sizes[i][1] == ch) sel = i;
+        }
+        if (sel < 0) {  // resized by hand in the game: shown as it is
+            labels.push_back(std::to_wstring(cw) + L" \u00D7 " + std::to_wstring(ch));
+            sel = 5;
+        }
+        float cy;
+        int idx = Row(L"Window size", L"The size the game's window opens at. Takes effect the next time the game starts.", nullptr, 36, &cy);
+        const int was = sel;
+        if (Picker(labels, &sel, kCtlX, cy, 300, idx) && sel != was && sel < 5) {
+            Settings_SetInt("display.window_width", sizes[sel][0]);
+            Settings_SetInt("display.window_height", sizes[sel][1]);
+        }
+    }
     std::string a = Settings_Get("display.aspect");
-    SegRow(L"Aspect ratio", "display.aspect", {{"4:3", L"4:3 Retail"}, {"16:9", L"16:9 Widescreen"}, {"native", L"Match window"}},
+    if (a == "native") Settings_Set("display.aspect", (a = "16:9").c_str());  // the same picture in the game
+    // "Match window" (native) is drawn as 16:9 by the game (sdk/hostcfg.cpp): not offered until it does more.
+    SegRow(L"Aspect ratio", "display.aspect", {{"4:3", L"4:3 Retail"}, {"16:9", L"16:9 Widescreen"}},
            a == "4:3" ? L"4:3 is how the game looks on a standard TV. Takes effect the next time the game starts."
-           : a == "native" ? L"Match window widens the view to fill any window shape. Menus and the HUD keep their "
-                             L"proportions. Takes effect the next time the game starts."
-                           : L"16:9 uses the game's own widescreen mode. Takes effect the next time the game starts.");
+                      : L"16:9 uses the game's own widescreen mode. Takes effect the next time the game starts.");
     ToggleRow(L"V-sync", "display.vsync");
     SegRow(L"Frame rate", "display.frame_rate", {{"59.94", L"59.94 Hz (Wii)"}, {"60", L"60 Hz"}},
            L"The game runs one step per TV frame, so it can't go faster without speeding up the race.");
@@ -1945,8 +1967,8 @@ void MusicAside(float y) {
 void PageAudio() {
     LoadModes();
     SliderRow(L"Master volume", "audio.master", 0, 100, 5, L"%", L"The final level of everything the game plays.");
-    SegRow(L"Wii Remote speaker", "audio.remote_speaker", {{"off", L"Off"}, {"main", L"Main output"}},
-           L"Sounds the Wii plays from the remote's speaker are mixed into your main output.");
+    // Wii Remote speaker (audio.remote_speaker) isn't offered: the game doesn't play the remote's sounds at all yet
+    // (sdk/ax.cpp: AXRmtGetSamples has none), so neither choice changed anything.
     ToggleRow(L"Mute in background", "audio.mute_unfocused", L"Silence the game while another window has focus.");
     AudioDeviceRow();
     EndRows();
