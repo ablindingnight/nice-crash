@@ -548,6 +548,22 @@ void ApplyPicked(const tasks::Candidate& c, const std::string& path) {
 
 // ---------------------------------------------------------------- Home
 
+// Stage header for Disc / First run: 01 DISC, 02 SETUP, 03 RACE.
+void ArcadeStages(int stage, float x, float y) {
+    const wchar_t* names[3] = {L"01 DISC", L"02 SETUP", L"03 RACE"};
+    float cx = x;
+    for (int i = 0; i < 3; i++) {
+        bool done = i < stage, cur = i == stage;
+        float w = TextWidth(names[i], F_DISPLAY_CAPS, 12, 0.18f) + 26;
+        PushSkew(cx + w / 2, y + 12, -16);
+        FillRound(cx, y, w, 24, 3, cur ? col::boost : done ? Alpha(col::ok, 0.18f) : Alpha(col::panelHi, 0.85f));
+        StrokeRound(cx, y, w, 24, 3, cur ? col::gold : done ? Alpha(col::ok, 0.6f) : col::faint, 1.2f);
+        Pop();
+        Text(names[i], F_DISPLAY_CAPS, 12, cx + w / 2, y + 5, cur ? col::playFg : done ? col::ok : col::dim, CENTER, 0.18f);
+        cx += w + 12;
+    }
+}
+
 // Home's 2x2 grid: one tile (icon, title, a line of status). Returns true when chosen.
 bool ArcadeTile(float x, float y, float w, float h, const char* icon, const std::wstring& title,
                 const std::wstring& sub, const Color& accent) {
@@ -872,14 +888,15 @@ void DiscScreen() {
         if (!A.discMoved && !cands.empty()) g.focus = A.candSel = 0;
     }
 
-    float x = 96, y = 84, colW = 1088 - 330 - 48;
-    Eyebrow(A.st.haveDump ? L"Choose your disc" : L"First run \u00B7 choose your disc", x, y);
-    float hs = 52;
-    float w1 = Text(L"Let's find your ", F_DISPLAY, hs, x, y + 26, col::fg);
-    Text(L"disc.", F_DISPLAY, hs, x + w1, y + 26, col::gold);
-    float sy = y + 26 + 52 + 8;
-    sy += TextWrap(cands.empty() ? L"Nice Crash plays from your own Wii disc dump. Choose the folder you extracted it to."
-                                 : L"Nice Crash plays from your own Wii disc dump. We looked in the usual places and found these.",
+    float x = 96, y = 78, colW = 1088 - 330 - 48;
+    ArcadeStages(0, x, y - 6);
+    float hs = 50;
+    float w1 = Text(L"Let's find your ", F_DISPLAY, hs, x, y + 30, col::fg);
+    Text(L"disc.", F_DISPLAY, hs, x + w1, y + 30, col::boost);
+    float sy = y + 30 + 52 + 8;
+    sy += TextWrap(!cands.empty() ? L"Nice Crash plays from your own Wii disc dump. We looked in the usual places and found these."
+                   : OwnPicker()  ? L"Nice Crash plays from your own Wii disc dump. Choose its disc image or folder below."
+                                  : L"Nice Crash plays from your own Wii disc dump. Drop its disc image or folder below, or choose it.",
                    F_BODY, 17, x, sy, colW, col::dim, 1.45f) + 18;
     Text(L"FOUND ON THIS PC", F_DISPLAY_CAPS, 13, x, sy, col::dim, LEFT, 0.22f);
     std::wstring sum = tasks::DiscScanSummary();
@@ -934,21 +951,16 @@ void DiscScreen() {
         FillRound(x, cy, colW, 62, 6, Alpha(col::panel, 0.6f));
         StrokeRound(x, cy, colW, 62, 6, col::faint, 1);
         Text(L"No disc dumps found in Downloads, Desktop or Documents.", F_BODY_SEMI, 16, x + 20, cy + 12, col::dim);
-        Text(OwnPicker() ? L"Choose it yourself with Browse\u2026."
-                         : L"Choose the folder yourself with Browse\u2026, or drop it on this window.", F_BODY, 14, x + 20, cy + 36, col::dim);
+        Text(OwnPicker() ? L"Choose a disc image or folder with Browse\u2026"
+                         : L"Choose a disc image or folder below, or drop it on this window.", F_BODY, 14, x + 20, cy + 36, col::dim);
         cy += 70;
     }
     // Drop zone.
     int pickIdx = 0;
     {
         float dy = cy + 6, dh = 66;
-        Gdiplus::Pen pen(Alpha(col::tilt, 0.45f), 2);
-        Gdiplus::REAL dash[2] = {3, 2};
-        pen.SetDashPattern(dash, 2);
         FillRound(x, dy, colW, dh, 6, col::chip);
-        Gdiplus::GraphicsPath p;
-        p.AddRectangle(Gdiplus::RectF(x + 1, dy + 1, colW - 2, dh - 2));
-        g.g->DrawPath(&pen, &p);
+        StrokeRoundDash(x, dy, colW, dh, 6, Alpha(col::tilt, 0.7f), 2, 6, 4);
         Icon("folder", x + 18, dy + 20, 26, col::tilt, 1.8f);
         bool own = OwnPicker();
         pickIdx = g.focusCount;
@@ -1009,12 +1021,12 @@ void DiscScreen() {
     bool ok = !cands.empty() && cands[A.candSel].kind == 0;
     float pbx = 96 + 1088 - 260;
     {
-        float kx = pbx - 24 - 214, kw;
+        float kx = pbx - 42 - 220, kw;
         Key(L"\u2191", kx, fy + 20, &kw);
         Key(L"\u2193", kx + kw + 4, fy + 20, &kw);
-        Text(L"choose", F_BODY_SEMI, 12, kx + 56, fy + 23, col::dim);
-        Key(g_padLast ? L"START" : L"ENTER", kx + 104, fy + 20, &kw);
-        Text(L"continue", F_BODY_SEMI, 12, kx + 104 + kw + 6, fy + 23, col::dim);
+        Text(L"choose", F_BODY_SEMI, 12.5f, kx + 56, fy + 23, col::dim);
+        Key(g_padLast ? L"START" : L"ENTER", kx + 108, fy + 20, &kw);
+        Text(L"continue", F_BODY_SEMI, 12.5f, kx + 108 + kw + 6, fy + 23, col::dim);
     }
     bool go = PlayButton(L"CONTINUE", pbx, fy, 260, 62, true, true);
     if (!go && g.in.start && !g.consumed) go = g.consumed = true;  // Start continues from anywhere on this screen
@@ -1101,7 +1113,7 @@ void FirstRunScreen() {
         A.pendingFocus = true;  // the footer changed (Cancel -> PLAY / Try again): focus its default
 
     }
-    float x = 96, y = 84, w = 1088;
+    float x = 96, y = 78, w = 1088;
     // The steps shown. The ready-made download never unpacks tools, gets the source or builds, and shaders are
     // always made as the game runs: those rows (and any other skipped one) go under Show details. A step that
     // failed is always shown. tasks.cpp's order: find, verify, tools, source, index, build, shaders, ready.
@@ -1119,97 +1131,96 @@ void FirstRunScreen() {
         if (st == tasks::ACTIVE || st == tasks::FAILED) cur = (int)k;
         else if (st != tasks::PENDING) cur = std::max(cur, (int)k);
     }
-    wchar_t eb[64];
-    if (c.finished && !c.failed) swprintf(eb, 64, L"All set");
-    else swprintf(eb, 64, L"First run \u00B7 step %d of %d", cur + 1, (int)vis.size());
-    Eyebrow(c.failed ? (c.cancelled ? L"Cancelled" : L"Something went wrong") : eb, x, y, c.failed ? col::bad : col::gold);
-    Text(c.title, F_DISPLAY, 48, x, y + 22, col::fg);
-    Text(c.sub, F_BODY, 17, x, y + 22 + 56, col::dim);
-    // Overall bar with boost stripes.
-    float by = y + 22 + 56 + 34;
+    // 01 DISC, 02 SETUP, 03 RACE, and beside them where this run is (or that it was cancelled or went wrong).
+    ArcadeStages(c.finished && !c.failed ? 2 : 1, x, y - 6);
+    {
+        wchar_t eb[64];
+        if (c.finished && !c.failed) swprintf(eb, 64, L"All set");
+        else swprintf(eb, 64, L"Step %d of %d", cur + 1, (int)vis.size());
+        const wchar_t* names[3] = {L"01 DISC", L"02 SETUP", L"03 RACE"};
+        float ex = x;
+        for (const wchar_t* n : names) ex += TextWidth(n, F_DISPLAY_CAPS, 12, 0.18f) + 26 + 12;
+        Eyebrow(c.failed ? (c.cancelled ? L"Cancelled" : L"Something went wrong") : eb, ex + 10, y - 2, c.failed ? col::bad : col::gold);
+    }
+    Text(c.title, F_DISPLAY, 46, x, y + 30, col::fg);
+    Text(c.sub, F_BODY, 17, x, y + 30 + 52, col::dim);
+    // Progress in boost cells.
+    float by = y + 30 + 52 + 34;
     float frac = vis.empty() ? 0 : (float)done / vis.size();
     for (size_t i : vis)
         if (c.steps[i].state == tasks::ACTIVE) frac += (c.steps[i].progress >= 0 ? c.steps[i].progress : 0.5f) / vis.size();
-    FillRound(x, by, w, 10, 5, col::faint);
-    if (frac > 0) {
-        float fw = std::max(10.f, w * frac);
-        PushClip(x, by, fw, 10);
-        FillRound(x, by, fw, 10, 5, c.failed ? col::bad : col::boost);
-        if (!c.failed) {
-            Gdiplus::SolidBrush b(Color(255, 0xFF, 0x7A, 0x22));
-            float off = c.running ? fmodf((float)Now() * 30, 26.4f) : 0;
-            for (float sx = x - 30 + off; sx < x + fw + 30; sx += 26.4f) {
-                Gdiplus::PointF v[4] = {Gdiplus::PointF(sx, by), Gdiplus::PointF(sx + 13.2f, by),
-                                        Gdiplus::PointF(sx + 13.2f - 4.7f, by + 10), Gdiplus::PointF(sx - 4.7f, by + 10)};
-                g.g->FillPolygon(&b, v, 4);
-            }
-        }
+    int cells = 28;
+    float cw = (w - (cells - 1) * 6.f) / cells;
+    int lit = (int)floorf(frac * cells + 0.5f);
+    for (int i = 0; i < cells; i++) {
+        float cx = x + i * (cw + 6.f);
+        float t = (float)i / std::max(1, cells - 1);
+        PushSkew(cx + cw / 2, by + 7, -20);
+        FillRound(cx, by, cw, 14, 2, i < lit ? (c.failed ? col::bad : Mix(col::boost, col::gold, t)) : col::faint);
         Pop();
-        if (!c.failed && frac < 1) {
-            FillRect(x + fw - 4, by - 4, 4, 18, col::gold);
-            FillRect(x + fw - 8, by - 6, 12, 22, Alpha(col::gold, 0.15f));
-        }
     }
     // Checklist panel.
-    float py = by + 26;
+    float py = by + 28;
     bool compact = A.showDetails;
-    float stepH = compact ? 34 : g.textBoost > 1 ? 50 : 46;  // larger text: room for the bigger detail line
+    float stepH = compact ? 34 : g.textBoost > 1 ? 54 : 50;  // larger text: room for the bigger detail line
     float ph = vis.size() * stepH + 16;
-    FillRound(x, py, w, ph, 10, Alpha(col::panel, 0.85f));
-    StrokeRound(x, py, w, ph, 10, col::faint, 1);
+    FillRound(x, py, w, ph, 6, Alpha(col::panel, 0.92f));
+    StrokeRound(x, py, w, ph, 6, Alpha(col::boost, 0.35f), 1.4f);
     double now = GetTickCount64() / 1000.0;
     for (size_t k = 0; k < vis.size(); k++) {
         const size_t i = vis[k];
         const tasks::Step& s = c.steps[i];
-        float sy = py + 8 + k * stepH, dx = x + 28 + 16, dy = sy + 16;
-        bool fin = s.state == tasks::DONE || s.state == tasks::SKIPPED;
-        if (k + 1 < vis.size()) Line(dx, dy + 18, dx, dy + stepH - 16, fin ? col::gold : col::faint, 2);
-        float r = compact ? 12 : 15;
-        if (fin) {
-            Circle(dx, dy, r, col::gold);
+        float sy = py + 8 + k * stepH, dx = x + 28 + 16, dy = sy + 18;
+        bool isDone = s.state == tasks::DONE, isSkip = s.state == tasks::SKIPPED;
+        if (k + 1 < vis.size()) Line(dx, dy + 17, dx, dy + stepH - 17, isDone ? col::ok : col::faint, 2);
+        float r = compact ? 12 : 14;
+        if (isDone) {
+            Circle(dx, dy, r, col::ok);
             Icon("tick", dx - r * 0.55f, dy - r * 0.55f, r * 1.1f, col::onGold, 3);
+        } else if (isSkip) {
+            Circle(dx, dy, r, col::faint);
+            Line(dx - 5, dy, dx + 5, dy, col::dim, 2.2f);
         } else if (s.state == tasks::FAILED) {
             Circle(dx, dy, r, col::bad);
             Icon("cross", dx - r * 0.5f, dy - r * 0.5f, r, col::fg, 2.6f);
         } else if (s.state == tasks::ACTIVE) {
             Ring(dx, dy, r - 1, col::faint, 2);
-            Arc(dx, dy, r - 1, fmodf((float)Now() * 300, 360), 90, col::boost, 2.4f);
+            Arc(dx, dy, r - 1, fmodf((float)Now() * 300, 360), 90, col::boost, 2.8f);
         } else {
             Ring(dx, dy, r - 1, col::faint, 2);
         }
         bool pend = s.state == tasks::PENDING;
         float tx = x + 28 + 50;
-        Text(s.title, pend ? F_BODY : F_BODY_SEMI, compact ? 16 : 18, tx, sy + (compact ? 6 : 4),
-             pend ? col::dim : s.state == tasks::FAILED ? col::bad : col::fg);
+        Text(s.title, pend || isSkip ? F_BODY : F_BODY_SEMI, compact ? 16 : 18, tx, sy + (compact ? 6 : 4),
+             pend || isSkip ? col::dim : s.state == tasks::FAILED ? col::bad : col::fg);
         if (!compact && !s.detail.empty()) {
-            float ds = FitSize(s.detail, F_BODY, 14, w - 280);
-            float dw = Text(s.detail, F_BODY, ds, tx, sy + 27, s.state == tasks::FAILED ? col::fg : col::dim);
-            if (s.state == tasks::ACTIVE && s.progress >= 0) Meter(tx + dw + 12, sy + 34, 160, 4, s.progress);
+            float ds = FitSize(s.detail, F_BODY, 14, w - 340);
+            Text(s.detail, F_BODY, ds, tx, sy + 27, s.state == tasks::FAILED ? col::fg : col::dim);
+            if (s.state == tasks::ACTIVE && s.progress >= 0) Meter(x + w - 96 - 180, sy + 20, 180, 7, s.progress);
             else if (s.state == tasks::ACTIVE && s.progress == -1 && !A.demoChecklist) {
-                // indeterminate: a gold block sliding along the mini bar
-                float mx = tx + dw + 12;
-                FillRound(mx, sy + 34, 160, 4, 2, col::faint);
+                // indeterminate: a gold block sliding along the bar
+                const float mx = x + w - 96 - 180;
+                FillRound(mx, sy + 20, 180, 7, 3, col::faint);
                 float p = fmodf((float)Now() * 0.8f, 1.f);
-                PushClip(mx, sy + 32, 160, 8);
-                FillRound(mx - 40 + p * 200, sy + 34, 40, 4, 2, col::gold);
+                PushClip(mx, sy + 18, 180, 11);
+                FillRound(mx - 40 + p * 220, sy + 20, 40, 7, 3, col::gold);
                 Pop();
             }
         }
-        std::wstring tm = L"\u2013";
-        if (!pend) {
+        std::wstring tm = isSkip ? L"skip" : L"\u2013";
+        if (!pend && !isSkip) {
             double secs = (s.state == tasks::ACTIVE ? now : s.t1) - s.t0;
             if (secs < 0) secs = 0;
             wchar_t b[16];
             swprintf(b, 16, L"%d:%02d", (int)secs / 60, (int)secs % 60);
             tm = b;
         }
-        Text(tm, F_MONO, 13, x + w - 28, sy + (compact ? 8 : 7), s.state == tasks::ACTIVE ? col::gold : col::dim, RIGHT);
-        // All set: before the first race, show where to see what the controller's buttons do.
+        Text(tm, F_MONO, 13, x + w - 28, sy + (compact ? 8 : 9), s.state == tasks::ACTIVE ? col::gold : col::dim, RIGHT);
         if (c.finished && !c.failed && i + 1 == c.steps.size() && c.kind != 1) {
             const float lx = x + w - 96;
-            Icon("pad", lx - TextWidth(L"See what each controller button does", F_BODY_SEMI, 15) - 9 - 30, sy + (compact ? 7 : 6), 18,
+            Icon("pad", lx - TextWidth(L"See what each controller button does", F_BODY_SEMI, 15) - 9 - 30, sy + (compact ? 7 : 8), 18,
                  col::gold, 1.8f);
-            if (Link(L"See what each controller button does", lx, sy + (compact ? 4 : 3), 15, col::tilt, true, nullptr, RIGHT))
+            if (Link(L"See what each controller button does", lx, sy + (compact ? 4 : 6), 15, col::tilt, true, nullptr, RIGHT))
                 OpenGuide();
         }
     }
