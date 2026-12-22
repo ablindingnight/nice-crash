@@ -1301,8 +1301,27 @@ struct Opt {
     const wchar_t* label;
 };
 
-const float kMainX = 304, kMainW = 576, kCtlX = 304 + 192, kAsideX = 304 + 576 + 44, kAsideW = 300;
-const float kTop = 156, kBottom = 720 - 26 - 44 - 18;
+// The pages are tabs along the top (no side bar), so the rows get the width. Small screens (ui::Compact) leave the
+// side column out and give the rows all of it.
+float kMainX = 64, kMainW = 796, kCtlX = 64 + 220, kAsideX = 64 + 796 + 44, kAsideW = 316;
+const float kTop = 148, kBottom = 720 - 26 - 44 - 16;
+bool g_compact = false;
+void UpdateSettingsLayout() {
+    g_compact = ui::Compact();
+    if (g_compact) {
+        kMainX = 48;
+        kMainW = 1170;
+        kCtlX = 48 + 260;
+        kAsideX = 1500;
+        kAsideW = 0;
+    } else {
+        kMainX = 64;
+        kMainW = 796;
+        kCtlX = 64 + 220;
+        kAsideX = 64 + 796 + 44;
+        kAsideW = 316;
+    }
+}
 float g_rowY;
 bool g_rowsClipped = false;
 void EndRows() {
@@ -1312,33 +1331,36 @@ std::vector<std::pair<int, std::pair<float, float>>> g_rowRects;  // focus idx -
 
 // A settings row: label (with a "Next start" tag and an env-override note) and help text; the caller draws the
 // control at (kCtlX, returned y). Returns the row's focus index.
-int Row(const std::wstring& label, const std::wstring& help, const char* key, float ctlH, float* ctlY) {
-    float helpH = help.empty() ? 0 : TextWrap(help, F_BODY, 13, kCtlX, 0, kMainW - 192, col::dim, 1.4f, false) + 6;
+int Row(const std::wstring& label, const std::wstring& help, const char* key, float ctlH, float* ctlY, bool dimmed = false) {
+    float ctlW = kMainW - (kCtlX - kMainX);
+    float lf = g_compact ? 18.f : 15.5f, hf = 13.f;  // help: larger with the launcher's larger text (g.textBoost)
+    float helpH = help.empty() ? 0 : TextWrap(help, F_BODY, hf, kCtlX, 0, ctlW, col::dim, 1.38f, false) + 6;
     const char* ov = key ? Settings_OverriddenBy(key) : nullptr;
     float labelExtra = (key && Settings_NeedsRestart(key) ? 24 : 0) + (ov ? 18 : 0);
-    const float kPad = 11;  // above and below each row (tight enough that the Graphics page fits at rest)
-    float h = kPad + std::max(ctlH, 22 + labelExtra) + helpH + kPad;
+    const float kPad = g_compact ? 13.f : 11.f;
+    float h = kPad + std::max(ctlH, (lf + 7) + labelExtra) + helpH + kPad;
     float y = g_rowY;
-    int idx = TakeFocus(kMainX - 20, y, kMainW + 20, h);
+    int idx = TakeFocus(kMainX - 16, y, kMainW + 16, h);
     g_rowRects.push_back({idx, {y + A.scroll, h}});
     if (Focused(idx)) {
-        FillRect(kMainX - 30, y, kMainW + 30, h, Alpha(col::panelHi, 0.35f));
-        PushSkew(kMainX - 16, y + h / 2, -14);
-        FillRect(kMainX - 18, y + 14, 4, h - 28, col::boost);
+        FillRect(kMainX - 16, y, kMainW + 16, h, Alpha(col::panelHi, 0.50f));
+        PushSkew(kMainX - 12, y + h / 2, -14);
+        FillRect(kMainX - 14, y + 10, 5, h - 20, col::boost);
         Pop();
     }
-    Text(label, F_BODY_SEMI, 15, kMainX, y + kPad + std::max(0.f, (ctlH - 22) / 2) - (labelExtra > 0 ? 4 : 0), col::fg);
-    float ty = y + kPad + std::max(0.f, (ctlH - 22) / 2) + 20;
+    Text(label, F_BODY_SEMI, lf, kMainX, y + kPad + std::max(0.f, (ctlH - lf - 6) / 2) - (labelExtra > 0 ? 4 : 0),
+         dimmed ? Alpha(col::fg, 0.5f) : col::fg);
+    float ty = y + kPad + std::max(0.f, (ctlH - lf - 6) / 2) + lf + 5;
     if (key && Settings_NeedsRestart(key)) {
         Badge(L"Next start", kMainX, ty, col::warn, false);
         ty += 24;
     }
     if (ov) {
-        float s = FitSize(L"set by " + ui::W(ov), F_MONO, 11, 170);
+        float s = FitSize(L"set by " + ui::W(ov), F_MONO, 11, kCtlX - kMainX - 16);
         Text(L"set by " + ui::W(ov), F_MONO, s, kMainX, ty, col::tilt);
     }
-    if (!help.empty()) TextWrap(help, F_BODY, 13, kCtlX, y + kPad + ctlH + 6, kMainW - 192, col::dim, 1.4f);
-    Line(kMainX, y + h, kMainX + kMainW, y + h, col::rule, 1);
+    if (!help.empty()) TextWrap(help, F_BODY, hf, kCtlX, y + kPad + ctlH + 6, ctlW, dimmed ? Alpha(col::dim, 0.55f) : col::dim, 1.38f);
+    Line(kMainX, y + h, kMainX + kMainW, y + h, Alpha(col::boost, 0.20f), 1);
     *ctlY = y + kPad;
     g_rowY += h;
     return idx;
@@ -1375,11 +1397,11 @@ void ToggleRow(const wchar_t* label, const char* key, const std::wstring& help =
 }
 
 void SliderRow(const wchar_t* label, const char* key, int lo, int hi, int step, const wchar_t* unit,
-               const std::wstring& help = L"") {
+               const std::wstring& help = L"", bool dimmed = false) {
     float cy;
-    int idx = Row(label, help, key, 34, &cy);
+    int idx = Row(label, help, key, 34, &cy, dimmed);
     int v = Settings_GetInt(key);
-    if (Slider(&v, lo, hi, step, kCtlX + 10, cy, 300, idx, unit)) Settings_SetInt(key, v);
+    if (Slider(&v, lo, hi, step, kCtlX + 10, cy, g_compact ? 420.f : 320.f, idx, unit)) Settings_SetInt(key, v);
 }
 
 void PickerRow(const wchar_t* label, const char* key, const std::vector<std::string>& values,
@@ -1475,36 +1497,44 @@ void LoadModes() {
     }
 }
 
-void AsideTitle(const wchar_t* s, float y) { Text(Up(s), F_DISPLAY_CAPS, 12, kAsideX, y, col::dim, LEFT, 0.24f); }
+void AsideTitle(const wchar_t* s, float y) {
+    if (g_compact) return;
+    Text(Up(s), F_DISPLAY_CAPS, 12, kAsideX, y, col::boost, LEFT, 0.24f);
+}
 
 void Note(const std::wstring& s, float y, bool tip = false) {
+    if (g_compact) return;
     float h = TextWrap(s, F_BODY, 13, kAsideX + 14, 0, kAsideW - 26, col::fg, 1.45f, false) + 20;
     if (tip && y + h > kBottom) return;  // larger text on a small screen: a tip that doesn't fit is left out
-    FillRect(kAsideX, y, kAsideW, h, col::chip);
-    FillRect(kAsideX, y, 3, h, col::tilt);
+    FillRound(kAsideX, y, kAsideW, h, 4, col::chip);
+    FillRect(kAsideX, y, 4, h, col::tilt);
     TextWrap(s, F_BODY, 13, kAsideX + 14, y + 10, kAsideW - 26, col::fg, 1.45f);
 }
 
 int Gcd(int a, int b) { return b ? Gcd(b, a % b) : a; }
 
-void AspectPreview(float y) {
-    AsideTitle(L"Preview", y);
-    float bx = kAsideX, by = y + 26, bw = 300, bh = 169;
+void AspectPreviewAt(float bx, float by, float bw, float bh) {
     FillRound(bx, by, bw, bh, 6, col::hill);
     std::string a = Settings_Get("display.aspect");
     float ar = a == "4:3" ? 4.f / 3 : a == "native" ? (float)M.deskW / M.deskH : 16.f / 9;
     float pw = std::min(bw - 4, (bh - 4) * ar), ph = std::min(bh - 4, pw / ar);
     float px = bx + (bw - pw) / 2, py = by + (bh - ph) / 2;
-    Gdiplus::LinearGradientBrush lg(Gdiplus::PointF(0, py), Gdiplus::PointF(0, py + ph * 1.4f), Color(255, 0x3A, 0x1F, 0x66), col::glow);
+    Gdiplus::LinearGradientBrush lg(Gdiplus::PointF(0, py), Gdiplus::PointF(0, py + ph * 1.3f), col::skyMid, col::glow);
     g.g->FillRectangle(&lg, px, py, pw, ph);
-    float tw = pw * 0.46f;
+    float tw = pw * 0.44f;
     Truck(px + (pw - tw) / 2, py + (ph - tw * 140 / 230) / 2, tw, tw * 140 / 230);
-    StrokeRound(bx, by, bw, bh, 6, col::faint, 2);
+    StrokeRound(bx, by, bw, bh, 6, Alpha(col::boost, 0.55f), 2);
     wchar_t tag[64];
     if (a == "4:3") swprintf(tag, 64, L"4:3 \u00B7 640\u00D7480 look");
     else if (a == "native") swprintf(tag, 64, L"window \u00B7 %d:%d here", M.deskW / std::max(1, Gcd(M.deskW, M.deskH)), M.deskH / std::max(1, Gcd(M.deskW, M.deskH)));
     else swprintf(tag, 64, L"16:9 \u00B7 Wii widescreen");
-    Text(tag, F_MONO, 11, bx + bw - 8, by + bh - 18, col::dim, RIGHT);
+    Text(tag, F_MONO, 12, bx + bw - 10, by + bh - 20, col::fg, RIGHT);
+}
+
+void AspectPreview(float y) {
+    if (g_compact) return;
+    AsideTitle(L"Preview", y);
+    AspectPreviewAt(kAsideX, y + 26, kAsideW, 178);
 }
 
 void PageFiles() {
@@ -1559,7 +1589,7 @@ void PageFiles() {
                                     : L"Not indexed yet";
         Text(t, F_BODY, 14, kCtlX, cy + 2, s.imported ? col::fg : col::warn);
     }
-    g_rowY += 22;
+    g_rowY += 14;
     float bx = kMainX, bw;
     if (Button2(L"Check again", bx, g_rowY, &bw)) {
         A.st = tasks::Refresh();
@@ -1569,7 +1599,7 @@ void PageFiles() {
     if (Button2(L"Open folder", bx, g_rowY, &bw, s.dump.found)) Reveal(s.dump.path);
     bx += bw + 24;
     if (Button2(L"Index again", bx, g_rowY, &bw, s.dump.verified)) StartChecklist(false);
-    g_rowY += 60;
+    g_rowY += 48;
 
     SubHead(L"Save backups");
     {
@@ -1607,7 +1637,7 @@ void PageFiles() {
         g_rowY += 30;
         if (list.empty()) {
             Text(L"None yet. The game makes one when it starts, if your save has changed.", F_BODY, 14, kMainX, g_rowY, col::dim);
-            g_rowY += 30;
+            g_rowY += 24;
         }
         for (const std::string& n : list) {
             Text(L"Saved " + ui::W(shown(n)), F_MONO, 12.5f, kMainX, g_rowY + 2, col::fg);
@@ -1645,21 +1675,31 @@ void PageFiles() {
                 g_rowY += 24;
             }
         }
-        g_rowY += 12;
+        g_rowY += 8;
         if (Button2(L"Open backups", kMainX, g_rowY, nullptr, !list.empty())) Reveal(savebackup::Dir());
-        g_rowY += 60;
+        g_rowY += 48;
     }
 
     EndRows();
-    float ay = kTop;
-    AsideTitle(L"Your disc", ay);
-    TextWrap(L"Nice Crash plays from your own Wii disc dump. It's only read, never changed or copied anywhere else. "
-             L"The game's files stay where you extracted them.",
-             F_BODY, 13, kAsideX, ay + 26, kAsideW, col::dim, 1.5f);
+    if (!g_compact) {
+        float ay = kTop;
+        AsideTitle(L"Your disc", ay);
+        TextWrap(L"Nice Crash plays from your own Wii disc dump. It's only read, never changed or copied anywhere else. "
+                 L"The game's files stay where you extracted them.",
+                 F_BODY, 13, kAsideX, ay + 26, kAsideW, col::dim, 1.5f);
+    }
 }
 
 void PageDisplay() {
     LoadModes();
+    if (g_compact) {  // no side column: the preview goes above the rows
+        AspectPreviewAt(kMainX, g_rowY + 8, 256, 144);
+        TextWrap(L"Black bars fill whatever the picture doesn't cover. You can change these during a race too: press Tab "
+                 L"or Esc, or hold Start on a controller.",
+                 F_BODY, 13, kMainX + 280, g_rowY + 30, kMainW - 280, col::dim, 1.45f);
+        g_rowY += 164;
+        Line(kMainX, g_rowY, kMainX + kMainW, g_rowY, Alpha(col::boost, 0.2f), 1);
+    }
     std::string mode = Settings_Get("display.window_mode");
     SegRow(L"Window mode", "display.window_mode",
            {{"windowed", L"Windowed"}, {"borderless", L"Borderless"}, {"fullscreen", L"Fullscreen"}},
@@ -1712,11 +1752,13 @@ void PageDisplay() {
                : L"The game's prompts (\"Press 2 to Start\", OK, Back) show the key or controller button you use for it, "
                  L"for the keyboard or the controller you used last.");
     EndRows();
-    AspectPreview(kTop);
-    float ny = kTop + 26 + 169 + 12;
-    ny += TextWrap(L"Black bars fill whatever the picture doesn't cover. Menus and the HUD follow the same shape.", F_BODY, 13,
-                   kAsideX, ny, kAsideW, col::dim, 1.5f) + 14;
-    Note(L"You can change these during a race too: press Tab or Esc, or hold Start on a controller.", ny, true);
+    if (!g_compact) {
+        AspectPreview(kTop);
+        float ny = kTop + 26 + 178 + 12;
+        ny += TextWrap(L"Black bars fill whatever the picture doesn't cover. Menus and the HUD follow the same shape.", F_BODY, 13,
+                       kAsideX, ny, kAsideW, col::dim, 1.5f) + 14;
+        Note(L"You can change these during a race too: press Tab or Esc, or hold Start on a controller.", ny, true);
+    }
 }
 
 void PageGraphics() {
@@ -1789,10 +1831,12 @@ void PageGraphics() {
     ToggleRow(L"Use enhanced files", "graphics.enhanced_assets",
               L"Play the enhanced intro instead of the original. Takes effect the next time the game starts.");
     EndRows();
-    AsideTitle(L"Graphics", kTop);
-    TextWrap(L"These change how the picture is drawn, never how the game plays. Rows marked Next start apply when "
-             L"the game starts again.",
-             F_BODY, 13, kAsideX, kTop + 26, kAsideW, col::dim, 1.5f);
+    if (!g_compact) {
+        AsideTitle(L"Graphics", kTop);
+        TextWrap(L"These change how the picture is drawn, never how the game plays. Rows marked Next start apply when "
+                 L"the game starts again.",
+                 F_BODY, 13, kAsideX, kTop + 26, kAsideW, col::dim, 1.5f);
+    }
 }
 
 // Output device: the saved value is matched the way the game matches it (AudioDev_Find), so a name cut short by an
@@ -1877,8 +1921,9 @@ std::wstring MusicFolderShown(const std::string& f) {
     return p;
 }
 
-// The Audio page's side column: the custom music folder, how many songs the game will find, and what won't play.
-void MusicAside(float y) {
+// The Audio page's side column (or, on a small screen, a part of the page under the rows): the custom music
+// folder, how many songs the game will find, and what won't play. Returns the y under it.
+float MusicAside(float x, float y, float w) {
     RefreshMusic(false);
     tasks::MusicInfo m;
     bool have;
@@ -1917,16 +1962,19 @@ void MusicAside(float y) {
         if (bad > (int)m.examples.size()) names += L"\u2026";
         warn = L"Won't play: " + why + L" (" + names + L").";
     }
-    AsideTitle(L"Custom music", y);
-    y += 26;
-    y += TextWrap(help, F_BODY, 13, kAsideX, y, kAsideW, col::dim, 1.5f) + 14;
-    if (Button2(L"Open music folder", kAsideX, y)) {
+    if (!g_compact) {
+        AsideTitle(L"Custom music", y);
+        y += 26;
+    }
+    y += TextWrap(help, F_BODY, 13, x, y, w, col::dim, 1.5f) + 14;
+    if (Button2(L"Open music folder", x, y)) {
         std::string err;
         if (!tasks::OpenMusicFolder(err)) Toast(ui::W(err));
         RefreshMusic(true);
     }
     y += 44 + 16;
-    if (!warn.empty()) TextWrap(warn, F_BODY, 13, kAsideX, y, kAsideW, col::warn, 1.5f);
+    if (!warn.empty()) y += TextWrap(warn, F_BODY, 13, x, y, w, col::warn, 1.5f) + 14;
+    return y;
 }
 
 void PageAudio() {
@@ -1936,11 +1984,17 @@ void PageAudio() {
     // (sdk/ax.cpp: AXRmtGetSamples has none), so neither choice changed anything.
     ToggleRow(L"Mute in background", "audio.mute_unfocused", L"Silence the game while another window has focus.");
     AudioDeviceRow();
+    if (g_compact) {  // no side column: the music folder goes under the rows
+        SubHead(L"Custom music");
+        g_rowY = MusicAside(kMainX, g_rowY + 10, kMainW);
+    }
     EndRows();
-    AsideTitle(L"Audio", kTop);
-    TextWrap(L"Music and effects have their own volumes in the game, under Options.", F_BODY, 13, kAsideX, kTop + 26, kAsideW,
-             col::dim, 1.5f);
-    MusicAside(kTop + 100);
+    if (!g_compact) {
+        AsideTitle(L"Audio", kTop);
+        TextWrap(L"Music and effects have their own volumes in the game, under Options.", F_BODY, 13, kAsideX, kTop + 26, kAsideW,
+                 col::dim, 1.5f);
+        MusicAside(kAsideX, kTop + 100, kAsideW);
+    }
 }
 
 // Remapping: while g_cap.on, the next key (WM_KEYDOWN) or pad button (PollPad) goes to the button row that asked.
@@ -2074,7 +2128,9 @@ void PageControls() {
            Settings_Get("controls.steer_source") == std::string("motion")
                ? L"Press L3 + R3 (both sticks in) to set how you hold the pad as level. PS4 pad or Switch 2 Pro (USB): tilt it like a steering wheel; its front down or up leans the truck. Other pads have no tilt sensor and keep steering with the stick."
                : L"Tilt the pad needs a PS4 pad, or a Switch 2 Pro on USB.");
-    SliderRow(L"Tilt sensitivity", "controls.tilt_sensitivity", 0, 200, 10, L"%");
+    SliderRow(L"Tilt sensitivity", "controls.tilt_sensitivity", 0, 200, 10, L"%",
+              Settings_Get("controls.steer_source") == std::string("motion") ? L"" : L"Only used when Steer with is set to Tilt the pad.",
+              Settings_Get("controls.steer_source") != std::string("motion"));
     SliderRow(L"Dead zone", "controls.deadzone", 0, 40, 2, L"%");
     SegRow(L"Steering curve", "controls.steer_curve", {{"linear", L"Linear"}, {"smooth", L"Smooth"}, {"sharp", L"Sharp"}});
     ToggleRow(L"Invert steering", "controls.invert_steer");
@@ -2101,16 +2157,18 @@ void PageControls() {
     Text(L"PAD OR WHEEL", F_DISPLAY_CAPS, 12, kCtlX + 292, g_rowY - 22, col::dim, CENTER, 0.24f);
     for (int a = 0; a < bind::COUNT; a++) BindRow(a);
     EndRows();
-    AsideTitle(L"Changing buttons", kTop);
-    float y = kTop + 26;
-    y += TextWrap(L"Pick a box under Buttons, then press the key or button you want. Esc cancels. Anything else "
-                  L"that used it lets go of it, or takes your old one if it has no other. The \u00D7 in a box (or a right "
-                  L"click, or X on a pad) sets it to None: that button then does nothing.",
-                  F_BODY, 13, kAsideX, y, kAsideW, col::dim, 1.5f) + 14;
-    y += TextWrap(L"These can't be changed: the D-pad and sticks, and Esc or holding Start, which both open the Nice Crash menu. "
-                  L"A wheel\u2019s main buttons go by a pad\u2019s names; the rest are Wheel 11, Wheel 12 and so on.",
-                  F_BODY, 13, kAsideX, y, kAsideW, col::dim, 1.5f) + 18;
-    Note(L"New buttons work at once, even in a running game (about half a second). Reset this page brings the originals back.", y, true);
+    if (!g_compact) {
+        AsideTitle(L"Changing buttons", kTop);
+        float y = kTop + 26;
+        y += TextWrap(L"Pick a box under Buttons, then press the key or button you want. Esc cancels. Anything else "
+                      L"that used it lets go of it, or takes your old one if it has no other. The \u00D7 in a box (or a right "
+                      L"click, or X on a pad) sets it to None: that button then does nothing.",
+                      F_BODY, 13, kAsideX, y, kAsideW, col::dim, 1.5f) + 14;
+        y += TextWrap(L"These can't be changed: the D-pad and sticks, and Esc or holding Start, which both open the Nice Crash menu. "
+                      L"A wheel\u2019s main buttons go by a pad\u2019s names; the rest are Wheel 11, Wheel 12 and so on.",
+                      F_BODY, 13, kAsideX, y, kAsideW, col::dim, 1.5f) + 18;
+        Note(L"New buttons work at once, even in a running game (about half a second). Reset this page brings the originals back.", y, true);
+    }
 }
 
 void PageLanguage() {
@@ -2141,10 +2199,12 @@ void PageLanguage() {
            {{"F12", L"F12"}, {"F11", L"F11"}, {"PrintScreen", L"Print Screen"}, {"none", L"None"}},
            L"Saves a PNG in Pictures\\Nice Crash.");
     EndRows();
-    AsideTitle(L"Language", kTop);
-    TextWrap(L"The game's text comes from your disc. The Nice Crash menu and this launcher are in English. Changes "
-             L"here apply the next time the game starts.",
-             F_BODY, 13, kAsideX, kTop + 26, kAsideW, col::dim, 1.5f);
+    if (!g_compact) {
+        AsideTitle(L"Language", kTop);
+        TextWrap(L"The game's text comes from your disc. The Nice Crash menu and this launcher are in English. Changes "
+                 L"here apply the next time the game starts.",
+                 F_BODY, 13, kAsideX, kTop + 26, kAsideW, col::dim, 1.5f);
+    }
 }
 
 void PageBuilds() {
@@ -2241,13 +2301,15 @@ void PageBuilds() {
                    : L"The tested game. 64-bit is new: your save is backed up before it first starts.");
     PickerRow(L"Renderer", "graphics.renderer", {"gl"}, {L"OpenGL"}, L"Only one backend for now.");
     EndRows();
-    AsideTitle(L"Builds", kTop);
-    const float th = TextWrap(s.prebuilt || GameFileGone() ? L"This download comes with the game ready-made from the decomp's source. It holds no game data: "
-                          L"everything is read from your own disc when the game starts."
-                        : L"Nice Crash is built on this PC from the decomp's source and your own disc. No game exe is downloaded.",
-             F_BODY, 13, kAsideX, kTop + 26, kAsideW, col::dim, 1.5f);
-    std::string root = tasks::RepoRoot();
-    if (!root.empty()) Note(L"Source: this PC's checkout, " + ui::W(root), kTop + 26 + th + 14);
+    if (!g_compact) {
+        AsideTitle(L"Builds", kTop);
+        const float th = TextWrap(s.prebuilt || GameFileGone() ? L"This download comes with the game ready-made from the decomp's source. It holds no game data: "
+                              L"everything is read from your own disc when the game starts."
+                            : L"Nice Crash is built on this PC from the decomp's source and your own disc. No game exe is downloaded.",
+                 F_BODY, 13, kAsideX, kTop + 26, kAsideW, col::dim, 1.5f);
+        std::string root = tasks::RepoRoot();
+        if (!root.empty()) Note(L"Source: this PC's checkout, " + ui::W(root), kTop + 26 + th + 14);
+    }
 }
 
 void PageLogs() {
@@ -2311,26 +2373,28 @@ void PageLogs() {
     }
     g_rowY += 60;
     EndRows();
-    AsideTitle(L"Logs", kTop);
-    const float th = TextWrap(L"The log keeps the last five runs: nicecrash_log.txt and .1 to .4. A report holds the log, your settings "
-             L"and build info, with your home folder and name removed. Nothing is uploaded; you choose where to send it.",
-             F_BODY, 13, kAsideX, kTop + 26, kAsideW, col::dim, 1.5f);
-    std::wstring p = ui::W(tasks::LogDir());
-    if (const char* la = getenv("LOCALAPPDATA")) {
-        std::wstring l = ui::W(la);
-        if (p.compare(0, l.size(), l) == 0) p = L"%LOCALAPPDATA%" + p.substr(l.size());
+    if (!g_compact) {
+        AsideTitle(L"Logs", kTop);
+        const float th = TextWrap(L"The log keeps the last five runs: nicecrash_log.txt and .1 to .4. A report holds the log, your settings "
+                 L"and build info, with your home folder and name removed. Nothing is uploaded; you choose where to send it.",
+                 F_BODY, 13, kAsideX, kTop + 26, kAsideW, col::dim, 1.5f);
+        std::wstring p = ui::W(tasks::LogDir());
+        if (const char* la = getenv("LOCALAPPDATA")) {
+            std::wstring l = ui::W(la);
+            if (p.compare(0, l.size(), l) == 0) p = L"%LOCALAPPDATA%" + p.substr(l.size());
+        }
+        Note(Ellipsize(p, F_BODY, 13, kAsideW - 30), std::max(kTop + 160, kTop + 26 + th + 14));
     }
-    Note(Ellipsize(p, F_BODY, 13, kAsideW - 30), std::max(kTop + 160, kTop + 26 + th + 14));
 }
 
 void PageAbout() {
     float y = g_rowY;
     Star(kMainX + 14, y + 22, 14, col::gold);
     Text(L"Nice Crash", F_DISPLAY, 40, kMainX + 40, y, col::fg);
-    Text(L"version " NICECRASH_VERSION L" \u00B7 launcher " LAUNCHER_VERSION, F_MONO, 12.5f, kMainX + 40, y + 50, col::dim);
-    y += 84;
+    Text(L"version " NICECRASH_VERSION L" \u00B7 launcher " LAUNCHER_VERSION, F_MONO, 12.5f, kMainX + 40, y + 46, col::dim);
+    y += 72;
     y += TextWrap(L"Nice Crash uses your own copy of the game. No game data is included.", F_BODY_SEMI, 16, kMainX, y,
-                  kMainW, col::fg, 1.45f) + 14;
+                  kMainW, col::fg, 1.4f) + 10;
     struct Para { const wchar_t* head; std::wstring text; };
     std::wstring fonts = std::wstring(L"Interface fonts: ") + FontName(F_DISPLAY) + L", " + FontName(F_BODY) + L", " +
                          FontName(F_MONO) + L". Barlow, Barlow Condensed and JetBrains Mono come under the SIL OFL 1.1.";
@@ -2347,25 +2411,27 @@ void PageAbout() {
     };
     for (auto& p : paras) {
         Text(Up(p.head), F_DISPLAY_CAPS, 12, kMainX, y, col::dim, LEFT, 0.24f);
-        y += 22;
-        y += TextWrap(p.text, F_BODY, 14, kMainX, y, kMainW, col::fg, 1.45f) + 14;
+        y += 18;
+        y += TextWrap(p.text, F_BODY, 14, kMainX, y, kMainW, col::fg, 1.38f) + 10;
     }
-    g_rowY = y;
+    g_rowY = y + 4;
     float bw;
     if (Button2(L"Open settings folder", kMainX, g_rowY, &bw)) Reveal(portcfg::Dir());
-    g_rowY += 60;
+    g_rowY += 48;
     EndRows();
-    AsideTitle(L"Your settings", kTop);
-    std::wstring p = ui::W(Settings_Path());
-    if (const char* la = getenv("LOCALAPPDATA")) {
-        std::wstring l = ui::W(la);
-        if (p.compare(0, l.size(), l) == 0) p = L"%LOCALAPPDATA%" + p.substr(l.size());
+    if (!g_compact) {
+        AsideTitle(L"Your settings", kTop);
+        std::wstring p = ui::W(Settings_Path());
+        if (const char* la = getenv("LOCALAPPDATA")) {
+            std::wstring l = ui::W(la);
+            if (p.compare(0, l.size(), l) == 0) p = L"%LOCALAPPDATA%" + p.substr(l.size());
+        }
+        const float th = TextWrap(L"The launcher and the in-game menu edit the same file. Only values you changed are written.", F_BODY, 13,
+                                  kAsideX, kTop + 26, kAsideW, col::dim, 1.5f);
+        Note(Ellipsize(p, F_BODY, 13, kAsideW - 30), std::max(kTop + 90, kTop + 26 + th + 14));
+        // The emblem, small.
+        Emblem(kAsideX + 50, kTop + 170, 200, fmodf(g_animClock * 9.f, 360.f));
     }
-    const float th = TextWrap(L"The launcher and the in-game menu edit the same file. Only values you changed are written.", F_BODY, 13,
-                              kAsideX, kTop + 26, kAsideW, col::dim, 1.5f);
-    Note(Ellipsize(p, F_BODY, 13, kAsideW - 30), std::max(kTop + 90, kTop + 26 + th + 14));
-    // The emblem, small.
-    Emblem(kAsideX + 50, kTop + 170, 200, fmodf(g_animClock * 9.f, 360.f));
 }
 
 const char* kPageSection[P_COUNT] = {nullptr, "display", "graphics", "audio", "controls", "game", nullptr, nullptr, nullptr};
@@ -2373,64 +2439,49 @@ const char* kPageSection[P_COUNT] = {nullptr, "display", "graphics", "audio", "c
 bool g_dirty = true;  // something changed (input, size, a message): the next frame repaints everything
 
 void SettingsScreen() {
-    // Navigation.
-    FillRect(g.viewL, 52, 248 - g.viewL, 668, Alpha(col::hill, 0.55f));
-    Line(248, 52, 248, 720, col::faint, 1);
-    struct NavItem { int page; const wchar_t* label; const char* icon; };
-    NavItem items[] = {{P_FILES, L"Game files", "disc"},     {P_DISPLAY, L"Display", "display"}, {P_GRAPHICS, L"Graphics", "graphics"},
-                       {P_AUDIO, L"Audio", "audio"},         {P_CONTROLS, L"Controls", "pad"},   {P_LANGUAGE, L"Language", "language"},
-                       {P_BUILDS, L"Builds", "builds"},      {P_LOGS, L"Logs", "logs"},          {P_ABOUT, L"About", "about"}};
-    float ny = 52 + 26;
-    for (int i = 0; i < P_COUNT; i++) {
-        if (i == 0 || i == 6) {
-            Text(i == 0 ? L"GAME" : L"NICE CRASH", F_DISPLAY_CAPS, 11, 28, ny + 14, Alpha(col::dim, 0.75f), LEFT, 0.26f);
-            ny += 34;
-        }
-        bool on = A.page == items[i].page;
-        bool hov = Hover(0, ny, 248, 38);
-        if (on) {
-            Gdiplus::LinearGradientBrush lg(Gdiplus::PointF(0, 0), Gdiplus::PointF(248, 0), Alpha(col::gold, 0.14f), Alpha(col::gold, 0));
-            g.g->FillRectangle(&lg, 0.f, ny, 248.f, 38.f);
-            PushSkew(12, ny + 19, -14);
-            FillRect(10, ny + 8, 5, 22, col::gold);
-            Pop();
-        }
-        Color c = on || hov ? col::fg : col::dim;
-        Icon(items[i].icon, 28, ny + 11, 16, c, 1.7f);
-        Text(items[i].label, F_BODY_SEMI, 15, 56, ny + 10, c);
-        if (hov) g.hotCursor = 1;
-        if (Clicked(0, ny, 248, 38) && !g.consumed) { g.consumed = true; GoPage(items[i].page); }
-        ny += 38;
-    }
-    A.flowBack = g.focusCount;
-    if (Link(L"Back to home", 28, 720 - 48, 15, col::tilt, false)) Go(HOME);
-    Icon("back", 12, 720 - 44, 12, col::tilt, 2.4f);
-
-    // Page title.
-    const wchar_t* titles[P_COUNT] = {L"Game files", L"Display", L"Graphics", L"Audio", L"Controls", L"Language",
+    UpdateSettingsLayout();
+    // The tabs, between the page keys (Q / E, LB / RB).
+    const wchar_t* titles[P_COUNT] = {L"Game files", L"Display", L"Graphics", L"Audio", L"Controls", L"Game & language",
                                       L"Builds", L"Logs", L"About"};
-    Text(titles[A.page], F_DISPLAY, 42, kMainX, 52 + 26 + 10, col::fg);
-    {
-        // Keyboard or pad glyphs, by the last device used.
-        const wchar_t* k1 = g_padLast ? L"LB" : L"Q";
-        const wchar_t* k2 = g_padLast ? L"RB" : L"E";
-        float w2 = std::max(24.f, TextWidth(k2, F_DISPLAY_CAPS, 12, 0.06f) + 12);
-        float w1 = std::max(24.f, TextWidth(k1, F_DISPLAY_CAPS, 12, 0.06f) + 12);
-        const wchar_t* what = L"Change page";
-        float tw = TextWidth(what, F_BODY_SEMI, 15);
-        float kx = kMainX + kMainW, kw;
-        Key(k2, kx - w2, 52 + 26 + 22, &kw);
-        Text(what, F_BODY_SEMI, 15, kx - w2 - 10 - tw, 52 + 26 + 23, col::fg);
-        Key(k1, kx - w2 - 10 - tw - 10 - w1, 52 + 26 + 22, &kw);
+    const wchar_t* shortLabels[P_COUNT] = {L"Files", L"Display", L"Graphics", L"Audio", L"Controls", L"Language",
+                                           L"Builds", L"Logs", L"About"};
+    const float barY = 64, barH = 44;
+    FillRect(g.viewL, barY - 8, g.viewR - g.viewL, barH + 18, Alpha(col::hill, 0.80f));
+    Line(g.viewL, barY + barH + 10, g.viewR, barY + barH + 10, Alpha(col::boost, 0.55f), 2);
+    float bx = 48;
+    float kw;
+    Key(g_padLast ? L"LB" : L"Q", bx, barY + 11, &kw);
+    bx += kw + 14;
+    float tabAreaW = 1280 - 48 - 48 - kw * 2 - 28;
+    float tabW = tabAreaW / P_COUNT;
+    for (int i = 0; i < P_COUNT; i++) {
+        float tx = bx + i * tabW;
+        bool on = A.page == i;
+        bool hov = Hover(tx, barY, tabW - 4, barH);
+        PushSkew(tx + tabW / 2, barY + barH / 2, -12);
+        if (on) {
+            FillRound(tx + 2, barY, tabW - 8, barH, 4, col::boost);
+            FillRect(tx + 2, barY + barH - 4, tabW - 8, 4, col::gold);
+        } else if (hov) {
+            FillRound(tx + 2, barY, tabW - 8, barH, 4, Alpha(col::panelHi, 0.9f));
+        } else {
+            FillRound(tx + 2, barY, tabW - 8, barH, 4, Alpha(col::panel, 0.55f));
+        }
+        Pop();
+        const float fs = 13.f;
+        Text(Up(shortLabels[i]), F_DISPLAY_CAPS, fs, tx + (tabW - 4) / 2, barY + 13,
+             on ? col::playFg : hov ? col::fg : col::dim, CENTER, 0.12f);
+        if (hov) g.hotCursor = 1;
+        if (Clicked(tx, barY, tabW - 4, barH) && !g.consumed) { g.consumed = true; GoPage(i); }
     }
+    Key(g_padLast ? L"RB" : L"E", bx + tabAreaW + 14, barY + 11, &kw);
 
     // Rows (scrolling).
     g_rowRects.clear();
-    // Rows are clipped to the scroll area; each page draws its rows first, then calls EndRows() for its aside.
-    PushClip(kMainX - 40, kTop - 2, kMainW + 44, kBottom - kTop + 4);
+    PushClip(kMainX - 32, kTop - 2, kMainW + 40, kBottom - kTop + 4);
     g_rowsClipped = true;
     g_rowY = kTop - A.scroll;
-    if (A.page != P_LOGS && A.page != P_ABOUT) Line(kMainX, g_rowY, kMainX + kMainW, g_rowY, col::rule, 1);
+    if (A.page != P_LOGS && A.page != P_ABOUT) Line(kMainX, g_rowY, kMainX + kMainW, g_rowY, Alpha(col::boost, 0.35f), 1.5f);
     int firstIdx = g.focusCount;
     switch (A.page) {
     case P_FILES: PageFiles(); break;
@@ -2466,12 +2517,14 @@ void SettingsScreen() {
             }
     // About is text with one button under it (not a row): show the button when it has the focus.
     if (g.focusVisible && A.page == P_ABOUT && hasRows && g.focus == rowLast && !g.in.wheel) A.scroll = maxScroll;
-    if (g.in.wheel != 0 && g.mx > 248) A.scroll -= g.in.wheel * 60;
+    if (g.in.wheel != 0) A.scroll -= g.in.wheel * 60;
     A.scroll = std::max(0.f, std::min(maxScroll, A.scroll));
     if (maxScroll > 0) {
-        float th = (kBottom - kTop) * (kBottom - kTop) / contentH;
-        float ty = kTop + (kBottom - kTop - th) * (A.scroll / maxScroll);
-        FillRound(kMainX - 30, ty, 3, th, 1.5f, col::gold);
+        float sbX = kMainX + kMainW + 12, sbH = kBottom - kTop;
+        FillRound(sbX, kTop, 5, sbH, 2.5f, Alpha(col::fg, 0.10f));
+        float th = std::max(28.f, sbH * sbH / contentH);
+        float ty = kTop + (sbH - th) * (A.scroll / maxScroll);
+        FillRound(sbX, ty, 5, th, 2.5f, col::boost);
     }
 
     // Footer.
@@ -2511,11 +2564,12 @@ void SettingsScreen() {
     Text(std::wstring(L"Next: ") + (A.page + 1 < P_COUNT ? titles[A.page + 1] : L"Back to home"), F_BODY_SEMI, 14,
          kMainX + 18, fy + 22, col::fg);
 
-    // Up/Down stops on this page (SettingsFlow). Done is left out when there is another stop: B and "Back to home" do
-    // the same, and Down there would only be one more press before the next page.
+    // Up/Down stops on this page (SettingsFlow). Done is the stop between the last page (About) and the first (Game
+    // files) when it isn't already the first or last stop.
     A.flowFirst = hasRows ? firstIdx : resetIdx >= 0 ? resetIdx : doneIdx;
     A.flowLast = presetIdx >= 0 ? presetIdx : resetIdx >= 0 ? resetIdx : hasRows ? rowLast : doneIdx;
     A.flowRow = hasRows ? rowLast : A.flowLast;
+    A.flowBack = (doneIdx != A.flowFirst && doneIdx != A.flowLast) ? doneIdx : -1;
     if (A.resetFocus) {
         DefaultFocus(A.flowEnd ? A.flowRow : A.flowFirst);
         A.flowEnd = false;
@@ -3100,12 +3154,12 @@ bool SettingsFlow(Input& in, bool held) {
         return false;
     };
     if (in.dn) {
-        if (f >= A.flowLast) return held ? stay(f) : A.page < last ? turn(A.page + 1, false) : stay(A.flowBack);
-        if (f == A.flowBack) return A.page == last ? turn(0, false) : stay(A.flowFirst);
+        if (A.flowBack >= 0 && f == A.flowBack) return A.page == last ? turn(0, false) : stay(A.flowFirst);
+        if (f >= A.flowLast) return held ? stay(f) : A.page < last ? turn(A.page + 1, false) : A.flowBack >= 0 ? stay(A.flowBack) : turn(0, false);
         return false;
     }
-    if (f == A.flowFirst) return held ? stay(f) : A.page > 0 ? turn(A.page - 1, true) : stay(A.flowBack);
-    if (f == A.flowBack) return A.page == last ? stay(A.flowRow) : turn(A.page > 0 ? A.page - 1 : last, true);
+    if (A.flowBack >= 0 && f == A.flowBack) return A.page == last ? stay(A.flowRow) : turn(A.page > 0 ? A.page - 1 : last, true);
+    if (f == A.flowFirst) return held ? stay(f) : A.page > 0 ? turn(A.page - 1, true) : A.flowBack >= 0 ? stay(A.flowBack) : turn(last, true);
     return false;
 }
 
