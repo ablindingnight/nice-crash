@@ -578,7 +578,7 @@ bool ArcadeTile(float x, float y, float w, float h, const char* icon, const std:
     Pop();
     Icon(icon, x + 22, y + 18, 22, accent, 2.f);
     Text(Up(title), F_DISPLAY, 20, x + 54, y + 14, col::fg, LEFT, 0.08f);
-    Text(Ellipsize(sub, F_BODY_SEMI, 13, w - 38), F_BODY_SEMI, 13, x + 22, y + 48, col::dim);
+    Text(sub, F_BODY_SEMI, FitSize(sub, F_BODY_SEMI, 13, w - 38), x + 22, y + 48, col::dim);  // smaller rather than cut
     bool act = !g.consumed && (Clicked(x, y, w, h) || (Focused(f) && g.in.accept));
     if (act) g.consumed = true;
     return act;
@@ -807,7 +807,7 @@ void HomeScreen() {
     // 2x2 grid: where to go, each with its state.
     float ty = py + 114, tw = 312, th = 84, gap = 22;
     const std::string rid = s.dump.gameId.empty() ? std::string("REXE01") : s.dump.gameId;
-    std::wstring discSub = !s.haveDump        ? L"No disc chosen yet  \u00B7  Pick an image or folder"
+    std::wstring discSub = !s.haveDump        ? L"No disc chosen yet"
                          : !s.dump.found      ? L"Not found  \u00B7  Choose it again"
                          : !s.dump.verified   ? L"Not a retail disc  \u00B7  Choose another"
                          : !s.imported        ? ui::W(RegionName(rid)) + L"  \u00B7  Not checked yet"
@@ -838,13 +838,14 @@ void HomeScreen() {
         GoPage(P_BUILDS);
 
     // Bottom links.
-    float by = 648, lx = x, lw;
+    const float ns = ui::Compact() ? 19.f : 15.f;  // a small screen: larger, as small text is there
+    float by = ui::Compact() ? 642 : 648, lx = x, lw;
     int nav0 = g.focusCount;
-    if (NavLink(L"Button guide", "pad", lx, by, &lw)) OpenGuide();
+    if (NavLink(L"Button guide", "pad", lx, by, &lw, ns)) OpenGuide();
     lx += lw + 28;
-    if (NavLink(L"Logs", "logs", lx, by, &lw)) GoPage(P_LOGS);
+    if (NavLink(L"Logs", "logs", lx, by, &lw, ns)) GoPage(P_LOGS);
     lx += lw + 28;
-    if (NavLink(L"About", "about", lx, by, &lw)) GoPage(P_ABOUT);
+    if (NavLink(L"About", "about", lx, by, &lw, ns)) GoPage(P_ABOUT);
 
     // Left / Right: across the grid's columns and along the bottom links (Up / Down go through everything in order).
     if ((g.in.left || g.in.right) && !g.consumed) {
@@ -1321,7 +1322,7 @@ void UpdateSettingsLayout() {
     g_compact = ui::Compact();
     if (g_compact) {
         kMainX = 48;
-        kMainW = 1170;
+        kMainW = 1150;  // room on the right for the buttons' slant and the scroll bar
         kCtlX = 48 + 260;
         kAsideX = 1500;
         kAsideW = 0;

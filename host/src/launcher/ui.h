@@ -130,7 +130,7 @@ bool PlayButton(const std::wstring& label, float x, float y, float w, float h, b
 bool Button2(const std::wstring& label, float x, float y, float* wOut = nullptr, bool enabled = true);  // ghost
 bool Link(const std::wstring& label, float x, float y, float size = 15, const Color& c = col::tilt, bool chev = true,
           float* wOut = nullptr, Align a = LEFT);
-bool NavLink(const std::wstring& label, const char* icon, float x, float y, float* wOut = nullptr);
+bool NavLink(const std::wstring& label, const char* icon, float x, float y, float* wOut = nullptr, float size = 15);
 void Badge(const std::wstring& label, float x, float y, const Color& c, bool tick);
 float BadgeWidth(const std::wstring& label, bool tick);
 void Key(const std::wstring& label, float x, float y, float* wOut = nullptr);

@@ -711,14 +711,15 @@ bool Link(const std::wstring& label, float x, float y, float size, const Color& 
     return Activated(f, x - 2, y - 2, w + 4, h + 4);
 }
 
-bool NavLink(const std::wstring& label, const char* icon, float x, float y, float* wOut) {
-    float tw = TextWidth(label, F_BODY_SEMI, 15);
-    float w = 16 + 8 + tw, h = 22;
+bool NavLink(const std::wstring& label, const char* icon, float x, float y, float* wOut, float size) {
+    const float k = size / 15;  // icon and box grow with the text
+    float tw = TextWidth(label, F_BODY_SEMI, size);
+    float w = (16 + 8) * k + tw, h = 22 * k;
     if (wOut) *wOut = w;
     int f = TakeFocus(x - 4, y - 4, w + 8, h + 8);
     bool hov = Hover(x - 4, y - 4, w + 8, h + 8);
-    Icon(icon, x, y + 3, 16, col::gold, 1.8f);
-    Text(label, F_BODY_SEMI, 15, x + 24, y + 2, hov ? col::fg : Alpha(col::fg, 0.85f));
+    Icon(icon, x, y + 3 * k, 16 * k, col::gold, 1.8f);
+    Text(label, F_BODY_SEMI, size, x + 24 * k, y + 2 * k, hov ? col::fg : Alpha(col::fg, 0.85f));
     if (Focused(f) && g.focusVisible) Line(x, y + h + 3, x + w, y + h + 3, col::gold, 2);
     return Activated(f, x - 4, y - 4, w + 8, h + 8);
 }
