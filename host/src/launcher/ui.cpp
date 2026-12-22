@@ -1068,6 +1068,24 @@ static void Tread(float L, float R, float Wd) {
     Pop();
 }
 
+// The emblem truck ("Baja Trophy"): a desert stadium pickup with open bed, roll bar, spare tire,
+// roof rally lights, front skid plate, knobby lugged tires & turbo exhaust flames.
+static void KnobbyTirePath(GraphicsPath& p, float cx, float cy, float rOuter, float rInner, int lugs) {
+    int total = lugs * 4;
+    std::vector<PointF> v;
+    v.reserve(total);
+    for (int i = 0; i < lugs; i++) {
+        float a0 = (i * 2 * kPi) / lugs;
+        float step = (2 * kPi) / lugs;
+        float r0 = rOuter, r1 = rInner;
+        v.push_back(PointF(cx + cosf(a0 + step * 0.08f) * r0, cy + sinf(a0 + step * 0.08f) * r0));
+        v.push_back(PointF(cx + cosf(a0 + step * 0.50f) * r0, cy + sinf(a0 + step * 0.50f) * r0));
+        v.push_back(PointF(cx + cosf(a0 + step * 0.60f) * r1, cy + sinf(a0 + step * 0.60f) * r1));
+        v.push_back(PointF(cx + cosf(a0 + step * 0.96f) * r1, cy + sinf(a0 + step * 0.96f) * r1));
+    }
+    p.AddPolygon(v.data(), (int)v.size());
+}
+
 void Truck(float x, float y, float w, float h) {
     // symbol #truck, viewBox "90 160 230 140", rotate(-10 205 250).
     GraphicsState st = g.g->Save();
@@ -1077,26 +1095,146 @@ void Truck(float x, float y, float w, float h) {
     g.g->TranslateTransform(205, 250);
     g.g->RotateTransform(-10);
     g.g->TranslateTransform(-205, -250);
-    Pen fgPen(col::fg, 6);
+
+    SolidBrush hill(col::hill), fgBr(col::fg), tiltBr(col::tilt), boostBr(col::boost), goldBr(col::gold);
+    Pen fgPen(col::fg, 5.5f);
     fgPen.SetLineJoin(LineJoinRound);
-    GraphicsPath* body = SvgPath("M104 250 L118 218 L170 212 L192 178 L256 176 L280 210 L306 216 L310 252 Z");
-    SolidBrush hill(col::hill);
+    fgPen.SetStartCap(LineCapRound);
+    fgPen.SetEndCap(LineCapRound);
+
+    // 1. Twin Turbo Boost exhaust flame blasting out behind the tailgate!
+    {
+        GraphicsPath* flameOut = SvgPath("M102 238 L66 232 L78 240 L54 244 L76 250 L68 256 L102 252 Z");
+        g.g->FillPath(&boostBr, flameOut);
+        delete flameOut;
+        GraphicsPath* flameMid = SvgPath("M101 241 L78 238 L86 244 L70 246 L86 249 L81 252 L101 249 Z");
+        g.g->FillPath(&goldBr, flameMid);
+        delete flameMid;
+        GraphicsPath* flameCore = SvgPath("M100 243 L86 244 L100 247 Z");
+        g.g->FillPath(&fgBr, flameCore);
+        delete flameCore;
+    }
+
+    // 2. Spare tire angled inside the open pickup bed (behind body cutout).
+    {
+        GraphicsState sp = g.g->Save();
+        g.g->TranslateTransform(132, 206);
+        g.g->RotateTransform(-26);
+        FillRound(-19, -8, 38, 16, 4, col::hill);
+        StrokeRound(-19, -8, 38, 16, 4, col::fg, 3.8f);
+        Line(-10, -7, -10, 7, col::gold, 2.5f);
+        Line(0, -7, 0, 7, col::gold, 2.5f);
+        Line(10, -7, 10, 7, col::gold, 2.5f);
+        g.g->Restore(sp);
+    }
+
+    // 3. Tubular bed roll bar rising from bed to cab roof.
+    {
+        Pen cageDark(col::hill, 9.5f), cageFg(col::fg, 4.2f);
+        cageDark.SetLineJoin(LineJoinRound); cageDark.SetStartCap(LineCapRound); cageDark.SetEndCap(LineCapRound);
+        cageFg.SetLineJoin(LineJoinRound); cageFg.SetStartCap(LineCapRound); cageFg.SetEndCap(LineCapRound);
+        PointF barPts[3] = {PointF(108, 210), PointF(158, 178), PointF(182, 178)};
+        g.g->DrawLines(&cageDark, barPts, 3);
+        g.g->DrawLines(&cageFg, barPts, 3);
+        g.g->DrawLine(&cageDark, 156.f, 179.f, 164.f, 212.f);
+        g.g->DrawLine(&cageFg, 156.f, 179.f, 164.f, 212.f);
+    }
+
+    // 4. Lifted coil-over suspension struts connecting chassis to hubs.
+    {
+        Pen strut(col::boost, 5.f);
+        strut.SetStartCap(LineCapRound); strut.SetEndCap(LineCapRound);
+        g.g->DrawLine(&strut, 140.f, 232.f, 140.f, 258.f);
+        g.g->DrawLine(&strut, 274.f, 232.f, 274.f, 258.f);
+        Pen coil(col::gold, 2.2f);
+        for (float cx : {140.f, 274.f})
+            for (float yy = 236.f; yy <= 246.f; yy += 4.f)
+                g.g->DrawLine(&coil, cx - 5.f, yy, cx + 5.f, yy + 1.5f);
+    }
+
+    // 5. Desert Trophy Pickup body (open rear bed, tall cab, muscular raised hood, flared arches).
+    GraphicsPath* body = SvgPath(
+        "M98 242 L100 212 L166 208 L184 176 L236 175 L260 203 L302 206 L315 220 L312 246 "
+        "L296 246 L290 229 L258 229 L250 246 L166 246 L158 229 L126 229 L118 246 Z");
     g.g->FillPath(&hill, body);
     g.g->DrawPath(&fgPen, body);
     delete body;
-    GraphicsPath* win = SvgPath("M198 186 L250 185 L266 208 L190 210 Z");
-    SolidBrush tilt(col::tilt);
-    g.g->FillPath(&tilt, win);
-    delete win;
-    Pen stripe(col::boost, 7);
-    g.g->DrawLine(&stripe, 118.f, 236.f, 300.f, 236.f);
-    Pen tread(col::gold, 7);
-    REAL dash[2] = {6.f / 7, 7.f / 7};
-    tread.SetDashPattern(dash, 2);
-    for (float cx : {142.f, 272.f}) {
-        g.g->FillEllipse(&hill, cx - 32, 262 - 32.f, 64.f, 64.f);
-        g.g->DrawEllipse(&fgPen, cx - 32, 262 - 32.f, 64.f, 64.f);
-        g.g->DrawEllipse(&tread, cx - 22, 262 - 22.f, 44.f, 44.f);
+
+    // 6. Angled front bash/skid plate & rear mudflap.
+    {
+        GraphicsPath* skid = SvgPath("M298 244 L318 232 L320 239 L302 251 Z");
+        g.g->FillPath(&fgBr, skid);
+        delete skid;
+        Pen bumper(col::boost, 4.f);
+        bumper.SetStartCap(LineCapRound);
+        g.g->DrawLine(&bumper, 309.f, 239.f, 320.f, 224.f);
+    }
+
+    // 7. Roof rally light pod (two bright gold lamps).
+    {
+        FillRound(218, 166, 18, 9, 3, col::hill);
+        StrokeRound(218, 166, 18, 9, 3, col::fg, 2.8f);
+        Circle(235, 170.5f, 4.2f, col::gold);
+        Circle(236, 170.f, 2.f, col::fg);
+    }
+
+    // 8. Blazing headlight wedge + hood scoop.
+    {
+        GraphicsPath* hl = SvgPath("M302 212 L314 218 L312 225 L300 221 Z");
+        g.g->FillPath(&goldBr, hl);
+        delete hl;
+        GraphicsPath* scoop = SvgPath("M264 202 L274 196 L289 203 Z");
+        g.g->FillPath(&hill, scoop);
+        Pen scPen(col::fg, 3.2f);
+        scPen.SetLineJoin(LineJoinRound);
+        g.g->DrawPath(&scPen, scoop);
+        delete scoop;
+    }
+
+    // 9. Trophy livery: blazing orange stripe kicking up into a rear speed chevron + gold pin.
+    {
+        GraphicsPath* stripe = SvgPath("M104 226 L160 222 L170 212 L182 212 L172 224 L250 224 L252 232 L104 235 Z");
+        g.g->FillPath(&boostBr, stripe);
+        delete stripe;
+        Pen pin(col::gold, 2.8f);
+        g.g->DrawLine(&pin, 108.f, 222.f, 158.f, 218.f);
+        g.g->DrawLine(&pin, 182.f, 220.f, 294.f, 220.f);
+    }
+
+    // 10. Split side window + raked windshield + crisp glass glare.
+    {
+        GraphicsPath* winSide = SvgPath("M188 184 L219 183 L221 206 L176 207 Z");
+        g.g->FillPath(&tiltBr, winSide);
+        delete winSide;
+        GraphicsPath* winFront = SvgPath("M226 183 L234 183 L251 204 L228 205 Z");
+        g.g->FillPath(&tiltBr, winFront);
+        delete winFront;
+        Pen glare(Alpha(col::fg, 0.65f), 2.8f);
+        glare.SetStartCap(LineCapRound);
+        g.g->DrawLine(&glare, 195.f, 189.f, 186.f, 202.f);
+        g.g->DrawLine(&glare, 232.f, 188.f, 242.f, 200.f);
+    }
+
+    // 11. Chunky knobby trophy tires + 5-spoke Hazard Yellow deep-dish alloy rims.
+    for (float cx : {140.f, 274.f}) {
+        const float cy = 261.f;
+        GraphicsPath tire;
+        KnobbyTirePath(tire, cx, cy, 34.f, 29.5f, 12);
+        g.g->FillPath(&hill, &tire);
+        Pen tirePen(col::fg, 4.2f);
+        tirePen.SetLineJoin(LineJoinRound);
+        g.g->DrawPath(&tirePen, &tire);
+
+        Circle(cx, cy, 20.5f, Color(255, 0x16, 0x15, 0x1B));
+        Ring(cx, cy, 19.f, col::gold, 3.8f);
+        Pen spoke(col::gold, 4.6f);
+        spoke.SetStartCap(LineCapRound);
+        for (int k = 0; k < 5; k++) {
+            float a = k * 2 * kPi / 5.f - kPi / 2.f;
+            g.g->DrawLine(&spoke, cx + cosf(a) * 5.f, cy + sinf(a) * 5.f, cx + cosf(a) * 18.f, cy + sinf(a) * 18.f);
+        }
+        Circle(cx, cy, 6.f, col::fg);
+        Circle(cx, cy, 2.8f, col::boost);
     }
     g.g->Restore(st);
 }
