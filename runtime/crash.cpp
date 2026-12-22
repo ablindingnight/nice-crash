@@ -28,9 +28,11 @@ static void PrintFrame(HANDLE proc, DWORD64 pc, int i) {
 }
 
 // The data folder for a crash report, worked out at start-up: inside a crash the heap may be broken, and
-// portcfg::Dir() allocates (and on a portable install's first run copies the saves).
+// portcfg::Dir() allocates (and on a portable install's first run copies the saves). After the Wii memory is mapped
+// and the DOL's data loaded (102-104: no heap growth in that address range first), before the game's own static
+// constructors (unnumbered, in link order), so a crash in one of those leaves its report too.
 static char s_dataDir[MAX_PATH * 2];
-__attribute__((constructor)) static void CacheDataDir() {
+__attribute__((constructor(105))) static void CacheDataDir() {
     snprintf(s_dataDir, sizeof s_dataDir, "%s", portcfg::Dir().c_str());
 }
 
