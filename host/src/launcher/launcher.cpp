@@ -1745,6 +1745,11 @@ void BindButton(unsigned code) {
     std::vector<std::vector<unsigned>> all = bind::Load(pad, Settings_Get);
     std::vector<std::vector<unsigned>> was = all;
     bind::Assign(pad, all, a, code);
+    // Its button taken by an action that had none to give back: Accelerate / OK would have none (as ClearBinding).
+    if (all[bind::GAS].empty() && bind::Load(!pad, Settings_Get)[bind::GAS].empty()) {
+        Toast(L"Accelerate, OK needs a button, on the keyboard or the pad. Pick another first.");
+        return;
+    }
     std::wstring others;
     for (int i = 0; i < bind::COUNT; i++) {
         if (all[i] == was[i]) continue;
