@@ -6,7 +6,9 @@ set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 B="${NICECRASH_OUT:-$HERE/build}"  # NICECRASH_OUT: another output folder (tools/package)
 L="$HERE/lib"
-Z=${ZIG:-$(command -v zig || find /c/Users/theop/AppData/Local/Microsoft/WinGet/Packages/zig.zig* -name zig.exe | head -1)}
+# zig: ZIG, else on PATH, else where "winget install zig.zig" puts it (this user's %LOCALAPPDATA%).
+WG="$([ -n "$LOCALAPPDATA" ] && cygpath -u "$LOCALAPPDATA")/Microsoft/WinGet/Packages"
+Z=${ZIG:-$(command -v zig || find "$WG"/zig.zig* -name zig.exe 2>/dev/null | head -1)}
 [ -x "$Z" ] || { echo "zig not found (set ZIG=...)"; exit 1; }
 # A Git Bash path (/c/Users/...) in a zig cache variable would become C:\c\Users\...: give zig a Windows path.
 for v in ZIG_GLOBAL_CACHE_DIR ZIG_LOCAL_CACHE_DIR; do case "${!v}" in /?/*) export "$v=$(cygpath -m "${!v}")";; esac; done
