@@ -1096,9 +1096,21 @@ struct CheckArgs {
 static bool Cancelled(int step) {
     if (!s_cancel) return false;
     SetStep(step, FAILED, L"Cancelled. Your current game stays as it is.");
-    Lk lk;
-    s_check.cancelled = true;
     return true;
+}
+
+// The one end of every checklist, under the lock CancelChecklist takes: a cancel that came after the last step's test
+// (the worker still finishing) is a cancel too. Cancelled = failed, so the screen says Cancelled with Try again (not
+// All set with PLAY) and --setup exits 1. ready: the step that says "Press PLAY", set only when nothing failed.
+static void FinishChecklist(int ready = -1) {
+    Lk lk;
+    s_check.running = false;
+    s_check.cancelled = s_cancel != 0;
+    if (s_check.cancelled) s_check.failed = true;
+    if (ready >= 0 && !s_check.failed) SetStep(ready, DONE, L"Press PLAY to start.");
+    // The first run's screen refreshes the game's state once finished, failed or not; for Enhance, finished means
+    // the enhanced files are ready.
+    s_check.finished = s_check.kind == 0 || !s_check.failed;
 }
 
 static DWORD WINAPI CheckThread(void* p) {
@@ -1239,12 +1251,8 @@ static DWORD WINAPI CheckThread(void* p) {
 
     // 7. Shaders: the port builds them as the game runs.
     SetStep(SHADERS, SKIPPED, L"Not needed: shaders are made as the game runs");
-    SetStep(READY, DONE, L"Press PLAY to start.");
-out: {
-    Lk lk;
-    s_check.running = false;
-    s_check.finished = true;
-}
+out:
+    FinishChecklist(READY);
     return 0;
 }
 
@@ -1290,8 +1298,9 @@ void StartChecklist(const std::string& dumpPath, bool rebuild) {
 }
 
 void CancelChecklist() {
-    InterlockedExchange(&s_cancel, 1);
     Lk lk;
+    if (!s_check.running) return;  // finished already: nothing to cancel, and the next run must not start cancelled
+    InterlockedExchange(&s_cancel, 1);
     if (s_job) TerminateJobObject(s_job, 1);
 }
 
@@ -1506,10 +1515,7 @@ static DWORD WINAPI EnhanceThread(void*) {
     SetStep(CLEAN, DONE);
 out:
     if (s_cancel || Snapshot().failed) DeleteFrames();  // ~1.7 GB; "Try again" dumps them afresh
-    Lk lk;
-    s_check.running = false;
-    s_check.finished = !s_check.failed && !s_cancel;
-    s_check.cancelled = s_cancel != 0;
+    FinishChecklist();
     return 0;
 }
 
@@ -1643,10 +1649,7 @@ static DWORD WINAPI EnhanceUiThread(void*) {
 out:
     RemoveTree(dump);
     DeleteUpscaleTemp();
-    Lk lk;
-    s_check.running = false;
-    s_check.finished = !s_check.failed && !s_cancel;
-    s_check.cancelled = s_cancel != 0;
+    FinishChecklist();
     return 0;
 }
 
