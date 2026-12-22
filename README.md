@@ -19,14 +19,16 @@ Bring your own disc: **no game files are included**. Everything is read from you
 - Windows 10 or 11 (64-bit) with any graphics card or laptop graphics from the last ten years (OpenGL 3.0),
   or Linux through Wine or Proton, including Batocera ([Nice Crash on Batocera](docs/BATOCERA.md)) and the Steam Deck
   ([Nice Crash on the Steam Deck](docs/STEAM_DECK.md), not tested on a real Deck yet);
-- about 1 GB of free disk space;
-- a game controller (Xbox-style) or the keyboard. From v0.4 also PlayStation 4 pads (USB or Bluetooth) and the
-  Switch 2 Pro Controller (USB).
+  <!-- TODO: the 32-bit / 64-bit choice goes here once it is in the release. -->
+- about **1 GB of free disk space**: the download is under 50 MB, and unpacking your disc takes about 0.7 GB.
+  Your disc image is on top of that, wherever you keep it. *Enhance my game* needs more for its new pictures (4× more than 2×);
+- a game controller (Xbox-style, PlayStation 4, Switch 2 Pro over USB, most other pads, or a steering wheel) or the keyboard.
 
 **First run** (about a minute, once)
 1. Download the latest zip from **[Releases](https://github.com/ablindingnight/nice-crash/releases)** and unzip it
-   somewhere with a short path, e.g. `C:\Games\NiceCrash`.
-2. Double-click **NiceCrash.exe** at the top of the folder (`Start Nice Crash.cmd` before v0.4.5). If Windows SmartScreen warns about an unrecognised app, click
+   into a folder of its own with a short path, e.g. `C:\Games\NiceCrash`. Not inside `C:\Program Files`: Nice Crash
+   updates itself in its own folder, and Windows doesn't let it write there.
+2. Double-click **NiceCrash.exe** at the top of the folder. If Windows SmartScreen warns about an unrecognised app, click
    *More info* > *Run anyway*.
 3. Drag your disc image (or extracted folder) onto the launcher, or pick it.
 4. The launcher checks it's a retail disc, unpacks it and indexes its files. The game comes ready-made: nothing
@@ -36,38 +38,91 @@ Bring your own disc: **no game files are included**. Everything is read from you
 
 5. When it says **Ready to race**, press **PLAY**.
 
-**Controls** (keyboard, Wii Remote held sideways): `2` accelerate, `1` brake, Left/Right or A/D steer, Up turbo,
-Shift+Up/Down lean, `E` + Left/Right air spin (v0.4.8), Space = A, Enter = HOME menu. A gamepad works too, and everything can be changed in Settings.
+### Controls
 
-**On a controller** (Xbox-style): the left stick is the Wii Remote tilt (left/right steers, forward/back leans the truck in
-the air), A accelerates, B or the left trigger brakes, X, RB or the right trigger turbo, Y air spin, Back = HOME menu.
-**Hold Start** (or press Esc or Tab on the keyboard) for the Nice Crash menu: display, sound and controls during a race.
-Every button can be changed in the launcher (**Change buttons** on the home screen, or Settings > Controls): pick a box and press the
-new key or button, or click the little x in it to set it to **None** (for example Back, if you don't want it to open the Wii HOME menu).
-**Back opens the Nice Crash menu** (the first switch on that page) makes the pad's Back button open the Nice Crash menu instead of the Wii HOME menu.
-The **Right trigger = gas** button there puts accelerating on the right trigger and the turbo on X and RB in one click. Changes work at once, even while the game is running.
-**See what each button does** (the first row on that page, and a link when the first run finishes) shows a picture of a controller with what each of your buttons does, in Xbox-style or PlayStation names; it follows your changes.
+The keyboard plays like a Wii Remote held sideways. These are the defaults; every one can be changed (see below).
+
+| | Keyboard | Controller (Xbox names) |
+| --- | --- | --- |
+| Accelerate, OK | `2` (or Numpad `2`) | A |
+| Brake, back | `1` (or Numpad `1`) | B or left trigger |
+| Steer | Left / Right arrows, or `A` / `D` | left stick |
+| Turbo | Up arrow or `W` | X, RB or right trigger |
+| Lean in the air | `Shift` + Up / Down | left stick forward / back (or the right stick) |
+| Air spin | hold `E` in the air + Left / Right | hold Y in the air + push the stick to a side |
+| Pause | `=` | Start (a short press) |
+| **Nice Crash menu** | `Esc` (or `Tab`) | **hold Start** for half a second |
+| **Wii HOME menu** | `Enter` or `Home` | Back |
+| Screenshot | `F12` | |
+
+### The two menus
+
+Nice Crash has two menus you can open during a race. They are not the same:
+
+- The **Nice Crash menu** is this port's own: display, graphics, sound, controls, and *Measure performance*
+  and *Quit to launcher* under **System**. Open it with `Esc` (or `Tab`) or by **holding Start**.
+- The **Wii HOME menu** is the original game's own menu, as on the Wii. Open it with `Enter` or the pad's **Back**.
+  Its *Wii Menu* and *Reset* buttons close the game.
+
+If you'd rather have **Back** open the Nice Crash menu, turn on **Back = Nice Crash menu** on the launcher's Controls page
+(or in the Nice Crash menu > Controls).
+
+### Changing buttons
+
+In the launcher, press **Change buttons** on the home screen (or open Settings > **Controls**). Under **Buttons**, pick a box
+and press the new key or button. The little **x** in a box sets it to *None*, so that button does nothing.
+**Right trigger = gas**, at the bottom of that page, puts accelerating on the right trigger and the turbo on X and RB in one click.
+**See what each button does**, at the top of that page, shows a picture of a controller with what each of your buttons does.
+Changes work at once, even while the game is running.
+
 The game's button prompts ("Press 2 to Start", OK, Back) show your own key or controller button, for whichever you used last
-(PlayStation symbols on a PS4 pad); Settings > Display > **Button prompts** brings back the Wii Remote's buttons.
+(PlayStation symbols on a PS4 pad). Settings > Display > **Button prompts** brings back the Wii Remote's buttons.
 
-**Tilt steering** (from v0.4): with a PlayStation 4 pad or a Switch 2 Pro Controller, set Controls > *Steer with* to **Tilt the
-pad** and steer by tilting it like a steering wheel, as with the Wii Remote (its front up or down leans the truck in
-the air; both sticks pressed together reset level). A PS4 pad also rumbles with the game.
+**Tilt steering**: with a PlayStation 4 pad (USB or Bluetooth) or a Switch 2 Pro Controller (USB), set Controls > **Steer with**
+to **Tilt the pad** and steer by tilting it like a steering wheel, as with the Wii Remote. Tilting its front up or down leans
+the truck in the air. Press both sticks in at once (L3 + R3) to make the way you hold it count as level. Other pads have no
+tilt sensor and steer with the stick. A PS4 pad also rumbles with the game.
 
-**Your own music** (the Wii game's SD card soundtrack): make a folder named `Nice Crash` in your Music folder
-(`C:\Users\<you>\Music\Nice Crash`) and put MP3s in it, in subfolders too if you like (up to 100 songs, 8 folders deep;
-a folder named `EXCITE TRUCK` inside is used first, as on the Wii). Start the game, then pick songs under Options > Sound
-Options > SD Card, or from the music choice before a race. A different folder: set `music_folder` under `[audio]` in the
-game's `settings.ini`.
+### Two players (Versus)
+
+The game's main menu offers **Versus** once a second player is there:
+- **Two controllers**: plug in a second one and press a button on it. The first controller works the menus.
+- **One controller and the keyboard**: in the launcher's Controls page, set **Keyboard in Versus** to **Player 1** or
+  **Player 2**. In Versus the keyboard is that player and the controller is the other. Outside Versus both still drive
+  the same truck.
+
+### Screenshots
+
+Press `F12` during the game. The picture is saved as a PNG in your **Pictures\Nice Crash** folder, and a
+"Screenshot saved" note shows in the corner for a moment. To use `F11` or `Print Screen` instead, or to turn it off,
+change **Screenshot key** in the launcher's Language page (under *Game*) or in the Nice Crash menu > Game.
+
+### Your own music
+
+The Wii game could play MP3s from an SD card. In Nice Crash the SD card is a folder:
+1. Make a folder named `Nice Crash` in your Music folder: `C:\Users\<you>\Music\Nice Crash`.
+2. Put `.mp3` files in it, in subfolders too if you like (up to 100 songs, 8 folders deep). A folder named
+   `EXCITE TRUCK` inside it is used first, as on the Wii. MP3s at 16 to 48 kHz play; other kinds of files (FLAC, WAV,
+   pictures) are skipped.
+3. Start the game and pick songs under Options > Sound Options > SD Card, or from the music choice before a race.
+<!-- TODO: point at the launcher's music folder button here once it is in the release. -->
+
+To use another folder, set `music_folder` under `[audio]` in `settings.ini` and start the game again. The launcher's
+**About** page has **Open settings folder**, which opens the folder that holds `settings.ini`.
+If a song is listed but stays silent, see [Common problems](docs/COMMON_PROBLEMS.md#sound).
 
 | Graphics | Controls |
 | --- | --- |
 | ![Graphics settings](docs/images/launcher-graphics.png) | ![Controls settings](docs/images/launcher-controls.png) |
 
-**If something goes wrong**: see **[Common problems](docs/COMMON_PROBLEMS.md)**. The launcher's **Logs** page lists
-every run, and *Save report* makes a folder with the log and your settings (your user name is removed). From v0.4, in the
-game, Esc > System > **Measure performance** saves a report of how fast it runs on your PC. Nothing is ever sent anywhere;
-from v0.4 the launcher only asks GitHub whether a newer version is out (Settings > Builds turns that off).
+### If something goes wrong
+
+See **[Common problems](docs/COMMON_PROBLEMS.md)**. The launcher's **Logs** page lists every run and has two buttons
+for a bug report: **Copy report** copies it so you can paste it, and **Save report** makes a folder with the log and your
+settings to attach. Both leave out your Windows user name. In the game, Nice Crash menu > System >
+**Measure performance** saves a report of how fast it runs on your PC.
+
+Nothing is ever sent anywhere. The launcher only asks GitHub whether a newer version is out (Settings > Builds turns that off).
 
 ## What's in the download
 The launcher, the game (`NiceCrashGame.exe`, compiled from the decompilation and the port source here), a disc-image
