@@ -205,7 +205,14 @@ def main():
     r = zig('cc', '-target', 'x86_64-windows-gnu', '-c', so, '-o', so[:-2] + '.o', cache=cache)
     if r.returncode:
         sys.exit('link64: stubs did not assemble:\n' + r.stderr[:3000])
-    r2 = subprocess.run(rsp(out, base + [so[:-2] + '.o']), cwd=PORT, capture_output=True, text=True,
+    # Embed the game icon and UTF-8 manifest, as in the 32-bit link.
+    icons = os.path.join(PORT, 'assets', 'icon')
+    res = os.path.join(out, 'nicecrash.res')
+    rr = subprocess.run([trial.find_zig(), 'rc', '/fo', res, os.path.join(icons, 'nicecrash.rc')],
+                        cwd=icons, capture_output=True, text=True, errors='replace', creationflags=LOW)
+    if rr.returncode:
+        sys.exit('link64: icon/manifest resource not built:\n' + rr.stderr[:500])
+    r2 = subprocess.run(rsp(out, base + [so[:-2] + '.o', res]), cwd=PORT, capture_output=True, text=True,
                         errors='replace', creationflags=LOW)
     log2 = r2.stdout + r2.stderr
     open(os.path.join(out, 'pass2.log'), 'w', encoding='utf-8').write(log2)
