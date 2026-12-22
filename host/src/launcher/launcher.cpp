@@ -394,6 +394,14 @@ struct DiscJob {
 } g_disc;
 
 bool DiscJobRunning() { return g_disc.state.load() == 1; }
+// Closing mid-move would leave the game data split between the old folder and the new one (the move's worker thread
+// dies with the launcher): it waits.
+bool CloseWaitsForDiscJob() {
+    if (!DiscJobRunning()) return false;
+    Toast(g_disc.move ? L"Your game data is being moved. Close when it is done."
+                      : L"Your disc image is being read. Close when it is done.");
+    return true;
+}
 
 void ApplyPicked(const tasks::Candidate& c, const std::string& path);
 
@@ -3254,8 +3262,12 @@ void PadInput(const PadSnap& s, float dt) {
     } else if (!exitSince) {
         exitSince = GetTickCount64();
     } else if (GetTickCount64() - exitSince >= NICECRASH_EXIT_HOLD_MS) {
-        tasks::LogLine("[launcher] Select + Start held: closing");
-        if (update::MayClose()) PostQuitMessage(0);
+        if (CloseWaitsForDiscJob()) {
+            exitSince = 0;
+        } else {
+            tasks::LogLine("[launcher] Select + Start held: closing");
+            if (update::MayClose()) PostQuitMessage(0);
+        }
     }
     if (exitHeld) edge &= ~XINPUT_GAMEPAD_START;  // not a press of PLAY
     // The triggers, for remapping only.
@@ -3515,6 +3527,7 @@ LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
         DestroyWindow(hw);
         return 0;
     case WM_CLOSE:
+        if (CloseWaitsForDiscJob()) return 0;
         if (!update::MayClose()) return 0;  // files are being swapped: a few seconds
         DestroyWindow(hw);
         return 0;
