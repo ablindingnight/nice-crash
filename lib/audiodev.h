@@ -228,7 +228,8 @@ inline bool AudioDev_LinuxDefaultNames(std::string& card, std::string& dev) {
         char tmp[96];
         snprintf(tmp, sizeof tmp, "/tmp/nicecrash_pactl_%lu.txt", (unsigned long)GetCurrentProcessId());
         std::string cmd = std::string("Z:\\bin\\sh -c \"{ pactl get-default-sink 2>/dev/null || pactl info 2>/dev/null | "
-                                      "sed -n 's/^Default Sink: //p'; pactl list sinks 2>/dev/null; } > ") + tmp + "\"";
+                                      "sed -n 's/^Default Sink: //p'; pactl list sinks 2>/dev/null; echo __NC_DONE__; } > ") +
+                          tmp + "\"";
         std::string wtmp = std::string("Z:") + tmp;
         for (auto& c : wtmp)
             if (c == '/') c = '\\';
@@ -251,7 +252,8 @@ inline bool AudioDev_LinuxDefaultNames(std::string& card, std::string& dev) {
                     while ((n = fread(b, 1, sizeof b, f)) > 0) text.append(b, n);
                     fclose(f);
                 }
-                if (text.find("Sink #") != std::string::npos || (!text.empty() && tries > 10)) break;
+                // The last line is written last: before it the list may be cut off before the default sink's entry.
+                if (text.find("__NC_DONE__") != std::string::npos) break;
                 Sleep(50);
             }
             DeleteFileA(wtmp.c_str());
