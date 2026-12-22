@@ -754,6 +754,17 @@ void Key(const std::wstring& label, float x, float y, float* wOut) {
     if (wOut) *wOut = w;
 }
 
+void KeyMorph(const std::wstring& now, const std::wstring& was, float blend, float x, float y, float* wOut) {
+    const float tn = TextWidth(now, F_DISPLAY_CAPS, 12, 0.06f), tw = TextWidth(was, F_DISPLAY_CAPS, 12, 0.06f);
+    const float w = std::max(24.f, std::max(tn, tw) + 12);
+    FillRound(x, y, w, 22, 4, col::chip);
+    StrokeRound(x, y, w, 22, 4, col::rule, 1);
+    blend = std::max(0.f, std::min(1.f, blend));
+    if (blend < 1) Text(was, F_DISPLAY_CAPS, 12, x + w / 2, y + 4 - 3 * blend, Alpha(col::fg, 1 - blend), CENTER, 0.06f);
+    Text(now, F_DISPLAY_CAPS, 12, x + w / 2, y + 4 + 3 * (1 - blend), Alpha(col::fg, blend), CENTER, 0.06f);
+    if (wOut) *wOut = w;
+}
+
 void Eyebrow(const std::wstring& label, float x, float y, const Color& c) {
     PushSkew(x + 17, y + 6, -30);
     FillRect(x, y + 5, 34, 3, col::boost);

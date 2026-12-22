@@ -134,6 +134,9 @@ bool NavLink(const std::wstring& label, const char* icon, float x, float y, floa
 void Badge(const std::wstring& label, float x, float y, const Color& c, bool tick);
 float BadgeWidth(const std::wstring& label, bool tick);
 void Key(const std::wstring& label, float x, float y, float* wOut = nullptr);
+// A key chip as wide as the wider of two labels, showing `now`, cross-faded from `was` while blend < 1
+// (the keyboard and pad hints: switching never moves what sits beside the chip).
+void KeyMorph(const std::wstring& now, const std::wstring& was, float blend, float x, float y, float* wOut = nullptr);
 void Eyebrow(const std::wstring& label, float x, float y, const Color& c = col::gold);
 void Meter(float x, float y, float w, float h, float frac);
 

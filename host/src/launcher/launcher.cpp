@@ -78,7 +78,7 @@ struct App {
     float scroll = 0, scrollWant = -1;
     // messages
     std::wstring toast;
-    double toastUntil = 0;
+    double toastUntil = 0, toastSince = 0;
     std::wstring playError;
     bool unsavedWarned = false;
     bool focusBinds = false;     // "Change buttons": Controls opens on its first button row  // closing with settings the disk refused: told once
@@ -134,6 +134,21 @@ float g_shotAnim = -1;
 double g_slideUntil = 0;  // a transition runs until then: frames keep coming (ContinuousFull)
 unsigned g_frameNo = 0;   // Frame() calls: "drawn in the frame before this one" tells a move from a new screen
 bool SlidesOn() { return g_uiShot ? g_shotAnim >= 0 : AnimationOn(); }
+float Slide(double start, float dur);
+// The key hints (ENTER / START, Q / LB, E / RB) cross-fade for 0.15 s when the hands move between keyboard and pad.
+bool g_padShown = false;
+double g_padSince = -1;
+void TrackPadGlyphs() {  // once per frame
+    if (g_frameNo <= 1) g_padShown = g_padLast;
+    if (g_padShown != g_padLast) g_padShown = g_padLast, g_padSince = Now();
+}
+float PadBlend() {  // 1: the glyphs of the input in use; below, still fading from the other's
+    if (g_uiShot) return g_shotAnim >= 0 ? Slide(0, 0.15f) : 1;  // a picture with ANIM: as if the input just changed
+    return g_padSince < 0 ? 1 : Slide(g_padSince, 0.15f);
+}
+void PadKey(const wchar_t* kb, const wchar_t* pad, float x, float y, float* wOut) {
+    ui::KeyMorph(g_padLast ? pad : kb, g_padLast ? kb : pad, PadBlend(), x, y, wOut);
+}
 float Slide(double start, float dur) {  // 0..1, ease-out cubic
     if (!SlidesOn()) return 1;
     float t = g_uiShot ? g_shotAnim / dur : (float)((Now() - start) / dur);
@@ -171,6 +186,7 @@ void AdvanceAnimation() {
 
 bool OwnPicker();
 void Toast(const std::wstring& s) {
+    if (A.toast.empty() || Now() > A.toastUntil) A.toastSince = Now();  // a new toast rises; a replaced one stays put
     A.toast = s;
     A.toastUntil = Now() + 3.5;
 }
@@ -290,6 +306,12 @@ void DrawToast() {
     float a = (float)std::min(1.0, (A.toastUntil - Now()) / 0.4);
     float w = TextWidth(A.toast, F_BODY_SEMI, 15) + 40;
     float x = 640 - w / 2, y = 662;
+    if (SlidesOn()) {  // rises 16 px into place as it fades in; at the end it fades out over 0.3 s, settling 6 px
+        const float in = Slide(A.toastSince, 0.16f);
+        const float out = g_uiShot ? 1 : (float)std::max(0.0, std::min(1.0, (A.toastUntil - Now()) / 0.3));
+        a = in * out;
+        y += 16 * (1 - in) + 6 * (1 - out);
+    }
     FillRound(x, y, w, 40, 6, Alpha(col::panelHi, 0.96f * a));
     StrokeRound(x, y, w, 40, 6, Alpha(col::gold, 0.5f * a), 1);
     Text(A.toast, F_BODY_SEMI, 15, 640, y + 11, Alpha(col::fg, a), CENTER);
@@ -821,7 +843,7 @@ void HomeScreen() {
     DefaultFocus(playIdx);
     {
         float kw;
-        Key(g_padLast ? L"START" : L"ENTER", x + 516, py + 36, &kw);
+        PadKey(L"ENTER", L"START", x + 516, py + 36, &kw);
         Text(act == ACT_PLAY ? L"to play" : L"to continue", F_BODY_SEMI, 13, x + 516 + kw + 8, py + 38, col::dim);
     }
 
@@ -1069,7 +1091,7 @@ void DiscScreen() {
         Key(L"\u2191", kx, fy + 20, &kw);
         Key(L"\u2193", kx + kw + 4, fy + 20, &kw);
         Text(L"choose", F_BODY_SEMI, 12.5f, kx + 56, fy + 23, col::dim);
-        Key(g_padLast ? L"START" : L"ENTER", kx + 108, fy + 20, &kw);
+        PadKey(L"ENTER", L"START", kx + 108, fy + 20, &kw);
         Text(L"continue", F_BODY_SEMI, 12.5f, kx + 108 + kw + 6, fy + 23, col::dim);
     }
     bool go = PlayButton(L"CONTINUE", pbx, fy, 260, 62, true, true);
@@ -2537,7 +2559,7 @@ void SettingsScreen() {
     Line(g.viewL, barY + barH + 10, g.viewR, barY + barH + 10, Alpha(col::boost, 0.55f), 2);
     float bx = 48;
     float kw;
-    Key(g_padLast ? L"LB" : L"Q", bx, barY + 11, &kw);
+    PadKey(L"Q", L"LB", bx, barY + 11, &kw);
     bx += kw + 14;
     float tabAreaW = 1280 - 48 - 48 - kw * 2 - 28;
     float tabW = tabAreaW / P_COUNT;
@@ -2574,7 +2596,7 @@ void SettingsScreen() {
         if (hov) g.hotCursor = 1;
         if (Clicked(tx, barY, tabW - 4, barH) && !g.consumed) { g.consumed = true; GoPage(i); }
     }
-    Key(g_padLast ? L"RB" : L"E", bx + tabAreaW + 14, barY + 11, &kw);
+    PadKey(L"E", L"RB", bx + tabAreaW + 14, barY + 11, &kw);
 
     // Rows (scrolling).
     g_rowRects.clear();
@@ -3141,6 +3163,7 @@ long long g_tStart, g_tBack, g_tScreen;
 void Frame(Gdiplus::Graphics* gr, int w, int h, const Input& in) {
     LARGE_INTEGER qs; QueryPerformanceCounter(&qs); g_tStart = qs.QuadPart;
     g_frameNo++;
+    TrackPadGlyphs();
     Input none;  // while a disc image is unpacked, the screen underneath takes no input
     BeginFrame(gr, w, h, (float)Now(), DiscJobRunning() ? none : in);
     // Text size (launcher.text_size): Auto makes small text larger once the window shrinks the canvas below 80%
