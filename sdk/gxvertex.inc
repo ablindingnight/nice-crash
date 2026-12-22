@@ -603,7 +603,7 @@ struct BlockKey {
     u8 rows[8];
     int base;
 };
-BlockKey g_keys[8];
+BlockKey g_keys[16];  // GX has 10 position matrices: a skinned draw cycling through them all must not evict
 int g_keyNext;
 
 inline void Unpack4(u32 c, float* o) {
@@ -670,9 +670,16 @@ void BuildSetupBlock(const Setup& S, float* su) {
 inline int BlockSize(int nGens) { return 6 + 3 * nGens; }
 // The palette block for position/normal matrix pn and texture matrix rows `rows` under the current XF.
 inline int Block(int pn, const u8* rows, int n) {
-    for (int k = 0; k < 8; k++) {
+    for (int k = 0; k < 16; k++) {
         const BlockKey& e = g_keys[k];
         if (e.epoch == g_palEpoch && e.xfVer == g_xfVer && e.pn == pn && e.n == n && !memcmp(e.rows, rows, n)) return e.base;
+    }
+    // GpuPrepare made room for 64 blocks of the draw: one with more distinct matrices would write past the palette
+    // (and the uniform buffer). Those vertices take block 0 instead (wrong matrices, no memory overwritten).
+    if (g_palN + BlockSize(n) > g_palMax) {
+        static int told;
+        if (told++ < 5) fprintf(stderr, "[gputl] matrix palette full (%d + %d > %d vec4s)\n", g_palN, BlockSize(n), g_palMax);
+        return 0;
     }
     int base = g_palN;
     g_palN += BlockSize(n);
@@ -684,7 +691,7 @@ inline int Block(int pn, const u8* rows, int n) {
         d[12 + r * 4 + 3] = 0.0f;
     }
     for (int i = 0; i < n; i++) memcpy(d + 24 + i * 12, &g_gx.xf[rows[i] * 4], 48);
-    BlockKey& e = g_keys[g_keyNext++ & 7];
+    BlockKey& e = g_keys[g_keyNext++ & 15];
     e.xfVer = g_xfVer, e.epoch = g_palEpoch, e.pn = pn, e.n = n, e.base = base;
     memcpy(e.rows, rows, n);
     return base;
