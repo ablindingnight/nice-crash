@@ -555,6 +555,20 @@ DWORD WINAPI Feeder(void*) {
     int winGaps = 0, gapLogs = 0, winMutes = 0, winReopens = 0;
     LONG winPauses = 0;
     for (;;) {
+        // The pause menu chose another output (also while none is open: the chosen one may be the one that works).
+        if (InterlockedExchange(&g_switchReq, 0)) {
+            EnterCriticalSection(&g_cs);
+            std::string want = g_switchTo;
+            LeaveCriticalSection(&g_cs);
+            if (want != g_wantDev) {
+                fprintf(stderr, "[ax] audio.device changed to \"%s\": switching\n", want.c_str());
+                g_wantDev = want;
+                if (g_wo) CloseDevice();
+                g_next = 0;
+                lastTry = GetTickCount() - 2000;
+                continue;
+            }
+        }
         if (!g_wo) {
             if (GetTickCount() - lastTry >= 2000) {
                 lastTry = GetTickCount();
@@ -571,19 +585,6 @@ DWORD WINAPI Feeder(void*) {
             }
             Sleep(50);
             continue;
-        }
-        if (InterlockedExchange(&g_switchReq, 0)) {  // the pause menu chose another output
-            EnterCriticalSection(&g_cs);
-            std::string want = g_switchTo;
-            LeaveCriticalSection(&g_cs);
-            if (want != g_wantDev) {
-                fprintf(stderr, "[ax] audio.device changed to \"%s\": switching\n", want.c_str());
-                g_wantDev = want;
-                CloseDevice();
-                g_next = 0;
-                lastTry = GetTickCount() - 2000;
-                continue;
-            }
         }
         bool lost = false;
         // NICECRASH_AXLAT=1: every 5 s, the delay from the mix to the speaker as far as Windows (Wine) tells it: what was
