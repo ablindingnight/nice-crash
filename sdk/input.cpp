@@ -1532,7 +1532,8 @@ static void RecordOrReplay(KStatus* k) {
     if (!recPath && !playPath) return;
     static FILE* rec;
     static std::vector<std::vector<RecFrame>> races;
-    static bool loaded, wasDriving;
+    static bool loaded;
+    static u32 lastOn;  // the last retrace that drove: a new race only after a real break (5 s), not the countdown's gaps
     static int race = -1;
     static size_t frame;
     static u32 prevHold;
@@ -1550,16 +1551,17 @@ static void RecordOrReplay(KStatus* k) {
         } else fprintf(stderr, "[replay] can't read %s\n", playPath);
     }
     const bool driving = Driving();
-    if (driving && !wasDriving) {
+    const u32 now = sdk_vi_retrace_count();
+    if (driving && (race < 0 || now - lastOn > 300)) {
         race++;
         frame = 0;
         if (recPath) {
             if (!rec) rec = fopen(recPath, "w");
-            if (rec) fprintf(rec, "race %d at retrace %u\n", race + 1, sdk_vi_retrace_count());
+            if (rec) fprintf(rec, "race %d at retrace %u\n", race + 1, now);
         }
     }
-    wasDriving = driving;
     if (!driving) return;
+    lastOn = now;
     if (rec) {
         fprintf(rec, "%x %.4f %.4f %.4f\n", k->hold, k->accX, k->accY, k->accZ);
         if ((frame & 63) == 0) fflush(rec);
