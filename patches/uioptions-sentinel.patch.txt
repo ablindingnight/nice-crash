@@ -1,0 +1,26 @@
+@@@ uioptions.cpp | Pass a pointer for the variadic list terminator on Win64.
+<<<
+        VideoList aspect(&sCur.aspect, GetLocalizedString("Display:STANDARD"), GetLocalizedString("Display:WIDESCREEN"),
+                         0);
+===
+        VideoList aspect(&sCur.aspect, GetLocalizedString("Display:STANDARD"), GetLocalizedString("Display:WIDESCREEN"),
+                         (const char*)0);
+>>>
+@@@ uioptions.cpp | Pass a pointer for the variadic list terminator on Win64.
+<<<
+                             GetLocalizedString("Audio:DOLBY_PRO_LOGIC_II"), 0);
+===
+                             GetLocalizedString("Audio:DOLBY_PRO_LOGIC_II"), (const char*)0);
+>>>
+@@@ uioptions.cpp | Pass a pointer for the variadic list terminator on Win64.
+<<<
+                                    GetLocalizedString("TrackMusic:CUSTOMIZED"), 0);
+===
+                                    GetLocalizedString("TrackMusic:CUSTOMIZED"), (const char*)0);
+>>>
+@@@ uioptions.cpp | Pass a pointer for the variadic list terminator on Win64.
+<<<
+                                         GetLocalizedString("IconSet:SPECIAL1"), 0);
+===
+                                         GetLocalizedString("IconSet:SPECIAL1"), (const char*)0);
+>>>
