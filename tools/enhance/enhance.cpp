@@ -55,32 +55,41 @@ static bool Load(IWICImagingFactory* f, const std::string& path, UINT w, UINT h,
     IWICBitmapDecoder* dec = nullptr;
     if (FAILED(f->CreateDecoderFromFilename(W(path).c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec)))
         return false;
+    // A broken file (an upscale cut off half-way) can open and still have no frame: false, not a crash.
     IWICBitmapFrameDecode* fr = nullptr;
-    dec->GetFrame(0, &fr);
+    if (FAILED(dec->GetFrame(0, &fr)) || !fr) {
+        dec->Release();
+        return false;
+    }
     UINT sw = 0, sh = 0;
-    fr->GetSize(&sw, &sh);
+    HRESULT hr = fr->GetSize(&sw, &sh);
     if (iw) *iw = sw;
     if (ih) *ih = sh;
     if (!w) w = sw;
     if (!h) h = sh;
     IWICBitmapSource* src = fr;
     IWICBitmapScaler* sc = nullptr;
-    if (sw != w || sh != h) {
-        f->CreateBitmapScaler(&sc);
-        sc->Initialize(fr, w, h, (WICBitmapInterpolationMode)4);  // HighQualityCubic (Windows 10+)
-        src = sc;
+    if (SUCCEEDED(hr) && (sw != w || sh != h)) {
+        hr = f->CreateBitmapScaler(&sc);
+        if (SUCCEEDED(hr)) {
+            hr = sc->Initialize(fr, w, h, (WICBitmapInterpolationMode)4);  // HighQualityCubic (Windows 10+)
+            if (FAILED(hr)) hr = sc->Initialize(fr, w, h, WICBitmapInterpolationModeCubic);
+            src = sc;
+        }
     }
     IWICFormatConverter* cv = nullptr;
-    f->CreateFormatConverter(&cv);
-    HRESULT hr = cv->Initialize(src, GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, nullptr, 0,
-                                WICBitmapPaletteTypeCustom);
-    bgra.resize((size_t)w * h * 4);
-    if (SUCCEEDED(hr)) hr = cv->CopyPixels(nullptr, w * 4, (UINT)bgra.size(), bgra.data());
-    cv->Release();
+    if (SUCCEEDED(hr) && w && h) hr = f->CreateFormatConverter(&cv);
+    if (SUCCEEDED(hr) && cv) {
+        hr = cv->Initialize(src, GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, nullptr, 0,
+                            WICBitmapPaletteTypeCustom);
+        bgra.resize((size_t)w * h * 4);
+        if (SUCCEEDED(hr)) hr = cv->CopyPixels(nullptr, w * 4, (UINT)bgra.size(), bgra.data());
+    }
+    if (cv) cv->Release();
     if (sc) sc->Release();
     fr->Release();
     dec->Release();
-    return SUCCEEDED(hr);
+    return cv && SUCCEEDED(hr);
 }
 
 // Every missing level of a full path (CreateDirectory makes only the last one).
