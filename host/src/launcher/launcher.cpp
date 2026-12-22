@@ -712,6 +712,7 @@ void HomeScreen() {
         Settings_Set("graphics.msaa", "0");
         Settings_Set("graphics.internal_scale", "1");
         Settings_Set("graphics.enhanced_assets", "0");
+        Settings_Set("graphics.draw_thread", "0");
         Toast(L"Safe settings on: anti-aliasing off, render resolution 1x, enhanced files off. Change them in Graphics.");
     };
     if (longPath) {
@@ -744,9 +745,9 @@ void HomeScreen() {
         });
     } else if (crashed) {
         // Safe settings after a crash: the heaviest graphics options off (anti-aliasing, high render resolution,
-        // enhanced files). Offered only while one of them is on.
+        // enhanced files, and the experimental drawing thread). Offered only while one of them is on.
         const bool risky = Settings_GetInt("graphics.msaa") > 1 || std::string(Settings_Get("graphics.internal_scale")) != "1" ||
-                           Settings_GetInt("graphics.enhanced_assets") != 0;
+                           Settings_GetInt("graphics.enhanced_assets") != 0 || Settings_GetInt("graphics.draw_thread") != 0;
         const bool was64 = lastRun.bits == 64 && tasks::Use64();
         std::wstring d = lastRun.logged ? tasks::DescribeExit(lastRun.code) + L" \u00B7 " + ui::W(lastRun.when)
                                         : L"Turn on error logs to keep details next time.";
@@ -1877,6 +1878,8 @@ void PageGraphics() {
     ToggleRow(L"Sharpen videos", "graphics.video_sharpen",
               L"The intro and other videos sharpened and scaled up smoothly, live (no waiting).");
     ToggleRow(L"Show FPS", "graphics.show_fps", L"New pictures per second, in the top left corner of the game.");
+    ToggleRow(L"Drawing thread (experimental)", "graphics.draw_thread",
+              L"Draws on one more processor thread: smoother on built-in graphics with 4 or more threads. Off if anything looks wrong.");
     // "Enhance my game" (ENHANCE_MY_GAME_2026-11-15.md): the player's own intro video is upscaled on this PC into
     // the cache (tasks::StartEnhance; menus, HUD and truck textures come later), never touching the originals.
     SubHead(L"Enhance my game");

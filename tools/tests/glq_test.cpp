@@ -7,6 +7,7 @@
 
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "line %d: %s\n", __LINE__, #x); ExitProcess(1); } } while (0)
 
+bool sdk_draw_thread_setting() { return false; }
 void sdk_prof_thread(const char*) {}
 void sdk_thread_meter(const char*) {}
 
