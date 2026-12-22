@@ -28,6 +28,8 @@ static std::vector<std::pair<bool, RectF>> s_clips;
 static float s_pressX = -1, s_pressY = -1;
 static int s_drag = -1;  // focus index of the slider being dragged
 
+bool Compact() { return g.winW <= 960 || g.winH <= 540; }
+
 static const float kPi = 3.14159265f;
 
 Color Alpha(const Color& c, float a) {
@@ -433,6 +435,15 @@ void Star(float cx, float cy, float r, const Color& c) {
     g.g->FillPath(&b, &p);
 }
 
+void StrokeRoundDash(float x, float y, float w, float h, float r, const Color& c, float width, float dash, float gap) {
+    if (!g.g->IsVisible(RectF(x - 2, y - 2, w + 4, h + 4))) return;
+    GraphicsPath p;
+    RoundPath(p, x + width / 2, y + width / 2, w - width, h - width, r);
+    Pen pen(c, width);
+    REAL pat[2] = {dash, gap};
+    pen.SetDashPattern(pat, 2);
+    g.g->DrawPath(&pen, &p);
+}
 void PushSkew(float cx, float cy, float deg) {
     s_states.push_back(g.g->Save());
     s_clips.push_back({false, RectF()});
@@ -581,12 +592,17 @@ void Icon(const char* name, float x, float y, float size, const Color& c, float 
 
 // ---------------------------------------------------------------- widgets
 
-bool Hover(float x, float y, float w, float h) {
+// Inside every pushed clip (the point is shown, not clipped away).
+static bool InClip(float mx, float my) {
     for (const auto& c : s_clips)
-        if (c.first && (g.mx < c.second.X || g.mx >= c.second.X + c.second.Width || g.my < c.second.Y ||
-                        g.my >= c.second.Y + c.second.Height))
+        if (c.first && (mx < c.second.X || mx >= c.second.X + c.second.Width || my < c.second.Y ||
+                        my >= c.second.Y + c.second.Height))
             return false;
-    return g.mx >= x && g.mx < x + w && g.my >= y && g.my < y + h;
+    return true;
+}
+
+bool Hover(float x, float y, float w, float h) {
+    return InClip(g.mx, g.my) && g.mx >= x && g.mx < x + w && g.my >= y && g.my < y + h;
 }
 
 int TakeFocus(float x, float y, float w, float h) {
@@ -599,8 +615,8 @@ int TakeFocus(float x, float y, float w, float h) {
 bool Focused(int idx) { return idx == g.focus; }
 
 bool Clicked(float x, float y, float w, float h) {
-    return g.in.released && Hover(x, y, w, h) && s_pressX >= x && s_pressX < x + w && s_pressY >= y &&
-           s_pressY < y + h;
+    return g.in.released && Hover(x, y, w, h) && InClip(s_pressX, s_pressY) && s_pressX >= x && s_pressX < x + w &&
+           s_pressY >= y && s_pressY < y + h;
 }
 
 static bool Activated(int idx, float x, float y, float w, float h) {
@@ -619,38 +635,41 @@ bool PlayButton(const std::wstring& label, float x, float y, float w, float h, b
     int f = TakeFocus(x, y, w, h);
     bool hov = Hover(x, y, w, h);
     float cx = x + w / 2, cy = y + h / 2;
-    if (!g.g->IsVisible(RectF(x - 50, y - 30, w + 100, h + 70))) return Activated(f, x, y, w, h);  // not repainted
-    PushSkew(cx, cy, -14);
-    // drop-shadow(0 10px 24px boost 45%), approximated by soft layers that follow the slanted shape.
-    for (int i = 8; i >= 1; i--) {
-        float grow = i * 3.f;
-        FillRound(x - grow, y + 10 - grow, w + grow * 2, h + grow * 2, 6 + grow, Alpha(col::boost, 0.035f));
+    if (!g.g->IsVisible(RectF(x - 40, y - 24, w + 80, h + 52))) return Activated(f, x, y, w, h);
+    PushSkew(cx, cy, -16);
+    // Bold racing drop-shadow plate (offset carbon + blazing orange glow).
+    FillRound(x + 6, y + 7, w, h, 4, Alpha(col::hill, 0.85f));
+    for (int i = 4; i >= 1; i--) {
+        float grow = i * 2.4f;
+        FillRound(x - grow, y + 4 - grow * 0.5f, w + grow * 2, h + grow * 2, 5 + grow * 0.5f, Alpha(col::boost, 0.055f));
     }
     GraphicsPath p;
-    RoundPath(p, x, y, w, h, 6);
-    LinearGradientBrush br(RectF(x, y, w, h), col::boost, col::gold, 10.f);
-    Color cols[3] = {col::boost, Color(255, 0xFF, 0x8A, 0x1E), col::gold};
-    REAL pos[3] = {0, 0.45f, 1};
+    RoundPath(p, x, y, w, h, 4);
+    LinearGradientBrush br(RectF(x, y, w, h), col::boost, col::gold, 6.f);
+    Color cols[3] = {col::boost, Color(255, 0xFF, 0x8A, 0x00), col::gold};
+    REAL pos[3] = {0, 0.52f, 1};
     br.SetInterpolationColors(cols, pos, 3);
     g.g->FillPath(&br, &p);
     if (hov) {
-        SolidBrush hb(Color(30, 255, 255, 255));
+        SolidBrush hb(Color(34, 255, 255, 255));
         g.g->FillPath(&hb, &p);
     }
+    // Crisp dark left speed-cap + top bevel highlight (never touches center text).
     PushClip(x, y, w, h);
-    FillRect(x + 6, y, w - 12, 2, Color(115, 255, 255, 255));
-    FillRect(x + 6, y + h - 4, w - 12, 4, Color(46, 0, 0, 0));
-    for (float sx = x + w - 18 - 40; sx < x + w - 18; sx += 9) FillRect(sx, y + 14, 3, h - 28, Color(70, 255, 255, 255));
+    FillRect(x, y, 10, h, col::gold);
+    FillRect(x, y, w, 3, Color(140, 255, 255, 255));
+    FillRect(x, y + h - 4, w, 4, Color(90, 0, 0, 0));
     Pop();
-    if (Focused(f) && g.focusVisible) StrokeRound(x - 5, y - 5, w + 10, h + 10, 9, col::fg, 3);
+    StrokeRound(x, y, w, h, 4, Alpha(col::gold, 0.55f), 1.5f);
+    if (Focused(f) && g.focusVisible) StrokeRound(x - 5, y - 5, w + 10, h + 10, 7, col::fg, 3);
     Pop();
-    float size = h * 36 / 74;
+    float size = h * 34 / 74;
     float tw = TextWidth(label, F_DISPLAY, size, 0.14f);
-    float iw = icon ? size * 20 / 36 : 0, gap = icon ? 12 : 0;
-    float lx = cx - (tw + iw + gap) / 2;
+    float iw = icon ? size * 18 / 34 : 0, gap = icon ? 12 : 0;
+    float lx = cx - (tw + iw + gap) / 2 + 3;
     float ty = cy - size * 0.6f;
     auto tri = [&](float tx) {
-        PointF v[3] = {PointF(tx + iw * 0.1f, cy - iw * 0.4f), PointF(tx + iw * 0.9f, cy), PointF(tx + iw * 0.1f, cy + iw * 0.4f)};
+        PointF v[3] = {PointF(tx + iw * 0.1f, cy - iw * 0.42f), PointF(tx + iw * 0.9f, cy), PointF(tx + iw * 0.1f, cy + iw * 0.42f)};
         SolidBrush b(col::playFg);
         g.g->FillPolygon(&b, v, 3);
     };
@@ -971,37 +990,32 @@ void Backdrop(const std::function<void(float, float)>& mid) {
 }
 
 static void StillLayer(float L, float R, float Wd, float top, float bottom) {
-    // Sky (nc_theme.css .frame): sky-top 0% -> sky-mid 64%.
+    // Sky: carbon at the top, warming to orange at the horizon (four stops, no ellipse, so no banding).
     FillRect(L, top, Wd, bottom - top, col::skyMid);
-    LinearGradientBrush sky(PointF(0, std::min(0.f, top)), PointF(0, 461), col::skyTop, col::skyMid);
-    g.g->FillRectangle(&sky, L, top, Wd, 461 - top);
-    // Sunrise (user, 2026-11-15: carry the glow across the whole bottom). A wide band of horizon light spanning
-    // the window, brightest just above the ridgeline, plus a warmer spot behind the emblem. Both fade out to
-    // transparent, so there are no edges, and run on behind the hills.
-    auto glowEllipse = [&](float cx, float cy, float rx, float ry, float peak, float mid) {
-        GraphicsPath p;
-        p.AddEllipse(cx - rx, cy - ry, rx * 2, ry * 2);
-        PathGradientBrush pg(&p);
-        pg.SetCenterPoint(PointF(cx, cy));
-        pg.SetCenterColor(Alpha(col::glow, peak));
-        Color surround = Alpha(col::glow, 0);
-        int one = 1;
-        pg.SetSurroundColors(&surround, &one);
-        Color blend[3] = {Alpha(col::glow, 0), Alpha(col::glow, mid), Alpha(col::glow, peak)};
-        REAL pos[3] = {0, 0.45f, 1};
-        pg.SetInterpolationColors(blend, pos, 3);
-        g.g->FillPath(&pg, &p);
+    LinearGradientBrush sky(PointF(0, std::min(0.f, top)), PointF(0, 620), col::skyTop, Color(255, 0x8A, 0x2F, 0x00));
+    Color skyCols[4] = {
+        col::skyTop,
+        col::skyMid,
+        Color(255, 0x3B, 0x1A, 0x0C),
+        Color(255, 0x99, 0x35, 0x00),
     };
+    REAL skyPos[4] = {0.f, 0.50f, 0.80f, 1.f};
+    sky.SetInterpolationColors(skyCols, skyPos, 4);
+    g.g->FillRectangle(&sky, L, top, Wd, 622 - top);
+    // Bold diagonal motorsport livery bands behind the right hero showcase.
     {
-        PushClip(L, 200, Wd, bottom - 200);
-        float cx = (L + R) / 2;
-        glowEllipse(cx, 640, Wd * 0.78f, 330, 0.42f, 0.13f);  // the band across the whole horizon
-        glowEllipse(1024, 600, 480, 250, 0.32f, 0.1f);        // warmer behind the emblem (mockup's glow)
+        PushSkew(980, 360, -24);
+        FillRect(840, -80, 56, 760, Alpha(col::boost, 0.06f));
+        FillRect(916, -80, 18, 760, Alpha(col::gold, 0.055f));
+        FillRect(952, -80, 108, 760, Alpha(col::fg, 0.025f));
         Pop();
     }
-    // Ridgeline hills (viewBox 1280x260, stretched to the window width). Design v11: the far range, the foothill the
-    // truck drives (with its knoll) and the pines are ONE shape at 55%, so overlaps never darken; then the truck run
-    // (mid), then the solid front hill.
+    // Carbon subtle horizon ticks.
+    {
+        Pen stripe(Alpha(col::boost, 0.06f), 1.5f);
+        g.g->DrawLine(&stripe, L, 456.f, R, 456.f);
+    }
+    // Ridgeline mesas + pines.
     {
         static Region* range = nullptr;
         if (!range) {
@@ -1021,24 +1035,25 @@ static void StillLayer(float L, float R, float Wd, float top, float bottom) {
         GraphicsState st = g.g->Save();
         g.g->TranslateTransform(L, 460);
         g.g->ScaleTransform(Wd / 1280, 1);
-        SolidBrush f1(Alpha(col::hill, 0.55f));
+        SolidBrush f1(Alpha(col::hill, 0.72f));
         g.g->FillRegion(&f1, range);
         g.g->Restore(st);
     }
     (void)bottom;
 }
 
-// Tyre tread strip along the bottom edge.
+// Bold orange & hazard-yellow rally rumble strip along the bottom edge.
 static void Tread(float L, float R, float Wd) {
-    {
-        PushClip(L, 706, Wd, 14);
-        SolidBrush b(Alpha(col::gold, 0.2f));
-        for (float x = L - 20; x < R + 20; x += 17.65f) {
-            PointF v[4] = {PointF(x + 6.5f, 706), PointF(x + 6.5f + 6.6f, 706), PointF(x + 6.6f, 720), PointF(x, 720)};
-            g.g->FillPolygon(&b, v, 4);
-        }
-        Pop();
+    PushClip(L, 708, Wd, 12);
+    FillRect(L, 708, Wd, 12, col::hill);
+    SolidBrush bo(col::boost), bg(col::gold);
+    int idx = 0;
+    for (float x = L - 24; x < R + 24; x += 22.f, idx++) {
+        if (idx % 2 == 0) continue;
+        PointF v[4] = {PointF(x + 7.f, 708), PointF(x + 20.f, 708), PointF(x + 13.f, 720), PointF(x, 720)};
+        g.g->FillPolygon(idx % 4 == 1 ? &bo : &bg, v, 4);
     }
+    Pop();
 }
 
 void Truck(float x, float y, float w, float h) {
@@ -1125,17 +1140,17 @@ void Wordmark(float x, float y, float w) {
             g.g->FillPath(&b, &p);
             g.g->Restore(s2);
         };
-        fillAt(6, 7, Alpha(col::hill, 0.55f));
-        fillAt(4, 4, Color(255, 0x2A, 0x10, 0x60));
-        fillAt(3, 3, Color(255, 0x35, 0x4C, 0x95));
-        fillAt(2, 2, Color(255, 0x41, 0x88, 0xCA));
+        fillAt(6, 7, Alpha(col::hill, 0.85f));
+        fillAt(4, 4, Color(255, 0x33, 0x16, 0x05));
+        fillAt(3, 3, Color(255, 0x00, 0x6E, 0x61));
+        fillAt(2, 2, Color(255, 0x00, 0xA8, 0x93));
         fillAt(1, 1, col::tilt);
         Pen outline(col::hill, 5);
         outline.SetLineJoin(LineJoinRound);
         g.g->DrawPath(&outline, &p);
-        LinearGradientBrush face(PointF(0, 36), PointF(0, 100), Color(255, 255, 255, 255), col::gold);
-        Color cols[3] = {Color(255, 255, 255, 255), Color(255, 0xFF, 0xE9, 0xA8), col::gold};
-        REAL pos[3] = {0, 0.55f, 1};
+        LinearGradientBrush face(PointF(0, 36), PointF(0, 100), col::gold, col::boost);
+        Color cols[3] = {Color(255, 0xFF, 0xF1, 0xB8), col::gold, col::boost};
+        REAL pos[3] = {0, 0.50f, 1};
         face.SetInterpolationColors(cols, pos, 3);
         face.SetWrapMode(WrapModeTileFlipXY);
         g.g->FillPath(&face, &p);

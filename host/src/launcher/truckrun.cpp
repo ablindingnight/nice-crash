@@ -204,13 +204,13 @@ void Draw(float Lc, float sx) {
     gr->RotateTransform(st.rot);
     gr->ScaleTransform(K, K);
     gr->TranslateTransform(-207, -294);
-    SolidBrush dark(ui::col::hill), glass(Color(71, 0xFF, 0x7A, 0x2E));
+    SolidBrush dark(ui::col::hill), glass(ui::Alpha(ui::col::glow, 0.36f));
     GraphicsState s1 = gr->Save();
     gr->TranslateTransform(0, st.bob);
     gr->FillPath(&dark, body);
     gr->FillPath(&glass, win);
     gr->Restore(s1);
-    Pen spoke(Color(89, 0xFF, 0x7A, 0x2E), 5);
+    Pen spoke(ui::Alpha(ui::col::gold, 0.55f), 5);
     for (float cx : {142.f, 272.f}) {
         gr->FillEllipse(&dark, cx - 32, 262 - 32.f, 64.f, 64.f);
         GraphicsState s2 = gr->Save();
