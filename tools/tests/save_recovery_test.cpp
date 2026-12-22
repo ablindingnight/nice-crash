@@ -1,0 +1,256 @@
+// Run via save_recovery.py. Link the game's NAND implementation to fresh synthetic folders.
+#include "savebackup.h"
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+
+void sdk_claim_save();
+void sdk_log(const char*, ...) {}
+namespace portcfg {
+std::string Dir() { std::abort(); }  // No fallback to profile data.
+}
+
+namespace {
+using namespace savebackup;
+const std::string selected = "2001-01-01_00-00-00";
+std::string scenario;
+bool launchDenied;
+
+void Require(bool ok, int line) {
+    if (!ok) {
+        std::fprintf(stderr, "fixture setup failed at line %d (Windows error %lu)\n", line, GetLastError());
+        std::exit(2);
+    }
+}
+#define REQUIRE(x) Require((x), __LINE__)
+
+void Make(const std::string& dir) {
+    REQUIRE(CreateDirectoryA(dir.c_str(), nullptr) != 0);
+}
+
+bool Contains(const std::string& path, const std::string& value) {
+    Files f;
+    return Load(path, f) && f == Files{{"progress", value}};
+}
+
+bool Backed(const std::string& value) {
+    for (const auto& name : List())
+        if (Contains(Dir() + "\\" + name, value)) return true;
+    return false;
+}
+
+DWORD Child(const wchar_t* mode) {
+    wchar_t exe[MAX_PATH];
+    DWORD size = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    REQUIRE(size && size < MAX_PATH);
+    std::wstring args = std::wstring(L"\"") + exe + L"\" " + mode;
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi{};
+    REQUIRE(CreateProcessW(exe, args.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                           nullptr, nullptr, &si, &pi));
+    REQUIRE(WaitForSingleObject(pi.hProcess, 5000) == WAIT_OBJECT_0);
+    DWORD result;
+    REQUIRE(GetExitCodeProcess(pi.hProcess, &result));
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return result;
+}
+
+bool Transaction(const std::string& test) {
+    const auto live = SaveDir(), old = live + "_replaced", source = Dir() + "\\" + selected;
+    std::string err;
+    if (test == "damaged") {
+        REQUIRE(Put(source + "\\foo.bar", "short"));
+        return !Restore(selected, err) && !err.empty() && Contains(live, "active") &&
+               List().size() == 1 && !GameHasSave();
+    }
+    if (test == "running") {
+        HANDLE game = TryClaimSave();
+        REQUIRE(game);
+        bool ok = Restore(selected, err);
+        CloseHandle(game);
+        return !ok && !err.empty() && Contains(live, "active") && List().size() == 1 && !GameHasSave();
+    }
+    if (test == "blocked_recovery" || test == "occupied") {
+        REQUIRE(MoveFileA(live.c_str(), old.c_str()));
+        if (test == "occupied") {
+            Make(live);
+            REQUIRE(Put(live + "\\banner.bin", "keep"));
+        }
+        HANDLE lock = CreateFileA(old.c_str(), FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                  nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+        REQUIRE(lock != INVALID_HANDLE_VALUE);
+        bool blocked = test == "occupied" || Child(L"startup_probe") == 1;
+        bool ok = Restore(selected, err);
+        CloseHandle(lock);
+        if (!blocked || ok || err.empty() || !Contains(old, "active") || !Backed("selected") ||
+            GameHasSave()) return false;
+        Files files;
+        if (test == "occupied")
+            return Load(live, files) && files == Files{{"banner.bin", "keep"}};
+        return GetFileAttributesA(live.c_str()) == INVALID_FILE_ATTRIBUTES &&
+               RecoverInterrupted() && Contains(live, "active");
+    }
+    scenario = test;
+    bool ok = Restore(selected, err);
+    if (GameHasSave() || !Backed("active") || !Backed("selected")) return false;
+    if (test == "launch") return ok && launchDenied && Contains(live, "selected") && Child(L"probe") == 0;
+    if (ok || err.empty()) return false;
+    if (test == "failed_rollback") {
+        if (err.find("_replaced") == std::string::npos || !Contains(old, "active") ||
+            GetFileAttributesA(live.c_str()) != INVALID_FILE_ATTRIBUTES) return false;
+        sdk_claim_save();
+    }
+    return Contains(live, "active");
+}
+
+bool Interrupted(const std::string& test) {
+    const auto live = SaveDir(), old = live + "_replaced", staged = live + "_restoring";
+    REQUIRE(BackUp() == 1 && Backed("active"));
+    Make(staged);
+    REQUIRE(Put(staged + "\\progress", "selected"));
+    REQUIRE(MoveFileA(live.c_str(), old.c_str()));
+    // Stopped between Restore's two renames. Each run gets fresh startup state.
+    if (test == "helper") {
+        RecoverInterrupted();
+    } else if (test == "retry") {
+        std::string err;
+        if (!Restore(selected, err)) return false;
+    } else {
+        if (test == "empty_home") Make(live);
+        if (test == "completed") REQUIRE(MoveFileA(staged.c_str(), live.c_str()));
+        sdk_claim_save();
+    }
+    bool expectSelected = test == "completed" || test == "retry";
+    bool active = Contains(live, "active"), restored = Contains(live, "selected");
+    bool preserved = Backed("active"), source = Backed("selected");
+    std::printf("active_live=%d selected_live=%d prior_in_replaced=%d active_backup=%d selected_backup=%d\n",
+                active, restored, Contains(old, "active"), preserved, source);
+    return (expectSelected ? restored : active) && preserved && source;
+}
+
+bool LockedTrim(bool directory) {
+    const auto oldest = Dir() + "\\" + selected;
+    REQUIRE(Put(oldest + "\\other", "keep"));
+    for (int i = 1; i < KEEP; ++i) {
+        auto path = Dir() + "\\2001-01-01_00-00-0" + std::to_string(i);
+        Make(path);
+        REQUIRE(Put(path + "\\progress", std::to_string(i)));
+    }
+    const auto recent = List().front();
+    HANDLE lock = CreateFileA((directory ? oldest : oldest + "\\other").c_str(), GENERIC_READ,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                              directory ? FILE_FLAG_BACKUP_SEMANTICS : 0, nullptr);
+    REQUIRE(lock != INVALID_HANDLE_VALUE);
+    std::string err;
+    bool ok = Restore(recent, err);
+    CloseHandle(lock);
+    Files f;
+    bool intact = Load(oldest, f) && f == Files{{"progress", "selected"}, {"other", "keep"}};
+    std::printf("restored=%d listed=%zu oldest_intact=%d\n", ok, List().size(), intact);
+    if (!ok || !Backed("active") || !Contains(SaveDir(), "9") || !intact || List().size() != KEEP + 1)
+        return false;
+    return Restore(recent, err) && List().size() == KEEP && Backed("active") && Contains(SaveDir(), "9");
+}
+
+bool Retention(const std::string& test) {
+    const bool block = test != "full_success" && test != "older_active";
+    if (test == "older_active" || test == "retry_old") {
+        // The prior live progress predates all ten backups. Sorting alone cannot protect it.
+        const auto path = SaveDir() + "\\progress";
+        HANDLE h = CreateFileA(path.c_str(), FILE_WRITE_ATTRIBUTES, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        REQUIRE(h != INVALID_HANDLE_VALUE);
+        SYSTEMTIME utc{1999, 1, 0, 1, 12, 0, 0, 0};
+        FILETIME ft;
+        REQUIRE(SystemTimeToFileTime(&utc, &ft));
+        REQUIRE(SetFileTime(h, nullptr, nullptr, &ft));
+        CloseHandle(h);
+    }
+    const int count = test == "spare_failure" ? KEEP - 1 : KEEP;
+    std::map<std::string, std::string> originals{{selected, "selected"}};
+    for (int i = 1; i < count; ++i) {
+        char suffix[32];
+        std::snprintf(suffix, sizeof suffix, "2001-01-01_00-%02d-%02d", i / 60, i % 60);
+        const auto path = Dir() + "\\" + suffix;
+        Make(path);
+        REQUIRE(Put(path + "\\progress", std::to_string(i)));
+        originals.emplace(suffix, std::to_string(i));
+    }
+    const auto before = List();
+    REQUIRE(int(before.size()) == count && before.back() == selected);
+    // Hold an ordinary directory handle that allows reads and writes but denies rename.
+    HANDLE lock = INVALID_HANDLE_VALUE;
+    if (block) {
+        lock = CreateFileA(SaveDir().c_str(), FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                           nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+        REQUIRE(lock != INVALID_HANDLE_VALUE);
+    }
+    std::string err;
+    const bool ok = Restore(selected, err);
+    if (block) CloseHandle(lock);
+    bool live = Contains(SaveDir(), block ? "active" : "selected");
+    bool source = Contains(Dir() + "\\" + selected, "selected");
+    bool retained = true;
+    for (const auto& kv : originals)
+        if (!Contains(Dir() + "\\" + kv.first, kv.second)) retained = false;
+    std::printf("before=%d after=%zu restored=%d expected_live=%d selected_backup=%d all_prior_backups=%d\n",
+                count, List().size(), ok, live, source, retained);
+    if (test == "failed_retry" || test == "retry_old") {
+        if (ok || err.empty() || !live || !retained || !source) return false;
+        std::string again;
+        bool second = Restore(selected, again);
+        std::printf("retry_ok=%d after_retry=%zu prior_safe=%d\n", second, List().size(), Backed("active"));
+        return second && Contains(SaveDir(), "selected") && Backed("active") && List().size() == KEEP;
+    }
+    if (block) return !ok && !err.empty() && live && source && retained;
+    return ok && live && Backed("active") && List().size() == KEEP;
+}
+}  // namespace
+
+BOOL savebackup::TestMove(const char* from, const char* to) {
+    if (from == SaveDir() + "_restoring") {
+        if (scenario == "launch") launchDenied = Child(L"probe") == 3;
+        if (scenario == "rollback" || scenario == "failed_rollback") {
+            SetLastError(ERROR_SHARING_VIOLATION);
+            return FALSE;
+        }
+    }
+    if (scenario == "failed_rollback" && from == SaveDir() + "_replaced") {
+        SetLastError(ERROR_SHARING_VIOLATION);
+        return FALSE;
+    }
+    return MoveFileA(from, to);
+}
+
+int main(int argc, char** argv) {
+    using namespace savebackup;
+    if (argc != 2 || SaveDir() != "mock" || Dir() != "mock_backups" || !Guarded()) return 2;
+    const std::string test = argv[1];
+    bool interrupted = test == "helper" || test == "startup" || test == "empty_home" ||
+                       test == "completed" || test == "retry";
+    if (test == "probe") return MarkRunning() ? 0 : 3;
+    if (test == "startup_probe") {
+        sdk_claim_save();
+        return 0;
+    }
+    bool transaction = test == "damaged" || test == "running" || test == "blocked_recovery" ||
+                       test == "occupied" || test == "rollback" || test == "failed_rollback" || test == "launch";
+    bool locked = test == "locked_file" || test == "locked_directory";
+    if (!interrupted && !transaction && !locked && test != "failed_retry" && test != "older_active" &&
+        test != "retry_old" && test != "full_success" && test != "spare_failure" && test != "full_failure") return 2;
+
+    // A second invocation must never reuse anything, even when run by hand.
+    Make("fixture");
+    REQUIRE(SetCurrentDirectoryA("fixture"));
+    REQUIRE(!GameHasSave());
+    Make(SaveDir());
+    Make(Dir());
+    Make(Dir() + "\\" + selected);
+    REQUIRE(Put(SaveDir() + "\\progress", "active"));
+    REQUIRE(Put(Dir() + "\\" + selected + "\\progress", "selected"));
+    bool ok = interrupted ? Interrupted(test) : transaction ? Transaction(test) :
+              locked ? LockedTrim(test == "locked_directory") : Retention(test);
+    std::puts(ok ? "PASS" : "FAIL");
+    return ok ? 0 : 1;
+}

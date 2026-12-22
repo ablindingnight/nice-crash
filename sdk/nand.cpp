@@ -108,17 +108,23 @@ std::string Home() {
     if (home.empty()) {
         const char* e = getenv("NICECRASH_NAND");
         home = e ? e : portcfg::Dir() + "\\nand";
-        // Recover an interrupted restore BEFORE CreateDirectoryA creates an empty nand folder.
-        if (savebackup::Guarded()) savebackup::RecoverInterrupted();
+        // Home can also be reached before the window opens. Claim the save first.
+        // Creating an empty folder here used to hide a restore interrupted between renames.
+        sdk_claim_save();
+        if (savebackup::Guarded() && !savebackup::RecoverInterrupted()) {
+            const char* message = "Couldn't recover the previous save. Keep both save folders. "
+                                  "Close any apps using them and try again.";
+            fprintf(stderr, "[nand] %s\n", message);
+            if (!getenv("NICECRASH_HIDEWINDOW") && !kiosk::Active())
+                MessageBoxA(nullptr, message, PROJECT_NAME, MB_OK | MB_ICONERROR);
+            ExitProcess(1);
+        }
         // Said once, and loudly when the folder can't be used: a broken path (a test script's NICECRASH_NAND split
         // at a space, 2026-11-23) made every save fail without a word.
         if (!CreateDirectoryA(home.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS)
             sdk_log("NAND folder [%s] cannot be created (error %lu): saves will fail", home.c_str(), GetLastError());
         else
             sdk_log("NAND folder %s", home.c_str());
-        // A second copy of the game on the same save (two launchers, or the exe started by hand) would delete the
-        // first one's save in progress below and then overwrite its saves: say so and leave.
-        sdk_claim_save();
         // A copy left by a run that stopped mid-write: the save it was meant to replace is still whole.
         WIN32_FIND_DATAA fd;
         HANDLE h = FindFirstFileA((home + "\\*" + kTmp).c_str(), &fd);

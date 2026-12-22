@@ -26,11 +26,17 @@ inline std::string Dir() { return SaveDir() + "_backups"; }
 
 // The game holds this while it runs (however it was started), so that the launcher never swaps a save in use.
 inline const char* RunningName() { return "NiceCrashSaveInUse"; }
-// Until the process ends. False when another game already holds it: a second copy on the same save.
-inline bool MarkRunning() {
+// Existence of the marker is the claim. Create and test it in one operation.
+inline HANDLE TryClaimSave() {
     HANDLE h = CreateMutexA(nullptr, FALSE, RunningName());
-    return !(h && GetLastError() == ERROR_ALREADY_EXISTS);
+    if (h && GetLastError() == ERROR_ALREADY_EXISTS) {
+        CloseHandle(h);
+        return nullptr;
+    }
+    return h;
 }
+// The game's handle stays open until process exit.
+inline bool MarkRunning() { return TryClaimSave() != nullptr; }
 // Saves are guarded (the running marker, backups) unless a test points the game at its own folder.
 inline bool Guarded() {
     const char* t = getenv("NICECRASH_SAVEBACKUP");
@@ -66,6 +72,7 @@ inline bool Load(const std::string& dir, Files& out, std::string* when = nullptr
         if (n != "banner.bin" && CompareFileTime(&fd.ftLastWriteTime, &newest) > 0) newest = fd.ftLastWriteTime;
         out[n] = b;
     } while (ok && FindNextFileA(h, &fd));
+    if (ok && GetLastError() != ERROR_NO_MORE_FILES) ok = false;
     FindClose(h);
     if (when) {
         FILETIME lt;
@@ -130,16 +137,37 @@ inline void RemoveFolder(const std::string& dir) {
     RemoveDirectoryA(dir.c_str());
 }
 
+// Keep the previous active save even when its timestamp sorts behind the others.
+inline void TrimBackups(const std::string& previous) {
+    int kept = previous.empty() ? 0 : 1;
+    for (const auto& n : List()) {
+        if (n == previous || ++kept <= KEEP) continue;
+        // Retire a whole backup before deleting files. An open handle can
+        // prevent the rename. Leave that copy intact for the next trim.
+        std::string work = Dir() + "\\working";
+        if (MoveFileA((Dir() + "\\" + n).c_str(), work.c_str())) RemoveFolder(work);
+    }
+}
+
+// During a restore, postpone retention until both renames have succeeded.
+// Pass back the protected name even on a retry that matches an existing backup.
 // 1 = backed up, 0 = nothing to do (no save yet, or already backed up), -1 = failed.
-inline int BackUp(const std::string& protect = "") {
+inline int BackUp(std::string* beforeRestore = nullptr) {
+    if (beforeRestore) beforeRestore->clear();
     Files now;
     std::string when;
-    if (GetFileAttributesA(SaveDir().c_str()) == INVALID_FILE_ATTRIBUTES) return 0;
+    if (GetFileAttributesA(SaveDir().c_str()) == INVALID_FILE_ATTRIBUTES) {
+        DWORD e = GetLastError();
+        return e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND ? 0 : -1;
+    }
     if (!Load(SaveDir(), now, &when)) return -1;
     if (!HasSave(now)) return 0;
     for (auto& n : List()) {
         Files old;
-        if (Load(Dir() + "\\" + n, old) && old == now) return 0;
+        if (Load(Dir() + "\\" + n, old) && old == now) {
+            if (beforeRestore) *beforeRestore = n;
+            return 0;
+        }
     }
     CreateDirectoryA(Dir().c_str(), nullptr);
     std::string name = when;
@@ -157,9 +185,8 @@ inline int BackUp(const std::string& protect = "") {
         RemoveFolder(work);
         return -1;
     }
-    int kept = 1;
-    for (auto& n : List())
-        if (n != name && n != protect && ++kept > KEEP) RemoveFolder(Dir() + "\\" + n);
+    if (beforeRestore) *beforeRestore = name;
+    else TrimBackups(name);
     return 1;
 }
 
@@ -201,40 +228,55 @@ inline int Heal(std::string* from) {
 
 // A restore stopped between its two renames (power cut, crash) leaves the save in <save>_replaced and no save
 // folder: put it back. Called before a restore and when the game starts.
-inline void RecoverInterrupted() {
+inline bool RecoverInterrupted() {
     std::string dir = SaveDir(), old = dir + "_replaced";
-    if (GetFileAttributesA(old.c_str()) == INVALID_FILE_ATTRIBUTES) return;
+    DWORD prior = GetFileAttributesA(old.c_str());
+    if (prior == INVALID_FILE_ATTRIBUTES) {
+        DWORD e = GetLastError();
+        return e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND;
+    }
+    if (!(prior & FILE_ATTRIBUTE_DIRECTORY)) return false;
     DWORD attr = GetFileAttributesA(dir.c_str());
     if (attr == INVALID_FILE_ATTRIBUTES) {
-        MoveFileA(old.c_str(), dir.c_str());
-        return;
+        if (GetLastError() != ERROR_FILE_NOT_FOUND) return false;
+        return MoveFileA(old.c_str(), dir.c_str()) != 0;
     }
-    // Also recover if Home() or a user created an empty nand folder before recovery ran.
+    // A completed second rename wins. An older build may also have created an
+    // empty folder first. Never recursively clear a folder to make recovery fit.
     Files cur, prev;
-    if ((!Load(dir, cur) || !HasSave(cur)) && Load(old, prev) && HasSave(prev)) {
-        if (RemoveDirectoryA(dir.c_str()))
-            MoveFileA(old.c_str(), dir.c_str());
-    }
+    if (!Load(dir, cur)) return false;
+    if (HasSave(cur)) return true;
+    if (!Load(old, prev)) return false;
+    if (!HasSave(prev)) return true;
+    return RemoveDirectoryA(dir.c_str()) && MoveFileA(old.c_str(), dir.c_str());
 }
 
-// Puts a backup back. The save it replaces is backed up first; nothing changes if that fails.
+// Hold the same running marker as the game through the entire transaction,
+// including rollback and pruning. A game can start while the launcher is open.
 inline bool Restore(const std::string& name, std::string& err) {
+    struct Claim {
+        HANDLE h = TryClaimSave();
+        ~Claim() { if (h) CloseHandle(h); }
+    } claim;
+    if (!claim.h) {
+        err = "Close the game and finish any other restore first.";
+        return false;
+    }
     Files f;
     if (!IsBackupName(name) || !Load(Dir() + "\\" + name, f) || !HasSave(f) || Damaged(f)) {
         err = "That backup couldn't be read.";
         return false;
     }
-    if (GameHasSave()) {
-        err = "Close the game first.";
+    if (!RecoverInterrupted()) {
+        err = "Couldn't recover the previous save. Keep both save folders and close any apps using them.";
         return false;
     }
-    RecoverInterrupted();
-    if (BackUp(name) < 0) {
+    std::string previous;
+    if (BackUp(&previous) < 0) {
         err = "Your current save couldn't be backed up, so nothing was changed.";
         return false;
     }
-    // All or nothing: the backup is written whole into a new folder, which then takes the save folder's place (two
-    // renames). A failure on the way leaves the save as it was, never a mix of old and restored files.
+    // Stage a complete folder. Keep the prior progress recoverable across both renames.
     std::string dir = SaveDir(), fresh = dir + "_restoring", old = dir + "_replaced";
     RemoveFolder(fresh);
     if (GetFileAttributesA(dir.c_str()) != INVALID_FILE_ATTRIBUTES) RemoveFolder(old);
@@ -245,7 +287,7 @@ inline bool Restore(const std::string& name, std::string& err) {
     if (ok && !MoveFileA(fresh.c_str(), dir.c_str())) {
         if (had && !MoveFileA(old.c_str(), dir.c_str())) {
             RemoveFolder(fresh);
-            err = "The restore failed and your previous save is in nand_replaced; restart Nice Crash to recover it.";
+            err = "Restore failed. Your previous save is in nand_replaced. Close apps using the save and restart the game.";
             return false;
         }
         ok = false;
@@ -256,14 +298,13 @@ inline bool Restore(const std::string& name, std::string& err) {
         return false;
     }
     if (had) RemoveFolder(old);
+    TrimBackups(previous);
     return true;
 }
 
-// The game, before its first use of the save.
-// (The game has already claimed the save with MarkRunning.)
+// Home has claimed the save and completed recovery before creating a new folder.
 inline int AtGameStart() {
     if (!Guarded()) return 0;
-    RecoverInterrupted();
     return BackUp();
 }
 
