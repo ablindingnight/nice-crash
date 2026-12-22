@@ -1,0 +1,75 @@
+@@@ unk_8020F3B4.cpp | PC music menu. Only explicit changes of the preview use the short transition.
+<<<
+void ApplyTrackMusicSelection(void) {
+    ClearMp3TrackRequest();
+    RequestMp3Abort();
+===
+void RequestMp3PreviewAbort(void);
+
+void ApplyTrackMusicSelection(void) {
+    ClearMp3TrackRequest();
+    RequestMp3PreviewAbort();
+>>>
+@@@ spu.cpp | Clear both halves of one MP3 voice without changing its playback position.
+<<<
+float GetSpuSampleLength(SpuSample *sample) {
+===
+void ClearMp3PreviewStream(SpuSample *stream) {
+    if (stream && stream->data) memset(stream->data, 0, stream->size);
+}
+
+float GetSpuSampleLength(SpuSample *sample) {
+>>>
+@@@ sdmp3.cpp | Remember the reason for an abort until the decoder switches streams.
+<<<
+static OSMutex gMp3Mutex;
+===
+static OSMutex gMp3Mutex;
+static bool gMp3PreviewPending;
+extern "C" void ClearMp3PreviewStream(SpuSample* stream);
+>>>
+@@@ sdmp3.cpp | A normal abort, including shutdown, cancels any pending preview.
+<<<
+void RequestMp3Abort(void) { gMp3AbortRequested = 1; }
+===
+void RequestMp3Abort(void) {
+    gMp3PreviewPending = false;
+    gMp3AbortRequested = 1;
+}
+
+void RequestMp3PreviewAbort(void) {
+    gMp3PreviewPending = true;
+    gMp3AbortRequested = 1;
+}
+>>>
+@@@ sdmp3.cpp | After the menu fade, discard the old PCM instead of playing the rest of the ring at zero volume. Keep the normal drain on natural track changes.
+<<<
+                        for (int w = 0; gMp3Underruns[1] < 4 && !gMp3RestartRequested && gMp3Enabled && !gMp3AbortRequested; w++) {
+                            OSSleepTicks((s64)(OSMillisecondsToTicks(5)));
+                        }
+                        gMp3RingChannels = gMp3Channels;
+===
+                        while (gMp3Underruns[1] < 4 && !gMp3RestartRequested && gMp3Enabled && !gMp3AbortRequested) {
+                            if (gMp3PreviewPending && gMp3FadingOut &&
+                                (u32)GetMilliseconds() - (u32)gMp3FadeStart >= 250u) break;
+                            OSSleepTicks((s64)(OSMillisecondsToTicks(5)));
+                        }
+                        if (gMp3PreviewPending && gMp3AbortRequested) {
+                            // Another choice arrived during the fade. Leave the old channel format intact.
+                            OSUnlockMutex(&gMp3Mutex);
+                            continue;
+                        }
+                        if (gMp3PreviewPending && gMp3FadingOut) {
+                            // AX refills and this worker share the PC port's emulated CPU.
+                            // Do not yield between discarding the ring and clearing the two voices.
+                            gMp3WritePosition = 0;
+                            gMp3BytesBuffered = 0;
+                            for (int ch = 0; ch < 2; ++ch) {
+                                gMp3ReadPositions[ch] = 0;
+                                gMp3Underruns[ch] = 0;
+                                ClearMp3PreviewStream(gMp3Streams[ch]);
+                            }
+                            gMp3PreviewPending = false;
+                        }
+                        gMp3RingChannels = gMp3Channels;
+>>>

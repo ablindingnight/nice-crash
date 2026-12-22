@@ -1098,7 +1098,7 @@ void Truck(float x, float y, float w, float h) {
     g.g->TranslateTransform(-205, -250);
 
     SolidBrush hill(col::hill), fgBr(col::fg), tiltBr(col::tilt), boostBr(col::boost), goldBr(col::gold);
-    Pen fgPen(col::fg, 5.5f);
+    Pen fgPen(col::fg, 4.5f);
     fgPen.SetLineJoin(LineJoinRound);
     fgPen.SetStartCap(LineCapRound);
     fgPen.SetEndCap(LineCapRound);
@@ -1122,7 +1122,7 @@ void Truck(float x, float y, float w, float h) {
         g.g->TranslateTransform(132, 206);
         g.g->RotateTransform(-26);
         FillRound(-19, -8, 38, 16, 4, col::hill);
-        StrokeRound(-19, -8, 38, 16, 4, col::fg, 3.8f);
+        StrokeRound(-19, -8, 38, 16, 4, col::fg, 2.8f);
         Line(-10, -7, -10, 7, col::gold, 2.5f);
         Line(0, -7, 0, 7, col::gold, 2.5f);
         Line(10, -7, 10, 7, col::gold, 2.5f);
@@ -1131,7 +1131,7 @@ void Truck(float x, float y, float w, float h) {
 
     // 3. Tubular bed roll bar rising from bed to cab roof.
     {
-        Pen cageDark(col::hill, 9.5f), cageFg(col::fg, 4.2f);
+        Pen cageDark(col::hill, 8.2f), cageFg(col::fg, 3.2f);
         cageDark.SetLineJoin(LineJoinRound); cageDark.SetStartCap(LineCapRound); cageDark.SetEndCap(LineCapRound);
         cageFg.SetLineJoin(LineJoinRound); cageFg.SetStartCap(LineCapRound); cageFg.SetEndCap(LineCapRound);
         PointF barPts[3] = {PointF(108, 210), PointF(158, 178), PointF(182, 178)};
@@ -1174,7 +1174,7 @@ void Truck(float x, float y, float w, float h) {
     // 7. Roof rally light pod (two bright gold lamps).
     {
         FillRound(218, 166, 18, 9, 3, col::hill);
-        StrokeRound(218, 166, 18, 9, 3, col::fg, 2.8f);
+        StrokeRound(218, 166, 18, 9, 3, col::fg, 2.2f);
         Circle(235, 170.5f, 4.2f, col::gold);
         Circle(236, 170.f, 2.f, col::fg);
     }
@@ -1186,7 +1186,7 @@ void Truck(float x, float y, float w, float h) {
         delete hl;
         GraphicsPath* scoop = SvgPath("M264 202 L274 196 L289 203 Z");
         g.g->FillPath(&hill, scoop);
-        Pen scPen(col::fg, 3.2f);
+        Pen scPen(col::fg, 2.4f);
         scPen.SetLineJoin(LineJoinRound);
         g.g->DrawPath(&scPen, scoop);
         delete scoop;
@@ -1222,7 +1222,7 @@ void Truck(float x, float y, float w, float h) {
         GraphicsPath tire;
         KnobbyTirePath(tire, cx, cy, 34.f, 29.5f, 12);
         g.g->FillPath(&hill, &tire);
-        Pen tirePen(col::fg, 4.2f);
+        Pen tirePen(col::fg, 3.2f);
         tirePen.SetLineJoin(LineJoinRound);
         g.g->DrawPath(&tirePen, &tire);
 
