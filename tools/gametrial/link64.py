@@ -85,7 +85,8 @@ def main():
     keep = [x for x in line.split()[1:] if (x.startswith('-') and not x.startswith(('-OUT:', '-PDB', '-IMPLIB:')))
             or x.lower().endswith(('.lib', '.obj'))]
     exe = os.path.join(out, 'NiceCrashGame64.exe')
-    base = [trial.find_zig(), 'lld-link', *keep, '-OUT:' + exe, '-PDB:' + exe[:-4] + '.pdb', '/MAP:' + exe[:-4] + '.map',
+    base = [trial.find_zig(), 'lld-link', *keep, '-OUT:' + exe, '-PDB:' + exe[:-4] + '.pdb',
+            '/pdbaltpath:%_PDB%', '/MAP:' + exe[:-4] + '.map',
             '/force:multiple', '/errorlimit:0', '/demangle:no', '/BASE:' + a.base, '/DYNAMICBASE:NO',
             '/HIGHENTROPYVA:NO', *objs]
 
