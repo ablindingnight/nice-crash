@@ -65,7 +65,7 @@ struct State {
 } st;
 float wheel = 0, trail = 0;
 
-struct Puff { float x, y, vx, vy, r, life; };
+struct Puff { float x, y, vx, vy, r, life; bool ember = false; };
 std::vector<Puff> puffs;
 unsigned rng = 12345;
 float Rand() {  // 0..1
@@ -73,10 +73,15 @@ float Rand() {  // 0..1
     return (rng >> 8) / 16777216.f;
 }
 
-void AddPuff(float x, float y, int n = 7, float spread = 12, bool back = false) {
+void AddPuff(float x, float y, int n = 7, float spread = 12, bool back = false, bool sparks = false) {
     for (int i = 0; i < n; i++)
-        puffs.push_back({x + (Rand() * 2 - 1) * spread, y - 2, back ? -30 - Rand() * 30 : (Rand() * 2 - 1) * 60,
-                         -20 - Rand() * 30, 2 + Rand() * 3, 0.7f});
+        puffs.push_back({x + (Rand() * 2 - 1) * spread, y - 2, back ? -35 - Rand() * 40 : (Rand() * 2 - 1) * 65,
+                         -20 - Rand() * 35, 2 + Rand() * 3, 0.65f, false});
+    if (sparks) {
+        for (int i = 0; i < 4; i++)
+            puffs.push_back({x - 4 + (Rand() * 2 - 1) * 6, y - 4, -55 - Rand() * 70, -15 - Rand() * 35,
+                             1.6f + Rand() * 1.6f, 0.45f, true});
+    }
 }
 
 void SpinWheels(float v, float dt) { wheel += v * dt / (32 * K) * 180 / kPi; }
@@ -102,7 +107,7 @@ void Step(float dt) {
         st.s += st.v * dt;
         SpinWheels(st.v, dt);
         trail += dt * std::max(0.f, st.v - 110) / 40;  // a faint dust trail that grows with speed
-        if (trail >= 1) { trail = 0; AddPuff(st.x - 10, st.y, 1, 4, true); }
+        if (trail >= 1) { trail = 0; AddPuff(st.x - 10, st.y, 1, 4, true, st.v > 145.f); }
         if (st.s >= L) {  // off the lip: launch from the real speed along the lip's tangent, plus a kick
             PointF e = At(L), e0 = At(L - 8);
             float ang = atan2f(e.Y - e0.Y, e.X - e0.X), k = st.v / VLIP;
@@ -112,7 +117,7 @@ void Step(float dt) {
             st.vx = st.v * cosf(ang);
             st.vy = st.v * sinf(ang) - KICK * k;
             st.spin = -SPIN * k;  // a faster arrival flips harder
-            AddPuff(e.X, e.Y);
+            AddPuff(e.X, e.Y, 7, 12, false, true);
         } else {
             Place(st.s);
             st.bob = sinf(st.t * (8 + st.v / 20)) * (3 + st.v / 40);
@@ -135,7 +140,10 @@ void Step(float dt) {
                 else { st.mode = DRIVE; st.s = gs; st.v = V0; }  // back to the slow start speed
             }
         }
-        if (st.mode == AIR || st.mode == ENTER) SpinWheels(st.mode == AIR ? 120.f : 60.f, dt);
+        if (st.mode == AIR || st.mode == ENTER) {
+            SpinWheels(st.mode == AIR ? 120.f : 60.f, dt);
+            if (st.mode == AIR && Rand() < dt * 14.f) AddPuff(st.x - 12, st.y - 6, 1, 4, true, true);
+        }
     }
     if (st.mode == GAPM) {
         st.wait -= dt;
@@ -170,10 +178,11 @@ bool Bounds(float Lc, float sx, float* x0, float* y0, float* x1, float* y1) {
         *x0 = std::min(*x0, cx - r); *y0 = std::min(*y0, cy - r);
         *x1 = std::max(*x1, cx + r); *y1 = std::max(*y1, cy + r);
     };
-    // The truck spans about 62x38 canvas units around a point 19 above its anchor; any rotation fits in radius 44.
+    // The truck reaches about 51 canvas units from a point 19 above its anchor (the flame tip at full flicker);
+    // radius 68 covers it at any rotation, with room for the bob.
     if (st.mode != GAPM) {
         float a = st.rot * kPi / 180;
-        add(Lc + st.x * sx + 19 * sinf(a), 460 + st.y - 19 * cosf(a), 44);
+        add(Lc + st.x * sx + 19 * sinf(a), 460 + st.y - 19 * cosf(a), 68);
     }
     for (auto& f : puffs) add(Lc + f.x * sx, 460 + f.y, f.r * 1.6f + 2);
     return any;
@@ -189,35 +198,83 @@ void Draw(float Lc, float sx) {
     Build();
     if (st.mode == DRIVE && st.t == 0) Place(st.s);  // first frame
     Graphics* gr = ui::g.g;
-    // Dust (behind the truck), in hills coordinates mapped to the canvas.
+    // Dust & subtle turbo ember sparks (behind the truck), in hills coordinates mapped to the canvas.
     for (auto& f : puffs) {
-        float r = f.r * (1.6f - f.life), a = f.life / 0.7f * 0.8f;
-        ui::Circle(Lc + f.x * sx, 460 + f.y, r, ui::Alpha(ui::col::hill, a));
+        if (f.ember) {
+            float a = std::max(0.f, f.life / 0.45f) * 0.68f;
+            ui::Circle(Lc + f.x * sx, 460 + f.y, f.r * (a / 0.68f), ui::Alpha(f.r > 2.4f ? ui::col::gold : ui::col::boost, a));
+        } else {
+            float r = f.r * (1.6f - f.life), a = f.life / 0.7f * 0.8f;
+            ui::Circle(Lc + f.x * sx, 460 + f.y, r, ui::Alpha(ui::col::hill, a));
+        }
     }
     if (st.mode == GAPM) return;
-    // The truck: our emblem truck as one solid silhouette, unrotated in its symbol, anchored at the wheels' bottom
-    // centre (207,294), scale K. Drawn unstretched even when the hills are stretched to a wide window.
-    static GraphicsPath* body = ui::SvgPath("M104 250 L118 218 L170 212 L192 178 L256 176 L280 210 L306 216 L310 252 Z");
-    static GraphicsPath* win = ui::SvgPath("M198 186 L250 185 L266 208 L190 210 Z");
+    // The truck: the emblem truck ("Baja Trophy") as a dark silhouette, anchored at the wheels' bottom centre (207,294),
+    // scale K, drawn unstretched even when the hills are stretched to a wide window. Warm glass, no bright outline.
+    static GraphicsPath* body = ui::SvgPath(
+        "M98 242 L100 212 L166 208 L184 176 L236 175 L260 203 L302 206 L315 220 L312 246 "
+        "L296 246 L290 229 L258 229 L250 246 L166 246 L158 229 L126 229 L118 246 Z");
+    static GraphicsPath* winSide = ui::SvgPath("M188 184 L219 183 L221 206 L176 207 Z");
+    static GraphicsPath* winFront = ui::SvgPath("M226 183 L234 183 L251 204 L228 205 Z");
+    static GraphicsPath* scoop = ui::SvgPath("M264 202 L274 196 L289 203 Z");
+    static GraphicsPath* skid = ui::SvgPath("M298 244 L318 232 L320 239 L302 251 Z");
+    static GraphicsPath* flameOut = ui::SvgPath("M102 236 L50 228 L68 240 L38 245 L66 251 L54 258 L102 252 Z");
+    static GraphicsPath* flameMid = ui::SvgPath("M101 240 L68 237 L80 244 L58 246 L80 250 L72 253 L101 249 Z");
     GraphicsState s0 = gr->Save();
     gr->TranslateTransform(Lc + st.x * sx, 460 + st.y);
     gr->RotateTransform(st.rot);
     gr->ScaleTransform(K, K);
     gr->TranslateTransform(-207, -294);
-    SolidBrush dark(ui::col::hill), glass(ui::Alpha(ui::col::glow, 0.36f));
+    SolidBrush dark(ui::col::hill), glass(ui::Alpha(ui::col::glow, 0.30f)),
+        boostBr(ui::Alpha(ui::col::boost, 0.72f)), goldBr(ui::Alpha(ui::col::gold, 0.78f));
     GraphicsState s1 = gr->Save();
     gr->TranslateTransform(0, st.bob);
+
+    // Subtle atmospheric turbo exhaust flame when driving fast or airborne.
+    if (st.v > 125.f || st.mode == AIR) {
+        float flick = 0.85f + 0.30f * sinf(st.t * 48.f);
+        GraphicsState sf = gr->Save();
+        gr->TranslateTransform(102.f, 244.f);
+        gr->ScaleTransform(flick, 1.f);
+        gr->TranslateTransform(-102.f, -244.f);
+        gr->FillPath(&boostBr, flameOut);
+        gr->FillPath(&goldBr, flameMid);
+        gr->Restore(sf);
+    }
+    // Angled spare tire & tubular roll bar in solid dark silhouette.
+    {
+        GraphicsState sp = gr->Save();
+        gr->TranslateTransform(132.f, 206.f);
+        gr->RotateTransform(-26.f);
+        gr->FillRectangle(&dark, -19.f, -8.f, 38.f, 16.f);
+        gr->Restore(sp);
+    }
+    Pen cage(ui::col::hill, 8.f);
+    cage.SetLineJoin(LineJoinRound); cage.SetStartCap(LineCapRound); cage.SetEndCap(LineCapRound);
+    gr->DrawLine(&cage, 108.f, 210.f, 158.f, 178.f);
+    gr->DrawLine(&cage, 158.f, 178.f, 182.f, 178.f);
+    gr->DrawLine(&cage, 156.f, 179.f, 164.f, 212.f);
+    // Trophy pickup body, roof light pod bump, hood scoop & front skid plate.
     gr->FillPath(&dark, body);
-    gr->FillPath(&glass, win);
+    gr->FillRectangle(&dark, 218.f, 166.f, 18.f, 10.f);
+    gr->FillPath(&dark, scoop);
+    gr->FillPath(&dark, skid);
+    gr->FillPath(&glass, winSide);
+    gr->FillPath(&glass, winFront);
     gr->Restore(s1);
-    Pen spoke(ui::Alpha(ui::col::gold, 0.55f), 5);
-    for (float cx : {142.f, 272.f}) {
-        gr->FillEllipse(&dark, cx - 32, 262 - 32.f, 64.f, 64.f);
+
+    // Spinning dark tires with muted 5-spoke gold wheel hints (no white outline or hub).
+    Pen spoke(ui::Alpha(ui::col::gold, 0.45f), 4.2f);
+    spoke.SetStartCap(LineCapRound);
+    for (float cx : {140.f, 274.f}) {
+        gr->FillEllipse(&dark, cx - 33, 261 - 33.f, 66.f, 66.f);
         GraphicsState s2 = gr->Save();
-        gr->TranslateTransform(cx, 262);
+        gr->TranslateTransform(cx, 261);
         gr->RotateTransform(fmodf(wheel, 360));
-        gr->DrawLine(&spoke, 0.f, -18.f, 0.f, 18.f);
-        gr->DrawLine(&spoke, -18.f, 0.f, 18.f, 0.f);
+        for (int k = 0; k < 5; k++) {
+            float a = k * 2 * kPi / 5.f;
+            gr->DrawLine(&spoke, cosf(a) * 4.f, sinf(a) * 4.f, cosf(a) * 19.f, sinf(a) * 19.f);
+        }
         gr->Restore(s2);
     }
     gr->Restore(s0);
