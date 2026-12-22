@@ -142,7 +142,7 @@ HANDLE OpenFirstPad(Kind* kind, int slot, bool* bt) {
         pIfDetail(list, &d, nullptr, 0, &need, nullptr);
         if (!need) continue;
         DevIfDetailW* det = (DevIfDetailW*)calloc(1, need);
-        det->cbSize = sizeof(DWORD) + sizeof(WCHAR);  // sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W) on x86 and x64
+        det->cbSize = sizeof(void*) == 8 ? 8 : sizeof(DWORD) + sizeof(WCHAR);  // SP_DEVICE_INTERFACE_DETAIL_DATA_W: 6 on x86 (pack 1), 8 on x64
         bool taken = false;
         if (pIfDetail(list, &d, det, need, nullptr, nullptr)) {
             std::lock_guard<std::mutex> l(g_pathMu);
