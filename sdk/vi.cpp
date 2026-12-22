@@ -463,7 +463,8 @@ static void CreateGameWindow() {
     QueryPerformanceCounter(&g_last);
 }
 
-// The monitor display.monitor names (0 = primary), or the primary one.
+// The monitor display.monitor names (0 = primary, then the others in Windows' order, which does not always start with
+// the primary: as the launcher's list), or the primary one.
 struct MonitorPick {
     int want, at;
     RECT r;
@@ -471,12 +472,11 @@ struct MonitorPick {
 };
 static BOOL CALLBACK PickMonitor(HMONITOR m, HDC, LPRECT, LPARAM p) {
     MonitorPick* k = (MonitorPick*)p;
-    if (k->at++ != k->want) return TRUE;
     MONITORINFO mi{sizeof mi};
-    if (GetMonitorInfoA(m, &mi)) {
-        k->r = mi.rcMonitor;
-        k->found = true;
-    }
+    if (!GetMonitorInfoA(m, &mi) || (mi.dwFlags & MONITORINFOF_PRIMARY)) return TRUE;
+    if (++k->at != k->want) return TRUE;
+    k->r = mi.rcMonitor;
+    k->found = true;
     return FALSE;
 }
 static RECT MonitorRect() {

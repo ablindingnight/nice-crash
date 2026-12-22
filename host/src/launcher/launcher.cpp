@@ -1354,9 +1354,12 @@ BOOL CALLBACK MonEnum(HMONITOR m, HDC, LPRECT, LPARAM) {
     std::wstring name = mi.szDevice;
     if (EnumDisplayDevicesW(mi.szDevice, 0, &dd, 0) && dd.DeviceString[0]) name = dd.DeviceString;
     wchar_t b[200];
-    swprintf(b, 200, L"%d \u00B7 %ls (%ld\u00D7%ld)", (int)M.monitors.size() + 1, name.c_str(),
-             mi.rcMonitor.right - mi.rcMonitor.left, mi.rcMonitor.bottom - mi.rcMonitor.top);
-    M.monitors.push_back(b);
+    swprintf(b, 200, L"%ls (%ld\u00D7%ld)", name.c_str(), mi.rcMonitor.right - mi.rcMonitor.left,
+             mi.rcMonitor.bottom - mi.rcMonitor.top);
+    // display.monitor 0 is the primary monitor (the game's sdk/vi.cpp MonitorRect), the others in Windows' order:
+    // Windows does not always list the primary first.
+    if (mi.dwFlags & MONITORINFOF_PRIMARY) M.monitors.insert(M.monitors.begin(), b);
+    else M.monitors.push_back(b);
     return TRUE;
 }
 
@@ -1388,6 +1391,7 @@ void LoadModes() {
         M.labels.push_back(b);
     }
     EnumDisplayMonitors(nullptr, nullptr, MonEnum, 0);
+    for (size_t i = 0; i < M.monitors.size(); i++) M.monitors[i] = std::to_wstring(i + 1) + L" \u00B7 " + M.monitors[i];
     M.audioValues.push_back("default");
     M.audioLabels.push_back(L"System default");
     // Full names (waveOut's own are cut to 31 characters: GitHub issue 2), lib/audiodev.h.
