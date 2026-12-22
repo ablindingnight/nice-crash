@@ -11,6 +11,7 @@
 #include <cstring>
 #include <ctime>
 #include <algorithm>
+#include <map>
 #include "dumpcheck.h"
 #include "portconfig.h"
 #include "project.h"
@@ -2165,6 +2166,160 @@ bool CopyToClipboard(void* hwnd, const std::string& text) {
     GlobalUnlock(mem);
     SetClipboardData(CF_UNICODETEXT, mem);
     CloseClipboard();
+    return true;
+}
+
+// ---------------------------------------------------------------- custom music
+
+std::string MusicFolder() {  // as sdk/vfmusic.cpp's Root()
+    const char* env = getenv("NICECRASH_MUSIC_DIR");
+    std::string f = env ? env : Settings_Get("audio.music_folder");
+    if (f.empty()) {
+        const char* home = getenv("USERPROFILE");
+        f = std::string(home ? home : ".") + "\\Music\\Nice Crash";
+    }
+    while (!f.empty() && (f.back() == '\\' || f.back() == '/')) f.pop_back();
+    return f;
+}
+
+static std::wstring LongW(const std::wstring& p) {  // as vfmusic.cpp: deep folders need the \\?\ form
+    if (p.size() < 240 || p.compare(0, 4, L"\\\\?\\") == 0) return p;
+    std::wstring full(p.size() + MAX_PATH, L'\0');
+    const DWORD n = GetFullPathNameW(p.c_str(), (DWORD)full.size(), &full[0], nullptr);
+    if (!n || n >= full.size()) return p;
+    full.resize(n);
+    return full.compare(0, 2, L"\\\\") == 0 ? L"\\\\?\\UNC\\" + full.substr(2) : L"\\\\?\\" + full;
+}
+
+// The first MP3 frame header after an ID3v2 tag: 0 MPEG 2.5 (8 to 12 kHz), 2 MPEG 2, 3 MPEG 1, -1 none found.
+static int Mp3Version(const std::wstring& path) {
+    HANDLE h = CreateFileW(LongW(path).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                           FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return -2;  // can't tell: no note
+    unsigned char b[1 << 16];
+    DWORD got = 0;
+    ReadFile(h, b, 10, &got, nullptr);
+    if (got == 10 && !memcmp(b, "ID3", 3)) {
+        LONG skip = 10 + ((b[6] & 0x7F) << 21 | (b[7] & 0x7F) << 14 | (b[8] & 0x7F) << 7 | (b[9] & 0x7F)) + (b[5] & 0x10 ? 10 : 0);
+        SetFilePointer(h, skip, nullptr, FILE_BEGIN);
+    } else {
+        SetFilePointer(h, 0, nullptr, FILE_BEGIN);
+    }
+    got = 0;
+    ReadFile(h, b, sizeof b, &got, nullptr);
+    CloseHandle(h);
+    for (DWORD i = 0; i + 4 <= got; i++) {
+        if (b[i] != 0xFF || (b[i + 1] & 0xE0) != 0xE0) continue;
+        const int ver = b[i + 1] >> 3 & 3, layer = b[i + 1] >> 1 & 3, rate = b[i + 2] >> 4, freq = b[i + 2] >> 2 & 3;
+        if (ver != 1 && layer != 0 && rate != 15 && freq != 3) return ver;
+    }
+    return -1;
+}
+
+// What Windows itself calls a sound file (the extension's PerceivedType), so no list of formats is kept here.
+static bool IsSoundFile(const wchar_t* name) {
+    const wchar_t* dot = wcsrchr(name, L'.');
+    if (!dot) return false;
+    wchar_t v[32];
+    DWORD n = sizeof v;
+    return RegGetValueW(HKEY_CLASSES_ROOT, dot, L"PerceivedType", RRF_RT_REG_SZ, nullptr, v, &n) == ERROR_SUCCESS &&
+           !_wcsicmp(v, L"audio");
+}
+
+namespace {
+struct MusicWalk {
+    MusicInfo& m;
+    int budget = 20000;  // folder entries looked at, at most: a huge library still answers quickly
+    bool full = false;   // 100 songs listed: the game stops looking
+    void Note(const std::wstring& name) {
+        if (m.examples.size() < 3) m.examples.push_back(A(name));
+    }
+    // The game's ScanMp3Folder: folders entered while depth > 0, .mp3 files listed, the rest ignored.
+    void Walk(const std::wstring& dir, int depth, bool countOnly) {
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileW(LongW(dir + L"\\*").c_str(), &fd);
+        if (h == INVALID_HANDLE_VALUE) return;
+        do {
+            if (--budget < 0) break;
+            const std::wstring name = fd.cFileName;
+            if (name == L"." || name == L"..") continue;
+            const bool isDir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+            const size_t n = name.size();
+            const bool mp3 = !isDir && n > 4 && !_wcsicmp(name.c_str() + n - 4, L".mp3");
+            if (isDir) {
+                if (depth > 0) Walk(dir + L"\\" + name, depth - 1, countOnly);
+            } else if (mp3) {
+                if (countOnly) { m.songs++; continue; }
+                if (full) { m.tooMany = true; break; }
+                m.songs++;
+                full = m.songs >= 100;
+                // The Audio page looks again every few seconds: a song unchanged since is not read again.
+                const std::wstring path = dir + L"\\" + name;
+                const unsigned long long stamp = (unsigned long long)fd.ftLastWriteTime.dwHighDateTime << 32 ^
+                                                 fd.ftLastWriteTime.dwLowDateTime ^ fd.nFileSizeLow;
+                static std::map<std::wstring, std::pair<unsigned long long, int>> known;  // one scan at a time
+                auto k = known.find(path);
+                const int v = k != known.end() && k->second.first == stamp ? k->second.second : Mp3Version(path);
+                if (known.size() > 5000) known.clear();
+                known[path] = {stamp, v};
+                if (v == 0) m.lowRate++, Note(name);
+                else if (v == -1) m.notReally++, Note(name);
+            } else if (!countOnly && IsSoundFile(name.c_str())) {
+                m.notMp3++;
+                Note(name);
+            }
+        } while (!(full && m.tooMany) && FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+};
+}  // namespace
+
+MusicInfo ScanMusic() {
+    MusicInfo m;
+    m.folder = MusicFolder();
+    m.isDefault = !getenv("NICECRASH_MUSIC_DIR") && !Settings_Get("audio.music_folder")[0];
+    const std::wstring root = W(m.folder);
+    const DWORD a = GetFileAttributesW(LongW(root).c_str());
+    m.exists = a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+    if (!m.exists) return m;
+    // An EXCITE TRUCK folder with songs right in it is all the game plays (game/sdmp3.cpp InitMp3TrackList).
+    MusicInfo probe;
+    MusicWalk et{probe};
+    et.Walk(root + L"\\EXCITE TRUCK", 0, true);
+    MusicWalk w{m};
+    if (probe.songs > 0) {
+        m.exciteTruck = true;
+        w.Walk(root + L"\\EXCITE TRUCK", 0, false);
+    } else {
+        w.Walk(root, 8, false);
+    }
+    return m;
+}
+
+bool OpenMusicFolder(std::string& err) {
+    const std::string f = MusicFolder();
+    const std::wstring wf = W(f);
+    DWORD a = GetFileAttributesW(LongW(wf).c_str());
+    if (a == INVALID_FILE_ATTRIBUTES) {
+        const bool isDefault = !getenv("NICECRASH_MUSIC_DIR") && !Settings_Get("audio.music_folder")[0];
+        if (!isDefault) {  // a folder the player chose, maybe on a drive that isn't there now: never made up
+            err = "Your music folder isn't there: " + f;
+            return false;
+        }
+        const size_t cut = wf.find_last_of(L'\\');
+        if (cut != std::wstring::npos) CreateDirectoryW(wf.substr(0, cut).c_str(), nullptr);  // Music, if even that is missing
+        if (!CreateDirectoryW(wf.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) {
+            err = "Couldn't make the folder " + f;
+            return false;
+        }
+        LogLine("[launcher] made the music folder");
+        a = GetFileAttributesW(wf.c_str());
+    }
+    if (!(a & FILE_ATTRIBUTE_DIRECTORY)) {
+        err = f + " is a file, not a folder.";
+        return false;
+    }
+    if (!getenv("NICECRASH_MUSIC_TEST")) OpenPath(f);  // tests: the folder is made, Explorer stays closed
     return true;
 }
 

@@ -49,6 +49,17 @@ int main(int argc, char** argv) {
         fputs(tasks::BugReport().c_str(), stdout);
         return 0;
     }
+    if (argc >= 2 && std::string(argv[1]) == "--music") {  // the Audio page's music folder check; "open": its button
+        AttachParentConsole();
+        std::string err;
+        if (argc >= 3 && std::string(argv[2]) == "open" && !tasks::OpenMusicFolder(err)) printf("open: %s\n", err.c_str());
+        tasks::MusicInfo m = tasks::ScanMusic();
+        printf("%s: exists %d default %d, %d songs%s%s; not mp3 %d, under 16 kHz %d, not really mp3 %d\n", m.folder.c_str(),
+               m.exists, m.isDefault, m.songs, m.exciteTruck ? " (EXCITE TRUCK)" : "", m.tooMany ? " (more than 100)" : "",
+               m.notMp3, m.lowRate, m.notReally);
+        for (auto& e : m.examples) printf("  won't play: %s\n", e.c_str());
+        return 0;
+    }
     if (argc >= 2 && std::string(argv[1]) == "--start-test") {  // PLAY without the window (tests)
         AttachParentConsole();
         int LauncherStartTest(int seconds);

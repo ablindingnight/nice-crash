@@ -125,6 +125,25 @@ bool LastRunFailed(Run* run);
 bool NoRoomFor64(const Run& r);
 std::wstring DescribeExit(unsigned code);
 
+// Custom music: the folder the game plays MP3s from (audio.music_folder, default %USERPROFILE%\Music\Nice Crash;
+// sdk/vfmusic.cpp), looked at with the game's own rules (game/sdmp3.cpp): an "EXCITE TRUCK" folder in it with songs
+// in it is used alone; otherwise the whole folder, 8 folders deep. At most 100 songs; only .mp3 files.
+struct MusicInfo {
+    std::string folder;
+    bool exists = false, isDefault = true;
+    bool exciteTruck = false;          // the songs come from its EXCITE TRUCK folder
+    int songs = 0;                     // what the game will list (at most 100)
+    bool tooMany = false;              // more than 100: the rest are left out
+    int notMp3 = 0;                    // sound files of another kind (Windows calls them audio): never listed
+    int lowRate = 0;                   // MP3s at 8 to 12 kHz (MPEG 2.5): listed, but the game's decoder can't play them
+    int notReally = 0;                 // named .mp3, but no MP3 sound found at its start
+    std::vector<std::string> examples; // a few of the files that won't play, by name
+};
+std::string MusicFolder();
+MusicInfo ScanMusic();                 // reads the folder (only the start of each song); a few hundred ms at most
+// Creates the default folder if it isn't there (never a custom one), then opens it in Explorer. False + err if not.
+bool OpenMusicFolder(std::string& err);
+
 void LogLine(const char* fmt, ...);   // the launcher's errors and warnings, when "Save error logs" is on
 std::string BugReport();              // log + settings + build info, with the user's home path and name removed
 std::string Scrub(std::string text);  // removes the user's home path and name

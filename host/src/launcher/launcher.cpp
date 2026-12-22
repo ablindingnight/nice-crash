@@ -18,6 +18,8 @@
 #include <functional>
 #include <map>
 #include <atomic>
+#include <mutex>
+#include <thread>
 #include "portconfig.h"
 #include "winraise.h"
 #include "project.h"
@@ -1749,6 +1751,92 @@ void AudioDeviceRow() {
     g_rowY += 60;
 }
 
+// Custom music (tasks::ScanMusic): looked at again every few seconds while the page is open, on a worker thread, so
+// songs dropped into the folder show up here as they land.
+struct MusicState {
+    std::mutex mu;
+    tasks::MusicInfo info;
+    bool have = false;
+    std::atomic<bool> busy{false};
+    ULONGLONG next = 0;
+} g_music;
+
+void RefreshMusic(bool now) {
+    if (g_music.busy || (!now && GetTickCount64() < g_music.next)) return;
+    g_music.busy = true;
+    g_music.next = GetTickCount64() + 3000;
+    std::thread([] {
+        tasks::MusicInfo m = tasks::ScanMusic();
+        {
+            std::lock_guard<std::mutex> l(g_music.mu);
+            g_music.info = m;
+            g_music.have = true;
+        }
+        g_music.busy = false;
+    }).detach();
+}
+
+std::wstring MusicFolderShown(const std::string& f) {
+    std::wstring p = ui::W(f);
+    if (const char* home = getenv("USERPROFILE")) {
+        std::wstring h = ui::W(home) + L"\\";
+        if (p.size() > h.size() && !_wcsnicmp(p.c_str(), h.c_str(), h.size())) p = p.substr(h.size());
+    }
+    return p;
+}
+
+// The Audio page's side column: the custom music folder, how many songs the game will find, and what won't play.
+void MusicAside(float y) {
+    RefreshMusic(false);
+    tasks::MusicInfo m;
+    bool have;
+    {
+        std::lock_guard<std::mutex> l(g_music.mu);
+        m = g_music.info;
+        have = g_music.have;
+    }
+    const std::wstring where = MusicFolderShown(m.folder.empty() ? tasks::MusicFolder() : m.folder);
+    std::wstring help;
+    if (!have) help = L"Looking at " + where + L"\u2026";
+    else if (!m.exists && m.isDefault)
+        help = L"Put MP3s in " + where + L", then pick them in the game under Options > Sound Options > SD Card. The "
+               L"folder is made when you open it.";
+    else if (!m.exists) help = L"Your music folder isn't there: " + where + L".";
+    else if (m.songs == 0)
+        help = L"No songs yet in " + where + L". Put MP3s there, then pick them in the game under Options > Sound Options > SD Card.";
+    else {
+        help = std::to_wstring(m.songs) + (m.songs == 1 ? L" song" : L" songs") + L" ready in " + where +
+               (m.exciteTruck ? L"\\EXCITE TRUCK" : L"") + L".";
+        if (m.tooMany) help += L" The game takes the first 100.";
+        else help += L" Pick them under Options > Sound Options > SD Card.";
+    }
+    const int bad = m.notMp3 + m.lowRate + m.notReally;
+    std::wstring warn;
+    if (have && bad) {
+        std::wstring why;
+        auto add = [&](int n, const wchar_t* one, const wchar_t* many) {
+            if (n) why += (why.empty() ? L"" : L", ") + std::to_wstring(n) + (n == 1 ? one : many);
+        };
+        add(m.notMp3, L" isn't an MP3", L" aren't MP3s");
+        add(m.lowRate, L" is an MP3 under 16 kHz", L" are MP3s under 16 kHz");
+        add(m.notReally, L" is named .mp3 but isn't one", L" are named .mp3 but aren't");
+        std::wstring names;
+        for (auto& e : m.examples) names += (names.empty() ? L"" : L", ") + ui::W(e);
+        if (bad > (int)m.examples.size()) names += L"\u2026";
+        warn = L"Won't play: " + why + L" (" + names + L").";
+    }
+    AsideTitle(L"Custom music", y);
+    y += 26;
+    y += TextWrap(help, F_BODY, 13, kAsideX, y, kAsideW, col::dim, 1.5f) + 14;
+    if (Button2(L"Open music folder", kAsideX, y)) {
+        std::string err;
+        if (!tasks::OpenMusicFolder(err)) Toast(ui::W(err));
+        RefreshMusic(true);
+    }
+    y += 44 + 16;
+    if (!warn.empty()) TextWrap(warn, F_BODY, 13, kAsideX, y, kAsideW, col::warn, 1.5f);
+}
+
 void PageAudio() {
     LoadModes();
     SliderRow(L"Master volume", "audio.master", 0, 100, 5, L"%", L"The final level of everything the game plays.");
@@ -1760,6 +1848,7 @@ void PageAudio() {
     AsideTitle(L"Audio", kTop);
     TextWrap(L"Music and effects have their own volumes in the game, under Options.", F_BODY, 13, kAsideX, kTop + 26, kAsideW,
              col::dim, 1.5f);
+    MusicAside(kTop + 100);
 }
 
 // Remapping: while g_cap.on, the next key (WM_KEYDOWN) or pad button (PollPad) goes to the button row that asked.
