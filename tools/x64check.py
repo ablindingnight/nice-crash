@@ -132,20 +132,41 @@ def build64(work, patches, jobs):
 
 
 _slot = None  # the open lock file while this process may run a test game
+_shared = None  # the held shared game slot (tools/tests/game_slot.py), taken before the lock file
 
 
 def slot_done():
     """Let the next waiting test start its game."""
-    global _slot
+    global _slot, _shared
     if _slot is not None:
         _slot.close()
         _slot = None
+    if _shared is not None:
+        cm, _shared = _shared, None
+        cm.__exit__(None, None, None)
+
+
+def take_shared_slot(most):
+    """The shared game slot of this desktop's test runners (tools/tests/game_slot.py, a named mutex), held until
+    slot_done(). Order: this slot first, then wait_free's lock file."""
+    global _shared
+    if _shared is not None:
+        return
+    sys.path.insert(0, os.path.join(ROOT, 'tools', 'tests'))
+    import game_slot
+    cm = game_slot.game_slot(timeout=most)
+    try:
+        cm.__enter__()
+    except TimeoutError as e:
+        sys.exit('x64check: %s' % e)
+    _shared = cm
 
 
 def wait_free(quiet=20, most=7200):
     """Wait until no other NiceCrashGame.exe has run for `quiet` seconds (test runs take turns on this PC). Scripts that
     wait here also hold a lock, so that two of them never start together; it goes with slot_done() or the process."""
     global _slot
+    take_shared_slot(most)
     t0 = last = time.time()
     if _slot is None:
         _slot = open(os.path.join(tempfile.gettempdir(), 'nicecrash_test_slot.lock'), 'a+')
