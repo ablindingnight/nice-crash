@@ -533,7 +533,7 @@ void HomeScreen() {
     lastRun = A.lastRun;
     // The 64-bit game didn't start, or stopped at start-up for want of its fixed addresses: say so plainly, with the
     // way back to the 32-bit game (it doesn't need those addresses in the same way and is the tested one).
-    const bool noRoom64 = crashed && tasks::NoRoomFor64(lastRun);
+    const bool noRoom64 = crashed && tasks::NoRoomFor64(lastRun) && tasks::Use64();  // back on 32-bit: the usual row
     const bool fail64 = !A.start64Error.empty() || noRoom64;
     if (fail64) crashed = false;  // this row takes the "Last run" row's place
 
