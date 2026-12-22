@@ -1,4 +1,4 @@
-@@@ valtable.cpp | PORT-ONLY (64-bit, plan B3a): a 'VALT' file is built in place as a ValueFile over its header and a ValueFileNode (vtable, six pointers) over each 0x1C-byte record, with 8-byte key/value pairs whose values may point outside the file (localized strings); on a 64-bit PC those objects are 24, 56 and 16 bytes. With PORT_FILE_SLOTS each file gets one game-heap block with a real ValueFile, its nodes and pairs, read from the file's records (the file is not changed, except the '~' mark as before), and the game's constructors and ResolveParents run on the copies; the 32-bit build keeps the in-place form
+@@@ valtable.cpp | PORT-ONLY (64-bit, plan B3a): a 'VALT' file is built in place as a ValueFile over its header and a ValueFileNode (vtable, six pointers) over each 0x1C-byte record, with 8-byte key/value pairs whose values may point outside the file (localized strings); on a 64-bit PC those objects are 24, 56 and 16 bytes. With PORT_FILE_SLOTS each file gets one block from the PC's own heap (malloc, not the game's MEM1 stack: see PortBuildValueFile) with a real ValueFile, its nodes and pairs, read from the file's records (the file is not changed, except the '~' mark as before), and the game's constructors and ResolveParents run on the copies; the 32-bit build keeps the in-place form
 <<<
     ValueFile(void) {
         nodes = (ValueFileNode*)data;
@@ -156,7 +156,7 @@ ValueTable* LoadValueTableFile(const char* name, int quiet) {
     return f;
 }
 #else
-// PORT: the heap copies, by resource (a table is loaded many times; the copy goes with the last release).
+// PORT: the copies, by resource (a table is loaded many times; the copy goes when the resource's data goes).
 static u8* sPortValtRes[1024];
 static ValueFile* sPortValtObj[1024];
 
@@ -178,7 +178,16 @@ static ValueFile* PortBuildValueFile(u8* res) {
     }
     u32 head = (sizeof(ValueFile) + 7) & ~7u;
     u32 nodes = (count * sizeof(ValueFileNode) + 7) & ~7u;
-    u8* block = (u8*)operator new(head + nodes + pairs * sizeof(ValuePair), "valtable64");
+    // From malloc, never the game heap. The copy lives as long as the resource's data (PortValueFileGone), which for
+    // a resident set is the whole session, and it is made at the table's first use, in the middle of a race's own
+    // allocations. The game heap is a stack (mem.cpp StackHeap): such a block would keep everything freed below it
+    // from being reused, and the next track would not fit (handoff/PORT_X64_MEMORY.md). The Wii and the 32-bit PC game
+    // use the table in place and allocate nothing here.
+    u32 bytes = head + nodes + pairs * sizeof(ValuePair);
+    u8* block = (u8*)malloc(bytes);
+    if (!block) {
+        GamePanic("valtable: no memory for a %d-byte value file copy", bytes);
+    }
     ValueFile* f = new (block) ValueFile;
     f->count = count;
     f->child_count = (s32)PortFile32(res + 8);
@@ -206,7 +215,7 @@ static ValueFile* PortBuildValueFile(u8* res) {
 void PortValueFileGone(void* res) {
     int i = PortFindValueFile(res);
     if (i >= 0) {
-        operator delete(sPortValtObj[i]);
+        free(sPortValtObj[i]);
         sPortValtRes[i] = 0;
         sPortValtObj[i] = 0;
     }
@@ -258,7 +267,8 @@ class ValueFile;
 class ValueFile;
 #include "port_fileslot.h"  // PORT_FILE_SLOTS
 #ifdef PORT_FILE_SLOTS
-void* operator new(size_t size, const char* tag);  // the game heap (mem.cpp)
+extern "C" void* malloc(size_t size);  // the PC's heap, as mem.cpp's untagged operator new
+extern "C" void free(void* p);
 extern "C" int ReleaseResourceWithCallback(void* p, void (*cb)(void*, void*), void* arg);
 // A 32-bit word of the file. The game's files are little-endian (the Wii swaps them; byteswap.h), so: host order.
 static inline u32 PortFile32(const u8* p) {
