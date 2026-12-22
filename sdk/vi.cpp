@@ -180,6 +180,7 @@ void sdk_menu_begin();
 void sdk_menu_end();
 bool sdk_menu_frame(int w, int h);
 void sdk_fps_frame(int w, int h);
+void sdk_shot_note(bool ok);  // sdk/menu.cpp
 bool sdk_perf_active();  // sdk/perf.cpp  // sdk/menu.cpp: graphics.show_fps
 void sdk_fps_restart();
 u32 gxi_last_copy_dst();
@@ -202,7 +203,10 @@ static void SaveScreenshot(int w, int h) {
     if (const wchar_t* o = _wgetenv(L"NICECRASH_SHOTDIR")) {  // tests: somewhere other than the player's Pictures
         dir = o;
     } else {
-        if (FAILED(SHGetFolderPathW(nullptr, CSIDL_MYPICTURES, nullptr, 0, pics))) return;
+        if (FAILED(SHGetFolderPathW(nullptr, CSIDL_MYPICTURES, nullptr, 0, pics))) {
+            sdk_shot_note(false);
+            return;
+        }
         dir = std::wstring(pics) + L"\\Nice Crash";
     }
     CreateDirectoryW(dir.c_str(), nullptr);
@@ -228,6 +232,7 @@ static void SaveScreenshot(int w, int h) {
     char utf8[MAX_PATH * 3];
     WideCharToMultiByte(CP_UTF8, 0, path.c_str(), -1, utf8, sizeof utf8, nullptr, nullptr);
     bool ok = host_save_png(utf8, rows.data(), w, h);
+    sdk_shot_note(ok);
     fprintf(stderr, ok ? "[vi] screenshot saved to %s\n" : "[vi] screenshot failed: %s\n", utf8);
 }
 
@@ -807,7 +812,7 @@ static void PresentPicture() {
         if (xfb_present(addr, g_black && getenv("NICECRASH_HONOR_BLACK"), g_w, g_h)) {
             LumLog();
             if (g_shotWanted) SaveScreenshot(g_w, g_h);  // the player's: without the counter
-            if (host_cfg().showFps || sdk_perf_active()) sdk_fps_frame(g_w, g_h);  // + the performance report's note
+            sdk_fps_frame(g_w, g_h);  // the counter if on, and the corner notes (controllers, tilt, screenshots, report)
             MaybeShot();
             SwapBuffers(g_dc);
             gxr_gpu_mark("presented");

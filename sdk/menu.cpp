@@ -1170,6 +1170,13 @@ void sdk_menu_end() {
 static LARGE_INTEGER g_fpsT0, g_fpsPrev;
 static int g_fpsCount, g_fpsValue = -1;
 void sdk_fps_restart() { g_fpsT0.QuadPart = 0; }
+// sdk/vi.cpp, after a screenshot: said in the corner for 2 s. It is drawn after the picture was saved, so it is never in it.
+static std::string g_shotNote;
+static DWORD g_shotAt;
+void sdk_shot_note(bool ok) {
+    g_shotNote = ok ? "Screenshot saved (Pictures\\Nice Crash)" : "The screenshot could not be saved";
+    g_shotAt = GetTickCount();
+}
 const char* sdk_motion_note();  // sdk/motion.cpp
 std::string sdk_perf_frame();  // sdk/perf.cpp: the performance report, its on-screen note  // after the menu or a pause: that time is not slowness
 
@@ -1192,10 +1199,11 @@ void sdk_fps_frame(int w, int h) {
     }
     g_fpsPrev = now;
     std::string note = sdk_perf_frame();
+    if (note.empty() && g_shotAt && GetTickCount() - g_shotAt < 2000) note = g_shotNote;
     if (note.empty()) note = sdk_input_note();  // "Player 1: PS4 pad (Bluetooth)" when controllers change
     if (note.empty())
         if (const char* m = sdk_motion_note()) note = m;  // "Tilt level set" after L3 + R3 (sdk/motion.cpp)
-    if (g_fpsValue < 0 && note.empty()) return;
+    if ((!host_cfg().showFps || g_fpsValue < 0) && note.empty()) return;
     char t[160];
     if (!host_cfg().showFps || g_fpsValue < 0) snprintf(t, sizeof t, "%s", note.c_str());
     else if (note.empty()) snprintf(t, sizeof t, "%d fps", g_fpsValue);
