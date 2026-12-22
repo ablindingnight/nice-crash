@@ -277,6 +277,9 @@ def main():
     copy_tools(a.python_zip, not a.no_upscaler, a.prebuilt)
     top_files(a.prebuilt)
     log('package            %s, %.0f MB' % (PKG, dir_size(PKG) / 1048576))
+    # No one's own user folder in what we publish (tools/tests/private_paths.py: the tracked files).
+    if subprocess.run([sys.executable, '-I', os.path.join(PORT, 'tools', 'tests', 'private_paths.py')]).returncode:
+        sys.exit('make_package: a tracked file names a user folder; fix it before sharing')
     scan = [sys.executable, '-I', os.path.join(HERE, 'scan_package.py'), PKG]
     if a.dol:
         scan += ['--dol', a.dol]
