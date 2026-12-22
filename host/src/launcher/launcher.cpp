@@ -165,9 +165,33 @@ void OpenReleasePage(const update::Result& r) {
 bool GameFileGone() { return !A.st.built && tasks::RepoRoot().empty(); }
 void GetAgain() {
     const std::wstring page = L"https://github.com/ablindingnight/nice-crash/releases/latest";
-    if (OwnPicker()) Toast(page);
+    if (update::Managed()) Toast(L"Your game launcher installed Nice Crash: repair or reinstall it there.");
+    else if (OwnPicker()) Toast(page);
     else ShellExecuteW(nullptr, L"open", page.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
+// The game file is missing (GameFileGone): the ways to fix it, as links in one place (Home's build row, Builds).
+// Windows Security's protection history shows an antivirus removal and can put the file back; it isn't there under
+// Wine. The log line is written once per run, so View log has the missing path in it.
+void Reveal(const std::string& path);
+float MissingGameLinks(float x, float y, Align a) {
+    static bool logged = false;
+    if (!logged) {
+        logged = true;
+        tasks::LogLine("[launcher] the game file is missing: %s", tasks::GameExe().c_str());
+    }
+    float h = 0, w;
+    if (!portcfg::UnderWine()) {
+        if (Link(L"Windows Security", x, y, 15, col::tilt, true, &w, a))
+            ShellExecuteW(nullptr, L"open", L"windowsdefender://threat/", nullptr, nullptr, SW_SHOWNORMAL);
+        h += 26;
+    }
+    if (GetFileAttributesA(tasks::LogPath().c_str()) != INVALID_FILE_ATTRIBUTES) {
+        if (Link(L"View log", x, y + h, 15, col::tilt, true, &w, a)) Reveal(tasks::LogPath());
+        h += 26;
+    }
+    return h;
+}
+
 std::wstring NoV(const std::wstring& tag) { return !tag.empty() && tag[0] == L'v' ? tag.substr(1) : tag; }
 
 void Go(Screen s) {
@@ -708,7 +732,9 @@ void HomeScreen() {
     if (Link(s.haveDump ? L"Change" : L"Select", 734, ry + 18, 15, col::tilt, true, nullptr, RIGHT)) Go(DISC);
     ry += rowH;
     // Your build.
-    HomeRow(ry, rowH, s.built ? col::gold : col::warn, L"Your build", [&](float vx, float vy) {
+    const bool gone = GameFileGone();
+    const float buildH = gone ? std::max(rowH, 100.f) : rowH;
+    HomeRow(ry, buildH, s.built ? col::gold : col::warn, L"Your build", [&](float vx, float vy) {
         if (s.built) {
             Text(L"Nice Crash " NICECRASH_VERSION, F_BODY, 18, vx, vy, col::fg);
             float w = 0;
@@ -721,17 +747,23 @@ void HomeScreen() {
         } else {
             float w = Text(L"Nice Crash", F_BODY, 18, vx, vy, col::fg);
             Badge(L"Missing", vx + w + 10, vy + 1, col::warn, false);
-            Text(GameFileGone() ? L"NiceCrashGame.exe isn't in the build folder." : L"Not built yet. It takes about two minutes.",
-                 F_BODY, 14, vx, vy + 26, col::warn);
+            if (gone)
+                TextWrap(update::Managed() ? L"NiceCrashGame.exe isn't in the build folder. Repair Nice Crash in your game launcher."
+                                           : L"NiceCrashGame.exe isn't in the build folder. An antivirus program may have taken it: "
+                                             L"put it back there, or get Nice Crash again.",
+                         F_BODY, 14, vx, vy + 26, 290, col::warn, 1.35f);
+            else Text(L"Not built yet. It takes about two minutes.", F_BODY, 14, vx, vy + 26, col::warn);
         }
     });
-    if (Link(s.prebuilt ? L"Check again" : s.built ? L"Rebuild" : GameFileGone() ? L"Get it again" : L"Build", 734, ry + 18, 15,
+    if (gone) MissingGameLinks(734, ry + 18 + (update::Managed() ? 0 : 26), RIGHT);
+    if (!(gone && update::Managed()) &&  // a game launcher's install: repaired there (the row says so)
+        Link(s.prebuilt ? L"Check again" : s.built ? L"Rebuild" : GameFileGone() ? L"Get it again" : L"Build", 734, ry + 18, 15,
              col::tilt, true, nullptr, RIGHT)) {
         if (GameFileGone()) GetAgain();
         else if (s.dump.verified) StartChecklist(s.built);
         else Go(DISC);
     }
-    ry += rowH;
+    ry += buildH;
     // Newest version, or the intro video while "Enhance my game" runs in the background.
     tasks::Checklist ec = tasks::Snapshot();
     if (ec.kind == 1 && ec.running && ec.steps.size() > 2) {
@@ -2104,6 +2136,11 @@ void PageBuilds() {
             if (GameFileGone()) GetAgain();
             else StartChecklist(s.built);
         }
+    }
+    if (GameFileGone()) {  // the same fixes as on Home, under the row
+        const float h = MissingGameLinks(kCtlX, g_rowY + 10, LEFT);
+        g_rowY += h + 14;
+        Line(kMainX, g_rowY, kMainX + kMainW, g_rowY, col::rule, 1);
     }
     {
         Row(L"Disk use", s.prebuilt || GameFileGone() ? L"Nice Crash's own folder: the launcher, the game and its tools."
