@@ -690,8 +690,9 @@ DWORD WINAPI Feeder(void*) {
             if (played > kNBuf) {  // it was working (the device went away): the preferred output again, in 2 s
                 g_next = 0;
                 lastTry = GetTickCount();
-            } else {
-                lastTry = GetTickCount() - 2000;  // it never worked: the next entry at once
+            } else {  // it never worked (no sound taken, or the first writes refused): the next entry at once
+                g_next = g_cur + 1;
+                lastTry = GetTickCount() - 2000;
             }
             continue;
         }
