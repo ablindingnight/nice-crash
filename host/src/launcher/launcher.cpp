@@ -96,6 +96,11 @@ struct App {
     ULONGLONG t0 = 0;
 } A;
 
+// Windows' file window runs its own message loop, whose WM_PAINT would draw a frame inside the one that opened it
+// (the inner frame's end leaves ui::g without its Graphics: a crash once the outer one goes on). It opens after
+// Render() instead.
+std::function<void()> g_afterRender;
+
 const UINT WM_GAME_EXIT = WM_APP + 1;
 const UINT WM_UPDATED = WM_APP + 9;  // the new version runs: leave
 
@@ -901,8 +906,9 @@ void DiscScreen() {
         } else {
         float bw = TextWidth(L"FOLDER\u2026", F_DISPLAY, 17, 0.12f) + 52;
         float iw = TextWidth(L"DISC IMAGE\u2026", F_DISPLAY, 17, 0.12f) + 52;
-        if (Button2(L"Folder\u2026", x + colW - bw - 16, dy + 11)) AddPickedFolder(PickFolder());
-        if (Button2(L"Disc image\u2026", x + colW - bw - 16 - 12 - iw, dy + 11)) AddPickedFolder(PickImage());
+        if (Button2(L"Folder\u2026", x + colW - bw - 16, dy + 11)) g_afterRender = [] { AddPickedFolder(PickFolder()); };
+        if (Button2(L"Disc image\u2026", x + colW - bw - 16 - 12 - iw, dy + 11))
+            g_afterRender = [] { AddPickedFolder(PickImage()); };
         }
     }
     // Aside.
@@ -1448,8 +1454,10 @@ void PageFiles() {
                 Browse(true, L"Choose where Nice Crash keeps its game data", Settings_DataDir(),
                        [](const std::string& p) { StartDataMove(p); });
             } else {
-                std::string to = PickFolder(L"Choose where Nice Crash keeps its game data");
-                if (!to.empty()) StartDataMove(to);
+                g_afterRender = [] {
+                    std::string to = PickFolder(L"Choose where Nice Crash keeps its game data");
+                    if (!to.empty()) StartDataMove(to);
+                };
             }
         }
     }
@@ -2889,10 +2897,17 @@ std::vector<RECT> MovingAreas() {
 
 // full = repaint the whole window; otherwise only the moving areas (Home animation), before and after this step.
 void Render(HWND hw, bool full = true) {
+    static bool inRender;
     RECT rc;
     GetClientRect(hw, &rc);
     int w = std::max(1, (int)rc.right), h = std::max(1, (int)rc.bottom);
     HDC wdc = GetDC(hw);
+    if (inRender) {  // a WM_PAINT from a message loop run inside the frame: the last picture, no new frame
+        if (BB.dc) BitBlt(wdc, 0, 0, std::min(w, BB.w), std::min(h, BB.h), BB.dc, 0, 0, SRCCOPY);
+        ReleaseDC(hw, wdc);
+        return;
+    }
+    inRender = true;
     if (BB.w != w || BB.h != h || A.resetFocus || A.pendingFocus || !g_nav.empty()) full = true;
     BB.Ensure(wdc, w, h);
     bool acted = false;  // this frame had a press or a click: what it changed may only show in the next one
@@ -2972,6 +2987,13 @@ void Render(HWND hw, bool full = true) {
     keep.my = g_in.my;
     keep.down = g_in.down;
     g_in = keep;
+    inRender = false;
+    if (g_afterRender) {
+        std::function<void()> fn = std::move(g_afterRender);
+        g_afterRender = nullptr;
+        fn();
+        g_dirty = true;
+    }
 }
 
 // XInput, loaded at run time (xinput1_4.dll ships with Windows 10+).
