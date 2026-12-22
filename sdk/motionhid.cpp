@@ -274,6 +274,7 @@ void Reader(int slot) {
     unsigned char buf[1024];  // a Bluetooth DS4's reports are up to 547 bytes: a smaller buffer makes every read fail
     DWORD lastLog = 0;
     int stale = 0;  // Switch 2 reports that are not 0x05 (not started yet): start it again after a run of them
+    Kind learntFor = NONE;  // the kind of pad the axis signs (Learn) were learnt on
     while (g_running) {
         if (h == INVALID_HANDLE_VALUE) {
             if (slot != 0 && g_readerKind[0] == NONE) {  // the second reader only after the first has a pad
@@ -284,6 +285,14 @@ void Reader(int slot) {
             h = OpenFirstPad(&kind, slot, &bt);
             g_readerKind[slot] = h != INVALID_HANDLE_VALUE ? (int)kind : (int)NONE;
             g_readerBt[slot] = kind == DS4 && bt;
+            if (slot == 0 && h != INVALID_HANDLE_VALUE && kind != learntFor) {  // another kind of pad: learn afresh
+                if (learntFor != NONE) {
+                    g_gravSign = 0;
+                    g_gyroSign[0] = g_gyroSign[1] = g_gyroSign[2] = 0;
+                    g_agree[0] = g_agree[1] = g_agree[2] = 0;
+                }
+                learntFor = kind;
+            }
             if (h != INVALID_HANDLE_VALUE && kind == SW2PRO) {
                 sw2 = sw2_start(sw2Bias);
                 stale = 0;
