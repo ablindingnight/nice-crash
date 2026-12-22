@@ -1,0 +1,13 @@
+@@@ setmenu.cpp | PORT (64-bit): StringMulti reads its labels with va_arg(args, const char*) until a null one, like the Options lists (uioptions-sentinel.patch.txt). NULL is a 4-byte int with this compiler (zig/clang, x86_64-windows-gnu), and the end mark is the 5th or 6th argument (after `this`), on the stack, where only 4 of the 8 bytes are written. A pointer-typed 0 is the same code on the 32-bit build
+<<<
+                        GetLocalizedString("Display:WIDESCREEN"), NULL);
+===
+                        GetLocalizedString("Display:WIDESCREEN"), (const char*)0);
+>>>
+
+@@@ setmenu.cpp | (same)
+<<<
+                      GetLocalizedString("Audio:DOLBY_PRO_LOGIC_II"), NULL);
+===
+                      GetLocalizedString("Audio:DOLBY_PRO_LOGIC_II"), (const char*)0);
+>>>
