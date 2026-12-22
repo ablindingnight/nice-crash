@@ -839,16 +839,16 @@ void HomeScreen() {
                          : act == ACT_BUILD ? (gameGone ? L"GET IT AGAIN" : L"BUILD NICE CRASH") : L"GET READY";
     bool running = tasks::GameRunning();
     int playIdx = g.focusCount;
-    if (PlayButton(running ? L"RUNNING" : label, x + 8, py + 6, 480, 82, act == ACT_PLAY, false) && !running) DoPlayAction();
+    if (PlayButton(running ? L"RUNNING" : label, x + 8, py + 6, 380, 66, act == ACT_PLAY, false) && !running) DoPlayAction();
     DefaultFocus(playIdx);
     {
         float kw;
-        PadKey(L"ENTER", L"START", x + 516, py + 36, &kw);
-        Text(act == ACT_PLAY ? L"to play" : L"to continue", F_BODY_SEMI, 13, x + 516 + kw + 8, py + 38, col::dim);
+        PadKey(L"ENTER", L"START", x + 416, py + 28, &kw);
+        Text(act == ACT_PLAY ? L"to play" : L"to continue", F_BODY_SEMI, 13, x + 416 + kw + 8, py + 30, col::dim);
     }
 
     // 2x2 grid: where to go, each with its state.
-    float ty = py + 114, tw = 312, th = 84, gap = 22;
+    float ty = py + 96, tw = 312, th = 84, gap = 22;
     const std::string rid = s.dump.gameId.empty() ? std::string("REXE01") : s.dump.gameId;
     std::wstring discSub = !s.haveDump        ? L"No disc chosen yet"
                          : !s.dump.found      ? L"Not found  \u00B7  Choose it again"
