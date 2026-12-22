@@ -85,7 +85,7 @@ void Write() {
     strftime(when, sizeof when, "%Y-%m-%d %H:%M", &lt);
     const HostCfg& c = host_cfg();
     fprintf(f, "Nice Crash performance report\n");
-    fprintf(f, "%s, Nice Crash %s\n\n", when, NICECRASH_VERSION);
+    fprintf(f, "%s, Nice Crash %s, %s game\n\n", when, NICECRASH_VERSION, sizeof(void*) == 8 ? "64-bit" : "32-bit");
     fprintf(f, "RESULT\n");
     fprintf(f, "  Average:        %.1f fps\n", total > 0 ? 1000.0 * g_ms.size() / total : 0.0);
     fprintf(f, "  Slowest 1%%:     %.1f fps\n", Pct(g_ms, 0.01));

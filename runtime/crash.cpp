@@ -9,6 +9,7 @@
 #include <csignal>
 #include <cstring>
 #include "portconfig.h"
+#include "project.h"
 
 static void PrintFrame(HANDLE proc, DWORD64 pc, int i) {
     char buf[sizeof(SYMBOL_INFO) + 256];
@@ -62,6 +63,8 @@ static LONG WINAPI OnCrash(EXCEPTION_POINTERS* ep) {
     SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES);
     SymInitialize(proc, nullptr, TRUE);
     EXCEPTION_RECORD* er = ep->ExceptionRecord;
+    // Which game crashed: the launcher offers the 32-bit and the 64-bit one.
+    fprintf(stderr, "\n[crash] Nice Crash %s, %s game", NICECRASH_VERSION, sizeof(void*) == 8 ? "64-bit" : "32-bit");
     fprintf(stderr, "\n[crash] exception 0x%08lx at %p", er->ExceptionCode, er->ExceptionAddress);
     if (er->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && er->NumberParameters >= 2)
         fprintf(stderr, " (%s address %p)", er->ExceptionInformation[0] ? "writing" : "reading",
