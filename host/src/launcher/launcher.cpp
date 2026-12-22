@@ -79,6 +79,7 @@ struct App {
     std::wstring toast;
     double toastUntil = 0;
     std::wstring playError;
+    bool unsavedWarned = false;  // closing with settings the disk refused: told once
     std::wstring start64Error;  // the 64-bit game didn't start: Home says so and offers the 32-bit one
     bool gameRunning = false;
     Screen browseFrom = DISC;                                // our own file chooser: where it returns to
@@ -2386,7 +2387,10 @@ void SettingsScreen() {
     }
     const int doneIdx = g.focusCount;
     if (Button2(L"Done", doneX, fy, &bw)) Go(HOME);
-    Text(L"Changes save to settings.ini as you make them.", F_BODY, 13, kMainX, fy + 3, col::dim);
+    if (Settings_Unsaved())  // the disk refused the last write: the writer keeps trying (lib/settings.cpp)
+        Text(L"Not saved yet: settings.ini can't be written. Trying again\u2026", F_BODY_SEMI, 13, kMainX, fy + 3, col::warn);
+    else
+        Text(L"Changes save to settings.ini as you make them.", F_BODY, 13, kMainX, fy + 3, col::dim);
     // The arrow is drawn: the bundled fonts have none, and Wine's substitute drew the whole line in another font.
     Line(kMainX + 5, fy + 25, kMainX + 5, fy + 37, col::fg, 1.8f);
     Line(kMainX + 0.5f, fy + 32.5f, kMainX + 5, fy + 37, col::fg, 1.8f);
@@ -3668,6 +3672,16 @@ LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_CLOSE:
         if (CloseWaitsForDiscJob()) return 0;
+        // Changes the disk refused so far: one more try now. Still refused: say so once; the next close leaves without
+        // them (a bad disk never keeps the launcher open).
+        if (Settings_Unsaved()) {
+            Settings_FlushWithRetry();
+            if (Settings_Unsaved() && !A.unsavedWarned) {
+                A.unsavedWarned = true;
+                Toast(L"Your last changes aren't saved: settings.ini can't be written. Close again to leave without them.");
+                return 0;
+            }
+        }
         if (!update::MayClose()) return 0;  // files are being swapped: a few seconds
         DestroyWindow(hw);
         return 0;
@@ -3763,6 +3777,13 @@ int LauncherShot(const std::string& which, const std::string& out, int w, int h)
     // Testing the Controls page: NICECRASH_UISHOT_SCROLL=<y>, NICECRASH_UISHOT_WAIT=<row> (its key box waits for a
     // key) and NICECRASH_UISHOT_KEY=<hex virtual key> (pressed after that). Use NICECRASH_SETTINGS_FILE with it.
     if (const char* e = getenv("NICECRASH_UISHOT_SCROLL")) A.scroll = (float)atof(e);
+    // NICECRASH_UISHOT_SET=<key>=<value>: changed before the picture, then 1.5 s for the write (or its failure).
+    if (const char* e = getenv("NICECRASH_UISHOT_SET")) {
+        std::string kv = e;
+        size_t eq = kv.find('=');
+        if (eq != std::string::npos) Settings_Set(kv.substr(0, eq).c_str(), kv.substr(eq + 1).c_str());
+        Sleep(1500);
+    }
     // NICECRASH_UISHOT_START64=<message>: Home as after PLAY failed to start the 64-bit game with that message.
     if (const char* e = getenv("NICECRASH_UISHOT_START64")) A.start64Error = ui::W(e);
     if (const char* e = getenv("NICECRASH_UISHOT_WAIT")) {

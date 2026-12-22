@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <atomic>
 #include "portconfig.h"
 #include "project.h"
 
@@ -283,7 +284,16 @@ struct FileMutex {
     }
 };
 
+bool WriteNow();
+// Unsaved changes after a write that failed (read without the lock, by the launcher's every frame).
+std::atomic<bool> g_unsaved{false};
 bool WriteLocked() {
+    const bool ok = WriteNow();
+    g_unsaved = !ok && g_dirty;
+    return ok;
+}
+
+bool WriteNow() {
     FileMutex fm(g_path);
     if (!fm.h) return false;  // Keep edits pending until we can merge and replace under the same lock.
     // Take in what the other program wrote since we read the file, then put our own changes back on top.
@@ -592,6 +602,8 @@ static bool TryFlush() {
 }
 
 void Settings_Flush(void) { TryFlush(); }
+
+bool Settings_Unsaved(void) { return g_unsaved; }
 
 void Settings_FlushWithRetry(void) {
     // Only for shutdown and process handoffs. Never sleep with the settings lock held.

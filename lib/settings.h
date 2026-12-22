@@ -39,6 +39,7 @@ const char* Settings_OverriddenBy(const char* key);
 bool Settings_IsSetInFile(const char* key);
 void Settings_Flush(void);                         // write now if a debounced write is pending
 void Settings_FlushWithRetry(void);                // allow about a second before exit or starting another process
+bool Settings_Unsaved(void);                       // changes are waiting because the last write failed (retried)
 void Settings_Reload(void);                        // re-read the file (another program may have changed it)
 const char* Settings_Path(void);
 // launcher.data_dir expanded and created (default %USERPROFILE%\Games\Nice Crash): the extracted disc, enhanced
