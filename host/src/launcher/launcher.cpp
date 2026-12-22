@@ -2918,10 +2918,10 @@ void GuideScreen() {
                 psShape ? lsItem : dpItem};
         right = {{bind::PAD_RT, GuideFor(bind::PAD_RT, pad, ps), 164, -153},
                  {G_RB, GuideFor(G_RB, pad, ps), 184, -118},
-                 {G_Y, GuideFor(G_Y, pad, ps), 0, 0},
-                 {G_B, GuideFor(G_B, pad, ps), 0, 0},
-                 {G_A, GuideFor(G_A, pad, ps), 0, 0},
-                 {G_X, GuideFor(G_X, pad, ps), 0, 0},
+                 {G_Y, GuideFor(G_Y, pad, ps), 144, -70},
+                 {G_B, GuideFor(G_B, pad, ps), 174, -36},
+                 {G_A, GuideFor(G_A, pad, ps), 144, -2},
+                 {G_X, GuideFor(G_X, pad, ps), (nin && !ps) ? 112.f : 100.f, (nin && !ps) ? -26.f : -21.f},
                  {G_RS, rs, 82, 50}};
         bottom = {{G_BACK, GuideFor(G_BACK, pad, ps), -28, -58}, {bind::PAD_START, GuideFor(bind::PAD_START, pad, ps), 28, -58}};
         // A stick click with a job of its own says so.
@@ -2958,7 +2958,13 @@ void GuideScreen() {
     }
     for (size_t i = 0; i < right.size(); i++)
         if (right[i].ax != 0) {
-            Line(rx - 2, ry[i] + 10, cx + right[i].ax, cy + right[i].ay, lc, 1.2f);
+            if (right[i].code == G_X && !(nin && !ps)) {
+                // Route X cleanly between RS and A below the A circle instead of grazing it.
+                Line(cx + right[i].ax, cy + right[i].ay, cx + 108, cy + 34, lc, 1.2f);
+                Line(cx + 108, cy + 34, rx - 2, ry[i] + 10, lc, 1.2f);
+            } else {
+                Line(rx - 2, ry[i] + 10, cx + right[i].ax, cy + right[i].ay, lc, 1.2f);
+            }
             Circle(cx + right[i].ax, cy + right[i].ay, 2.5f, dot);
         }
     const float by = cy + 188;
@@ -2968,8 +2974,8 @@ void GuideScreen() {
     }
     for (size_t i = 0; i < left.size(); i++) entry(left[i], lx, ly[i], true);
     for (size_t i = 0; i < right.size(); i++) entry(right[i], rx, ry[i], false);
-    entry(bottom[0], cx - 16, by, true);  // their glyphs under the two small buttons
-    entry(bottom[1], cx + 16, by, false);
+    entry(bottom[0], cx - 32, by, true);
+    entry(bottom[1], cx + 32, by, false);
     if (lit != litWas) g_dirty = true;
     litWas = lit;
 
