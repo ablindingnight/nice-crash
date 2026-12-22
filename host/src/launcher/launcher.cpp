@@ -2040,7 +2040,12 @@ float MusicAside(float x, float y, float w) {
     else if (m.songs == 0)
         help = L"No songs yet in " + where + L". Put MP3s there, then pick them in the game under Options > Sound Options > SD Card.";
     else {
-        help = std::to_wstring(m.songs) + (m.songs == 1 ? L" song" : L" songs") + L" ready in " + where +
+        // The game lists MP3s it can't play too (under 16 kHz, or not really MP3s): those aren't "ready", and the
+        // "Won't play" line under the button names them.
+        const int ready = std::max(0, m.songs - m.lowRate - m.notReally);
+        help = (ready == m.songs ? std::to_wstring(m.songs) + (m.songs == 1 ? L" song" : L" songs")
+                                 : std::to_wstring(ready) + L" of " + std::to_wstring(m.songs) + L" songs") +
+               L" ready in " + where +
                (m.exciteTruck ? L"\\EXCITE TRUCK" : L"") + L".";
         if (m.tooMany) help += L" The game takes the first 100.";
         else help += L" Pick them under Options > Sound Options > SD Card.";
