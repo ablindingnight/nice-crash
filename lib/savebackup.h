@@ -131,7 +131,7 @@ inline void RemoveFolder(const std::string& dir) {
 }
 
 // 1 = backed up, 0 = nothing to do (no save yet, or already backed up), -1 = failed.
-inline int BackUp() {
+inline int BackUp(const std::string& protect = "") {
     Files now;
     std::string when;
     if (GetFileAttributesA(SaveDir().c_str()) == INVALID_FILE_ATTRIBUTES) return 0;
@@ -159,7 +159,7 @@ inline int BackUp() {
     }
     int kept = 1;
     for (auto& n : List())
-        if (n != name && ++kept > KEEP) RemoveFolder(Dir() + "\\" + n);
+        if (n != name && n != protect && ++kept > KEEP) RemoveFolder(Dir() + "\\" + n);
     return 1;
 }
 
@@ -203,9 +203,18 @@ inline int Heal(std::string* from) {
 // folder: put it back. Called before a restore and when the game starts.
 inline void RecoverInterrupted() {
     std::string dir = SaveDir(), old = dir + "_replaced";
-    if (GetFileAttributesA(dir.c_str()) == INVALID_FILE_ATTRIBUTES &&
-        GetFileAttributesA(old.c_str()) != INVALID_FILE_ATTRIBUTES)
+    if (GetFileAttributesA(old.c_str()) == INVALID_FILE_ATTRIBUTES) return;
+    DWORD attr = GetFileAttributesA(dir.c_str());
+    if (attr == INVALID_FILE_ATTRIBUTES) {
         MoveFileA(old.c_str(), dir.c_str());
+        return;
+    }
+    // Also recover if Home() or a user created an empty nand folder before recovery ran.
+    Files cur, prev;
+    if ((!Load(dir, cur) || !HasSave(cur)) && Load(old, prev) && HasSave(prev)) {
+        if (RemoveDirectoryA(dir.c_str()))
+            MoveFileA(old.c_str(), dir.c_str());
+    }
 }
 
 // Puts a backup back. The save it replaces is backed up first; nothing changes if that fails.
@@ -219,14 +228,14 @@ inline bool Restore(const std::string& name, std::string& err) {
         err = "Close the game first.";
         return false;
     }
-    if (BackUp() < 0) {
+    RecoverInterrupted();
+    if (BackUp(name) < 0) {
         err = "Your current save couldn't be backed up, so nothing was changed.";
         return false;
     }
     // All or nothing: the backup is written whole into a new folder, which then takes the save folder's place (two
     // renames). A failure on the way leaves the save as it was, never a mix of old and restored files.
     std::string dir = SaveDir(), fresh = dir + "_restoring", old = dir + "_replaced";
-    RecoverInterrupted();
     RemoveFolder(fresh);
     if (GetFileAttributesA(dir.c_str()) != INVALID_FILE_ATTRIBUTES) RemoveFolder(old);
     bool ok = CreateDirectoryA(fresh.c_str(), nullptr) != 0;
@@ -234,7 +243,11 @@ inline bool Restore(const std::string& name, std::string& err) {
     bool had = GetFileAttributesA(dir.c_str()) != INVALID_FILE_ATTRIBUTES;
     if (ok && had && !MoveFileA(dir.c_str(), old.c_str())) ok = false;
     if (ok && !MoveFileA(fresh.c_str(), dir.c_str())) {
-        if (had) MoveFileA(old.c_str(), dir.c_str());
+        if (had && !MoveFileA(old.c_str(), dir.c_str())) {
+            RemoveFolder(fresh);
+            err = "The restore failed and your previous save is in nand_replaced; restart Nice Crash to recover it.";
+            return false;
+        }
         ok = false;
     }
     if (!ok) {

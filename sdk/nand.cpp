@@ -108,6 +108,8 @@ std::string Home() {
     if (home.empty()) {
         const char* e = getenv("NICECRASH_NAND");
         home = e ? e : portcfg::Dir() + "\\nand";
+        // Recover an interrupted restore BEFORE CreateDirectoryA creates an empty nand folder.
+        if (savebackup::Guarded()) savebackup::RecoverInterrupted();
         // Said once, and loudly when the folder can't be used: a broken path (a test script's NICECRASH_NAND split
         // at a space, 2026-11-23) made every save fail without a word.
         if (!CreateDirectoryA(home.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS)
