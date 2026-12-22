@@ -45,13 +45,17 @@ std::string Utf8(const std::wstring& w) {
 
 const std::wstring& Root() {
     if (g_root.empty()) {
-        const char* env = getenv("NICECRASH_MUSIC_DIR");
-        std::string set = env ? env : Settings_Get("audio.music_folder");
-        if (!set.empty()) {
+        // The environment as Windows keeps it (UTF-16): getenv's bytes are UTF-8 only where the manifest's code page
+        // is honoured (not on every Wine), and a user name beyond ASCII would come out wrong.
+        const wchar_t* env = _wgetenv(L"NICECRASH_MUSIC_DIR");
+        std::string set = env ? std::string() : Settings_Get("audio.music_folder");
+        if (env && *env) {  // set but empty: the default folder, as before
+            g_root = env;
+        } else if (!set.empty()) {
             g_root = Wide(set);
         } else {
-            const char* home = getenv("USERPROFILE");
-            g_root = Wide(home ? home : ".") + L"\\Music\\Nice Crash";
+            const wchar_t* home = _wgetenv(L"USERPROFILE");
+            g_root = std::wstring(home ? home : L".") + L"\\Music\\Nice Crash";
         }
         while (!g_root.empty() && (g_root.back() == L'\\' || g_root.back() == L'/')) g_root.pop_back();
     }
