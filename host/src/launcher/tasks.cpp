@@ -1877,7 +1877,20 @@ static DWORD WINAPI WaitThread(void* p) {
 // asked again next time. A test run on its own save folder (NICECRASH_NAND) is left alone, as the game does.
 static bool BackUpBefore64(std::string& err) {
     if (Settings_Get("launcher.game64_backup")[0] || !savebackup::Guarded()) return true;
-    savebackup::RecoverInterrupted();
+    // The same claim the game and a restore take (lib/savebackup.h), held until this backup is done.
+    struct Claim {
+        HANDLE h = savebackup::TryClaimSave();
+        ~Claim() { if (h) CloseHandle(h); }
+    } claim;
+    if (!claim.h) {
+        err = "The game is already running, or a backup is being restored.";
+        return false;
+    }
+    if (!savebackup::RecoverInterrupted()) {
+        err = "Your save couldn't be checked, so the 64-bit game didn't start. Try again, or use the 32-bit game.";
+        LogLine("[launcher] save recovery before the first 64-bit start failed");
+        return false;
+    }
     savebackup::Files now;
     const bool have = savebackup::Load(savebackup::SaveDir(), now) && savebackup::HasSave(now);
     const int r = savebackup::BackUp();
@@ -1902,7 +1915,6 @@ bool StartGame(std::string& err) {
     std::string exe = b64 ? GameExe64() : GameExe();
     const char* exeName = b64 ? "NiceCrashGame64.exe" : "NiceCrashGame.exe";
     if (!IsFile(exe)) { err = "NiceCrashGame.exe isn't built yet."; return false; }
-    if (b64 && savebackup::GameHasSave()) { err = "The game is already running."; return false; }
     Settings_FlushWithRetry();
     // The game reads display.aspect from settings.ini itself (sdk/hostcfg.cpp). Setting NICECRASH_ASPECT here made the
     // game's own menu show the setting as overridden for the whole run.
