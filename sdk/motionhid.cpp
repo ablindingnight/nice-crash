@@ -297,6 +297,8 @@ void Reader(int slot) {
         if (!ReadFile(h, buf, sizeof buf, &got, nullptr) || got < 25) {
             CloseHandle(h);  // unplugged or switched off
             g_readerKind[slot] = NONE;
+            g_padTick[slot] = 0;  // its last buttons are not held on for another half second
+            g_ds4BtTick[slot] = 0;
             {
                 std::lock_guard<std::mutex> l(g_pathMu);
                 g_path[slot].clear();
