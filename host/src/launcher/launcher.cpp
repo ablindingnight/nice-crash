@@ -1878,8 +1878,8 @@ void PageGraphics() {
     ToggleRow(L"Sharpen videos", "graphics.video_sharpen",
               L"The intro and other videos sharpened and scaled up smoothly, live (no waiting).");
     ToggleRow(L"Show FPS", "graphics.show_fps", L"New pictures per second, in the top left corner of the game.");
-    ToggleRow(L"Drawing thread (experimental)", "graphics.draw_thread",
-              L"Draws on one more processor thread: smoother on built-in graphics with 4 or more threads. Off if anything looks wrong.");
+    ToggleRow(L"Drawing thread", "graphics.draw_thread",
+              L"Experimental: draws on one more processor thread, smoother on built-in graphics with 4 or more threads. Off if anything looks wrong.");
     // "Enhance my game" (ENHANCE_MY_GAME_2026-11-15.md): the player's own intro video is upscaled on this PC into
     // the cache (tasks::StartEnhance; menus, HUD and truck textures come later), never touching the originals.
     SubHead(L"Enhance my game");
