@@ -169,6 +169,9 @@ void GetAgain() {
     else if (OwnPicker()) Toast(page);
     else ShellExecuteW(nullptr, L"open", page.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
+std::string g_restoreAsked;  // Game files > Save backups: Restore pressed once on this one (until g_restoreAskedUntil)
+double g_restoreAskedUntil;
+
 // The game file is missing (GameFileGone): the ways to fix it, as links in one place (Home's build row, Builds).
 // Windows Security's protection history shows an antivirus removal and can put the file back; it isn't there under
 // Wine. The log line is written once per run, so View log has the missing path in it.
@@ -1605,22 +1608,54 @@ void PageFiles() {
 
     SubHead(L"Save backups");
     {
-        static std::string asked;  // the backup whose Restore was pressed once
-        static double askedUntil;
+        std::string& asked = g_restoreAsked;  // the backup whose Restore was pressed once
+        double& askedUntil = g_restoreAskedUntil;
         double now = GetTickCount64() / 1000.0;
         if (now > askedUntil) asked.clear();
-        std::vector<std::string> list = savebackup::List();
+        // The save now and each backup, compared (read again every 2 s: the game may be saving meanwhile).
+        struct Seen {
+            std::vector<std::string> list;
+            std::string current;            // the save's own last-write time, as a backup would be named; "" = none
+            std::map<std::string, int> how;  // 1 same as the save now, 2 damaged
+            double at = -10;
+        };
+        static Seen seen;
+        if (now - seen.at > 2) {
+            seen = Seen();
+            seen.at = now;
+            seen.list = savebackup::List();
+            savebackup::Files cur, b;
+            std::string when;
+            if (savebackup::Load(savebackup::SaveDir(), cur, &when) && savebackup::HasSave(cur)) seen.current = when;
+            for (const std::string& n : seen.list)
+                if (savebackup::Load(savebackup::Dir() + "\\" + n, b))
+                    seen.how[n] = savebackup::Damaged(b) ? 2 : !seen.current.empty() && b == cur ? 1 : 0;
+        }
+        const std::vector<std::string>& list = seen.list;
+        // "2026-12-08_17-45-12" -> "2026-12-08  17:45:12"
+        auto shown = [](const std::string& n) {
+            return n.size() < 19 ? n : n.substr(0, 10) + "  " + n.substr(11, 2) + ":" + n.substr(14, 2) + ":" + n.substr(17, 2);
+        };
         g_rowY += 10;
+        Text(seen.current.empty() ? L"You have no save yet." : L"Your save now: saved " + ui::W(shown(seen.current)), F_BODY_SEMI, 14,
+             kMainX, g_rowY, col::fg);
+        g_rowY += 30;
         if (list.empty()) {
             Text(L"None yet. The game makes one when it starts, if your save has changed.", F_BODY, 14, kMainX, g_rowY, col::dim);
             g_rowY += 30;
         }
         for (const std::string& n : list) {
-            // "2026-12-08_17-45-12" -> "2026-12-08  17:45:12"
-            std::string t = n.substr(0, 10) + "  " + n.substr(11, 2) + ":" + n.substr(14, 2) + ":" + n.substr(17);
-            Text(L"Saved " + ui::W(t), F_MONO, 12.5f, kMainX, g_rowY + 2, col::fg);
+            Text(L"Saved " + ui::W(shown(n)), F_MONO, 12.5f, kMainX, g_rowY + 2, col::fg);
+            const int how = seen.how.count(n) ? seen.how[n] : 0;
+            const std::string base = n.substr(0, 19);
+            Text(how == 2 ? L"damaged: can't be restored"
+                 : how == 1 ? L"the same as your save now"
+                 : seen.current.empty() ? L""
+                 : base > seen.current ? L"newer than your save" : L"older than your save",
+                 F_BODY, 13, kMainX + 250, g_rowY + 2, how == 2 ? col::bad : col::dim);
             bool sure = asked == n;
-            if (Link(sure ? L"Replace my save with this one?" : L"Restore", kMainX + kMainW, g_rowY - 1, 14,
+            if (how != 2 && how != 1 &&
+                Link(sure ? L"Replace my save with this one?" : L"Restore", kMainX + kMainW, g_rowY - 1, 14,
                      sure ? col::warn : col::tilt, false, nullptr, RIGHT)) {
                 std::string err;
                 const update::Hold hold;
@@ -1634,9 +1669,16 @@ void PageFiles() {
                 } else {
                     asked.clear();
                     Toast(savebackup::Restore(n, err) ? L"Restored. The save you had is in the list too." : ui::W(err));
+                    seen.at = -10;
                 }
             }
             g_rowY += 28;
+            if (sure) {  // before the second press: what happens to the save there is now
+                Text(seen.current.empty() ? L"You have no save now: this one becomes your save."
+                                          : L"Your save from " + ui::W(shown(seen.current)) + L" is kept as a backup first.",
+                     F_BODY, 13, kMainX + 20, g_rowY - 4, col::warn);
+                g_rowY += 24;
+            }
         }
         g_rowY += 12;
         if (Button2(L"Open backups", kMainX, g_rowY, nullptr, !list.empty())) Reveal(savebackup::Dir());
@@ -3874,6 +3916,11 @@ int LauncherShot(const std::string& which, const std::string& out, int w, int h)
         size_t eq = kv.find('=');
         if (eq != std::string::npos) Settings_Set(kv.substr(0, eq).c_str(), kv.substr(eq + 1).c_str());
         Sleep(1500);
+    }
+    // NICECRASH_UISHOT_RESTORE=<backup name>: Game files as after Restore was pressed once on that backup.
+    if (const char* e = getenv("NICECRASH_UISHOT_RESTORE")) {
+        g_restoreAsked = e;
+        g_restoreAskedUntil = GetTickCount64() / 1000.0 + 600;
     }
     // NICECRASH_UISHOT_START64=<message>: Home as after PLAY failed to start the 64-bit game with that message.
     if (const char* e = getenv("NICECRASH_UISHOT_START64")) A.start64Error = ui::W(e);
