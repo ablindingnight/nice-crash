@@ -1,0 +1,56 @@
+@@@ filecd.cpp | PORT-ONLY (64-bit): a FileCD is built in a file node's data, which sits at offset 1 of the Wii's 0x91-byte node; on a 64-bit PC FileCD needs 8-byte alignment, and clang relies on it (its node lookup in operator delete compared only the two nodes whose data happens to be 8-aligned, so closing a file in node 0 panicked "can't find node"). With PORT_FILE_SLOTS (64-bit) each node is 8-aligned with 7 pad bytes in front, so its data is too; the size is the decomp's (sizeof(FileCD) once X64_12 lands). The 32-bit build keeps the Wii layout
+<<<
+struct FileNode {
+    u8 used;        // offset 0x0
+===
+#include "port_fileslot.h"  // PORT_FILE_SLOTS
+#ifdef PORT_FILE_SLOTS
+#define PORT_FILECD_ALIGN alignas(8)
+struct alignas(8) FileNode {
+    u8 port_align[7];  // PORT: puts data on 8 bytes
+#else
+#define PORT_FILECD_ALIGN
+struct FileNode {
+#endif
+    u8 used;        // offset 0x0
+>>>
+
+@@@ filecd.cpp | PORT-ONLY (64-bit): FileDisk is built in this storage, so it takes FileDisk's alignment there too (the FileNode hunk above)
+<<<
+u8 gFileDiskStorage[
+===
+PORT_FILECD_ALIGN u8 gFileDiskStorage[
+>>>
+
+@@@ mem.cpp | PORT-ONLY (64-bit): a heap block's header is 0x40 bytes and the heap steps by that number (and finds the header with (StackBlock*)p - 1), so its back link stays 4 bytes on a 64-bit PC: a game address (GameRef, shim/include/port_fileslot.h; the heaps are game memory). An 8-byte pointer moved data to 0x48, and every block's data was 8 bytes off ('spu: a_press.sfx is misaligned')
+<<<
+    StackBlock* prev;    // offset 0x34
+===
+#ifndef PORT_FILE_SLOTS
+    StackBlock* prev;    // offset 0x34
+#else
+    GameRef<StackBlock> prev;  // offset 0x34 (PORT: 4 bytes on a 64-bit PC)
+#endif
+>>>
+
+@@@ mem.cpp | (same): the slot type
+<<<
+struct StackBlock {
+    u32 cookie;          // offset 0x0
+===
+#include "port_fileslot.h"  // PORT_FILE_SLOTS, GameRef
+struct StackBlock {
+    u32 cookie;          // offset 0x0
+>>>
+
+@@@ mem.cpp | (same): the size the heap steps by, checked on every PC build
+<<<
+    u8 data[];    // offset 0x40
+};
+===
+    u8 data[];    // offset 0x40
+};
+#ifndef __MWERKS__
+static_assert(sizeof(StackBlock) == 0x40, "StackHeap steps by 64 bytes per block header");
+#endif
+>>>

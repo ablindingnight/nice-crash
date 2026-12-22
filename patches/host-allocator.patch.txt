@@ -7,7 +7,7 @@ extern "C" void* malloc(size_t size);
 extern "C" void free(void* p);
 // Game heaps live in the mapped MEM1/MEM2 (runtime/wiimem.cpp); anything else came from malloc.
 static inline int PortIsGamePtr(void* p) {
-    unsigned int a = (unsigned int)p;
+    __UINTPTR_TYPE__ a = (__UINTPTR_TYPE__)p;  // pointer-sized: a 64-bit host pointer must not wrap into game memory
     return (a >= 0x80000000u && a < 0x81800000u) || (a >= 0x90000000u && a < 0x94000000u);
 }
 void* operator new(size_t size) {

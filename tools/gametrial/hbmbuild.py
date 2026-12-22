@@ -91,6 +91,32 @@ def rewrite_headers(root):
             open(path, 'w', encoding='utf-8', errors='surrogateescape', newline='').write(t2)
 
 
+# The helpers that turn a pointer into a number and back (offsets inside files, list nodes, alignment): through
+# uintptr_t, the same code on the 32-bit build and the whole pointer on a 64-bit one.
+PTR_HELPERS = (
+    ('inline u32 GetIntPtr(const void* pPtr)', 'inline uintptr_t GetIntPtr(const void* pPtr)'),
+    ('return reinterpret_cast<u32>(pPtr);', 'return reinterpret_cast<uintptr_t>(pPtr);'),
+    ('u32 value = reinterpret_cast<u32>(pPtr);', 'uintptr_t value = reinterpret_cast<uintptr_t>(pPtr);'),
+    ('u32 rounded = (alignment + value - 1) & ~(alignment - 1);',
+     'uintptr_t rounded = (alignment + value - 1) & ~(uintptr_t)(alignment - 1);'),
+    ('u32 rounded = value & ~(alignment - 1);', 'uintptr_t rounded = value & ~(uintptr_t)(alignment - 1);'),
+    ('reinterpret_cast<unsigned>(baseAddress)', 'reinterpret_cast<uintptr_t>(baseAddress)'),
+    ('reinterpret_cast<u32>(ptr_) + offset_', 'reinterpret_cast<uintptr_t>(ptr_) + offset_'),
+    ('reinterpret_cast<u32>(object_) + (list_)->offset', 'reinterpret_cast<uintptr_t>(object_) + (list_)->offset'),
+)
+
+
+def rewrite_ptr_helpers(root):
+    for ext in ('*.h', '*.cpp'):
+        for path in glob.glob(os.path.join(root, '**', ext), recursive=True):
+            t = open(path, encoding='utf-8', errors='surrogateescape', newline='').read()
+            t2 = t
+            for old, new in PTR_HELPERS:
+                t2 = t2.replace(old, new)
+            if t2 != t:
+                open(path, 'w', encoding='utf-8', errors='surrogateescape', newline='').write(t2)
+
+
 def prep():
     d = decomp.root()
     if os.path.isdir(OUT):
@@ -111,6 +137,8 @@ def prep():
     os.rename(os.path.join(OUT, 'tp', 'src'), os.path.join(OUT, 'tp', 'src0'))
     os.rename(os.path.join(OUT, 'tp', 'src0', 'homebuttonLib'), os.path.join(OUT, 'tp', 'src'))
     apply_patches()
+    rewrite_ptr_helpers(os.path.join(OUT, 'tp', 'src'))
+    rewrite_ptr_helpers(os.path.join(OUT, 'msc'))
     # The write-gather pipe (0xCC008000) -> the port FIFO (shim/hbm_include/hbm_wgpipe.h), in both header sets.
     vert = os.path.join(OUT, 'tp', 'include', 'revolution', 'gx', 'GXVert.h')
     t = open(vert, encoding='utf-8').read()

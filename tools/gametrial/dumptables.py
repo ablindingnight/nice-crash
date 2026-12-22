@@ -109,7 +109,7 @@ def rewrite(text, where=''):
         elif not dims[0].strip() or ('::' in nm.group('name') and len(dims) == 1):
             dims[0] = str(n)  # a class static's bound (Util::MICROTONE_MAX) isn't visible outside the class
         dimtxt = ''.join('[%s]' % d.strip() for d in dims)
-        macro = '#define %s (*(%s (*)%s)0x%08X)' % (leaf, ctype, dimtxt, addr)
+        macro = view_macro(leaf, ctype, dimtxt, addr)
         check = 'typedef char port_dd_size_%s[sizeof(%s) == 0x%X ? 1 : -1];' % (re.sub(r'\W', '_', label), leaf, size)
         note = '/* port: DUMP_DATA %s read from main.dol at run time (tools/gametrial/dumptables.py) */' % label
         # Used before its definition (a class static's methods come first): the macro goes after the includes.
@@ -143,6 +143,19 @@ def rewrite(text, where=''):
     return out, [(l, a, s, t) for l, a, s, t, _ in tables]
 
 
+def view_macro(name, ctype, dimtxt, addr, note=''):
+    """The #define for a table's view at its Wii address. A table of pointers holds 4-byte Wii addresses: on a 64-bit
+    PC its view is one of 4-byte game addresses instead (unsigned int, the GameAddr of shim/include/port_gameaddr.h),
+    which the uses cast to the pointer as before (`(u8*)gBinkHuffLookups[t]`; game memory sits at the Wii
+    addresses). The 32-bit build keeps the pointer view, so its objects do not change."""
+    plain = '#define %s (*(%s (*)%s)0x%08X)%s' % (name, ctype, dimtxt, addr, note)
+    if not ctype.rstrip().endswith('*'):
+        return plain
+    wide = '#define %s (*(%sunsigned int (*)%s)0x%08X)%s' % (
+        name, 'const ' if ctype.lstrip().startswith('const') else '', dimtxt, addr, note)
+    return '#if defined(_WIN64) || defined(__LP64__)\n%s\n#else\n%s\n#endif' % (wide, plain)
+
+
 GEN_SIZES = {'s8': 1, 'u8': 1, 'char': 1, 's16': 2, 'u16': 2, 's32': 4, 'u32': 4, 'f32': 4, 'f64': 8,
              'HuffTable': 4}  # sdk_mp3's HuffTable is one pointer (u16** nodes)
 GEN_DEF = re.compile(r'(?ms)^(?:/\* MP3_TABLE 0x(?P<address>[0-9A-F]{8}) \*/\n)?(?P<q>(?:MP3_STATIC\s+)?(?:const\s+)?)(?P<t>\w+)\s*(?P<p>\*?)\s*(?P<p2>(?:const\s*)?\**)\s*'
@@ -170,8 +183,8 @@ def rewrite_generated(text, where=''):
         addr, size = int(address, 16), n * e
         ctype = (('const ' if 'const' in m.group('q') else '') + t + ('*' if ptr else '')).strip()
         tables.append((m.group('name'), addr, size, [(addr, size, e)] if e > 1 else []))
-        return ('#define %s (*(%s (*)%s)0x%08X)  /* port: read from main.dol at run time (dumptables.py) */' %
-                (m.group('name'), ctype, ''.join('[%d]' % d for d in dims), addr))
+        return view_macro(m.group('name'), ctype, ''.join('[%d]' % d for d in dims), addr,
+                          '  /* port: read from main.dol at run time (dumptables.py) */')
     out = GEN_DEF.sub(one, text)
     left = [l for l in out.splitlines() if re.match(r'\s*-?(0x)?[0-9]', l)]
     if left:

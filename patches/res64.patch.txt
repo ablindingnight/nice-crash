@@ -1,0 +1,33 @@
+@@@ include/game/asyncresset.h | PORT-ONLY (64-bit): the 8-byte header in front of every resource body is part of the loaded set file, so its entry slot stays 4 bytes on a 64-bit PC: a game address, as GameRef (shim/include/port_fileslot.h: a GameAddr that converts to and from the pointer, so res.cpp's own lines need no change; equal to the pointer while game memory sits at the Wii addresses). handoff/PORT_64BIT_FAMILY_A_PROPOSAL.md
+<<<
+#include "game/common.h"
+
+struct ResEntry;
+
+// Loaded resource payload header ('MGI!') stored inside a mounted ResourceSet.
+struct ResData {
+    ResEntry* entry;  // offset 0x0
+===
+#include "game/common.h"
+#include "port_fileslot.h"  // GameRef: a game address with pointer conversions
+
+struct ResEntry;
+
+// Loaded resource payload header ('MGI!') stored inside a mounted ResourceSet.
+struct ResData {
+    GameRef<ResEntry> entry;  // offset 0x0 (PORT: a game address, 4 bytes on every PC build)
+>>>
+@@@ include/game/asyncresset.h | PORT-ONLY (64-bit): a table-of-contents record is read from the disc with the stride sizeof(ResEntry), so its two run-time pointer slots stay 4 bytes on a 64-bit PC (game addresses); the sizes are checked on every PC build
+<<<
+    ResData* data;    // offset 0x3C
+    void* mem;        // offset 0x40
+};
+===
+    GameRef<ResData> data;  // offset 0x3C (PORT: a game address, 4 bytes on every PC build)
+    GameRef<void> mem;      // offset 0x40: the extraction buffer (PORT: the same)
+};
+#ifdef __cplusplus
+static_assert(sizeof(ResData) == 12 && __builtin_offsetof(ResData, body) == 8, "ResData keeps the set file's layout");
+static_assert(sizeof(ResEntry) == 0x44 && __builtin_offsetof(ResEntry, data) == 0x3C, "ResEntry keeps the .toc layout");
+#endif
+>>>

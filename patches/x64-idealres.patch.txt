@@ -1,0 +1,66 @@
+@@@ include/game/centerline.h | PORT-ONLY (64-bit): the ideal-line resource (ILIN) is relocated in place: its point, start, extension and line-info words and each point's next are 4-byte game-address slots
+<<<
+#include "game/common.h"
+#include "game/v2.h"
+===
+#include "game/common.h"
+#include "game/v2.h"
+#include "port_fileslot.h"  // PORT_FILE_SLOTS, GameRef
+>>>
+
+@@@ include/game/centerline.h | (same)
+<<<
+    IdealPoint* next;  // offset 0x14
+===
+#ifndef PORT_FILE_SLOTS
+    IdealPoint* next;  // offset 0x14
+#else
+    GameRef<IdealPoint> next;  // offset 0x14 (PORT: a 4-byte slot)
+#endif
+>>>
+
+@@@ include/game/centerline.h | (same)
+<<<
+    IdealPoint* points;  // offset 0x1C
+    IdealPoint* start;   // offset 0x20
+    ResExt* ext;         // offset 0x24
+    LineInfo* blips;     // offset 0x28: the line's tuning (lineinfo.cpp)
+===
+#ifndef PORT_FILE_SLOTS
+    IdealPoint* points;  // offset 0x1C
+    IdealPoint* start;   // offset 0x20
+    ResExt* ext;         // offset 0x24
+    LineInfo* blips;     // offset 0x28: the line's tuning (lineinfo.cpp)
+#else
+    GameRef<IdealPoint> points;  // offset 0x1C (PORT: 4-byte slots)
+    GameRef<IdealPoint> start;   // offset 0x20
+    GameRef<ResExt> ext;         // offset 0x24
+    GameRef<LineInfo> blips;     // offset 0x28: the line's tuning (lineinfo.cpp)
+#endif
+>>>
+
+@@@ include/game/resext.h | PORT-ONLY (64-bit): extension blocks are in the ideal-line file; next is a 4-byte game-address slot
+<<<
+#include "game/common.h"
+===
+#include "game/common.h"
+#include "port_fileslot.h"  // PORT_FILE_SLOTS, GameRef
+>>>
+
+@@@ include/game/resext.h | (same)
+<<<
+    ResExt* next;  // offset 0x4
+===
+#ifndef PORT_FILE_SLOTS
+    ResExt* next;  // offset 0x4
+#else
+    GameRef<ResExt> next;  // offset 0x4 (PORT: a 4-byte slot)
+#endif
+>>>
+
+@@@ idealres.cpp | PORT-ONLY (64-bit): the relocations add the resource's game address to 4-byte slots
+<<<
+        *r += (u32)res;
+===
+        *r += ToGameAddr(res);  // PORT: a game address
+>>>

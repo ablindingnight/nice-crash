@@ -161,7 +161,7 @@ bool FindVendorPath(wchar_t* out, size_t cap) {
         sdIfDetail(list, &d, nullptr, 0, &need, nullptr);
         if (need) {
             DevIfDetailW* det = (DevIfDetailW*)calloc(1, need);
-            det->cbSize = sizeof(DWORD) + sizeof(WCHAR);
+            det->cbSize = sizeof(void*) == 8 ? 8 : sizeof(DWORD) + sizeof(WCHAR);  // 6 on x86, 8 on x64 (setupapi.h)
             if (sdIfDetail(list, &d, det, need, nullptr, nullptr) && wcslen(det->DevicePath) < cap) {
                 wcscpy(out, det->DevicePath);
                 found = true;

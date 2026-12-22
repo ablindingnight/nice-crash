@@ -1030,7 +1030,7 @@ void* AXAcquireVoice(u32 prio, AXVoiceCallback cb, u32 context) {
             CutOff(g_mix[i]);
             memset(&g_mix[i], 0, sizeof g_mix[i]);
             *(u32*)(g_vpb[i] + 0x0C) = prio;     // priority
-            *(void**)(g_vpb[i] + 0x10) = (void*)cb;
+            *(u32*)(g_vpb[i] + 0x10) = (u32)(uintptr_t)cb;
             *(u32*)(g_vpb[i] + 0x14) = context;  // userContext
             *(u32*)(g_vpb[i] + 0x18) = i;        // index
             SetAddr32(g_vpb[i], PB_SRC, 0x10000);  // ratio 1.0

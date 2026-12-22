@@ -1,5 +1,5 @@
 // Crash reporter: an unhandled exception prints the exception, the faulting address and a symbolised x86 stack
-// (dbghelp.dll from Windows reads the PDB lld-link writes next to the exe). Installed before the game's static
+// (x86 or x86_64; dbghelp.dll from Windows reads the PDB lld-link writes next to the exe). Installed before the game's static
 // constructors run.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -10,6 +10,23 @@
 #include <cstring>
 #include "portconfig.h"
 #include "project.h"
+
+// The instruction, stack and frame pointer of a CONTEXT, and the machine StackWalk64 walks: x86 and x86_64.
+#if defined(_M_X64) || defined(__x86_64__)
+#define CRASH_CPU 1
+#define CTX_IP(c) ((c).Rip)
+#define CTX_SP(c) ((c).Rsp)
+#define CTX_FP(c) ((c).Rbp)
+#define CTX_MACHINE IMAGE_FILE_MACHINE_AMD64
+#define CTX_IPNAME "rip"
+#elif defined(_M_IX86) || defined(__i386__)
+#define CRASH_CPU 1
+#define CTX_IP(c) ((c).Eip)
+#define CTX_SP(c) ((c).Esp)
+#define CTX_FP(c) ((c).Ebp)
+#define CTX_MACHINE IMAGE_FILE_MACHINE_I386
+#define CTX_IPNAME "eip"
+#endif
 
 static void PrintFrame(HANDLE proc, DWORD64 pc, int i) {
     char buf[sizeof(SYMBOL_INFO) + 256];
@@ -70,20 +87,30 @@ static LONG WINAPI OnCrash(EXCEPTION_POINTERS* ep) {
         fprintf(stderr, " (%s address %p)", er->ExceptionInformation[0] ? "writing" : "reading",
                 (void*)er->ExceptionInformation[1]);
     fprintf(stderr, "\n");
-#ifdef _M_IX86
+#ifdef CRASH_CPU
     {
         const CONTEXT* c = ep->ContextRecord;
+#if defined(_M_X64) || defined(__x86_64__)
+        fprintf(stderr, "  rax %016llx rbx %016llx rcx %016llx rdx %016llx\n  rsi %016llx rdi %016llx rbp %016llx rsp %016llx\n"
+                        "  r8  %016llx r9  %016llx r10 %016llx r11 %016llx\n  r12 %016llx r13 %016llx r14 %016llx r15 %016llx\n",
+                c->Rax, c->Rbx, c->Rcx, c->Rdx, c->Rsi, c->Rdi, c->Rbp, c->Rsp, c->R8, c->R9, c->R10, c->R11, c->R12,
+                c->R13, c->R14, c->R15);
+        const uintptr_t regs[] = {c->Rax, c->Rbx, c->Rcx, c->Rdx, c->Rsi, c->Rdi, c->R8, c->R9, c->R10, c->R11,
+                                  c->R12, c->R13, c->R14, c->R15};
+        const char* rn[] = {"rax", "rbx", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"};
+#else
         fprintf(stderr, "  eax %08lx ebx %08lx ecx %08lx edx %08lx esi %08lx edi %08lx ebp %08lx esp %08lx\n", c->Eax,
                 c->Ebx, c->Ecx, c->Edx, c->Esi, c->Edi, c->Ebp, c->Esp);
-        // Registers pointing into the mapped Wii memory: show the first words (vptrs, fields) of what they point at.
-        const DWORD regs[] = {c->Eax, c->Ebx, c->Ecx, c->Edx, c->Esi, c->Edi};
+        const uintptr_t regs[] = {c->Eax, c->Ebx, c->Ecx, c->Edx, c->Esi, c->Edi};
         const char* rn[] = {"eax", "ebx", "ecx", "edx", "esi", "edi"};
-        for (int r = 0; r < 6; r++) {
+#endif
+        // Registers pointing into the mapped Wii memory: show the first words (vptrs, fields) of what they point at.
+        for (int r = 0; r < (int)(sizeof regs / sizeof regs[0]); r++) {
             // MEM1 (24 MB at 0x80000000) and MEM2 (64 MB at 0x90000000) are mapped, the gap between is not.
-            const DWORD a = regs[r];
+            const uintptr_t a = regs[r];
             if (!((a >= 0x80000000u && a <= 0x81800000u - 32) || (a >= 0x90000000u && a <= 0x94000000u - 32))) continue;
-            const unsigned* w = (const unsigned*)(uintptr_t)regs[r];
-            fprintf(stderr, "  [%s] %08lx:", rn[r], regs[r]);
+            const unsigned* w = (const unsigned*)regs[r];
+            fprintf(stderr, "  [%s] %08llx:", rn[r], (unsigned long long)regs[r]);
             for (int i = 0; i < 8; i++) fprintf(stderr, " %08x", w[i]);
             char sb[sizeof(SYMBOL_INFO) + 256];
             SYMBOL_INFO* si = (SYMBOL_INFO*)sb;
@@ -94,10 +121,10 @@ static LONG WINAPI OnCrash(EXCEPTION_POINTERS* ep) {
                 fprintf(stderr, "  (vptr -> %s+0x%llx)", si->Name, (unsigned long long)disp);
             fprintf(stderr, "\n");
         }
-        const unsigned char* ip = (const unsigned char*)c->Eip;
+        const unsigned char* ip = (const unsigned char*)CTX_IP(*c);
         MEMORY_BASIC_INFORMATION mbi;
         if (VirtualQuery(ip, &mbi, sizeof mbi) && mbi.State == MEM_COMMIT) {
-            fprintf(stderr, "  code at eip:");
+            fprintf(stderr, "  code at " CTX_IPNAME ":");
             for (int i = 0; i < 12; i++) fprintf(stderr, " %02x", ip[i]);
             fprintf(stderr, "\n");
         }
@@ -107,10 +134,10 @@ static LONG WINAPI OnCrash(EXCEPTION_POINTERS* ep) {
         HMODULE mod = GetModuleHandleA(nullptr);
         IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)((char*)mod + ((IMAGE_DOS_HEADER*)mod)->e_lfanew);
         uintptr_t lo = (uintptr_t)mod, hi = lo + nt->OptionalHeader.SizeOfImage;
-        uintptr_t eip = ep->ContextRecord->Eip;
+        uintptr_t eip = CTX_IP(*ep->ContextRecord);
         if (eip < lo || eip >= hi) {
-            fprintf(stderr, "  EIP is outside the exe; EBP chain:\n");
-            uintptr_t* bp = (uintptr_t*)ep->ContextRecord->Ebp;
+            fprintf(stderr, "  the instruction pointer is outside the exe; frame-pointer chain:\n");
+            uintptr_t* bp = (uintptr_t*)CTX_FP(*ep->ContextRecord);
             for (int i = 0; i < 16 && bp; i++) {
                 MEMORY_BASIC_INFORMATION mbi;
                 if (!VirtualQuery(bp, &mbi, sizeof mbi) || mbi.State != MEM_COMMIT) break;
@@ -118,7 +145,7 @@ static LONG WINAPI OnCrash(EXCEPTION_POINTERS* ep) {
                 bp = (uintptr_t*)bp[0];
             }
             fprintf(stderr, "  return addresses found on the stack:\n");
-            uintptr_t* sp = (uintptr_t*)ep->ContextRecord->Esp;
+            uintptr_t* sp = (uintptr_t*)CTX_SP(*ep->ContextRecord);
             int found = 0;
             for (int i = 0; i < 512 && found < 12; i++) {
                 MEMORY_BASIC_INFORMATION mbi;
@@ -131,14 +158,14 @@ static LONG WINAPI OnCrash(EXCEPTION_POINTERS* ep) {
     }
     CONTEXT ctx = *ep->ContextRecord;
     STACKFRAME64 sf{};
-    sf.AddrPC.Offset = ctx.Eip;
+    sf.AddrPC.Offset = CTX_IP(ctx);
     sf.AddrPC.Mode = AddrModeFlat;
-    sf.AddrFrame.Offset = ctx.Ebp;
+    sf.AddrFrame.Offset = CTX_FP(ctx);
     sf.AddrFrame.Mode = AddrModeFlat;
-    sf.AddrStack.Offset = ctx.Esp;
+    sf.AddrStack.Offset = CTX_SP(ctx);
     sf.AddrStack.Mode = AddrModeFlat;
     for (int i = 0; i < 32; i++) {
-        if (!StackWalk64(IMAGE_FILE_MACHINE_I386, proc, GetCurrentThread(), &sf, &ctx, nullptr,
+        if (!StackWalk64(CTX_MACHINE, proc, GetCurrentThread(), &sf, &ctx, nullptr,
                          SymFunctionTableAccess64, SymGetModuleBase64, nullptr) || !sf.AddrPC.Offset)
             break;
         PrintFrame(proc, sf.AddrPC.Offset, i);
@@ -195,16 +222,16 @@ static DWORD WINAPI Watchdog(void* p) {
     ctx.ContextFlags = CONTEXT_FULL;
     GetThreadContext(g_mainThread, &ctx);
     fprintf(stderr, "\n[stackdump] main thread after %u s:\n", (unsigned)(uintptr_t)p);
-#ifdef _M_IX86
+#ifdef CRASH_CPU
     STACKFRAME64 sf{};
-    sf.AddrPC.Offset = ctx.Eip;
+    sf.AddrPC.Offset = CTX_IP(ctx);
     sf.AddrPC.Mode = AddrModeFlat;
-    sf.AddrFrame.Offset = ctx.Ebp;
+    sf.AddrFrame.Offset = CTX_FP(ctx);
     sf.AddrFrame.Mode = AddrModeFlat;
-    sf.AddrStack.Offset = ctx.Esp;
+    sf.AddrStack.Offset = CTX_SP(ctx);
     sf.AddrStack.Mode = AddrModeFlat;
     for (int i = 0; i < 24; i++) {
-        if (!StackWalk64(IMAGE_FILE_MACHINE_I386, proc, g_mainThread, &sf, &ctx, nullptr, SymFunctionTableAccess64,
+        if (!StackWalk64(CTX_MACHINE, proc, g_mainThread, &sf, &ctx, nullptr, SymFunctionTableAccess64,
                          SymGetModuleBase64, nullptr) || !sf.AddrPC.Offset)
             break;
         PrintFrame(proc, sf.AddrPC.Offset, i);
@@ -238,7 +265,7 @@ static DWORD WINAPI SetWatch(void* addr) {
         CONTEXT c{};
         c.ContextFlags = CONTEXT_DEBUG_REGISTERS;
         GetThreadContext(t, &c);
-        c.Dr0 = (DWORD)(uintptr_t)addr;
+        c.Dr0 = (DWORD_PTR)addr;
         c.Dr7 = (c.Dr7 & ~0xF0003u) | 1u | (1u << 16) | (3u << 18);  // L0, write, 4 bytes
         SetThreadContext(t, &c);
         ResumeThread(t);
@@ -310,23 +337,37 @@ extern "C" void port_stack_here(const char* why) {
 static thread_local bool t_fpStep;  // masked for one instruction; unmask again on the single-step
 static LONG WINAPI OnFpTrap(EXCEPTION_POINTERS* ep) {
     DWORD code = ep->ExceptionRecord->ExceptionCode;
-#ifdef _M_IX86
+    // MXCSR (SSE) and the x87 control and status words of the faulting thread: x86 keeps them in ExtendedRegisters
+    // and FloatSave, x86_64 in MxCsr and FltSave.
+#if defined(_M_X64) || defined(__x86_64__)
+#define FP_MXCSR(c) ((c)->MxCsr)
+#define FP_X87(c) ((c)->FltSave)
+#define FP_XMM(c, i) (((const float*)&(c)->Xmm0)[(i) * 4])
+#elif defined(_M_IX86) || defined(__i386__)
+#define FP_MXCSR(c) (*(DWORD*)((c)->ExtendedRegisters + 24))
+#define FP_X87(c) ((c)->FloatSave)
+#define FP_XMM(c, i) (((const float*)((c)->ExtendedRegisters + 160))[(i) * 4])
+#endif
+#ifdef CRASH_CPU
     if (code == EXCEPTION_SINGLE_STEP && t_fpStep) {
         t_fpStep = false;
-        *(DWORD*)(ep->ContextRecord->ExtendedRegisters + 24) &= ~0xBFu;
-        ep->ContextRecord->FloatSave.ControlWord &= ~1u;
-        ep->ContextRecord->FloatSave.StatusWord &= ~0x80FFu;
+        FP_MXCSR(ep->ContextRecord) &= ~0xBFu;
+#if defined(_M_X64) || defined(__x86_64__)
+        ep->ContextRecord->FltSave.MxCsr &= ~0xBFu;
+#endif
+        FP_X87(ep->ContextRecord).ControlWord &= ~1u;
+        FP_X87(ep->ContextRecord).StatusWord &= ~0x80FFu;
         return EXCEPTION_CONTINUE_EXECUTION;
     }
 #endif
     if (code != STATUS_FLOAT_MULTIPLE_TRAPS && code != STATUS_FLOAT_INVALID_OPERATION &&
         code != STATUS_FLOAT_STACK_CHECK && code != STATUS_FLOAT_MULTIPLE_FAULTS)
         return EXCEPTION_CONTINUE_SEARCH;
-#ifdef _M_IX86
+#ifdef CRASH_CPU
     CONTEXT* c = ep->ContextRecord;
     static uintptr_t seen[256];
     static int nseen;
-    uintptr_t eip = c->Eip;
+    uintptr_t eip = CTX_IP(*c);
     bool fresh = true;
     for (int i = 0; i < nseen; i++) fresh &= seen[i] != eip;
     if (fresh && nseen < 256) {
@@ -351,24 +392,23 @@ static LONG WINAPI OnFpTrap(EXCEPTION_POINTERS* ep) {
         extern unsigned sdk_vi_retrace_count();
         fprintf(stderr, "[fptrap] 0x%08lx at retrace %u:\n", code, sdk_vi_retrace_count());
         {
-            const float* x = (const float*)(c->ExtendedRegisters + 160);  // xmm0..7, low lanes
-            fprintf(stderr, "  xmm:");
-            for (int i = 0; i < 8; i++) fprintf(stderr, " %d=%g", i, x[i * 4]);
-            const unsigned char* ip = (const unsigned char*)c->Eip;
+            fprintf(stderr, "  xmm:");  // xmm0..7, low lanes
+            for (int i = 0; i < 8; i++) fprintf(stderr, " %d=%g", i, FP_XMM(c, i));
+            const unsigned char* ip = (const unsigned char*)CTX_IP(*c);
             fprintf(stderr, "\n  code:");
             for (int i = 0; i < 8; i++) fprintf(stderr, " %02x", ip[i]);
             fprintf(stderr, "\n");
         }
         CONTEXT ctx = *c;
         STACKFRAME64 sf{};
-        sf.AddrPC.Offset = ctx.Eip;
+        sf.AddrPC.Offset = CTX_IP(ctx);
         sf.AddrPC.Mode = AddrModeFlat;
-        sf.AddrFrame.Offset = ctx.Ebp;
+        sf.AddrFrame.Offset = CTX_FP(ctx);
         sf.AddrFrame.Mode = AddrModeFlat;
-        sf.AddrStack.Offset = ctx.Esp;
+        sf.AddrStack.Offset = CTX_SP(ctx);
         sf.AddrStack.Mode = AddrModeFlat;
         for (int i = 0; i < 6; i++) {
-            if (!StackWalk64(IMAGE_FILE_MACHINE_I386, proc, GetCurrentThread(), &sf, &ctx, nullptr,
+            if (!StackWalk64(CTX_MACHINE, proc, GetCurrentThread(), &sf, &ctx, nullptr,
                              SymFunctionTableAccess64, SymGetModuleBase64, nullptr) || !sf.AddrPC.Offset)
                 break;
             PrintFrame(proc, sf.AddrPC.Offset, i);
@@ -377,10 +417,13 @@ static LONG WINAPI OnFpTrap(EXCEPTION_POINTERS* ep) {
     }
     // Mask invalid again for the retry: SSE MXCSR (in the extended registers, offset 24) and the x87 control word;
     // clear the x87 exception flags so the pending exception is not raised again.
-    *(DWORD*)(c->ExtendedRegisters + 24) |= 0x80;
-    *(DWORD*)(c->ExtendedRegisters + 24) &= ~0x3Fu;
-    c->FloatSave.ControlWord |= 1;
-    c->FloatSave.StatusWord &= ~0x80FFu;
+    FP_MXCSR(c) |= 0x80;
+    FP_MXCSR(c) &= ~0x3Fu;
+#if defined(_M_X64) || defined(__x86_64__)
+    c->FltSave.MxCsr = c->MxCsr;
+#endif
+    FP_X87(c).ControlWord |= 1;
+    FP_X87(c).StatusWord &= ~0x80FFu;
     c->EFlags |= 0x100;  // trap after the retried instruction, then unmask again
     t_fpStep = true;
     return EXCEPTION_CONTINUE_EXECUTION;
@@ -414,7 +457,7 @@ extern "C" void port_fptrap_rearm() {
 #include <vector>
 // NICECRASH_PROFSTALL=<ms>: only while a retrace is that late (the game stalled: no sound mixed, no picture), and by
 // call chain (up to 6 frames inside the game exe) instead of the first one.
-struct ProfSample { DWORD tid; DWORD pc; DWORD exe; DWORD chain[5]; };
+struct ProfSample { DWORD tid; uintptr_t pc; uintptr_t exe; uintptr_t chain[5]; };
 extern "C" int sdk_vi_overdue();  // sdk/vi.cpp
 static std::string ProfName(HANDLE proc, DWORD64 pc) {
     char buf[sizeof(SYMBOL_INFO) + 256];
@@ -447,7 +490,7 @@ static DWORD WINAPI Profiler(void*) {
     // (driver and Windows time lands on the port function that called it).
     BYTE* base = (BYTE*)GetModuleHandleA(nullptr);
     IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew);
-    DWORD lo = (DWORD)(uintptr_t)base, hi = lo + nt->OptionalHeader.SizeOfImage;
+    uintptr_t lo = (uintptr_t)base, hi = lo + nt->OptionalHeader.SizeOfImage;
     timeBeginPeriod(1);
     const int stall = getenv("NICECRASH_PROFSTALL") ? atoi(getenv("NICECRASH_PROFSTALL")) : 0;
     std::vector<ProfSample> samples;
@@ -479,16 +522,16 @@ static DWORD WINAPI Profiler(void*) {
             CONTEXT c{};
             c.ContextFlags = CONTEXT_FULL;
             if (GetThreadContext(t.first, &c)) {
-#ifdef _M_IX86
-                // Frame-pointer chain from EBP (no allocation or locks while the thread is suspended: it may hold
-                // the heap lock). Driver code without frame pointers is skipped up to the nearest caller using EBP.
-                ProfSample s{t.second, c.Eip, 0};
+#ifdef CRASH_CPU
+                // Frame-pointer chain (no allocation or locks while the thread is suspended: it may hold the heap
+                // lock). Driver code without frame pointers is skipped up to the nearest caller using one.
+                ProfSample s{t.second, (uintptr_t)CTX_IP(c), 0, {}};
                 int nc = 0;
-                if (c.Eip >= lo && c.Eip < hi) s.exe = c.Eip;
+                if (CTX_IP(c) >= lo && CTX_IP(c) < hi) s.exe = CTX_IP(c);
                 if (!s.exe || stall) {
-                    DWORD fp = c.Ebp;
-                    for (int k = 0; k < 64 && fp > c.Esp && fp < c.Esp + 0x400000 && !(fp & 3); k++) {
-                        DWORD ret = ((DWORD*)(uintptr_t)fp)[1], next = ((DWORD*)(uintptr_t)fp)[0];
+                    uintptr_t fp = CTX_FP(c), sp = CTX_SP(c);
+                    for (int k = 0; k < 64 && fp > sp && fp < sp + 0x400000 && !(fp & (sizeof(uintptr_t) - 1)); k++) {
+                        uintptr_t ret = ((uintptr_t*)fp)[1], next = ((uintptr_t*)fp)[0];
                         if (ret >= lo && ret < hi) {
                             if (!s.exe) s.exe = ret;
                             else if (nc < 5) s.chain[nc++] = ret;
@@ -513,8 +556,8 @@ static DWORD WINAPI Profiler(void*) {
         return n.find("Wait") != std::string::npos || n.find("DelayExecution") != std::string::npos ||
                n.find("RemoveIoCompletion") != std::string::npos;
     };
-    std::unordered_map<DWORD, std::string> nameCache;
-    auto nameOf = [&](DWORD pc) -> const std::string& {
+    std::unordered_map<uintptr_t, std::string> nameCache;
+    auto nameOf = [&](uintptr_t pc) -> const std::string& {
         auto it = nameCache.find(pc);
         if (it == nameCache.end()) it = nameCache.emplace(pc, ProfName(proc, pc)).first;
         return it->second;
@@ -534,7 +577,7 @@ static DWORD WINAPI Profiler(void*) {
             busy++;
             self_[n]++;
             std::string at = s.exe ? nameOf(s.exe) : "(no exe frame)";
-            for (DWORD c : s.chain)
+            for (uintptr_t c : s.chain)
                 if (c) at += " < " + nameOf(c);
             incl[at]++;
         }
@@ -566,7 +609,7 @@ static DWORD WINAPI Profiler(void*) {
                 const char* f = strrchr(line.FileName, 92);  // backslash
                 snprintf(key, sizeof key, "%s:%lu", f ? f + 1 : line.FileName, line.LineNumber);
             } else {
-                snprintf(key, sizeof key, "%08lx", s.pc);
+                snprintf(key, sizeof key, "%08llx", (unsigned long long)s.pc);
             }
             lines[key]++;
             n++;

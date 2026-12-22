@@ -1,6 +1,6 @@
 // Host SDK: a sampling profiler for performance work (not in normal runs). NICECRASH_PROFILE=<file>: a thread
 // suspends the game thread (the one that ran OSInit) and the render thread about every millisecond, records where
-// each was (EIP), and every 10 s rewrites <file> with the hottest addresses: for the game's own code as RVAs (match
+// each was (the instruction pointer; x86 and x86_64), and every 10 s rewrites <file> with the hottest addresses: for the game's own code as RVAs (match
 // them with the link map, build/.../NiceCrashGame.map), elsewhere by module name. Works the same under Wine.
 // With NICECRASH_FRAMETIME=2 as well, a picture that took over 60 ms gets its own samples, one line each with the call
 // chain, in <file>.slow (sdk_prof_slow): what happened in that one picture.
@@ -18,32 +18,45 @@
 
 unsigned sdk_vi_retrace_count();  // sdk/vi.cpp
 
+#if defined(_M_IX86) || defined(__i386__) || defined(_M_X64) || defined(__x86_64__)
+// The sampled thread's instruction, stack and frame pointer (x86 and x86_64 CONTEXT), and addresses as pointer-sized
+// numbers. RVAs (offsets inside the exe) stay 32-bit.
+#if defined(_M_X64) || defined(__x86_64__)
+#define PROF_IP(c) ((c).Rip)
+#define PROF_SP(c) ((c).Rsp)
+#define PROF_FP(c) ((c).Rbp)
+#else
+#define PROF_IP(c) ((c).Eip)
+#define PROF_SP(c) ((c).Esp)
+#define PROF_FP(c) ((c).Ebp)
+#endif
 namespace {
+typedef UINT_PTR Addr;
 
 struct Target {
     HANDLE h;
     const char* name;
     std::unordered_map<DWORD, unsigned> exeHits;      // RVA -> samples, inside the game's exe
-    std::unordered_map<DWORD, unsigned> other;  // 4 KB page -> samples, outside it (modules named at dump time:
+    std::unordered_map<Addr, unsigned> other;   // 4 KB page -> samples, outside it (modules named at dump time:
                                                 // naming one while the thread is stopped could need its loader lock)
     std::unordered_map<DWORD, unsigned> extCaller;  // outside the exe: the game function that called out (RVA)
-    DWORD stackLo = 0, stackHi = 0;                 // the thread's stack (from its TEB), for the walk below
+    Addr stackLo = 0, stackHi = 0;                  // the thread's stack (from its TEB), for the walk below
     unsigned total = 0;
 };
 std::vector<Target*> g_targets;
 struct Sample {
     LONGLONG at;
     int thread;
-    DWORD eip, chain[10];  // return addresses into the exe, nearest first
+    Addr eip, chain[10];   // return addresses into the exe, nearest first
 };
 Sample g_recent[8192];
 unsigned g_nRecent;
 CRITICAL_SECTION g_lock;
 std::string g_file;
 HMODULE g_exe;
-DWORD g_exeLo, g_exeHi, g_textLo, g_textHi;  // the exe, and its code section (return addresses)
+Addr g_exeLo, g_exeHi, g_textLo, g_textHi;  // the exe, and its code section (return addresses)
 
-std::string ModuleOf(DWORD eip) {
+std::string ModuleOf(Addr eip) {
     HMODULE m = nullptr;
     char name[MAX_PATH] = "?";
     if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
@@ -79,10 +92,10 @@ void Dump() {
         std::sort(v.rbegin(), v.rend());
         for (size_t i = 0; i < v.size() && i < 3000; i++) fprintf(f, "ext %08lx %u\n", (unsigned long)v[i].second, v[i].first);
         // Outside the exe by page, with the module and the nearest export below (the GL entry point being run).
-        std::vector<std::pair<unsigned, DWORD>> pg;
+        std::vector<std::pair<unsigned, Addr>> pg;
         for (auto& kv : t->other) pg.push_back({kv.second, kv.first});
         std::sort(pg.rbegin(), pg.rend());
-        for (size_t i = 0; i < pg.size() && i < 40; i++) fprintf(f, "page %08lx %u %s\n", (unsigned long)pg[i].second, pg[i].first, ModuleOf(pg[i].second).c_str());
+        for (size_t i = 0; i < pg.size() && i < 40; i++) fprintf(f, "page %08llx %u %s\n", (unsigned long long)pg[i].second, pg[i].first, ModuleOf(pg[i].second).c_str());
     }
     LeaveCriticalSection(&g_lock);
     fclose(f);
@@ -104,42 +117,42 @@ DWORD WINAPI Sampler(void*) {
             // change. Under Wine a thread in Linux code reports the PE side's context, so the time a GL call spends in
             // the driver is charged to the GL entry point and, here, to our caller. First the frame-pointer chain
             // (the exe keeps frame pointers), else the first return address into the exe found on the stack.
-            DWORD caller = 0;
+            Addr caller = 0;
             Sample& smp = g_recent[g_nRecent % 8192];
             memset(&smp, 0, sizeof smp);
             if (ok && t->stackHi) {
-                DWORD fp = c.Ebp;
+                Addr fp = PROF_FP(c);
                 int n = 0;
-                for (int k = 0; k < 40 && n < 10 && fp >= t->stackLo && fp + 8 <= t->stackHi; k++) {
-                    DWORD ret = ((const DWORD*)(UINT_PTR)fp)[1], next = ((const DWORD*)(UINT_PTR)fp)[0];
+                for (int k = 0; k < 40 && n < 10 && fp >= t->stackLo && fp + 2 * sizeof(Addr) <= t->stackHi; k++) {
+                    Addr ret = ((const Addr*)fp)[1], next = ((const Addr*)fp)[0];
                     if (ret >= g_textLo && ret < g_textHi) smp.chain[n++] = ret;
                     if (next <= fp) break;
                     fp = next;
                 }
-                if (!n && c.Esp >= t->stackLo && c.Esp < t->stackHi) {  // frames lost in the driver: what looks like one
-                    const DWORD* sp = (const DWORD*)(UINT_PTR)c.Esp;
-                    for (int k = 0; k < 2048 && n < 10 && (DWORD)(UINT_PTR)(sp + k + 1) <= t->stackHi; k++)
+                if (!n && PROF_SP(c) >= t->stackLo && PROF_SP(c) < t->stackHi) {  // frames lost in the driver: what looks like one
+                    const Addr* sp = (const Addr*)PROF_SP(c);
+                    for (int k = 0; k < 2048 && n < 10 && (Addr)(sp + k + 1) <= t->stackHi; k++)
                         if (sp[k] >= g_textLo && sp[k] < g_textHi) smp.chain[n++] = sp[k];
                 }
             }
-            bool outside = ok && !(c.Eip >= g_exeLo && c.Eip < g_exeHi);
+            bool outside = ok && !(PROF_IP(c) >= g_exeLo && PROF_IP(c) < g_exeHi);
             if (outside && t->stackHi) {
-                DWORD fp = c.Ebp;
-                for (int k = 0; k < 24 && fp >= t->stackLo && fp + 8 <= t->stackHi; k++) {
-                    DWORD ret = ((const DWORD*)(UINT_PTR)fp)[1], next = ((const DWORD*)(UINT_PTR)fp)[0];
+                Addr fp = PROF_FP(c);
+                for (int k = 0; k < 24 && fp >= t->stackLo && fp + 2 * sizeof(Addr) <= t->stackHi; k++) {
+                    Addr ret = ((const Addr*)fp)[1], next = ((const Addr*)fp)[0];
                     if (ret >= g_textLo && ret < g_textHi) { caller = ret; break; }
                     if (next <= fp) break;
                     fp = next;
                 }
-                if (!caller && c.Esp >= t->stackLo && c.Esp < t->stackHi) {
-                    const DWORD* sp = (const DWORD*)(UINT_PTR)c.Esp;
-                    for (int k = 0; k < 1024 && (DWORD)(UINT_PTR)(sp + k + 1) <= t->stackHi; k++)
+                if (!caller && PROF_SP(c) >= t->stackLo && PROF_SP(c) < t->stackHi) {
+                    const Addr* sp = (const Addr*)PROF_SP(c);
+                    for (int k = 0; k < 1024 && (Addr)(sp + k + 1) <= t->stackHi; k++)
                         if (sp[k] >= g_textLo && sp[k] < g_textHi) { caller = sp[k]; break; }
                 }
             }
             ResumeThread(t->h);
             if (ok) {
-                DWORD eip = c.Eip;
+                Addr eip = PROF_IP(c);
                 LARGE_INTEGER now;
                 QueryPerformanceCounter(&now);
                 smp.at = now.QuadPart;
@@ -148,10 +161,10 @@ DWORD WINAPI Sampler(void*) {
                 while (g_targets[smp.thread] != t) smp.thread++;
                 g_nRecent++;
                 t->total++;
-                if (!outside) t->exeHits[eip - g_exeLo]++;
+                if (!outside) t->exeHits[(DWORD)(eip - g_exeLo)]++;
                 else {
-                    t->other[eip & ~0xFFFu]++;
-                    if (caller) t->extCaller[caller - g_exeLo]++;
+                    t->other[eip & ~(Addr)0xFFF]++;
+                    if (caller) t->extCaller[(DWORD)(caller - g_exeLo)]++;
                 }
             }
         }
@@ -191,10 +204,10 @@ void sdk_prof_slow(double ms, unsigned retrace) {
             const double ago = (double)(now.QuadPart - s.at) * 1000.0 / (double)f.QuadPart;
             if (ago > ms) continue;
             const bool in = s.eip >= g_exeLo && s.eip < g_exeHi;
-            fprintf(o, "%.1f %s %s %lx", ms - ago, g_targets[s.thread]->name, in ? "exe" : ModuleOf(s.eip).c_str(),
-                    (unsigned long)(in ? s.eip - g_exeLo : s.eip));
-            for (DWORD r : s.chain)
-                if (r) fprintf(o, " %lx", (unsigned long)(r - g_exeLo));
+            fprintf(o, "%.1f %s %s %llx", ms - ago, g_targets[s.thread]->name, in ? "exe" : ModuleOf(s.eip).c_str(),
+                    (unsigned long long)(in ? s.eip - g_exeLo : s.eip));
+            for (Addr r : s.chain)
+                if (r) fprintf(o, " %llx", (unsigned long long)(r - g_exeLo));
             fputc('\n', o);
         }
         fclose(o);
@@ -214,7 +227,7 @@ void sdk_prof_thread(const char* name) {
         g_exe = GetModuleHandleA(nullptr);
         MODULEINFO mi{};
         GetModuleInformation(GetCurrentProcess(), g_exe, &mi, sizeof mi);
-        g_exeLo = (DWORD)(UINT_PTR)mi.lpBaseOfDll;
+        g_exeLo = (Addr)mi.lpBaseOfDll;
         g_exeHi = g_exeLo + mi.SizeOfImage;
         g_textLo = g_exeLo, g_textHi = g_exeHi;
         auto* nt = (IMAGE_NT_HEADERS*)((BYTE*)g_exe + ((IMAGE_DOS_HEADER*)g_exe)->e_lfanew);
@@ -228,19 +241,30 @@ void sdk_prof_thread(const char* name) {
             SetThreadPriority(h, THREAD_PRIORITY_TIME_CRITICAL);
             CloseHandle(h);
         }
-        fprintf(stderr, "[prof] sampling into %s (exe at %08lx)\n", file, (unsigned long)g_exeLo);
+        fprintf(stderr, "[prof] sampling into %s (exe at %08llx)\n", file, (unsigned long long)g_exeLo);
     }
     Target* t = new Target();
     DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &t->h,
                     THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, 0);
     t->name = name;
     NT_TIB* tib = (NT_TIB*)NtCurrentTeb();
-    t->stackLo = (DWORD)(UINT_PTR)tib->StackLimit;
-    t->stackHi = (DWORD)(UINT_PTR)tib->StackBase;
+    t->stackLo = (Addr)tib->StackLimit;
+    t->stackHi = (Addr)tib->StackBase;
     EnterCriticalSection(&g_lock);
     g_targets.push_back(t);
     LeaveCriticalSection(&g_lock);
 }
+#else
+// Another CPU (ARM64 later): no sampler; NICECRASH_PROFILE says so once and is otherwise ignored.
+void sdk_prof_slow(double, unsigned) {}
+void sdk_prof_thread(const char*) {
+    static bool told;
+    if (!told && getenv("NICECRASH_PROFILE")) {
+        told = true;
+        fprintf(stderr, "[prof] NICECRASH_PROFILE: no sampling profiler for this CPU\n");
+    }
+}
+#endif
 
 // NICECRASH_THREADLOG=1: how much of a core each of the game's own threads uses. A thread adds itself with
 // sdk_thread_meter(name); sdk_thread_meter_log() prints each one's share since the last call, and what the rest of the

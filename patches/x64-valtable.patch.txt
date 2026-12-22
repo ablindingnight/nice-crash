@@ -1,0 +1,280 @@
+@@@ valtable.cpp | PORT-ONLY (64-bit, plan B3a): a 'VALT' file is built in place as a ValueFile over its header and a ValueFileNode (vtable, six pointers) over each 0x1C-byte record, with 8-byte key/value pairs whose values may point outside the file (localized strings); on a 64-bit PC those objects are 24, 56 and 16 bytes. With PORT_FILE_SLOTS each file gets one block from the PC's own heap (malloc, not the game's MEM1 stack: see PortBuildValueFile) with a real ValueFile, its nodes and pairs, read from the file's records (the file is not changed, except the '~' mark as before), and the game's constructors and ResolveParents run on the copies; the 32-bit build keeps the in-place form
+<<<
+    ValueFile(void) {
+        nodes = (ValueFileNode*)data;
+        SwapWord(&count);
+        SwapWord(&child_count);
+        ResolveParents();
+    }
+===
+#ifndef PORT_FILE_SLOTS
+    ValueFile(void) {
+        nodes = (ValueFileNode*)data;
+        SwapWord(&count);
+        SwapWord(&child_count);
+        ResolveParents();
+    }
+#else
+    ValueFile(void) {}  // PORT: filled by PortBuildValueFile below
+#endif
+>>>
+
+@@@ valtable.cpp | (same): the PC copy remembers its resource and where the next node's pairs go
+<<<
+    s32 child_count;
+    ValueFileNode* nodes;   // offset 0xC
+    u8 data[4];             // offset 0x10
+};
+===
+    s32 child_count;
+    ValueFileNode* nodes;   // offset 0xC
+    u8 data[4];             // offset 0x10
+#ifdef PORT_FILE_SLOTS
+    u8* port_res;           // PORT: the 'VALT' resource this was read from
+    ValuePair* port_next;   // PORT: the next free pair while the nodes are built
+#endif
+};
+>>>
+
+@@@ valtable.cpp | (same): the node constructor reads its record from the file
+<<<
+ValueFileNode::ValueFileNode(ValueFile* base) {
+    SwapWord(&pairs);
+    pairs = (ValuePair*)((u8*)pairs + (u32)base);
+    SwapWord(&count);
+    SwapWord(&name);
+    SwapWord(&parentName);
+    if (name) {
+        name += (u32)base;
+    }
+    if (parentName) {
+        parentName += (u32)base;
+    }
+    for (int i = 0; i < count; i++) {
+        ValuePair* p = &pairs[i];
+        SwapWord(&p->key);
+        SwapWord(&p->value);
+        p->key += (u32)base;
+        p->value += (u32)base;
+        if (*p->value == '|') {
+            p->value = GetLocalizedString(p->value + 1);
+        } else if (*p->value == '~') {
+            *(char*)p->value = 1;
+        }
+    }
+}
+===
+#ifndef PORT_FILE_SLOTS
+ValueFileNode::ValueFileNode(ValueFile* base) {
+    SwapWord(&pairs);
+    pairs = (ValuePair*)((u8*)pairs + (u32)base);
+    SwapWord(&count);
+    SwapWord(&name);
+    SwapWord(&parentName);
+    if (name) {
+        name += (u32)base;
+    }
+    if (parentName) {
+        parentName += (u32)base;
+    }
+    for (int i = 0; i < count; i++) {
+        ValuePair* p = &pairs[i];
+        SwapWord(&p->key);
+        SwapWord(&p->value);
+        p->key += (u32)base;
+        p->value += (u32)base;
+        if (*p->value == '|') {
+            p->value = GetLocalizedString(p->value + 1);
+        } else if (*p->value == '~') {
+            *(char*)p->value = 1;
+        }
+    }
+}
+#else
+ValueFileNode::ValueFileNode(ValueFile* base) {
+    // PORT: name, parentName and pairs hold the record's offsets and count its pair count (PortBuildValueFile).
+    u8* res = base->port_res;
+    const u8* src = res + (__UINTPTR_TYPE__)pairs;
+    pairs = base->port_next;
+    base->port_next += count;
+    if (name) {
+        name = (const char*)res + (__UINTPTR_TYPE__)name;
+    }
+    if (parentName) {
+        parentName = (const char*)res + (__UINTPTR_TYPE__)parentName;
+    }
+    for (int i = 0; i < count; i++) {
+        ValuePair* p = &pairs[i];
+        p->key = (const char*)res + PortFile32(src + i * 8);
+        p->value = (const char*)res + PortFile32(src + i * 8 + 4);
+        if (*p->value == '|') {
+            p->value = GetLocalizedString(p->value + 1);
+        } else if (*p->value == '~') {
+            *(char*)p->value = 1;
+        }
+    }
+}
+#endif
+>>>
+
+@@@ valtable.cpp | (same): the loader builds the heap copy once per resource and returns it
+<<<
+ValueTable* LoadValueTableFile(const char* name, int quiet) {
+    u32 version;
+    bool swap;
+    ValueFile* f = (ValueFile*)ResourceGet(name, 'VALT', &version, 0, 0, &swap);
+    if (f) {
+        if (version == 11) {
+            if (swap) {
+                new (f) ValueFile;
+            }
+        } else {
+            GamePanic("valtable: mismatched version on %s", name);
+        }
+    } else if (!quiet) {
+        GamePanic("Can't get value file %s", name);
+    }
+    return f;
+}
+===
+#ifndef PORT_FILE_SLOTS
+ValueTable* LoadValueTableFile(const char* name, int quiet) {
+    u32 version;
+    bool swap;
+    ValueFile* f = (ValueFile*)ResourceGet(name, 'VALT', &version, 0, 0, &swap);
+    if (f) {
+        if (version == 11) {
+            if (swap) {
+                new (f) ValueFile;
+            }
+        } else {
+            GamePanic("valtable: mismatched version on %s", name);
+        }
+    } else if (!quiet) {
+        GamePanic("Can't get value file %s", name);
+    }
+    return f;
+}
+#else
+// PORT: the copies, by resource (a table is loaded many times; the copy goes when the resource's data goes).
+static u8* sPortValtRes[1024];
+static ValueFile* sPortValtObj[1024];
+
+static int PortFindValueFile(const void* res) {
+    for (int i = 0; i < 1024; i++) {
+        if (sPortValtRes[i] == res) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static ValueFile* PortBuildValueFile(u8* res) {
+    s32 count = (s32)PortFile32(res + 4);
+    s32 pairs = 0;
+    int i;
+    for (i = 0; i < count; i++) {
+        pairs += (s32)PortFile32(res + 0x10 + i * 0x1C + 0xC);
+    }
+    u32 head = (sizeof(ValueFile) + 7) & ~7u;
+    u32 nodes = (count * sizeof(ValueFileNode) + 7) & ~7u;
+    // From malloc, never the game heap. The copy lives as long as the resource's data (PortValueFileGone), which for
+    // a resident set is the whole session, and it is made at the table's first use, in the middle of a race's own
+    // allocations. The game heap is a stack (mem.cpp StackHeap): such a block would keep everything freed below it
+    // from being reused, and the next track would not fit (handoff/PORT_X64_MEMORY.md). The Wii and the 32-bit PC game
+    // use the table in place and allocate nothing here.
+    u32 bytes = head + nodes + pairs * sizeof(ValuePair);
+    u8* block = (u8*)malloc(bytes);
+    if (!block) {
+        GamePanic("valtable: no memory for a %d-byte value file copy", bytes);
+    }
+    ValueFile* f = new (block) ValueFile;
+    f->count = count;
+    f->child_count = (s32)PortFile32(res + 8);
+    f->nodes = (ValueFileNode*)(block + head);
+    f->port_res = res;
+    f->port_next = (ValuePair*)(block + head + nodes);
+    for (i = 0; i < count; i++) {
+        const u8* rec = res + 0x10 + i * 0x1C;
+        ValueFileNode* n = &f->nodes[i];
+        n->name = (const char*)(__UINTPTR_TYPE__)PortFile32(rec + 4);
+        n->parentName = (const char*)(__UINTPTR_TYPE__)PortFile32(rec + 8);
+        n->count = (s32)PortFile32(rec + 0xC);
+        n->pairs = (ValuePair*)(__UINTPTR_TYPE__)PortFile32(rec + 0x10);
+    }
+    f->ResolveParents();
+    int slot = PortFindValueFile(0);
+    if (slot < 0) {
+        GamePanic("valtable: more than 1024 value files");
+    }
+    sPortValtRes[slot] = res;
+    sPortValtObj[slot] = f;
+    return f;
+}
+
+void PortValueFileGone(void* res) {
+    int i = PortFindValueFile(res);
+    if (i >= 0) {
+        free(sPortValtObj[i]);
+        sPortValtRes[i] = 0;
+        sPortValtObj[i] = 0;
+    }
+}
+
+ValueTable* LoadValueTableFile(const char* name, int quiet) {
+    u32 version;
+    bool swap;
+    u8* res = (u8*)ResourceGet(name, 'VALT', &version, 0, 0, &swap);
+    ValueFile* f = 0;
+    if (res) {
+        if (version == 11) {
+            int i = PortFindValueFile(res);
+            if (i >= 0 && swap) {
+                PortValueFileGone(res);  // a new body at an old address: the old copy is stale
+                i = -1;
+            }
+            f = i >= 0 ? sPortValtObj[i] : PortBuildValueFile(res);
+        } else {
+            GamePanic("valtable: mismatched version on %s", name);
+        }
+    } else if (!quiet) {
+        GamePanic("Can't get value file %s", name);
+    }
+    return f;
+}
+#endif
+>>>
+
+@@@ valtable.cpp | (same): a table is released through its resource; the copy goes when the last user lets go
+<<<
+void FreeValueTable(ValueTable* table) { ReleaseResource(table); }
+===
+#ifndef PORT_FILE_SLOTS
+void FreeValueTable(ValueTable* table) { ReleaseResource(table); }
+#else
+void FreeValueTable(ValueTable* table) {
+    if (table) {
+        ReleaseResource(((ValueFile*)table)->port_res);
+    }
+}
+#endif
+>>>
+
+@@@ valtable.cpp | (same): helpers for the heap copy
+<<<
+class ValueFile;
+===
+class ValueFile;
+#include "port_fileslot.h"  // PORT_FILE_SLOTS
+#ifdef PORT_FILE_SLOTS
+extern "C" void* malloc(size_t size);  // the PC's heap, as mem.cpp's untagged operator new
+extern "C" void free(void* p);
+extern "C" int ReleaseResourceWithCallback(void* p, void (*cb)(void*, void*), void* arg);
+// A 32-bit word of the file. The game's files are little-endian (the Wii swaps them; byteswap.h), so: host order.
+static inline u32 PortFile32(const u8* p) {
+    u32 v;
+    memcpy(&v, p, 4);
+    return v;
+}
+#endif
+>>>
