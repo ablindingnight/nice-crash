@@ -260,7 +260,9 @@ void Play() {
     }
     A.gameRunning = true;
     tasks::LogLine("[launcher] game started");
-    if (Settings_GetInt("launcher.close_on_play")) {
+    // "Enhance my game" still running in the background (it pauses while the game runs): the launcher only minimises,
+    // and stays after the game, or the upscale would die with it.
+    if (Settings_GetInt("launcher.close_on_play") && !tasks::Snapshot().running) {
         // "Close": the window goes away now; the launcher stays out of sight only to note how the run ended
         // (for the crash row next time), then exits.
         ShowWindow(A.hwnd, SW_HIDE);
@@ -3511,7 +3513,8 @@ LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
         }
         const bool asked = A.showAsked;
         A.showAsked = false;
-        if (!showFailure && !asked && (!IsWindowVisible(hw) || Settings_GetInt("launcher.close_on_play"))) {
+        if (!showFailure && !asked && !tasks::Snapshot().running &&
+            (!IsWindowVisible(hw) || Settings_GetInt("launcher.close_on_play"))) {
             // "Close the launcher": the run is recorded, so leave now.
             if (update::MayClose()) PostQuitMessage(0);
             return 0;
