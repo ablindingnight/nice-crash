@@ -324,7 +324,8 @@ void BeginFrame(Graphics* gr, int w, int h, float t, const Input& in) {
     if (in.pressed) { s_pressX = g.mx; s_pressY = g.my; }
     if (!in.down && !in.released) s_drag = -1;
     if (in.up || in.dn || in.left || in.right || in.accept) g.focusVisible = true;
-    if (in.moved || in.pressed) g.focusVisible = false;
+    // The wheel too: a page keeps the shown focus in view, which would scroll it straight back.
+    if (in.moved || in.pressed || in.wheel != 0) g.focusVisible = false;
     int n = g.prevFocusCount;
     if (n > 0) {
         if (in.up) g.focus = (g.focus - 1 + n) % n;
