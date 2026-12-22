@@ -1118,8 +1118,8 @@ int Vertices(int vat, int count, const u8* data, u8* out, int stride, bool tev, 
         for (int i = 0; i < S.nGens; i++) gpuRows[i] = (u8)L.defTex[S.g[i].gen];
         if (!rowsWanted) gpuBase = gpu::Block(L.defPn, gpuRows, S.nGens);
     }
-    static const char* shortRun = NC_ENV("NICECRASH_VTXSHORT");
-    if (shortRun && *shortRun == '1' && run && reuse && !rowsWanted && L.size >= 1 && L.size <= 4) {
+    static const char* shortRun = NC_ENV("NICECRASH_VTXSHORT");  // =0: the general loop for these too
+    if (!(shortRun && *shortRun == '0') && run && reuse && !rowsWanted && L.size >= 1 && L.size <= 4) {
         switch (L.size) {
         case 1: written = ShortRun<1>(count, data, runAt, remap, first); break;
         case 2: written = ShortRun<2>(count, data, runAt, remap, first); break;
