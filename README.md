@@ -19,7 +19,6 @@ Bring your own disc: **no game files are included**. Everything is read from you
 - Windows 10 or 11 (64-bit) with any graphics card or laptop graphics from the last ten years (OpenGL 3.0),
   or Linux through Wine or Proton, including Batocera ([Nice Crash on Batocera](docs/BATOCERA.md)) and the Steam Deck
   ([Nice Crash on the Steam Deck](docs/STEAM_DECK.md), not tested on a real Deck yet);
-  <!-- TODO: the 32-bit / 64-bit choice goes here once it is in the release. -->
 - about **1 GB of free disk space**: the download is under 50 MB, and unpacking your disc takes about 0.7 GB.
   Your disc image is on top of that, wherever you keep it. *Enhance my game* needs more for its new pictures (4× more than 2×);
 - a game controller (Xbox-style, PlayStation 4, Switch 2 Pro over USB, most other pads, or a steering wheel) or the keyboard.
@@ -105,7 +104,9 @@ The Wii game could play MP3s from an SD card. In Nice Crash the SD card is a fol
    `EXCITE TRUCK` inside it is used first, as on the Wii. MP3s at 16 to 48 kHz play; other kinds of files (FLAC, WAV,
    pictures) are skipped.
 3. Start the game and pick songs under Options > Sound Options > SD Card, or from the music choice before a race.
-<!-- TODO: point at the launcher's music folder button here once it is in the release. -->
+
+The launcher's **Audio** page shows how many songs it found, names any file that won't play, and has
+**Open music folder**, which makes the folder for you if it isn't there yet.
 
 To use another folder, set `music_folder` under `[audio]` in `settings.ini` and start the game again. The launcher's
 **About** page has **Open settings folder**, which opens the folder that holds `settings.ini`.
@@ -114,6 +115,14 @@ If a song is listed but stays silent, see [Common problems](docs/COMMON_PROBLEMS
 | Graphics | Controls |
 | --- | --- |
 | ![Graphics settings](docs/images/launcher-graphics.png) | ![Controls settings](docs/images/launcher-controls.png) |
+
+### 32-bit or 64-bit game
+
+If your download includes the 64-bit game, Settings > **Builds** > **Game version** picks which one PLAY starts.
+**32-bit** is the default and the tested one; **64-bit** is new. Both are the same game and use the same save.
+Before the 64-bit game starts for the first time, the launcher backs up your save (you'll find it under
+**Save backups** on the Game files page). If the 64-bit game doesn't start, the home screen says so and offers
+**Use 32-bit**. You can switch back any time.
 
 ### If something goes wrong
 

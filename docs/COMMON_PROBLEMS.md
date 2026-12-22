@@ -86,12 +86,20 @@ is cut off or stretched.
 Another program put itself into the game's memory first (some antivirus, overlays or screen recorders do). The log
 names it: close that program, or exclude `NiceCrashGame.exe` from it, and try again.
 
+**Two screens: the game opens on the wrong one.**
+Pick the screen in Settings > **Display** > **Monitor**. The first entry is always your main screen. (From 0.6.0 the list
+starts with the main screen, so if you had picked one before, check it again.)
+
 **The game window opened off-screen.**
 In the launcher, open Settings > **Display** and press *Reset this page*.
 
+**"The 64-bit game didn't start" or "couldn't start on this PC".** (Only if your download includes the 64-bit
+game.) Press **Use 32-bit** on the home screen, or set Settings > **Builds** > **Game version** back to **32-bit**.
+Your save is the same for both. If you'd like it fixed, open an issue with the report from the **Logs** page.
+
 **Where are my screenshots?**
 Press `F12` in the game (the **Screenshot key** on the launcher's Language page can change it). Each one is saved as a PNG
-in your **Pictures\Nice Crash** folder.
+in your **Pictures\Nice Crash** folder, and "Screenshot saved" shows in the corner for a moment.
 
 ## Controllers
 
@@ -167,6 +175,8 @@ The game picks the sound back up within a few seconds, on the headset when it is
 default output meanwhile.
 
 **My own songs don't show up.**
+- The launcher's **Audio** page shows which folder the game reads, how many songs it found there, and which files won't
+  play. **Open music folder** opens it, and makes it if it isn't there.
 - The folder has to be `C:\Users\<you>\Music\Nice Crash`, even if Windows keeps your Music somewhere else (OneDrive, another
   drive). Make it there if it isn't, or point `music_folder` in `settings.ini` at the folder you use (the launcher's
   **About** page > **Open settings folder**), then start the game again.
