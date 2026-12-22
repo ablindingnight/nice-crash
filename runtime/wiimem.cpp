@@ -133,6 +133,12 @@ __attribute__((constructor(102))) static void MapWiiMemory() {
     MapPlain("hardware registers", 0xCC000000u, 0x10000);
     MapPlain("Hollywood registers", 0xCD000000u, 0x10000);
     MapPlain("locked cache", 0xE0000000u, 0x4000);  // the L1 data cache locked as 16 KB scratch (LCEnable)
+    // One readable page after each view of MEM1 and MEM2: the fast vertex reader takes whole words (sdk/gxvertex.inc),
+    // so a display list whose last vertex ends at the very top of memory is read up to 3 bytes further. If the page
+    // cannot be had, nothing is lost.
+    const u32 ends[] = {WII_MEM1_BASE + WII_MEM1_SIZE, WII_MEM1_UNCACHED + WII_MEM1_SIZE, WII_MEM2_BASE + WII_MEM2_SIZE, WII_MEM2_UNCACHED + WII_MEM2_SIZE};
+    for (u32 end : ends)
+        VirtualAlloc((void*)(uintptr_t)end, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_READONLY);
 #ifdef _WIN64
     TestHighAddresses();
 #endif
