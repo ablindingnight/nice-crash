@@ -79,7 +79,8 @@ struct App {
     std::wstring toast;
     double toastUntil = 0;
     std::wstring playError;
-    bool unsavedWarned = false;  // closing with settings the disk refused: told once
+    bool unsavedWarned = false;
+    bool focusBinds = false;     // "Change buttons": Controls opens on its first button row  // closing with settings the disk refused: told once
     std::wstring start64Error;  // the 64-bit game didn't start: Home says so and offers the 32-bit one
     bool gameRunning = false;
     Screen browseFrom = DISC;                                // our own file chooser: where it returns to
@@ -190,6 +191,13 @@ void GoPage(int p) {
     A.scroll = 0;
     g_bindCol = g_padLast ? 1 : 0;  // Controls: with a pad in hand, its own column first
 }
+
+// "Change buttons" (Home): Controls with the focus on the first button row, scrolled to it.
+void GoButtons() {
+    GoPage(P_CONTROLS);
+    A.focusBinds = true;
+}
+int g_firstBindIdx = -1, g_steerIdx = -1;  // Controls: focus slots of the first button row and of "Steer with"
 
 // Default focus: the first widget that calls this on a frame after a screen change.
 void DefaultFocus(int idx) {
@@ -807,7 +815,7 @@ void HomeScreen() {
     float lx = 84, lw;
     if (NavLink(L"Settings", "gear", lx, by + 26, &lw)) GoPage(P_DISPLAY);
     lx += lw + 24;
-    if (NavLink(L"Change buttons", "pad", lx, by + 26, &lw)) GoPage(P_CONTROLS);
+    if (NavLink(L"Change buttons", "pad", lx, by + 26, &lw)) GoButtons();
     lx += lw + 24;
     if (NavLink(L"Logs", "logs", lx, by + 26, &lw)) GoPage(P_LOGS);
     lx += lw + 24;
@@ -1978,6 +1986,7 @@ void PageControls() {
     }
     ToggleRow(L"Back = Nice Crash menu", "controls.back_menu",
               L"On: Back opens the Nice Crash menu, like holding Start. Off: Back opens the Wii HOME menu (the original game\u2019s own menu); you can give that to another button under Buttons.");
+    g_steerIdx = g.focusCount;
     SegRow(L"Steer with", "controls.steer_source", {{"stick", L"Stick"}, {"motion", L"Tilt the pad"}},
            Settings_Get("controls.steer_source") == std::string("motion")
                ? L"Press L3 + R3 (both sticks in) to set how you hold the pad as level. PS4 pad or Switch 2 Pro (USB): tilt it like a steering wheel; its front down or up leans the truck. Other pads have no tilt sensor and keep steering with the stick."
@@ -1999,6 +2008,12 @@ void PageControls() {
     SegRow(L"Pedals", "controls.wheel_pedals", {{"auto", L"Auto"}, {"swap", L"Swapped"}, {"one", L"One axis"}},
            L"Swapped: if the brake accelerates. One axis: older wheels whose two pedals share an axis.");
     SubHead(L"Buttons");
+    // Back up to the steering rows, for whoever came here by "Change buttons".
+    if (Link(L"Steering settings", kMainX + 84, g_rowY - 27, 13, col::tilt, false) && g_steerIdx >= 0) {
+        g.focus = g_steerIdx;
+        A.scroll = 0;
+    }
+    g_firstBindIdx = g.focusCount;
     Text(L"KEYBOARD", F_DISPLAY_CAPS, 12, kCtlX + 92, g_rowY - 22, col::dim, CENTER, 0.24f);
     Text(L"PAD OR WHEEL", F_DISPLAY_CAPS, 12, kCtlX + 292, g_rowY - 22, col::dim, CENTER, 0.24f);
     for (int a = 0; a < bind::COUNT; a++) BindRow(a);
@@ -2340,6 +2355,13 @@ void SettingsScreen() {
     EndRows();
     const int rowLast = g.focusCount - 1;
     const bool hasRows = rowLast >= firstIdx;
+    // "Change buttons": the first button row, scrolled up under its heading.
+    if (A.resetFocus && A.focusBinds && A.page == P_CONTROLS && g_firstBindIdx >= 0) {
+        DefaultFocus(g_firstBindIdx);
+        for (auto& r : g_rowRects)
+            if (r.first == g_firstBindIdx) A.scroll = r.second.first - kTop - 64;
+    }
+    A.focusBinds = false;
     if (hasRows && !A.flowEnd) DefaultFocus(firstIdx);
     float contentH = g_rowY + A.scroll - kTop;
     float maxScroll = std::max(0.f, contentH - (kBottom - kTop));
@@ -2816,7 +2838,7 @@ void GuideScreen() {
     float bw;
     const float doneW = TextWidth(L"DONE", F_DISPLAY, 17, 0.12f) + 52, doneX = 1280 - 56 - doneW;
     float lw;
-    if (Link(L"Change buttons", 84, fy + 10, 15, col::tilt, true, &lw)) GoPage(P_CONTROLS);
+    if (Link(L"Change buttons", 84, fy + 10, 15, col::tilt, true, &lw)) GoButtons();
     Text(L"Keyboard keys are on the Controls page too.", F_BODY, 13, 84 + lw + 24, fy + 13, col::dim);
     int doneIdx = g.focusCount;
     if (Button2(L"Done", doneX, fy, &bw)) {
@@ -3762,6 +3784,7 @@ int LauncherShot(const std::string& which, const std::string& out, int w, int h)
         // NICECRASH_GUIDE_PSSHAPE=0|1: the pad's layout as if no / a PlayStation-shaped pad were plugged in.
         if (const char* e = getenv("NICECRASH_GUIDE_PSSHAPE")) g_guidePsShape = atoi(e) != 0;
     }
+    else if (which == "buttons") GoButtons();  // Home's "Change buttons"
     else if (which.rfind("settings:", 0) == 0) {
         A.screen = SETTINGS;
         for (int i = 0; i < P_COUNT; i++)
