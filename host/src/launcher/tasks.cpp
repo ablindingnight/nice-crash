@@ -1863,11 +1863,9 @@ bool StartGame(std::string& err) {
     std::string exe = GameExe();
     if (!IsFile(exe)) { err = "NiceCrashGame.exe isn't built yet."; return false; }
     Settings_FlushWithRetry();
-    // The game reads the console's aspect at boot from NICECRASH_ASPECT (sdk/sys.cpp). "native" is the 16:9 game
-    // mode; the host's stretch to the window shape comes with the live settings (handoff step 2).
-    std::string aspect = Settings_Get("display.aspect");
+    // The game reads display.aspect from settings.ini itself (sdk/hostcfg.cpp). Setting NICECRASH_ASPECT here made the
+    // game's own menu show the setting as overridden for the whole run.
     std::vector<std::pair<std::string, std::string>> env = {
-        {"NICECRASH_ASPECT", aspect == "4:3" ? "4:3" : "16:9"},
         {"NICECRASH_LAUNCHED", "1"},
     };
     bool logOn = Settings_GetInt("launcher.error_log") != 0;
@@ -1880,7 +1878,7 @@ bool StartGame(std::string& err) {
         FILE* f = fopen(LogPath().c_str(), "w");
         if (f) {
             fprintf(f, "%s %s %s, launcher %s\n", Stamp().c_str(), PROJECT_NAME, NICECRASH_VERSION, LAUNCHER_VERSION);
-            fprintf(f, "%s [launcher] starting %s (aspect %s)\n", Stamp().c_str(), "NiceCrashGame.exe", aspect.c_str());
+            fprintf(f, "%s [launcher] starting %s (aspect %s)\n", Stamp().c_str(), "NiceCrashGame.exe", Settings_Get("display.aspect"));
             fclose(f);
         }
         out = CreateFileA(LogPath().c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_ALWAYS,
