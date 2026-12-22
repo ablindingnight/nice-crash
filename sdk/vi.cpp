@@ -812,6 +812,7 @@ static void PresentPicture() {
         if (xfb_present(addr, g_black && getenv("NICECRASH_HONOR_BLACK"), g_w, g_h)) {
             LumLog();
             if (g_shotWanted) SaveScreenshot(g_w, g_h);  // the player's: without the counter
+            sdk_perf_active();  // also starts NICECRASH_PERF's report when its time comes
             sdk_fps_frame(g_w, g_h);  // the counter if on, and the corner notes (controllers, tilt, screenshots, report)
             MaybeShot();
             SwapBuffers(g_dc);
