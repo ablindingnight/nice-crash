@@ -203,7 +203,7 @@ static ValueFile* PortBuildValueFile(u8* res) {
     return f;
 }
 
-static void PortValueFileGone(void* res, void*) {
+void PortValueFileGone(void* res) {
     int i = PortFindValueFile(res);
     if (i >= 0) {
         operator delete(sPortValtObj[i]);
@@ -221,7 +221,7 @@ ValueTable* LoadValueTableFile(const char* name, int quiet) {
         if (version == 11) {
             int i = PortFindValueFile(res);
             if (i >= 0 && swap) {
-                PortValueFileGone(res, 0);  // a new body at an old address: the old copy is stale
+                PortValueFileGone(res);  // a new body at an old address: the old copy is stale
                 i = -1;
             }
             f = i >= 0 ? sPortValtObj[i] : PortBuildValueFile(res);
@@ -245,7 +245,7 @@ void FreeValueTable(ValueTable* table) { ReleaseResource(table); }
 #else
 void FreeValueTable(ValueTable* table) {
     if (table) {
-        ReleaseResourceWithCallback(((ValueFile*)table)->port_res, PortValueFileGone, 0);
+        ReleaseResource(((ValueFile*)table)->port_res);
     }
 }
 #endif
