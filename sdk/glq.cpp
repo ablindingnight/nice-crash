@@ -25,15 +25,28 @@ extern "C" void port_stack_here(const char* why);  // runtime/crash.cpp
 namespace glq {
 namespace {
 
+// The processor threads this game may run on: the PC's, or fewer when the game was started on some of them only
+// (start /affinity, Task Manager's "Set affinity", a launcher or container that pins it).
+int UsableProcessors() {
+    SYSTEM_INFO si;
+    GetSystemInfo(&si);
+    int n = (int)si.dwNumberOfProcessors;
+    DWORD_PTR mine = 0, all = 0;
+    if (GetProcessAffinityMask(GetCurrentProcess(), &mine, &all) && mine) {  // 0: more than 64 and not pinned
+        int k = 0;
+        for (; mine; mine &= mine - 1) k++;
+        if (k < n) n = k;
+    }
+    return n;
+}
+
 // The setting graphics.draw_thread (on by default). It needs a processor thread to spare: with fewer than 4 the
 // game draws on its own render thread as before. NICECRASH_GLTHREAD=1/0 goes before both.
 bool On() {
     static const bool on = [] {
         const char* e = getenv("NICECRASH_GLTHREAD");
         if (e) return e[0] == '1';
-        SYSTEM_INFO si;
-        GetSystemInfo(&si);
-        return sdk_draw_thread_setting() && si.dwNumberOfProcessors >= 4;
+        return sdk_draw_thread_setting() && UsableProcessors() >= 4;
     }();
     return on;
 }
