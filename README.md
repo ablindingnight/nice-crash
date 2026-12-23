@@ -105,8 +105,8 @@ The Wii game could play MP3s from an SD card. In Nice Crash the SD card is a fol
    pictures) are skipped.
 3. Start the game and pick songs under Options > Sound Options > SD Card, or from the music choice before a race.
 
-The launcher's **Audio** page shows how many songs it found, names any file that won't play, and has
-**Open music folder**, which makes the folder for you if it isn't there yet.
+The launcher's **Audio** page shows how many songs are ready (for example "3 of 5 songs ready"), names the files that
+won't play, and has **Open music folder**, which makes the folder for you if it isn't there yet.
 
 To use another folder, set `music_folder` under `[audio]` in `settings.ini` and start the game again. The launcher's
 **About** page has **Open settings folder**, which opens the folder that holds `settings.ini`.
@@ -118,7 +118,7 @@ If a song is listed but stays silent, see [Common problems](docs/COMMON_PROBLEMS
 
 ### 32-bit or 64-bit game
 
-If your download includes the 64-bit game, Settings > **Builds** > **Game version** picks which one PLAY starts.
+The download holds a 32-bit and a 64-bit game. Settings > **Builds** > **Game version** picks which one PLAY starts.
 **32-bit** is the default and the tested one; **64-bit** is new. Both are the same game and use the same save.
 Before the 64-bit game starts for the first time, the launcher backs up your save (you'll find it under
 **Save backups** on the Game files page). If the 64-bit game doesn't start, the home screen says so and offers

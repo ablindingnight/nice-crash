@@ -60,7 +60,9 @@ Laptops with two graphics chips should pick the faster one by themselves. If you
 (`NiceCrash.exe`, `NiceCrashGame.exe`) to *High performance* in Windows Settings > System > Display > Graphics.
 
 **Races don't hold 60 fps.**
-Try the **Balanced** (720p) or **Low** graphics preset and turn MSAA off. To help fix it, open the Nice Crash menu during a
+Try the **Balanced** (720p) or **Low** graphics preset and turn MSAA off. On built-in (laptop) graphics, Settings >
+Graphics > **Drawing thread** can smooth busy courses: it is experimental and off by default, works from the next start,
+and should be turned off again if anything looks wrong. To help fix it, open the Nice Crash menu during a
 race (`Esc`, or hold Start), choose System > **Measure performance**, and attach the report it saves in the logs folder.
 
 **The game runs slowly on a TV or a 50 Hz screen.**
@@ -93,8 +95,7 @@ starts with the main screen, so if you had picked one before, check it again.)
 **The game window opened off-screen.**
 In the launcher, open Settings > **Display** and press *Reset this page*.
 
-**"The 64-bit game didn't start" or "couldn't start on this PC".** (Only if your download includes the 64-bit
-game.) Press **Use 32-bit** on the home screen, or set Settings > **Builds** > **Game version** back to **32-bit**.
+**"The 64-bit game didn't start" or "couldn't start on this PC".** Press **Use 32-bit** on the home screen, or set Settings > **Builds** > **Game version** back to **32-bit**.
 Your save is the same for both. If you'd like it fixed, open an issue with the report from the **Logs** page.
 
 **Where are my screenshots?**
@@ -175,8 +176,8 @@ The game picks the sound back up within a few seconds, on the headset when it is
 default output meanwhile.
 
 **My own songs don't show up.**
-- The launcher's **Audio** page shows which folder the game reads, how many songs it found there, and which files won't
-  play. **Open music folder** opens it, and makes it if it isn't there.
+- The launcher's **Audio** page shows which folder the game reads, how many songs are ready there ("3 of 5 songs
+  ready" means two of them won't play), and names the files that won't play. **Open music folder** opens it, and makes it if it isn't there.
 - The folder has to be `C:\Users\<you>\Music\Nice Crash`, even if Windows keeps your Music somewhere else (OneDrive, another
   drive). Make it there if it isn't, or point `music_folder` in `settings.ini` at the folder you use (the launcher's
   **About** page > **Open settings folder**), then start the game again.
