@@ -3697,7 +3697,7 @@ void Render(HWND hw, bool full = true) {
     inRender = true;
     const Screen screen0 = A.screen;
     const int page0 = A.page, focus0 = g.focus;
-    bool keyNav = false, keyLR = false, accepted = false, backed = false, clicked = false, consumed = false;
+    bool keyNav = false, keyLR = false, tabbed = false, accepted = false, backed = false, clicked = false, consumed = false;
     if (BB.w != w || BB.h != h || A.resetFocus || A.pendingFocus || !g_nav.empty()) full = true;
     BB.Ensure(wdc, w, h);
     bool acted = false;  // this frame had a press or a click: what it changed may only show in the next one
@@ -3723,6 +3723,7 @@ void Render(HWND hw, bool full = true) {
                  in.nextTab || in.reset || in.pressed || in.released || in.rclick || in.wheel != 0;
         keyNav |= in.up || in.dn || in.left || in.right;
         keyLR |= in.left || in.right;
+        tabbed |= in.prevTab || in.nextTab;  // on Settings they turn the page; on Fun facts they jump 3 cards
         accepted |= in.accept || in.start;
         backed |= in.back || in.rclick;
         clicked |= in.released;
@@ -3783,7 +3784,7 @@ void Render(HWND hw, bool full = true) {
         if (A.screen != screen0) cue = A.screen == HOME || screen0 == FUNFACTS ? uisound::BACK : uisound::CONFIRM;
         else if (A.screen == SETTINGS && A.page != page0) cue = uisound::TAB;
         else if (consumed && backed) cue = uisound::BACK;
-        else if (g.focus != focus0 && keyNav && g.focusVisible) cue = uisound::MOVE;
+        else if (g.focus != focus0 && (keyNav || tabbed) && g.focusVisible) cue = uisound::MOVE;
         else if (consumed && (accepted || clicked || keyLR)) cue = uisound::CONFIRM;
         if (cue >= 0) UiCue((uisound::Cue)cue);
     }
