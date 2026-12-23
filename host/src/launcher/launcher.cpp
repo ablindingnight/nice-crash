@@ -78,6 +78,9 @@ struct App {
     float scroll = 0, scrollWant = -1;
     // fun facts (under About)
     int aboutFactIdx = -1;
+    int homeFactIdx = -1;        // Home's "Did you know?" line: a new one each time Home opens
+    bool factsFromHome = false;  // Fun facts was opened from Home: Back goes there
+    bool homeCardFocus = false;  // Home opens with the focus on its card (back from Fun facts)
     float factsScroll = 0;
     // messages
     std::wstring toast;
@@ -242,6 +245,7 @@ void Go(Screen s) {
     if (s == HOME) {
         A.st = tasks::Refresh();
         A.runsLoaded = false;
+        if (!g_uiShot && A.homeFactIdx >= 0) A.homeFactIdx = (A.homeFactIdx + 1) % 3;
     }
 }
 
@@ -249,6 +253,7 @@ extern int g_bindCol;
 extern bool g_padLast;
 void OpenGuide();  // the button guide (below)
 void OpenFunFacts();  // fun decompilation facts (below)
+float FactCard(int line, float x, float y, float w, float fSize, bool mouseOk, int* idxOut);  // "Did you know?" (below)
 void GoPage(int p) {
     A.screen = SETTINGS;
     int next = (p + P_COUNT) % P_COUNT;
@@ -848,7 +853,8 @@ void HomeScreen() {
     bool running = tasks::GameRunning();
     int playIdx = g.focusCount;
     if (PlayButton(running ? L"RUNNING" : label, x + 8, py + 6, 380, 66, act == ACT_PLAY, false) && !running) DoPlayAction();
-    DefaultFocus(playIdx);
+    const bool toCard = A.homeCardFocus;
+    if (!toCard) DefaultFocus(playIdx);
     {
         float kw;
         PadKey(L"ENTER", L"START", x + 416, py + 28, &kw);
@@ -887,6 +893,20 @@ void HomeScreen() {
     }
     if (ArcadeTile(x + tw + gap, ty + th + 16, tw, th, "builds", L"Builds", buildSub, s.built ? col::ok : col::boost))
         GoPage(P_BUILDS);
+
+    // "Did you know?" under the tiles, as on About, while no banner needs the room (a banner pushes the tiles down),
+    // and only if it fits above the links.
+    const float ns = ui::Compact() ? 19.f : 15.f;  // a small screen: larger, as small text is there
+    float by = ui::Compact() ? 642 : 648, lx = x, lw;
+    int cardIdx = -1;
+    if (A.homeFactIdx < 0) A.homeFactIdx = g_uiShot ? 0 : (int)(GetTickCount64() / 1000 % 3);
+    const float cardY = ty + 2 * th + 16 + 22, cardW = 2 * tw + gap, cardSize = ui::Compact() ? 16.f : 14.f;
+    if (py == y + 106 && cardY + FactCard(A.homeFactIdx, x, cardY, cardW, cardSize, false, nullptr) <= by - 16)
+        FactCard(A.homeFactIdx, x, cardY, cardW, cardSize, true, &cardIdx);
+    if (toCard) {
+        DefaultFocus(cardIdx >= 0 ? cardIdx : playIdx);
+        if (!A.resetFocus && !A.pendingFocus) A.homeCardFocus = false;
+    }
     // The focus ring slides from tile to tile (it appears in place when the focus comes from elsewhere).
     if (SlidesOn()) {
         static float rx = 0, ry = 0, fx = 0, fy = 0;
@@ -911,8 +931,6 @@ void HomeScreen() {
     }
 
     // Bottom links.
-    const float ns = ui::Compact() ? 19.f : 15.f;  // a small screen: larger, as small text is there
-    float by = ui::Compact() ? 642 : 648, lx = x, lw;
     int nav0 = g.focusCount;
     if (NavLink(L"Button guide", "pad", lx, by, &lw, ns)) OpenGuide();
     lx += lw + 28;
@@ -920,17 +938,21 @@ void HomeScreen() {
     lx += lw + 28;
     if (NavLink(L"About", "about", lx, by, &lw, ns)) GoPage(P_ABOUT);
 
-    // Up / Down in the grid go along its columns: PLAY, a top tile, the tile below it, then the links. (ui.cpp has
-    // already stepped the focus by one in reading order: from where it was, it goes on here.) Up from the links goes
-    // back to the tile they were reached from. Elsewhere Up / Down go in order.
+    // Up / Down in the grid go along its columns: PLAY, a top tile, the tile below it, the "Did you know?" card when
+    // it shows, then the links. (ui.cpp has already stepped the focus by one in reading order: from where it was, it
+    // goes on here.) Up from the card or the links goes back to the tile they were reached from. Elsewhere Up / Down
+    // go in order.
     static int lastBottom = 2;  // the bottom tile Down left from (2 Game files, 3 Builds)
     if ((g.in.up || g.in.dn) && g.in.up != g.in.dn && !g.consumed && g.prevFocusCount == g.focusCount && g.focusCount > 0) {
         const int n = g.focusCount, was = (g.focus + (g.in.dn ? n - 1 : 1)) % n, t = was - tile0;
         if (t >= 0 && t < 4) {
             if (g.in.dn && t >= 2) lastBottom = t;
-            g.focus = g.in.dn ? (t < 2 ? tile0 + t + 2 : nav0) : (t >= 2 ? tile0 + t - 2 : playIdx);
+            g.focus = g.in.dn ? (t < 2 ? tile0 + t + 2 : cardIdx >= 0 ? cardIdx : nav0) : (t >= 2 ? tile0 + t - 2 : playIdx);
+        } else if (cardIdx >= 0 && was == cardIdx) {
+            g.focus = g.in.dn ? nav0 : tile0 + lastBottom;
         } else if (was >= nav0 && was < nav0 + 3) {
-            g.focus = g.in.up ? tile0 + lastBottom : 0;  // Down from the links wraps to the top, as from the last one
+            // Down from the links wraps to the top, as from the last one
+            g.focus = g.in.up ? (cardIdx >= 0 ? cardIdx : tile0 + lastBottom) : 0;
         }
     }
     // Left / Right: across the grid's columns and along the bottom links.
@@ -2606,6 +2628,7 @@ const FunFact kFunFacts[15] = {
 };
 
 void OpenFunFacts() {
+    A.factsFromHome = A.screen == HOME;
     A.screen = FUNFACTS;
     A.factsScroll = 0;
     A.pendingFocus = true;
@@ -2622,6 +2645,35 @@ void DrawFactGlyph(int glyph, float cx, float cy, const Color& c) {
     case 3: Icon("pad", cx - 9, cy - 9, 18, c, 1.8f); break;
     default: Icon("logs", cx - 9, cy - 9, 18, c, 1.8f); break;
     }
+}
+
+// The "Did you know?" card (About and Home): one of the short lines, and "More fun facts" opening that page. Returns
+// its height. With idxOut null it is only measured; mouseOk: the pointer may be over it (About's rows scroll under
+// the tab bar and the footer).
+float FactCard(int line, float x, float cy, float w, float fSize, bool mouseOk, int* idxOut) {
+    const std::wstring fact = kDidYouKnow[line % 3];
+    const float padX = 18.f, padY = 9.f, headH = 19.f;
+    const float factH = TextWrap(fact, F_BODY, fSize, x + padX, 0, w - padX * 2, col::fg, 1.32f, false);
+    const float cardH = padY + headH + 2 + factH + padY;
+    if (!idxOut) return cardH;
+    const int cardIdx = *idxOut = TakeFocus(x, cy, w, cardH);
+    const bool hov = mouseOk && Hover(x, cy, w, cardH);
+    const bool foc = Focused(cardIdx) && g.focusVisible;
+    FillRound(x, cy, w, cardH, 6, hov ? col::panelHi : Alpha(col::panel, 0.94f));
+    StrokeRound(x, cy, w, cardH, 6, hov ? col::gold : Alpha(col::gold, 0.42f), hov ? 1.8f : 1.2f);
+    FillRect(x, cy + 8, 4, cardH - 16, col::boost);
+    if (foc) StrokeRound(x - 3, cy - 3, w + 6, cardH + 6, 8, col::tilt, 2.5f);
+    Star(x + padX + 7, cy + padY + 8, 7, col::gold);
+    Text(L"DID YOU KNOW?", F_DISPLAY_CAPS, 12, x + padX + 20, cy + padY + 1, col::gold, LEFT, 0.22f);
+    const Color mc = hov ? Mix(col::tilt, col::fg, 0.35f) : col::tilt;
+    Text(L"More fun facts", F_BODY_SEMI, 13.5f, x + w - padX - 12, cy + padY, mc, RIGHT);
+    Icon("chev", x + w - padX - 8, cy + padY + 4, 9, mc, 2.4f);
+    TextWrap(fact, F_BODY, fSize, x + padX, cy + padY + headH + 2, w - padX * 2, col::fg, 1.32f);
+    if (!g.consumed && ((mouseOk && Clicked(x, cy, w, cardH)) || (Focused(cardIdx) && g.in.accept))) {
+        g.consumed = true;
+        OpenFunFacts();
+    }
+    return cardH;
 }
 
 void PageAbout() {
@@ -2662,34 +2714,10 @@ void PageAbout() {
 
     // "Did you know?" card opening the Fun Decompilation Facts page.
     if (A.aboutFactIdx < 0) A.aboutFactIdx = 0;
-    const std::wstring fact = kDidYouKnow[A.aboutFactIdx % 3];
-    const float fSize = g_compact ? 16.f : 14.f;
-    const float padX = 18.f, padY = 9.f, headH = 19.f;
-    const float factH = TextWrap(fact, F_BODY, fSize, kMainX + padX, 0, kMainW - padX * 2, col::fg, 1.32f, false);
-    const float cardH = padY + headH + 2 + factH + padY;
-    const float cy = g_rowY;
-    const bool inside = g.my >= kTop && g.my < kBottom;
-    const int cardIdx = TakeFocus(kMainX, cy, kMainW, cardH);
-    const bool hov = inside && Hover(kMainX, cy, kMainW, cardH);
-    const bool foc = Focused(cardIdx) && g.focusVisible;
-    g_rowRects.push_back({cardIdx, {cy + A.scroll, cardH}});
-    FillRound(kMainX, cy, kMainW, cardH, 6, hov ? col::panelHi : Alpha(col::panel, 0.94f));
-    StrokeRound(kMainX, cy, kMainW, cardH, 6, hov ? col::gold : Alpha(col::gold, 0.42f), hov ? 1.8f : 1.2f);
-    FillRect(kMainX, cy + 8, 4, cardH - 16, col::boost);
-    if (foc) StrokeRound(kMainX - 3, cy - 3, kMainW + 6, cardH + 6, 8, col::tilt, 2.5f);
-    Star(kMainX + padX + 7, cy + padY + 8, 7, col::gold);
-    Text(L"DID YOU KNOW?", F_DISPLAY_CAPS, 12, kMainX + padX + 20, cy + padY + 1, col::gold, LEFT, 0.22f);
-    const std::wstring more = L"More fun facts";
-    const float mw = TextWidth(more, F_BODY_SEMI, 13.5f);
-    const Color mc = hov ? Mix(col::tilt, col::fg, 0.35f) : col::tilt;
-    Text(more, F_BODY_SEMI, 13.5f, kMainX + kMainW - padX - 12, cy + padY, mc, RIGHT);
-    Icon("chev", kMainX + kMainW - padX - 8, cy + padY + 4, 9, mc, 2.4f);
-    TextWrap(fact, F_BODY, fSize, kMainX + padX, cy + padY + headH + 2, kMainW - padX * 2, col::fg, 1.32f);
-    if (!g.consumed && ((inside && Clicked(kMainX, cy, kMainW, cardH)) || (Focused(cardIdx) && g.in.accept))) {
-        g.consumed = true;
-        OpenFunFacts();
-    }
-    (void)mw;
+    int cardIdx;
+    const float cardH = FactCard(A.aboutFactIdx, kMainX, g_rowY, kMainW, g_compact ? 16.f : 14.f,
+                                 g.my >= kTop && g.my < kBottom, &cardIdx);
+    g_rowRects.push_back({cardIdx, {g_rowY + A.scroll, cardH}});
     g_rowY += cardH + 4;
 
     EndRows();
@@ -2836,7 +2864,7 @@ void FunFactsScreen() {
     // Footer.
     float kw;
     PadKey(L"ESC", L"B", x, fy + 11, &kw);
-    float hx = x + kw + 8 + Text(L"back to About", F_BODY_SEMI, 13, x + kw + 8, fy + 13, col::dim) + 22;
+    float hx = x + kw + 8 + Text(A.factsFromHome ? L"back to Home" : L"back to About", F_BODY_SEMI, 13, x + kw + 8, fy + 13, col::dim) + 22;
     Key(L"\u2191", hx, fy + 11, &kw);
     hx += kw + 4;
     Key(L"\u2193", hx, fy + 11, &kw);
@@ -2846,10 +2874,19 @@ void FunFactsScreen() {
     PadKey(L"E", L"RB", hx, fy + 11, &kw);
     Text(L"jump 3", F_BODY_SEMI, 13, hx + kw + 8, fy + 13, col::dim);
 
-    const float backW = TextWidth(L"BACK TO ABOUT", F_DISPLAY, 17, 0.12f) + 52;
-    // Back on About, with the focus on the "Did you know?" card (its last row) again.
-    auto back = [] { GoPage(P_ABOUT); A.flowEnd = true; };
-    if (Button2(L"Back to About", 1280 - 56 - backW, fy)) back();
+    const wchar_t* backL = A.factsFromHome ? L"Back to Home" : L"Back to About";
+    const float backW = TextWidth(Up(backL), F_DISPLAY, 17, 0.12f) + 52;
+    // Back where it was opened, with the focus on the "Did you know?" card again (About: its last row).
+    auto back = [] {
+        if (A.factsFromHome) {
+            Go(HOME);
+            A.homeCardFocus = true;
+        } else {
+            GoPage(P_ABOUT);
+            A.flowEnd = true;
+        }
+    };
+    if (Button2(backL, 1280 - 56 - backW, fy)) back();
 
     if ((g.in.back || g.in.rclick) && !g.consumed) {
         g.consumed = true;
@@ -4475,7 +4512,10 @@ int LauncherShot(const std::string& which, const std::string& out, int w, int h)
         if (const char* e = getenv("NICECRASH_GUIDE_PSSHAPE")) g_guidePsShape = atoi(e) != 0;
     }
     else if (which == "buttons") GoButtons();  // Home's "Change buttons"
-    else if (which == "funfacts" || which == "settings:funfacts") OpenFunFacts();
+    else if (which == "funfacts" || which == "settings:funfacts" || which == "funfacts:home") {
+        if (which != "funfacts:home") A.screen = SETTINGS, A.page = P_ABOUT;  // opened from About
+        OpenFunFacts();
+    }
     else if (which.rfind("settings:", 0) == 0) {
         A.screen = SETTINGS;
         for (int i = 0; i < P_COUNT; i++)
@@ -4491,7 +4531,7 @@ int LauncherShot(const std::string& which, const std::string& out, int w, int h)
     // Testing the Controls page: NICECRASH_UISHOT_SCROLL=<y>, NICECRASH_UISHOT_WAIT=<row> (its key box waits for a
     // key) and NICECRASH_UISHOT_KEY=<hex virtual key> (pressed after that). Use NICECRASH_SETTINGS_FILE with it.
     if (const char* e = getenv("NICECRASH_UISHOT_SCROLL")) A.scroll = A.factsScroll = (float)atof(e);
-    if (const char* e = getenv("NICECRASH_UISHOT_FACT")) A.aboutFactIdx = atoi(e);
+    if (const char* e = getenv("NICECRASH_UISHOT_FACT")) A.aboutFactIdx = A.homeFactIdx = atoi(e);
     // NICECRASH_UISHOT_SET=<key>=<value>: changed before the picture, then 1.5 s for the write (or its failure).
     if (const char* e = getenv("NICECRASH_UISHOT_SET")) {
         std::string kv = e;
