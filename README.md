@@ -115,3 +115,23 @@ boot logo from your disc); options `--tex set.res/name.tex`, `--screenshot out.b
   CRC (crc.cpp), dump verification, config. Renaming the project: `lib/project.h`.
 - `tools/import/` dump importer. `host/src/launcher/` the launcher (GDI+); `host/src/viewer.cpp` phase-0 viewer.
 - `docs/` BOOT_PATH.md, ROUTE.md, PROGRESS.md.
+
+## Fun facts about the developers
+
+Rebuilding the game's code line by line means reading it the way its makers wrote it. A few favourites:
+
+- **They thought in miles per hour.** Speeds, weights and lengths are written with small helpers for miles per hour,
+  pounds, feet and inches.
+- **Every turn is turn 1.** The game carries a list of race-radio spotter calls that nobody ever hears. The calls for
+  turns 1 to 4 all have the same subtitle: "in turn 1".
+- **"So 1997".** One error message tells a colleague off for drawing text an old way, which it calls "so 1997".
+  Another, deep in the file loader, is just a short, rude word of frustration.
+- **The champion called SNEAKER.** A hidden developer switch fills every high-score table with one name, SNEAKER: a
+  score of 500 and a time of 1.1 seconds.
+- **Trucks that do donuts.** In the cutscenes, a truck can be told to park, follow a line, follow another truck, or do
+  a donut: full throttle, with the script steering.
+- **Magic concrete.** Next to the normal ground types there is "magic_concrete". Two objects made of it pass straight
+  through each other, which by our reading keeps moving obstacles from jamming.
+
+The full list, checked against the code, is in the
+[decompilation project's README](https://github.com/ablindingnight/excite-truck#fun-facts-about-the-developers).
