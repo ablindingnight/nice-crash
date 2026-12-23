@@ -226,10 +226,8 @@ def main():
         print('scan 3 bytes        %d of our files against %d DOL chunks; %d string-literal runs '
               '(code text, allowed); %d standard CRC-table runs (allowed); %d runs in our exes outside generated '
               'tables (review)' % (n, len(chunks), strings, standard, len(exe_review)), flush=True)
-        for s in exe_review[:8]:
+        for s in exe_review:  # every run, so the list can be compared with the expected one for the release
             print('  review: ' + s)
-        if len(exe_review) > 8:
-            print('  review: ... %d more' % (len(exe_review) - 8))
 
         # 4. numeric tables in source: initializers (`= { ... }`) whose values equal consecutive words of a DOL
         # data section. Float literals count as their bits. Code constants and small-number tables (month lengths,
