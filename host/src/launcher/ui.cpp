@@ -375,7 +375,24 @@ static void RoundPath(GraphicsPath& p, float x, float y, float w, float h, float
     p.CloseFigure();
 }
 
+// Large, mostly opaque fills (panels, cards, bars) blend linearly: GDI+'s gamma-correct blending
+// (CompositingQualityHighQuality) costs several milliseconds for each screen-sized panel, and such a fill looks the same
+// either way. Faint layers (glows), outlines and text keep the gamma-correct blending.
+struct FastFill {
+    bool on;
+    CompositingQuality old;
+    FastFill(float w, float h, BYTE alpha) : on(w * h > 6000 && alpha >= 128) {
+        if (!on) return;
+        old = g.g->GetCompositingQuality();
+        g.g->SetCompositingQuality(CompositingQualityHighSpeed);
+    }
+    ~FastFill() {
+        if (on) g.g->SetCompositingQuality(old);
+    }
+};
+
 void FillRect(float x, float y, float w, float h, const Color& c) {
+    FastFill fast(w, h, c.GetA());
     SolidBrush b(c);
     g.g->FillRectangle(&b, x, y, w, h);
 }
@@ -383,6 +400,7 @@ void FillRound(float x, float y, float w, float h, float r, const Color& c) {
     if (!g.g->IsVisible(RectF(x - 2, y - 2, w + 4, h + 4))) return;
     GraphicsPath p;
     RoundPath(p, x, y, w, h, r);
+    FastFill fast(w, h, c.GetA());
     SolidBrush b(c);
     g.g->FillPath(&b, &p);
 }
@@ -398,6 +416,7 @@ void FillRoundGrad(float x, float y, float w, float h, float r, const Color& a, 
     GraphicsPath p;
     RoundPath(p, x, y, w, h, r);
     LinearGradientBrush br(RectF(x - 1, y - 1, w + 2, h + 2), a, b, angle);
+    FastFill fast(w, h, std::min(a.GetA(), b.GetA()));
     g.g->FillPath(&br, &p);
 }
 void Line(float x0, float y0, float x1, float y1, const Color& c, float width) {
