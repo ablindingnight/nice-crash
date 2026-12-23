@@ -119,6 +119,10 @@ DWORD WINAPI Thread(void*) {
             rd += h->size;
             g_rd = (LONG)rd;
         }
+        // A full barrier between the last store of g_rd and the read of g_waiter, as Publish has between g_wr and
+        // g_sleeping. Without it both sides could read the other's old value (each store still in its core's store
+        // buffer): the writer went to sleep on a result that was there and nobody woke it, until its 1 ms timeout.
+        InterlockedExchange(&g_rd, (LONG)rd);
         if (g_waiter) p_wakeAll((void*)&g_rd);
     }
 }
