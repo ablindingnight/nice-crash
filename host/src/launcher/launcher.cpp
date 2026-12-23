@@ -48,7 +48,7 @@ using tasks::State;
 
 namespace {
 
-enum Screen { HOME, DISC, FIRSTRUN, SETTINGS, BROWSE, PADGUIDE };
+enum Screen { HOME, DISC, FIRSTRUN, SETTINGS, BROWSE, PADGUIDE, FUNFACTS };
 enum Page { P_FILES, P_DISPLAY, P_GRAPHICS, P_AUDIO, P_CONTROLS, P_LANGUAGE, P_BUILDS, P_LOGS, P_ABOUT, P_COUNT };
 
 struct App {
@@ -76,6 +76,9 @@ struct App {
     bool offerShortcuts = false, scDesktop = true, scStart = true;
     // settings
     float scroll = 0, scrollWant = -1;
+    // fun facts (under About)
+    int aboutFactIdx = -1;
+    float factsScroll = 0;
     // messages
     std::wstring toast;
     double toastUntil = 0, toastSince = 0;
@@ -245,9 +248,12 @@ void Go(Screen s) {
 extern int g_bindCol;
 extern bool g_padLast;
 void OpenGuide();  // the button guide (below)
+void OpenFunFacts();  // fun decompilation facts (below)
 void GoPage(int p) {
     A.screen = SETTINGS;
-    A.page = (p + P_COUNT) % P_COUNT;
+    int next = (p + P_COUNT) % P_COUNT;
+    if (next == P_ABOUT && !g_uiShot) A.aboutFactIdx = (A.aboutFactIdx < 0) ? 0 : (A.aboutFactIdx + 1) % 3;
+    A.page = next;
     A.pendingFocus = true;
     A.flowEnd = false;
     A.scroll = 0;
@@ -2518,14 +2524,114 @@ void PageLogs() {
     }
 }
 
+// Curated player-facing text from FUN_FACTS_TEXT.md (used verbatim).
+struct FunFact {
+    const wchar_t* title;
+    const wchar_t* body;
+    const wchar_t* foundIn;
+    int glyph;  // 0 = audio/radio, 1 = star, 2 = boost ring, 3 = pad/gameplay, 4 = code/logs
+};
+
+const wchar_t* const kFunFactsIntro =
+    L"Rebuilding Excite Truck from its code turned up some leftovers, jokes and secret switches. Here are our favourites.";
+
+const wchar_t* const kDidYouKnow[3] = {
+    L"The game holds a full set of race-radio calls, like \"Pacecar's out\", that never play.",
+    L"Pick the garage with a keyboard and press R: the game has a key for a random truck.",
+    L"Under every track, the game parks a ball far below the road, out of sight.",
+};
+
+const FunFact kFunFacts[15] = {
+    {L"A radio spotter nobody hears",
+     L"The game carries a whole list of spotter radio calls, with sound names: \"You're low on fuel!\", \"Pacecar's out\", "
+     L"\"Ten to go!\". The code that would play them is empty. We think it came from a stock-car game.",
+     L"Found in: the race-radio code", 0},
+    {L"Every turn is turn 1",
+     L"In that spotter list, the calls for turns 1, 2, 3 and 4 all have the same subtitle: \"in turn 1\". A copy-and-paste "
+     L"slip that no one ever heard.",
+     L"Found in: the race-radio code", 0},
+    {L"The champion called SNEAKER",
+     L"A developer switch, with no button in the game, fills every track's high-score table with one name: SNEAKER, with 500 "
+     L"stars and a race time of 1.1 seconds.",
+     L"Found in: the menu code", 1},
+    {L"One truck is \"magical\"",
+     L"One unlockable truck is marked \"magical\" in the game's data (by our reading, the Mammoth). It gets an endless star and "
+     L"turbo timer, a shiny finish in the garage, and the computer drivers never pick it. If every player picks it, the star "
+     L"power-ups don't appear at all.",
+     L"Found in: the truck, sound and garage code", 1},
+    {L"Magic concrete",
+     L"Next to \"concrete\", \"wood\" and \"hay\", the list of ground types has \"magic_concrete\". Moving obstacles are made of it, so "
+     L"two of them pass straight through each other and never jam. Your truck still hits them.",
+     L"Found in: the ground and collision code", 2},
+    {L"A ball under the road",
+     L"For every truck in a race, the game parks a ball far below the track. It can be armed, launched and made to explode, "
+     L"pushing things around it, but nothing in the game turns it on. Perhaps a weapon that was cut.",
+     L"Found in: the physics code", 2},
+    {L"Turtle mode",
+     L"If you fall so far behind that you can't finish in time, a leftover message reads \"TURTLE ENABLED\", and the rivals stop "
+     L"holding back to let you catch up.",
+     L"Found in: the rival catch-up code", 3},
+    {L"Cutscene trucks can do donuts",
+     L"The cutscene director can order a truck to park, follow a line, follow another truck, or do a donut: full throttle, "
+     L"with the steering set by the script.",
+     L"Found in: the cutscene code", 2},
+    {L"A cutscene editor in the game",
+     L"The game still holds its own cutscene editor, with menus for a debug keyboard, a list of events, and a way to save them "
+     L"to a text file.",
+     L"Found in: the cutscene code", 4},
+    {L"R for random",
+     L"In the garage, the R key on a keyboard picks a random truck. The Wii had no keyboard in the box, so this was likely for "
+     L"the developers.",
+     L"Found in: the garage code", 3},
+    {L"A secret code for the demo",
+     L"The demo mode for show floors checks for a button code: up, down, left, right. It turns the menu music down and then does "
+     L"something we haven't worked out yet. Two more codes on the course screens, left right left right and left left right "
+     L"right, are listed but nothing checks for them.",
+     L"Found in: the demo-mode and course-screen code", 3},
+    {L"The horse obstacle",
+     L"One obstacle type is called \"horse\": a box with a round part at each end. We think it's a sawhorse barrier, not an "
+     L"actual horse.",
+     L"Found in: the obstacle code", 2},
+    {L"So 1997",
+     L"A leftover error message tells a programmer off for using an old way of drawing text, which it calls \"so 1997\".",
+     L"Found in: the text-drawing code", 4},
+    {L"A clean-up that cleans once",
+     L"The code that frees the game's backgrounds stops after the first one: its loop switches itself off. Probably a slip, and "
+     L"it does no harm. We kept it, because the rebuilt code has to match the original exactly.",
+     L"Found in: the background code", 4},
+    {L"Our own favourite mix-up",
+     L"While rebuilding the game, we gave one function the name \"set throttle\". It turned out to store the steering for "
+     L"replays. Fixed now.",
+     L"Found in: our own port", 4},
+};
+
+void OpenFunFacts() {
+    A.screen = FUNFACTS;
+    A.factsScroll = 0;
+    A.pendingFocus = true;
+}
+
+void DrawFactGlyph(int glyph, float cx, float cy, const Color& c) {
+    switch (glyph) {
+    case 0: Icon("audio", cx - 9, cy - 9, 18, c, 1.8f); break;
+    case 1: Star(cx, cy, 9.5f, c); break;
+    case 2:
+        Ring(cx, cy, 8.5f, c, 2.2f);
+        Circle(cx, cy, 3.2f, c);
+        break;
+    case 3: Icon("pad", cx - 9, cy - 9, 18, c, 1.8f); break;
+    default: Icon("logs", cx - 9, cy - 9, 18, c, 1.8f); break;
+    }
+}
+
 void PageAbout() {
     float y = g_rowY;
     Star(kMainX + 14, y + 22, 14, col::gold);
     Text(L"Nice Crash", F_DISPLAY, 40, kMainX + 40, y, col::fg);
-    Text(L"version " NICECRASH_VERSION L" \u00B7 launcher " LAUNCHER_VERSION, F_MONO, 12.5f, kMainX + 40, y + 46, col::dim);
-    y += 72;
+    Text(L"version " NICECRASH_VERSION L" \u00B7 launcher " LAUNCHER_VERSION, F_MONO, 12.5f, kMainX + 40, y + 43, col::dim);
+    y += 62;
     y += TextWrap(L"Nice Crash uses your own copy of the game. No game data is included.", F_BODY_SEMI, 16, kMainX, y,
-                  kMainW, col::fg, 1.4f) + 10;
+                  kMainW, col::fg, 1.32f) + 6;
     struct Para { const wchar_t* head; std::wstring text; };
     std::wstring fonts = std::wstring(L"Interface fonts: ") + FontName(F_DISPLAY) + L", " + FontName(F_BODY) + L", " +
                          FontName(F_MONO) + L". Barlow, Barlow Condensed and JetBrains Mono come under the SIL OFL 1.1.";
@@ -2542,13 +2648,48 @@ void PageAbout() {
     };
     for (auto& p : paras) {
         Text(Up(p.head), F_DISPLAY_CAPS, 12, kMainX, y, col::dim, LEFT, 0.24f);
-        y += 18;
-        y += TextWrap(p.text, F_BODY, 14, kMainX, y, kMainW, col::fg, 1.38f) + 10;
+        y += 15;
+        y += TextWrap(p.text, F_BODY, 14, kMainX, y, kMainW, col::fg, 1.30f) + 6;
     }
-    g_rowY = y + 4;
+    g_rowY = y + 2;
     float bw;
+    int btnIdx = g.focusCount;
+    g_rowRects.push_back({btnIdx, {g_rowY + A.scroll, 44}});
     if (Button2(L"Open settings folder", kMainX, g_rowY, &bw)) Reveal(portcfg::Dir());
-    g_rowY += 48;
+    g_rowY += 52;
+
+    // "Did you know?" card opening the Fun Decompilation Facts page.
+    if (A.aboutFactIdx < 0) A.aboutFactIdx = 0;
+    const std::wstring fact = kDidYouKnow[A.aboutFactIdx % 3];
+    const float fSize = g_compact ? 16.f : 14.f;
+    const float padX = 18.f, padY = 9.f, headH = 19.f;
+    const float factH = TextWrap(fact, F_BODY, fSize, kMainX + padX, 0, kMainW - padX * 2, col::fg, 1.32f, false);
+    const float cardH = padY + headH + 2 + factH + padY;
+    const float cy = g_rowY;
+    const bool inside = g.my >= kTop && g.my < kBottom;
+    const int cardIdx = TakeFocus(kMainX, cy, kMainW, cardH);
+    const bool hov = inside && Hover(kMainX, cy, kMainW, cardH);
+    const bool foc = Focused(cardIdx) && g.focusVisible;
+    g_rowRects.push_back({cardIdx, {cy + A.scroll, cardH}});
+    FillRound(kMainX, cy, kMainW, cardH, 6, hov ? col::panelHi : Alpha(col::panel, 0.94f));
+    StrokeRound(kMainX, cy, kMainW, cardH, 6, hov ? col::gold : Alpha(col::gold, 0.42f), hov ? 1.8f : 1.2f);
+    FillRect(kMainX, cy + 8, 4, cardH - 16, col::boost);
+    if (foc) StrokeRound(kMainX - 3, cy - 3, kMainW + 6, cardH + 6, 8, col::tilt, 2.5f);
+    Star(kMainX + padX + 7, cy + padY + 8, 7, col::gold);
+    Text(L"DID YOU KNOW?", F_DISPLAY_CAPS, 12, kMainX + padX + 20, cy + padY + 1, col::gold, LEFT, 0.22f);
+    const std::wstring more = L"More fun facts";
+    const float mw = TextWidth(more, F_BODY_SEMI, 13.5f);
+    const Color mc = hov ? Mix(col::tilt, col::fg, 0.35f) : col::tilt;
+    Text(more, F_BODY_SEMI, 13.5f, kMainX + kMainW - padX - 12, cy + padY, mc, RIGHT);
+    Icon("chev", kMainX + kMainW - padX - 8, cy + padY + 4, 9, mc, 2.4f);
+    TextWrap(fact, F_BODY, fSize, kMainX + padX, cy + padY + headH + 2, kMainW - padX * 2, col::fg, 1.32f);
+    if (!g.consumed && ((inside && Clicked(kMainX, cy, kMainW, cardH)) || (Focused(cardIdx) && g.in.accept))) {
+        g.consumed = true;
+        OpenFunFacts();
+    }
+    (void)mw;
+    g_rowY += cardH + 4;
+
     EndRows();
     if (!g_compact) {
         AsideTitle(L"Your settings", kTop);
@@ -2562,6 +2703,149 @@ void PageAbout() {
         Note(Ellipsize(p, F_BODY, 13, kAsideW - 30), std::max(kTop + 90, kTop + 26 + th + 14));
         // The emblem, small.
         Emblem(kAsideX + 50, kTop + 170, 200, fmodf(g_animClock * 9.f, 360.f));
+    }
+}
+
+void FunFactsScreen() {
+    UpdateSettingsLayout();
+    const float x = g_compact ? 48.f : 84.f;
+    const float w = g_compact ? 1168.f : 1096.f;
+    const int nFacts = (int)(sizeof(kFunFacts) / sizeof(kFunFacts[0]));
+
+    // Header.
+    Eyebrow(L"ABOUT \u00B7 UNDER THE HOOD", x, 66);
+    const float headSz = g_compact ? 38.f : 42.f;
+    const float hw1 = Text(L"FUN DECOMPILATION ", F_DISPLAY, headSz, x, 86, col::fg);
+    Text(L"FACTS", F_DISPLAY, headSz, x + hw1, 86, col::boost);
+    const float introSz = g_compact ? 16.5f : 14.5f;
+    const float introH = TextWrap(kFunFactsIntro, F_BODY, introSz, x, 138, w - 130, col::dim, 1.38f);
+    const float listTop = std::max(166.f, 138.f + introH + 12.f);
+    const float fy = 720 - 26 - 44;
+    const float listBottom = fy - 14.f;
+    const float viewH = listBottom - listTop;
+
+    // Right-hand telemetry counter pill (shows focused fact number).
+    wchar_t ctr[32];
+    if (g.focus >= 0 && g.focus < nFacts) swprintf(ctr, 32, L"%02d / %02d", g.focus + 1, nFacts);
+    else swprintf(ctr, 32, L"%d FACTS", nFacts);
+    const float cwPill = TextWidth(ctr, F_DISPLAY_CAPS, 13, 0.16f) + 28;
+    const float pxPill = x + w - cwPill, pyPill = 94;
+    PushSkew(pxPill + cwPill / 2, pyPill + 14, -14);
+    FillRound(pxPill, pyPill, cwPill, 28, 4, Alpha(col::panelHi, 0.92f));
+    StrokeRound(pxPill, pyPill, cwPill, 28, 4, Alpha(col::gold, 0.55f), 1.2f);
+    Pop();
+    Text(ctr, F_DISPLAY_CAPS, 13, pxPill + cwPill / 2, pyPill + 6, col::gold, CENTER, 0.16f);
+
+    // Pre-handle fast paging (LB/RB, Q/E, Left/Right jump 3 cards).
+    if ((g.in.prevTab || g.in.left) && !g.consumed && g.focus < nFacts) {
+        g.consumed = true;
+        g.focus = std::max(0, g.focus - 3);
+        g.focusVisible = true;
+    }
+    if ((g.in.nextTab || g.in.right) && !g.consumed && g.focus < nFacts) {
+        g.consumed = true;
+        g.focus = std::min(nFacts - 1, g.focus + 3);
+        g.focusVisible = true;
+    }
+
+    // Measure cards first so auto-scroll and scrollbar are exact on the first frame.
+    const float titleSz = g_compact ? 22.f : 20.f;
+    const float bodySz = g_compact ? 16.5f : 14.5f;
+    const float tagSz = g_compact ? 13.f : 12.f;
+    const float iconBox = 38.f, padL = 20.f, padR = 20.f, padV = 14.f, gap = 12.f;
+    const float textX = x + padL + iconBox + 16.f;
+    const float textW = w - (textX - x) - padR - 46.f;
+
+    float cardY[15], cardH[15], totalH = 0;
+    for (int i = 0; i < nFacts; i++) {
+        const float bh = TextWrap(kFunFacts[i].body, F_BODY, bodySz, textX, 0, textW, col::fg, 1.44f, false);
+        const float th = titleSz * 1.18f + 5.f;
+        const float tagH = tagSz * 1.2f + 10.f;
+        cardY[i] = totalH;
+        cardH[i] = padV + th + bh + 10.f + tagH + padV;
+        totalH += cardH[i] + gap;
+    }
+    if (totalH > gap) totalH -= gap;
+    const float maxScroll = std::max(0.f, totalH - viewH);
+
+    if (g.focusVisible && !g.in.wheel && g.focus >= 0 && g.focus < nFacts) {
+        const float ry = cardY[g.focus], rh = cardH[g.focus];
+        if (ry < A.factsScroll + 6.f) A.factsScroll = std::max(0.f, ry - 6.f);
+        if (ry + rh > A.factsScroll + viewH - 6.f) A.factsScroll = ry + rh - viewH + 6.f;
+    }
+    if (g.in.wheel != 0) A.factsScroll -= g.in.wheel * 64.f;
+    A.factsScroll = std::max(0.f, std::min(maxScroll, A.factsScroll));
+
+    // Scrolling clipped card list.
+    Line(x, listTop - 2, x + w, listTop - 2, Alpha(col::boost, 0.35f), 1.5f);
+    PushClip(x - 16, listTop - 2, w + 28, viewH + 4);
+    const bool inList = g.my >= listTop && g.my < listBottom;
+    int firstIdx = g.focusCount;
+    const Color accents[3] = {col::boost, col::gold, col::tilt};
+    for (int i = 0; i < nFacts; i++) {
+        const float cy = listTop + cardY[i] - A.factsScroll;
+        const float ch = cardH[i];
+        const int idx = TakeFocus(x, cy, w, ch);
+        if (cy + ch < listTop - 8 || cy > listBottom + 8) continue;
+        const bool hov = inList && Hover(x, cy, w, ch);
+        const bool foc = Focused(idx) && g.focusVisible;
+        const Color ac = accents[i % 3];
+
+        FillRound(x, cy, w, ch, 6, hov ? col::panelHi : Alpha(col::panel, 0.92f));
+        StrokeRound(x, cy, w, ch, 6, hov ? col::gold : Alpha(col::fg, 0.14f), hov ? 1.6f : 1.f);
+        FillRect(x, cy + 8, 4, ch - 16, ac);
+        if (foc) StrokeRound(x - 3, cy - 3, w + 6, ch + 6, 8, col::tilt, 2.5f);
+
+        // Left procedural glyph badge.
+        const float ix = x + padL, iy = cy + padV + 2.f;
+        FillRound(ix, iy, iconBox, iconBox, 6, col::hill);
+        StrokeRound(ix, iy, iconBox, iconBox, 6, Alpha(ac, 0.45f), 1.2f);
+        DrawFactGlyph(kFunFacts[i].glyph, ix + iconBox / 2, iy + iconBox / 2, ac);
+
+        // Subtle #NN index at top right.
+        wchar_t num[8];
+        swprintf(num, 8, L"#%02d", i + 1);
+        Text(num, F_MONO, 12.f, x + w - padR, cy + padV + 2.f, Alpha(col::dim, 0.8f), RIGHT);
+
+        // Title, body, and "Found in" chip.
+        float ty = cy + padV;
+        Text(kFunFacts[i].title, F_DISPLAY, titleSz, textX, ty, col::fg, LEFT, 0.04f);
+        ty += titleSz * 1.18f + 5.f;
+        ty += TextWrap(kFunFacts[i].body, F_BODY, bodySz, textX, ty, textW, col::fg, 1.44f) + 10.f;
+        const float tagW = TextWidth(kFunFacts[i].foundIn, F_MONO, tagSz) + 20.f;
+        const float tagH = tagSz * 1.2f + 10.f;
+        FillRound(textX, ty, tagW, tagH, 4, col::chip);
+        StrokeRound(textX, ty, tagW, tagH, 4, Alpha(col::tilt, 0.42f), 1.f);
+        Text(kFunFacts[i].foundIn, F_MONO, tagSz, textX + 10.f, ty + 4.f, col::tilt);
+    }
+    Pop();
+    Line(x, listBottom + 2, x + w, listBottom + 2, Alpha(col::fg, 0.14f), 1.f);
+
+    // Right-edge orange scrollbar thumb.
+    if (maxScroll > 0) {
+        const float sbX = x + w + 12.f;
+        FillRound(sbX, listTop + 2.f, 5.f, viewH - 4.f, 2.5f, Alpha(col::fg, 0.10f));
+        const float th = std::max(30.f, (viewH - 4.f) * viewH / totalH);
+        const float sy = listTop + 2.f + (viewH - 4.f - th) * (A.factsScroll / maxScroll);
+        FillRound(sbX, sy, 5.f, th, 2.5f, col::boost);
+    }
+    DefaultFocus(firstIdx);
+
+    // Footer.
+    float kw;
+    PadKey(L"ESC", L"B", x, fy + 11, &kw);
+    float hx = x + kw + 8 + Text(L"back to About", F_BODY_SEMI, 13, x + kw + 8, fy + 13, col::dim) + 22;
+    Key(L"\u2191", hx, fy + 11, &kw);
+    hx += kw + 4;
+    Key(L"\u2193", hx, fy + 11, &kw);
+    Text(L"browse facts", F_BODY_SEMI, 13, hx + kw + 8, fy + 13, col::dim);
+
+    const float backW = TextWidth(L"BACK TO ABOUT", F_DISPLAY, 17, 0.12f) + 52;
+    if (Button2(L"Back to About", 1280 - 56 - backW, fy)) GoPage(P_ABOUT);
+
+    if ((g.in.back || g.in.rclick) && !g.consumed) {
+        g.consumed = true;
+        GoPage(P_ABOUT);
     }
 }
 
@@ -2659,8 +2943,8 @@ void SettingsScreen() {
                 if (ry < A.scroll) A.scroll = ry;
                 if (ry + rh > A.scroll + (kBottom - kTop)) A.scroll = ry + rh - (kBottom - kTop);
             }
-    // About is text with one button under it (not a row): show the button when it has the focus.
-    if (g.focusVisible && A.page == P_ABOUT && hasRows && g.focus == rowLast && !g.in.wheel) A.scroll = maxScroll;
+    // About's buttons sit in g_rowRects now; only fall back if nothing matched.
+    if (g.focusVisible && A.page == P_ABOUT && hasRows && g.focus == rowLast && !g.in.wheel && g_rowRects.empty()) A.scroll = maxScroll;
     if (g.in.wheel != 0) A.scroll -= g.in.wheel * 60;
     A.scroll = std::max(0.f, std::min(maxScroll, A.scroll));
     if (maxScroll > 0) {
@@ -3216,6 +3500,7 @@ void Frame(Gdiplus::Graphics* gr, int w, int h, const Input& in) {
     case SETTINGS: SettingsScreen(); break;
     case BROWSE: BrowseScreen(); break;
     case PADGUIDE: GuideScreen(); break;
+    case FUNFACTS: FunFactsScreen(); break;
     }
     LARGE_INTEGER qb; QueryPerformanceCounter(&qb); g_tScreen = qb.QuadPart;
     DrawDiscJob();
@@ -4181,6 +4466,7 @@ int LauncherShot(const std::string& which, const std::string& out, int w, int h)
         if (const char* e = getenv("NICECRASH_GUIDE_PSSHAPE")) g_guidePsShape = atoi(e) != 0;
     }
     else if (which == "buttons") GoButtons();  // Home's "Change buttons"
+    else if (which == "funfacts" || which == "settings:funfacts") OpenFunFacts();
     else if (which.rfind("settings:", 0) == 0) {
         A.screen = SETTINGS;
         for (int i = 0; i < P_COUNT; i++)
@@ -4195,7 +4481,8 @@ int LauncherShot(const std::string& which, const std::string& out, int w, int h)
     Input in;
     // Testing the Controls page: NICECRASH_UISHOT_SCROLL=<y>, NICECRASH_UISHOT_WAIT=<row> (its key box waits for a
     // key) and NICECRASH_UISHOT_KEY=<hex virtual key> (pressed after that). Use NICECRASH_SETTINGS_FILE with it.
-    if (const char* e = getenv("NICECRASH_UISHOT_SCROLL")) A.scroll = (float)atof(e);
+    if (const char* e = getenv("NICECRASH_UISHOT_SCROLL")) A.scroll = A.factsScroll = (float)atof(e);
+    if (const char* e = getenv("NICECRASH_UISHOT_FACT")) A.aboutFactIdx = atoi(e);
     // NICECRASH_UISHOT_SET=<key>=<value>: changed before the picture, then 1.5 s for the write (or its failure).
     if (const char* e = getenv("NICECRASH_UISHOT_SET")) {
         std::string kv = e;
