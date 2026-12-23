@@ -2840,7 +2840,11 @@ void FunFactsScreen() {
     Key(L"\u2191", hx, fy + 11, &kw);
     hx += kw + 4;
     Key(L"\u2193", hx, fy + 11, &kw);
-    Text(L"browse facts", F_BODY_SEMI, 13, hx + kw + 8, fy + 13, col::dim);
+    hx += kw + 8 + Text(L"browse facts", F_BODY_SEMI, 13, hx + kw + 8, fy + 13, col::dim) + 22;
+    PadKey(L"Q", L"LB", hx, fy + 11, &kw);
+    hx += kw + 4;
+    PadKey(L"E", L"RB", hx, fy + 11, &kw);
+    Text(L"jump 3", F_BODY_SEMI, 13, hx + kw + 8, fy + 13, col::dim);
 
     const float backW = TextWidth(L"BACK TO ABOUT", F_DISPLAY, 17, 0.12f) + 52;
     // Back on About, with the focus on the "Did you know?" card (its last row) again.
