@@ -240,6 +240,42 @@ static void SaveScreenshot(int w, int h) {
 static LARGE_INTEGER g_modalSince;  // in Windows' move/size or menu loop since (0 = not)
 static volatile bool g_holding;     // the menu or the focus pause already holds the game (and counts the time)
 void sdk_input_shutdown();          // sdk/input.cpp: every motor off before the process ends
+
+// The mouse cursor over the game's picture hides after 3 s without a mouse move or click, and comes back at once on
+// the next one (the mouse is also the Wii Remote pointer in the menus, and works the pause menu). Only while this
+// window is the foreground one and the cursor is over its client area: over the title bar, over another window, or
+// with the game in the background the cursor is left alone. NICECRASH_KEEPCURSOR=1: never hidden.
+static DWORD g_mouseAt;         // GetTickCount of the last mouse move or click in the window
+static bool g_mouseCounting;    // g_mouseAt is set
+static LPARAM g_mousePos = -1;  // where the last WM_MOUSEMOVE was: Windows also sends one when nothing moved
+static bool g_cursorHidden;
+static void CursorSeen() {
+    g_mouseAt = GetTickCount();
+    g_mouseCounting = true;
+    if (g_cursorHidden) {
+        g_cursorHidden = false;
+        SetCursor(LoadCursor(nullptr, IDC_ARROW));
+    }
+}
+static void CursorIdle() {  // the window's thread, after its messages
+    static const bool keep = getenv("NICECRASH_KEEPCURSOR") != nullptr;
+    if (keep || g_cursorHidden || !g_hwnd) return;
+    const DWORD now = GetTickCount();
+    if (!g_mouseCounting) g_mouseAt = now, g_mouseCounting = true;
+    if (now - g_mouseAt < 3000 || GetForegroundWindow() != g_hwnd) return;
+    POINT p;
+    RECT r;
+    if (!GetCursorPos(&p) || WindowFromPoint(p) != g_hwnd || !ScreenToClient(g_hwnd, &p) || !GetClientRect(g_hwnd, &r) ||
+        !PtInRect(&r, p))
+        return;
+    g_cursorHidden = true;
+    SetCursor(nullptr);
+    static bool said;  // once, for the log
+    if (!said) {
+        said = true;
+        fprintf(stderr, "[vi] mouse cursor hidden after 3 s without a mouse move (it comes back on the next one)\n");
+    }
+}
 static LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
     sdk_tl("p.proc", (int)msg);
     switch (msg) {
@@ -254,6 +290,29 @@ static LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
         // A held Esc/Tab auto-repeats: only its first press may open (or, after closing, reopen) the menu.
         if ((wp == VK_ESCAPE || wp == VK_TAB) && (lp & (1 << 30)) && !sdk_menu_open()) break;
         sdk_input_key_down((unsigned)wp);
+        break;
+    case WM_MOUSEMOVE:
+        if (lp != g_mousePos) {
+            g_mousePos = lp;
+            CursorSeen();
+        }
+        break;
+    case WM_LBUTTONDOWN:
+    case WM_RBUTTONDOWN:
+    case WM_MBUTTONDOWN:
+    case WM_XBUTTONDOWN:
+    case WM_MOUSEWHEEL:
+    case WM_KILLFOCUS:  // another window comes to the front: its cursor is not ours to hide
+        CursorSeen();
+        break;
+    case WM_SETCURSOR:  // sent with every mouse message: keep the hidden cursor hidden over the picture only
+        if (LOWORD(lp) != HTCLIENT) {  // on the frame or title bar: Windows shows its own cursor, and the count starts again
+            g_cursorHidden = false;
+            g_mousePos = -1;
+        } else if (g_cursorHidden) {
+            SetCursor(nullptr);
+            return TRUE;
+        }
         break;
     case WM_SYSKEYDOWN:  // Alt+Enter: windowed <-> borderless full screen
         if (wp == VK_RETURN && (HIWORD(lp) & KF_ALTDOWN)) {
@@ -555,6 +614,7 @@ static void Pump() {
         DispatchMessageA(&m);
         sdk_tl("p.peek", 1);
     }
+    CursorIdle();
 }
 
 extern "C" {
