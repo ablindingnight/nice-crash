@@ -914,7 +914,20 @@ void HomeScreen() {
     lx += lw + 28;
     if (NavLink(L"About", "about", lx, by, &lw, ns)) GoPage(P_ABOUT);
 
-    // Left / Right: across the grid's columns and along the bottom links (Up / Down go through everything in order).
+    // Up / Down in the grid go along its columns: PLAY, a top tile, the tile below it, then the links. (ui.cpp has
+    // already stepped the focus by one in reading order: from where it was, it goes on here.) Up from the links goes
+    // back to the tile they were reached from. Elsewhere Up / Down go in order.
+    static int lastBottom = 2;  // the bottom tile Down left from (2 Game files, 3 Builds)
+    if ((g.in.up || g.in.dn) && g.in.up != g.in.dn && !g.consumed && g.prevFocusCount == g.focusCount && g.focusCount > 0) {
+        const int n = g.focusCount, was = (g.focus + (g.in.dn ? n - 1 : 1)) % n, t = was - tile0;
+        if (t >= 0 && t < 4) {
+            if (g.in.dn && t >= 2) lastBottom = t;
+            g.focus = g.in.dn ? (t < 2 ? tile0 + t + 2 : nav0) : (t >= 2 ? tile0 + t - 2 : playIdx);
+        } else if (was >= nav0 && was < nav0 + 3) {
+            g.focus = g.in.up ? tile0 + lastBottom : 0;  // Down from the links wraps to the top, as from the last one
+        }
+    }
+    // Left / Right: across the grid's columns and along the bottom links.
     if ((g.in.left || g.in.right) && !g.consumed) {
         if (g.focus >= tile0 && g.focus < tile0 + 4) {
             g.focus = tile0 + ((g.focus - tile0) ^ 1);
