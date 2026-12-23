@@ -15,6 +15,7 @@
 bool sdk_draw_thread_setting() { return true; }
 void sdk_prof_thread(const char*) {}
 void sdk_thread_meter(const char*) {}
+void sdk_game_thread_priority() {}
 extern "C" void port_stack_here(const char*) {}
 
 namespace {

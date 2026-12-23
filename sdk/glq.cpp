@@ -19,6 +19,7 @@
 bool sdk_draw_thread_setting();            // sdk/hostcfg.cpp: graphics.draw_thread
 void sdk_prof_thread(const char* name);   // sdk/prof.cpp: NICECRASH_PROFILE
 void sdk_thread_meter(const char* name);  // sdk/prof.cpp: NICECRASH_THREADLOG
+void sdk_game_thread_priority();          // sdk/thread.cpp
 extern "C" void port_stack_here(const char* why);  // runtime/crash.cpp
 
 namespace glq {
@@ -93,6 +94,10 @@ struct Head {
 u32 RunSkip(void*) { return 0; }
 
 DWORD WINAPI Thread(void*) {
+    // The game's thread and the render thread run above normal priority and both wait for this thread (every swap,
+    // every call with a result). Left at normal priority it shares its processor with every other program's threads
+    // while they wait, whenever the PC has none to spare.
+    sdk_game_thread_priority();
     sdk_prof_thread("gl");
     sdk_thread_meter("gl");
     static const int spin = getenv("NICECRASH_GLSPIN") ? atoi(getenv("NICECRASH_GLSPIN")) : 4000;
