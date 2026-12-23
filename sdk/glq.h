@@ -2,7 +2,7 @@
 //
 // Include this after <GL/gl.h> in every file that calls OpenGL. It renames the calls to wrappers (glEnable ->
 // glq_glEnable, wglGetProcAddress -> the wrapper of the function asked for, SwapBuffers, wglMakeCurrent). With the GL
-// thread off (the default: the setting graphics.draw_thread or NICECRASH_GLTHREAD=1 turns it on) a wrapper calls the
+// thread off (the setting graphics.draw_thread = 0, fewer than 4 processor threads, or NICECRASH_GLTHREAD=0) a wrapper calls the
 // real function at once, as before.
 // With it on, the wrapper writes the call into a queue and returns; the GL thread, which then owns the context, makes
 // the calls in the same order. Calls that return something, or take a pointer the driver reads later, wait for the

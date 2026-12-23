@@ -23,11 +23,15 @@ void sdk_thread_meter(const char* name);  // sdk/prof.cpp: NICECRASH_THREADLOG
 namespace glq {
 namespace {
 
-// The setting graphics.draw_thread (off unless the player turns it on); NICECRASH_GLTHREAD=1/0 goes before it.
+// The setting graphics.draw_thread (on by default). It needs a processor thread to spare: with fewer than 4 the
+// game draws on its own render thread as before. NICECRASH_GLTHREAD=1/0 goes before both.
 bool On() {
     static const bool on = [] {
         const char* e = getenv("NICECRASH_GLTHREAD");
-        return e ? e[0] == '1' : sdk_draw_thread_setting();
+        if (e) return e[0] == '1';
+        SYSTEM_INFO si;
+        GetSystemInfo(&si);
+        return sdk_draw_thread_setting() && si.dwNumberOfProcessors >= 4;
     }();
     return on;
 }

@@ -39,7 +39,7 @@ const Def kDefs[] = {
     {"graphics.texture_filter", "auto", 0, nullptr},  // auto: aniso4 on Intel's built-in graphics, else aniso16
     {"graphics.bloom", "1", 0, nullptr},
     {"graphics.show_fps", "0", 0, nullptr},
-    {"graphics.draw_thread", "0", kRestart, "NICECRASH_GLTHREAD"},  // GL calls on a thread of their own (sdk/glq.cpp)
+    {"graphics.draw_thread", "1", kRestart, "NICECRASH_GLTHREAD"},  // GL calls on a thread of their own (sdk/glq.cpp); on by default
     {"graphics.renderer", "gl", kRestart, nullptr},
     // "Enhance my game" (handoff/port_refs/ENHANCE_MY_GAME_2026-11-15.md, a later milestone): reserved so the launcher
     // and the in-game menu share them from the start. Nothing reads them yet.
