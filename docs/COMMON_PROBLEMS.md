@@ -65,6 +65,8 @@ Try the **Balanced** (720p) or **Low** graphics preset and turn MSAA off. Check 
 processor threads). To help fix it, open the Nice Crash menu during a
 race (`Esc`, or hold Start), choose System > **Measure performance**, and attach the report it saves in the logs folder.
 
+Intel graphics on Windows: if a course runs slow (for example Fiji), turn **V-sync** off in Settings > Display.
+
 **The game runs slowly on a TV or a 50 Hz screen.**
 The game turns V-sync off by itself on a display slower than 60 Hz, which would otherwise hold it back. If it still runs
 slowly, turn V-sync off in Settings > Display.
