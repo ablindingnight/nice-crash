@@ -60,9 +60,9 @@ Laptops with two graphics chips should pick the faster one by themselves. If you
 (`NiceCrash.exe`, `NiceCrashGame.exe`) to *High performance* in Windows Settings > System > Display > Graphics.
 
 **Races don't hold 60 fps.**
-Try the **Balanced** (720p) or **Low** graphics preset and turn MSAA off. On built-in (laptop) graphics, Settings >
-Graphics > **Drawing thread** can smooth busy courses: it is experimental and off by default, works from the next start,
-and should be turned off again if anything looks wrong. To help fix it, open the Nice Crash menu during a
+Try the **Balanced** (720p) or **Low** graphics preset and turn MSAA off. Check that Settings > Graphics >
+**Drawing thread** is on: it smooths busy courses, most of all on built-in graphics (it only works on PCs with 4 or more
+processor threads). To help fix it, open the Nice Crash menu during a
 race (`Esc`, or hold Start), choose System > **Measure performance**, and attach the report it saves in the logs folder.
 
 **The game runs slowly on a TV or a 50 Hz screen.**
@@ -91,6 +91,12 @@ names it: close that program, or exclude `NiceCrashGame.exe` from it, and try ag
 **Two screens: the game opens on the wrong one.**
 Pick the screen in Settings > **Display** > **Monitor**. The first entry is always your main screen. (From 0.6.0 the list
 starts with the main screen, so if you had picked one before, check it again.)
+
+**Something looks wrong, flickers or crashes since updating to 0.6.0.**
+Turn off Settings > Graphics > **Drawing thread** (new in 0.6.0, and on by default on PCs with 4 or more processor
+threads), then start the game again. If the game stopped unexpectedly, the launcher's home screen also offers
+**Use safe settings**, which turns the drawing thread off along with the heaviest graphics options. Either way, please
+tell us in a bug report with the report from the **Logs** page.
 
 **The game window opened off-screen.**
 In the launcher, open Settings > **Display** and press *Reset this page*.
