@@ -215,11 +215,28 @@ void Finish() {
     g_nWaited++;
     const unsigned long long t0 = __builtin_ia32_rdtsc();
     for (int k = 0; k < 4000 && (u32)g_rd != want; k++) _mm_pause();
+    // A wait of 5 s or more is said in the log, with the call waited for: when the picture or the game stands
+    // still, the log then tells a GL thread held up in the driver from everything else.
+    DWORD since = 0;
+    bool told = false;
     while ((u32)g_rd != want) {
         InterlockedExchange(&g_waiter, 1);
         LONG seen = g_rd;
         if ((u32)seen != want) p_wait(&g_rd, &seen, sizeof seen, 1);
         InterlockedExchange(&g_waiter, 0);
+        if (told) continue;
+        const DWORD now = GetTickCount();
+        if (!since) since = now ? now : 1;
+        else if (now - since >= 5000) {
+            told = true;
+            fprintf(stderr, "[glq] thread %04lx has waited 5 s for the GL thread (%s), and still waits\n",
+                    GetCurrentThreadId(), g_why);
+            fflush(stderr);
+        }
+    }
+    if (told) {
+        fprintf(stderr, "[glq] the GL thread came back after %.1f s (%s)\n", (GetTickCount() - since) / 1000.0, g_why);
+        fflush(stderr);
     }
     const unsigned long long t1 = __builtin_ia32_rdtsc(), at = g_reached;
     g_waitTsc += t1 - t0;
@@ -322,6 +339,7 @@ template <class T, class... A> inline void AsyncCopy(void(APIENTRY* f)(A..., con
     };
     const u32 n = (u32)((sizeof(C) + count * sizeof(T) + 7) & ~(size_t)7);
     if (n > kMaxCmd / 2) {  // too large to queue: wait for it instead
+        g_why = "a large array";
         SyncV<A..., const T*>(f, a..., data);
         return;
     }
@@ -361,6 +379,7 @@ BOOL Swap(HDC dc) {
 }
 BOOL MakeCurrent(HDC dc, HGLRC rc) {
     if (!On()) return ::wglMakeCurrent(dc, rc);
+    g_why = "wglMakeCurrent";
     return SyncR<BOOL, HDC, HGLRC>(&::wglMakeCurrent, dc, rc);
 }
 
@@ -448,6 +467,7 @@ void APIENTRY glq_glDrawArrays(GLenum mode, GLint first, GLsizei count) {
         QA(&::glDrawArrays, mode, first, count);
         Publish();
     } else {
+        g_why = "glDrawArrays";
         QS(&::glDrawArrays, mode, first, count);
     }
 }
@@ -457,6 +477,7 @@ void APIENTRY glq_glDrawElements(GLenum mode, GLsizei count, GLenum type, const 
         QA(&::glDrawElements, mode, count, type, indices);
         Publish();
     } else {
+        g_why = "glDrawElements";
         QS(&::glDrawElements, mode, count, type, indices);
     }
 }
@@ -584,12 +605,12 @@ void APIENTRY x_glVertexAttribPointer(GLuint index, GLint size, GLenum type, GLb
 }
 void APIENTRY x_glBufferData(GLenum target, GLsizeiptr_ size, const void* data, GLenum usage) {
     if (!On()) return r_glBufferData(target, size, data, usage);
-    if (data) QS(r_glBufferData, target, size, data, usage);
+    if (data) g_why = "glBufferData", QS(r_glBufferData, target, size, data, usage);
     else QA(r_glBufferData, target, size, data, usage);
 }
 void APIENTRY x_glBufferStorage(GLenum target, GLsizeiptr_ size, const void* data, GLbitfield flags) {
     if (!On()) return r_glBufferStorage(target, size, data, flags);
-    if (data) QS(r_glBufferStorage, target, size, data, flags);
+    if (data) g_why = "glBufferStorage", QS(r_glBufferStorage, target, size, data, flags);
     else QA(r_glBufferStorage, target, size, data, flags);
 }
 void APIENTRY x_glDrawRangeElements(GLenum mode, GLuint lo, GLuint hi, GLsizei count, GLenum type, const void* indices) {
@@ -598,6 +619,7 @@ void APIENTRY x_glDrawRangeElements(GLenum mode, GLuint lo, GLuint hi, GLsizei c
         QA(r_glDrawRangeElements, mode, lo, hi, count, type, indices);
         Publish();
     } else {
+        g_why = "glDrawRangeElements";
         QS(r_glDrawRangeElements, mode, lo, hi, count, type, indices);
     }
 }
@@ -608,6 +630,7 @@ void APIENTRY x_glDrawRangeElementsBaseVertex(GLenum mode, GLuint lo, GLuint hi,
         QA(r_glDrawRangeElementsBaseVertex, mode, lo, hi, count, type, indices, base);
         Publish();
     } else {
+        g_why = "glDrawRangeElementsBaseVertex";
         QS(r_glDrawRangeElementsBaseVertex, mode, lo, hi, count, type, indices, base);
     }
 }
@@ -675,6 +698,7 @@ const Entry kEntries[] = {GLQ_EXT(GLQ_ENTRY)};
 }  // namespace
 
 void* glq::Proc(const char* name) {
+    if (On()) g_why = "wglGetProcAddress";
     void* real = On() ? (void*)SyncR<PROC, LPCSTR>(&::wglGetProcAddress, name) : (void*)::wglGetProcAddress(name);
     if (!real) return nullptr;
     for (const Entry& e : kEntries)
