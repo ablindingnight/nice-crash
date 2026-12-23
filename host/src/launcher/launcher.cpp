@@ -3512,40 +3512,67 @@ struct PadSnap : XINPUT_STATE {
 };
 int PadDir(const XINPUT_STATE& s);
 
-// Steering wheels on DirectInput (the game reads them in sdk/input.cpp): their buttons and D-pad work here like a
-// pad's, and any button can be picked on the Controls page. Finding one is slow, so it has a thread of its own. The
-// wheel's turn and the pedals do nothing here.
+// Steering wheels and pads that only DirectInput shows, read as the game reads them (sdk/input.cpp): their buttons,
+// D-pad and a pad's left stick work here like an XInput pad's, and any wheel button can be picked on the Controls page.
+// DirectInput shows a PlayStation pad that no tool turns into an Xbox one, and, under Wine, a pad plugged in after Wine
+// started: Wine gives XInput only the pads that were there at its start. Finding them is slow, so they have a thread
+// of their own. A wheel's turn and its pedals do nothing here.
 std::atomic<bool> g_padWatch{false}, g_wheelThere{false};
-std::atomic<unsigned> g_wheelBits{0}, g_wheelOwn{0};
+std::atomic<unsigned> g_wheelBits{0}, g_wheelOwn{0}, g_diStick{0};  // stick: x in the low 16 bits, y in the high
 std::atomic<bool> g_uiTest{false};  // --ui-shot: no window, no focus
-struct WheelFind {
-    IDirectInput8A* di;
+struct DiDev {
     IDirectInputDevice8A* dev;
+    GUID inst;
+    DWORD product;  // product id << 16 | vendor id
+    bool isWheel;
     wheel::State state;
 };
-BOOL CALLBACK FoundWheel(LPCDIDEVICEINSTANCEA inst, LPVOID arg) {
-    WheelFind& f = *(WheelFind*)arg;
-    if (GET_DIDEVICE_TYPE(inst->dwDevType) != DI8DEVTYPE_DRIVING) return DIENUM_CONTINUE;
-    IDirectInputDevice8A* d = nullptr;
-    if (FAILED(f.di->CreateDevice(inst->guidInstance, &d, nullptr))) return DIENUM_CONTINUE;
-    if (IsXInputDevice(d) || FAILED(d->SetDataFormat(&g_joyFormat))) {  // an Xbox-type one is read as a pad
-        d->Release();
-        return DIENUM_CONTINUE;
+BOOL CALLBACK SeenDi(LPCDIDEVICEINSTANCEA inst, LPVOID arg) {
+    ((std::vector<DIDEVICEINSTANCEA>*)arg)->push_back(*inst);
+    return DIENUM_CONTINUE;
+}
+// Adds the game controllers DirectInput lists that aren't read yet, as the game picks them (sdk/input.cpp, EnumPad).
+void FindDi(IDirectInput8A* di, std::vector<DiDev>& devs) {
+    std::vector<DIDEVICEINSTANCEA> seen;
+    di->EnumDevices(DI8DEVCLASS_GAMECTRL, SeenDi, &seen, DIEDFL_ATTACHEDONLY);
+    for (const DIDEVICEINSTANCEA& inst : seen) {
+        if (devs.size() >= 4) break;
+        const DWORD type = GET_DIDEVICE_TYPE(inst.dwDevType), product = inst.guidProduct.Data1;
+        bool skip = product == 0x2069057E;  // a Switch 2 Pro Controller: the game reads it another way (sdk/motionhid.cpp)
+        if (type == DI8DEVTYPE_SUPPLEMENTAL)  // a pad's media keys or settings channel, under the pad's product id
+            for (const DIDEVICEINSTANCEA& o : seen) skip |= o.guidProduct.Data1 == product && GET_DIDEVICE_TYPE(o.dwDevType) != DI8DEVTYPE_SUPPLEMENTAL;
+        for (const DiDev& d : devs) skip |= IsEqualGUID(d.inst, inst.guidInstance) != 0;
+        IDirectInputDevice8A* d = nullptr;
+        if (skip || FAILED(di->CreateDevice(inst.guidInstance, &d, nullptr))) continue;
+        if (IsXInputDevice(d) || FAILED(d->SetDataFormat(&g_joyFormat))) {  // an Xbox-type one is read through XInput
+            d->Release();
+            continue;
+        }
+        d->SetCooperativeLevel(A.hwnd, DISCL_BACKGROUND | DISCL_NONEXCLUSIVE);
+        DiDev n{d, inst.guidInstance, product, type == DI8DEVTYPE_DRIVING, {}};
+        DIDEVCAPS caps{};
+        caps.dwSize = sizeof caps;
+        d->GetCapabilities(&caps);
+        if (n.isWheel) {
+            n.state.Init(product, (int)caps.dwAxes);
+        } else {
+            DIPROPRANGE r{};  // every axis -32768..32767, as XInput's sticks
+            r.diph.dwSize = sizeof r;
+            r.diph.dwHeaderSize = sizeof(DIPROPHEADER);
+            r.diph.dwHow = DIPH_DEVICE;
+            r.lMin = -32768;
+            r.lMax = 32767;
+            d->SetProperty(DIPROP_RANGE, &r.diph);
+        }
+        d->Acquire();
+        tasks::LogLine("[launcher] %s %04X:%04X \"%s\", %u buttons", n.isWheel ? "steering wheel" : "DirectInput pad",
+                       (unsigned)(product & 0xFFFF), (unsigned)(product >> 16), inst.tszProductName, (unsigned)caps.dwButtons);
+        devs.push_back(n);
     }
-    d->SetCooperativeLevel(A.hwnd, DISCL_BACKGROUND | DISCL_NONEXCLUSIVE);
-    DIDEVCAPS caps{};
-    caps.dwSize = sizeof caps;
-    d->GetCapabilities(&caps);
-    f.state = wheel::State{};
-    f.state.Init(inst->guidProduct.Data1, (int)caps.dwAxes);
-    d->Acquire();
-    f.dev = d;
-    tasks::LogLine("[launcher] steering wheel %04X:%04X, %u buttons", (unsigned)(inst->guidProduct.Data1 & 0xFFFF),
-                   (unsigned)(inst->guidProduct.Data1 >> 16), (unsigned)caps.dwButtons);
-    return DIENUM_STOP;
 }
 DWORD WINAPI WheelReader(void*) {
-    WheelFind f{};
+    IDirectInput8A* di = nullptr;
+    std::vector<DiDev> devs;
     wheel::Fake fake;  // NICECRASH_FAKEWHEEL (testing)
     const bool faking = getenv("NICECRASH_FAKEWHEEL") != nullptr;
     const ULONGLONG t0 = GetTickCount64();
@@ -3553,53 +3580,73 @@ DWORD WINAPI WheelReader(void*) {
         HMODULE m = LoadLibraryA("dinput8.dll");
         typedef HRESULT(WINAPI * Create_t)(HINSTANCE, DWORD, REFIID, LPVOID*, LPUNKNOWN);
         Create_t create = m ? (Create_t)(void*)GetProcAddress(m, "DirectInput8Create") : nullptr;
-        if (!create || FAILED(create(GetModuleHandleA(nullptr), DIRECTINPUT_VERSION, kIID_IDirectInput8A, (void**)&f.di, nullptr)))
+        if (!create || FAILED(create(GetModuleHandleA(nullptr), DIRECTINPUT_VERSION, kIID_IDirectInput8A, (void**)&di, nullptr)))
             return 0;
         BuildJoyFormat();
+        dipad::LoadMap();
     }
     UINT devices = ~0u;
+    int looks = 0;  // a new device can be listed a moment after the count changes: look a few times
+    ULONGLONG lookAt = 0;
     for (;;) {
-        DIJOYSTATE js{};
         bool there = false;
+        unsigned bits = 0, own = 0;
+        SHORT lx = 0, ly = 0;
         if (faking) {
+            DIJOYSTATE js{};
             there = fake.Read((unsigned)((GetTickCount64() - t0) * 60 / 1000), &js);
+            if (there) bits = fake.state.Buttons(js, &own);
         } else {
-            if (!f.dev) {  // look only when something was plugged in or out
+            if (g_padWatch) {  // look only when something was plugged in or out
                 UINT n = 0;
                 GetRawInputDeviceList(nullptr, &n, sizeof(RAWINPUTDEVICELIST));
-                if (g_padWatch && n != devices) {
-                    devices = n;
-                    f.di->EnumDevices(DI8DEVCLASS_GAMECTRL, FoundWheel, &f, DIEDFL_ATTACHEDONLY);
+                const ULONGLONG now = GetTickCount64();
+                if (n != devices) devices = n, looks = 3, lookAt = now;
+                if (looks && now >= lookAt) {
+                    looks--;
+                    lookAt = now + 1000;
+                    FindDi(di, devs);
                 }
             }
-            if (f.dev) {
-                f.dev->Poll();
-                HRESULT hr = f.dev->GetDeviceState(sizeof js, &js);
+            for (size_t i = 0; i < devs.size();) {
+                DiDev& d = devs[i];
+                DIJOYSTATE js{};
+                d.dev->Poll();
+                HRESULT hr = d.dev->GetDeviceState(sizeof js, &js);
                 if (hr == DIERR_INPUTLOST || hr == DIERR_NOTACQUIRED) {
-                    f.dev->Acquire();
-                    hr = f.dev->GetDeviceState(sizeof js, &js);
+                    d.dev->Acquire();
+                    hr = d.dev->GetDeviceState(sizeof js, &js);
                 }
-                there = SUCCEEDED(hr);
-                if (!there) {  // unplugged
-                    f.dev->Release();
-                    f.dev = nullptr;
+                if (FAILED(hr)) {  // unplugged
+                    d.dev->Release();
+                    devs.erase(devs.begin() + i);
                     devices = ~0u;
-                    g_wheelThere = false;
-                    g_wheelBits = g_wheelOwn = 0;
-                    Sleep(1000);
+                    continue;
                 }
+                there = true;
+                if (d.isWheel) {
+                    unsigned o;
+                    bits |= d.state.Buttons(js, &o);
+                    own |= o;
+                } else {
+                    dipad::Read r;
+                    dipad::FromState(js, d.product, &r);
+                    bits |= r.buttons | (r.lt ? bind::PAD_LT : 0) | (r.rt ? bind::PAD_RT : 0);
+                    if (abs(r.lx) > abs(lx)) lx = r.lx;
+                    if (abs(r.ly) > abs(ly)) ly = r.ly;
+                }
+                i++;
             }
         }
-        if (there) {
-            unsigned own;
-            g_wheelBits = (faking ? fake.state : f.state).Buttons(js, &own);
-            g_wheelOwn = own;
-            g_wheelThere = true;
-        }
-        Sleep(there ? (g_padWatch ? 5 : 50) : 1000);  // the game has the wheel while the launcher is hidden
+        g_wheelBits = bits;
+        g_wheelOwn = own;
+        g_diStick = (unsigned)(WORD)lx | (unsigned)(WORD)ly << 16;
+        g_wheelThere = there;
+        // The game has the devices while the launcher is hidden. With none, a quarter second keeps a new one quick.
+        Sleep(there ? (g_padWatch ? 5 : 50) : (g_padWatch ? 250 : 1000));
     }
 }
-// Every connected pad as one, with the wheel's buttons added: whichever is picked up works the launcher.
+// Every connected pad as one, with the DirectInput ones' buttons added: whichever is picked up works the launcher.
 bool ReadPads(PadSnap* s) {
     *s = PadSnap();
     static DWORD askAt[4], capsAt[4];
@@ -3637,6 +3684,10 @@ bool ReadPads(PadSnap* s) {
         if (b & bind::PAD_LT) s->Gamepad.bLeftTrigger = 255;
         if (b & bind::PAD_RT) s->Gamepad.bRightTrigger = 255;
         s->wheel = g_wheelOwn;
+        const unsigned st = g_diStick;  // a DirectInput pad's left stick
+        const SHORT lx = (SHORT)(st & 0xFFFF), ly = (SHORT)(st >> 16);
+        if (abs(lx) > abs(s->Gamepad.sThumbLX)) s->Gamepad.sThumbLX = lx;
+        if (abs(ly) > abs(s->Gamepad.sThumbLY)) s->Gamepad.sThumbLY = ly;
     }
     return there;
 }

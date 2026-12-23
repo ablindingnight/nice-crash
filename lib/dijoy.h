@@ -1,7 +1,9 @@
-// DirectInput game controllers, for the game (sdk/input.cpp) and the launcher (its Controls page): the joystick data
-// format and what tells an Xbox-type pad. GUIDs and the format are spelled out here (no dxguid/dinput8 libs).
+// DirectInput game controllers, for the game (sdk/input.cpp) and the launcher: the joystick data format, how a pad's
+// buttons and axes are read, and what tells an Xbox-type pad. GUIDs and the format are spelled out here (no dxguid/dinput8 libs).
 // Include after windows.h and dinput.h (DIRECTINPUT_VERSION 0x0800).
 #pragma once
+#include <cstdlib>
+#include <cstring>
 
 static const GUID kIID_IDirectInput8A = {0xBF798030, 0x483A, 0x4DA2, {0xAA, 0x99, 0x5D, 0x64, 0xED, 0x36, 0x97, 0x00}};
 static const GUID kGuidX = {0xA36D02E0, 0xC9F3, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
@@ -26,6 +28,65 @@ static void BuildJoyFormat() {  // the layout of c_dfDIJoystick: 6 axes, 2 slide
         g_joyObjs[n++] = {nullptr, (DWORD)(48 + i), 0x80000000 | DIDFT_BUTTON | DIDFT_ANYINSTANCE, 0};
     g_joyFormat = {sizeof(DIDATAFORMAT), sizeof(DIOBJECTDATAFORMAT), DIDF_ABSAXIS, sizeof(DIJOYSTATE), 44, g_joyObjs};
 }
+
+// A pad that only DirectInput shows, read as an XInput pad: the game's pads and the launcher's menus go the same way.
+namespace dipad {
+// DirectInput button numbers for A B X Y LB RB LT RT Back Start. Default = the common DirectInput layout
+// (Logitech D mode, DualShock 4, most generic pads: 1/X/Square, 2/A/Cross, 3/B/Circle, 4/Y/Triangle, then L1 R1
+// L2 R2 Select Start). NICECRASH_DIBUTTONS="1,2,0,3,4,5,6,7,8,9" (0-based, in that order) remaps.
+static int g_map[10] = {1, 2, 0, 3, 4, 5, 6, 7, 8, 9};
+// Xbox pads (vendor 045E, models from 0200 on: Microsoft's old SideWinder pads come before) that only DirectInput shows,
+// because a driver or a tool hides them from XInput, count their buttons A B X Y LB RB Back Start, with both triggers on
+// Z and the right stick on Rx/Ry. Read in the common order, A was turbo, B the gas and X the brake. (Wine shows a pad
+// plugged in after it started this way too.)
+static const int kXboxMap[10] = {0, 1, 2, 3, 4, 5, -1, -1, 6, 7};
+static bool g_mapSet;  // NICECRASH_DIBUTTONS is given: it holds for every pad
+static void LoadMap() {
+    const char* s = getenv("NICECRASH_DIBUTTONS");
+    g_mapSet = s && *s;
+    for (int i = 0; s && *s && i < 10; i++) {
+        g_map[i] = atoi(s);
+        s = strchr(s, ',');
+        if (s) s++;
+    }
+}
+struct Read {
+    WORD buttons;  // XInput's bits
+    BYTE lt, rt;
+    SHORT lx, ly, rx, ry;
+};
+// js from a device whose axes run -32768..32767 (DIPROP_RANGE); product: product id << 16 | vendor id.
+static void FromState(const DIJOYSTATE& js, DWORD product, Read* r) {
+    *r = Read{};
+    static const WORD bits[10] = {0x1000, 0x2000, 0x4000, 0x8000, 0x100, 0x200, 0, 0, 0x20, 0x10};
+    const bool xbox = (product & 0xFFFF) == 0x045E && product >> 16 >= 0x0200 && !g_mapSet;
+    for (int k = 0; k < 10; k++) {
+        int b = xbox ? kXboxMap[k] : g_map[k];
+        if (b < 0 || b >= 32 || !(js.rgbButtons[b] & 0x80)) continue;
+        if (k == 6) r->lt = 255;
+        else if (k == 7) r->rt = 255;
+        else r->buttons |= bits[k];
+    }
+    DWORD pov = js.rgdwPOV[0];
+    if (LOWORD(pov) != 0xFFFF) {  // hundredths of a degree, clockwise from up
+        if (pov >= 31500 || pov <= 4500) r->buttons |= 0x1;   // up
+        if (pov >= 4500 && pov <= 13500) r->buttons |= 0x8;   // right
+        if (pov >= 13500 && pov <= 22500) r->buttons |= 0x2;  // down
+        if (pov >= 22500 && pov <= 31500) r->buttons |= 0x4;  // left
+    }
+    auto clampS = [](LONG v) { return (SHORT)(v < -32767 ? -32767 : v > 32767 ? 32767 : v); };
+    r->lx = clampS(js.lX);
+    r->ly = clampS(-js.lY);  // DirectInput Y grows downwards
+    r->rx = clampS(js.lZ);   // the right stick is Z/Rz on most DirectInput pads
+    r->ry = clampS(-js.lRz);
+    if (xbox) {
+        r->rx = clampS(js.lRx);
+        r->ry = clampS(-js.lRy);
+        if (js.lZ > 8000) r->lt = 255;  // pulled together they cancel out: DirectInput gives no more
+        if (js.lZ < -8000) r->rt = 255;
+    }
+}
+}  // namespace dipad
 
 // XInput devices also enumerate through DirectInput; their device path carries "IG_".
 static bool IsXInputDevice(IDirectInputDevice8A* d) {

@@ -234,7 +234,7 @@ static bool KeyFor(int action) {
 //   A or right trigger = 2 (accelerate / OK), B or left trigger = 1 (brake / back),
 //   left stick = tilt (left/right steers, forward/back leans the truck in the air),
 //   D-pad = the remote's D-pad (menus), X or RB = turbo (the D-pad's "up"), Start = +, LB = -, Back = HOME.
-// A DirectInput pad is read as an XInput one (buttons by position, see g_diMap). The game's rumble
+// A DirectInput pad is read as an XInput one (buttons by position, see dipad in lib/dijoy.h). The game's rumble
 // (WPADControlMotor) runs XInput pads' motors.
 struct XState {
     DWORD packet;
@@ -396,24 +396,7 @@ static BOOL CALLBACK EnumPad(LPCDIDEVICEINSTANCEA inst, LPVOID) {
     return DIENUM_CONTINUE;
 }
 
-// DirectInput button numbers for A B X Y LB RB LT RT Back Start. Default = the common DirectInput layout
-// (Logitech D mode, DualShock 4, most generic pads: 1/X/Square, 2/A/Cross, 3/B/Circle, 4/Y/Triangle, then L1 R1
-// L2 R2 Select Start). NICECRASH_DIBUTTONS="1,2,0,3,4,5,6,7,8,9" (0-based, in that order) remaps.
-static int g_diMap[10] = {1, 2, 0, 3, 4, 5, 6, 7, 8, 9};
-// Xbox pads (vendor 045E, models from 0200 on: Microsoft's old SideWinder pads come before) that only DirectInput shows,
-// because a driver or a tool hides them from XInput, count their buttons A B X Y LB RB Back Start, with both triggers on
-// Z and the right stick on Rx/Ry. Read in the common order, A was turbo, B the gas and X the brake.
-static const int kXboxDiMap[10] = {0, 1, 2, 3, 4, 5, -1, -1, 6, 7};
-static bool g_diMapSet;  // NICECRASH_DIBUTTONS is given: it holds for every pad
-static void LoadDiMap() {
-    const char* s = getenv("NICECRASH_DIBUTTONS");
-    g_diMapSet = s && *s;
-    for (int i = 0; s && *s && i < 10; i++) {
-        g_diMap[i] = atoi(s);
-        s = strchr(s, ',');
-        if (s) s++;
-    }
-}
+// How a DirectInput pad's buttons and axes are read: lib/dijoy.h (dipad), shared with the launcher.
 
 // A wheel's pedals and steering, beside its pad-like state (which keeps only the buttons).
 struct WheelRead {
@@ -464,33 +447,15 @@ static bool DiRead(int i, XState* x, WheelRead* wr) {
         WheelFrom(p.wheel, js, x, wr);
         return true;
     }
-    static const WORD bits[10] = {XA, XB, XX, XY, XLB, XRB, 0, 0, XBACK, XSTART};
-    const bool xbox = (p.product & 0xFFFF) == 0x045E && p.product >> 16 >= 0x0200 && !g_diMapSet;
-    for (int k = 0; k < 10; k++) {
-        int b = xbox ? kXboxDiMap[k] : g_diMap[k];
-        if (b < 0 || b >= 32 || !(js.rgbButtons[b] & 0x80)) continue;
-        if (k == 6) x->lt = 255;
-        else if (k == 7) x->rt = 255;
-        else x->buttons |= bits[k];
-    }
-    DWORD pov = js.rgdwPOV[0];
-    if (LOWORD(pov) != 0xFFFF) {  // hundredths of a degree, clockwise from up
-        if (pov >= 31500 || pov <= 4500) x->buttons |= XDUP;
-        if (pov >= 4500 && pov <= 13500) x->buttons |= XDRIGHT;
-        if (pov >= 13500 && pov <= 22500) x->buttons |= XDDOWN;
-        if (pov >= 22500 && pov <= 31500) x->buttons |= XDLEFT;
-    }
-    auto clampS = [](LONG v) { return (SHORT)(v < -32767 ? -32767 : v > 32767 ? 32767 : v); };
-    x->lx = clampS(js.lX);
-    x->ly = clampS(-js.lY);  // DirectInput Y grows downwards
-    x->rx = clampS(js.lZ);   // the right stick is Z/Rz on most DirectInput pads
-    x->ry = clampS(-js.lRz);
-    if (xbox) {
-        x->rx = clampS(js.lRx);
-        x->ry = clampS(-js.lRy);
-        if (js.lZ > 8000) x->lt = 255;  // pulled together they cancel out: DirectInput gives no more
-        if (js.lZ < -8000) x->rt = 255;
-    }
+    dipad::Read r;
+    dipad::FromState(js, p.product, &r);
+    x->buttons = r.buttons;
+    x->lt = r.lt;
+    x->rt = r.rt;
+    x->lx = r.lx;
+    x->ly = r.ly;
+    x->rx = r.rx;
+    x->ry = r.ry;
     return true;
 }
 
@@ -872,7 +837,7 @@ static void UntouchedGivesWay(XState* st, bool* on, WheelRead* wr) {
 }
 
 static DWORD WINAPI PadThread(LPVOID) {
-    LoadDiMap();
+    dipad::LoadMap();
     sdk_motion_start();  // finds a PS4 pad's motion sensor and starts a Switch 2 Pro Controller
     InitializeCriticalSection(&g_devLock);
     if (HANDLE h = CreateThread(nullptr, 0, ScanThread, nullptr, 0, nullptr)) CloseHandle(h);
