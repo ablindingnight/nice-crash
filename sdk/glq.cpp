@@ -19,6 +19,7 @@
 bool sdk_draw_thread_setting();            // sdk/hostcfg.cpp: graphics.draw_thread
 void sdk_prof_thread(const char* name);   // sdk/prof.cpp: NICECRASH_PROFILE
 void sdk_thread_meter(const char* name);  // sdk/prof.cpp: NICECRASH_THREADLOG
+extern "C" void port_stack_here(const char* why);  // runtime/crash.cpp
 
 namespace glq {
 namespace {
@@ -60,6 +61,23 @@ WaitStat g_waits[48];
 int g_nWaits;
 const char* g_why = "?";                // the call being waited for
 volatile unsigned long long g_reached;  // TSC when the GL thread reached it
+
+// NICECRASH_GLQCHECK=1 (testing): the queue has one writer at a time and nothing in it says so. This reports, with the
+// call stack, every time the thread that writes calls changes (20 times at most). With the render thread on that must
+// never happen: a second writer would damage records, and a call it waited for could wait for ever. With
+// NICECRASH_RENDERTHREAD=0 the game's threads write in turn, and each change is reported.
+bool g_check;
+DWORD g_writerTid;
+void NoteWriter(DWORD me) {
+    static int left = 20;
+    if (g_writerTid && left > 0) {
+        left--;
+        fprintf(stderr, "[glq] GL calls now written by thread %04lx (before: thread %04lx)\n", me, g_writerTid);
+        fflush(stderr);
+        port_stack_here("glq writer");
+    }
+    g_writerTid = me;
+}
 
 typedef BOOL(WINAPI* WaitOnAddress_t)(volatile void*, void*, SIZE_T, DWORD);
 typedef void(WINAPI* WakeByAddress_t)(void*);
@@ -131,7 +149,8 @@ void Start() {
         ExitProcess(96);
     }
     CloseHandle(h);
-    fprintf(stderr, "[glq] GL thread on\n");
+    g_check = getenv("NICECRASH_GLQCHECK") != nullptr;
+    fprintf(stderr, "[glq] GL thread on%s\n", g_check ? ", writer check on" : "");
 }
 
 inline void Publish() {
@@ -144,6 +163,7 @@ inline void Publish() {
 // Room for a record of n bytes (a multiple of 8), in one piece.
 inline void* Reserve(u32 n) {
     if (!g_buf) Start();
+    if (g_check && GetCurrentThreadId() != g_writerTid) NoteWriter(GetCurrentThreadId());
     u32 at = g_at, left = kSize - (at & kMask);
     u32 need = n + (left < n + sizeof(Head) ? left : 0);
     if (at + need - g_rdSeen > kSize - kMaxCmd) {  // full, or it was when last looked at: let the GL thread catch up
