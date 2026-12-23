@@ -4942,8 +4942,13 @@ int LauncherMain(bool play, unsigned long afterUpdate) {
             } else if (moving) {
                 Render(A.hwnd, false);
             }
-            if (!g_dirty && g_nav.empty())  // a transition running: frames closer together, so it moves smoothly
-                MsgWaitForMultipleObjects(g_padEvent ? 1 : 0, &g_padEvent, FALSE, Now() < g_slideUntil ? 8 : 30, QS_ALLINPUT);
+            if (!g_dirty && g_nav.empty()) {  // a transition running: frames closer together, so it moves smoothly
+                DWORD wait = Now() < g_slideUntil ? 8 : 30;
+                // A held D-pad or stick: wake when its next repeat is due, so repeats come every 0.12 s, not on the
+                // next 30 ms tick after it (0.11 to 0.15 s apart).
+                if (g_stickDir && g_padThere) wait = std::min(wait, (DWORD)std::max(1.f, g_stickRepeat * 1000));
+                MsgWaitForMultipleObjects(g_padEvent ? 1 : 0, &g_padEvent, FALSE, wait, QS_ALLINPUT);
+            }
         } else {
             g_padWatch = false;
             MsgWaitForMultipleObjects(0, nullptr, FALSE, 200, QS_ALLINPUT);
