@@ -1,16 +1,16 @@
 // A stress test of the GL thread's queue (sdk/glq.cpp) without OpenGL: the queue is given plain functions to call.
 //
-//   zig c++ -target x86-windows-gnu -std=c++17 -O2 -I sdk tools/tests/glq_stress.cpp -lopengl32 -lgdi32 -o glq_stress.exe
+//   zig c++ -target x86-windows-gnu -std=c++17 -O2 -w -I sdk tools/tests/glq_stress.cpp -lopengl32 -lgdi32 -o glq_stress.exe
 //   (and -target x86_64-windows-gnu: a record's head is 16 bytes there, 8 on the 32-bit game)
 //   glq_stress.exe [megabytes of records, default 1500] [waited-for calls in the wake-up test, default 2000000]
 //
 // It checks: every call arrives once, in order, with its arguments and its copied array intact, across some hundreds
 // of trips round the 8 MB ring; a full ring (a slow GL thread) holds the writer back and loses nothing; a call that
 // waits returns its result only after everything queued before it; and how often a wait slept past a result that
-// was already there (a lost wake-up, which costs up to the wait's 1 ms timeout).
+// had long been there (a lost wake-up, which costs up to the wait's 1 ms timeout).
 // Exit code 0 = all of it held.
 #include <stdint.h>
-#include "../../sdk/glq.cpp"
+#include "glq.cpp"
 
 bool sdk_draw_thread_setting() { return true; }
 void sdk_prof_thread(const char*) {}
@@ -52,8 +52,10 @@ unsigned APIENTRY Answer(unsigned seq) {
     return seq ^ 0x5a5a5a5a;
 }
 // As long as the writer spins before it sleeps, more or less: the result arrives about when the writer goes to sleep.
+volatile unsigned long long g_doneTsc;  // when the GL thread finished the last one
 void APIENTRY Busy(unsigned pauses) {
     for (; pauses; pauses--) _mm_pause();
+    g_doneTsc = __builtin_ia32_rdtsc();
 }
 
 unsigned g_rng = 12345;
@@ -62,14 +64,18 @@ inline unsigned Rnd() {
     return g_rng;
 }
 
-// The wake-up test's WaitOnAddress: a timeout that returns with the value already changed slept past its wake-up.
+// The wake-up test's WaitOnAddress. A wait that timed out although the call had been finished for half a
+// millisecond or more (half the timeout) slept past its wake-up. One that timed out just as the call finished did
+// not: the GL thread was simply late (another program had its processor).
 WaitOnAddress_t g_realWait;
 volatile LONG g_timeouts, g_lost;
+unsigned long long g_halfMs;  // in TSC ticks
 BOOL WINAPI CountingWait(volatile void* addr, void* cmp, SIZE_T n, DWORD ms) {
     BOOL ok = g_realWait(addr, cmp, n, ms);
     if (!ok && addr == (volatile void*)&g_rd) {
+        const unsigned long long now = __builtin_ia32_rdtsc(), done = g_doneTsc;
         InterlockedIncrement(&g_timeouts);
-        if (*(volatile LONG*)addr != *(LONG*)cmp) InterlockedIncrement(&g_lost);
+        if (*(volatile LONG*)addr != *(LONG*)cmp && now > done && now - done >= g_halfMs) InterlockedIncrement(&g_lost);
     }
     return ok;
 }
@@ -117,10 +123,17 @@ int main(int argc, char** argv) {
            seq, syncs, big, bytes >> 20, bytes / kSize, (long)g_bad, g_sum == g_sumWant ? "intact" : "DAMAGED");
 
     // Part 2: waited-for calls back to back, each taking about as long as the writer spins before it sleeps.
-    g_realWait = p_wait;
-    p_wait = CountingWait;
     LARGE_INTEGER f, t0, t1;
     QueryPerformanceFrequency(&f);
+    {
+        QueryPerformanceCounter(&t0);
+        const unsigned long long c0 = __builtin_ia32_rdtsc();
+        Sleep(200);
+        QueryPerformanceCounter(&t1);
+        g_halfMs = (unsigned long long)((__builtin_ia32_rdtsc() - c0) / ((t1.QuadPart - t0.QuadPart) * 2000.0 / f.QuadPart));
+    }
+    g_realWait = p_wait;
+    p_wait = CountingWait;
     unsigned over[3] = {0, 0, 0};  // waits of 0.5 ms, 2 ms, 10 ms or more
     double worst = 0;
     for (unsigned i = 0; i < waits; i++) {
@@ -133,7 +146,7 @@ int main(int argc, char** argv) {
         if (ms >= 10) over[2]++;
         if (ms > worst) worst = ms;
     }
-    printf("wake-ups: %u waited-for calls: %ld waits timed out, %ld of them with the result already there (lost wake-ups); "
+    printf("wake-ups: %u waited-for calls: %ld waits timed out, %ld of them with the result there for 0.5 ms or more (lost wake-ups); "
            "%u took 0.5 ms or more, %u 2 ms or more, %u 10 ms or more, the longest %.2f ms\n",
            waits, (long)g_timeouts, (long)g_lost, over[0], over[1], over[2], worst);
     return g_bad || g_sum != g_sumWant ? 1 : 0;
