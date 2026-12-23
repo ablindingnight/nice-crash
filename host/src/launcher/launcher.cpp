@@ -2625,13 +2625,15 @@ void DrawFactGlyph(int glyph, float cx, float cy, const Color& c) {
 }
 
 void PageAbout() {
+    // The gaps around the section labels are 0.6.0's; compact has no room for them under the "Did you know?" card.
+    const float gap = g_compact ? 6 : 10, headGap = g_compact ? 15 : 18;
     float y = g_rowY;
     Star(kMainX + 14, y + 22, 14, col::gold);
     Text(L"Nice Crash", F_DISPLAY, 40, kMainX + 40, y, col::fg);
     Text(L"version " NICECRASH_VERSION L" \u00B7 launcher " LAUNCHER_VERSION, F_MONO, 12.5f, kMainX + 40, y + 43, col::dim);
     y += 62;
     y += TextWrap(L"Nice Crash uses your own copy of the game. No game data is included.", F_BODY_SEMI, 16, kMainX, y,
-                  kMainW, col::fg, 1.32f) + 6;
+                  kMainW, col::fg, 1.32f) + gap;
     struct Para { const wchar_t* head; std::wstring text; };
     std::wstring fonts = std::wstring(L"Interface fonts: ") + FontName(F_DISPLAY) + L", " + FontName(F_BODY) + L", " +
                          FontName(F_MONO) + L". Barlow, Barlow Condensed and JetBrains Mono come under the SIL OFL 1.1.";
@@ -2648,8 +2650,8 @@ void PageAbout() {
     };
     for (auto& p : paras) {
         Text(Up(p.head), F_DISPLAY_CAPS, 12, kMainX, y, col::dim, LEFT, 0.24f);
-        y += 15;
-        y += TextWrap(p.text, F_BODY, 14, kMainX, y, kMainW, col::fg, 1.30f) + 6;
+        y += headGap;
+        y += TextWrap(p.text, F_BODY, 14, kMainX, y, kMainW, col::fg, 1.30f) + gap;
     }
     g_rowY = y + 2;
     float bw;
@@ -2841,11 +2843,13 @@ void FunFactsScreen() {
     Text(L"browse facts", F_BODY_SEMI, 13, hx + kw + 8, fy + 13, col::dim);
 
     const float backW = TextWidth(L"BACK TO ABOUT", F_DISPLAY, 17, 0.12f) + 52;
-    if (Button2(L"Back to About", 1280 - 56 - backW, fy)) GoPage(P_ABOUT);
+    // Back on About, with the focus on the "Did you know?" card (its last row) again.
+    auto back = [] { GoPage(P_ABOUT); A.flowEnd = true; };
+    if (Button2(L"Back to About", 1280 - 56 - backW, fy)) back();
 
     if ((g.in.back || g.in.rclick) && !g.consumed) {
         g.consumed = true;
-        GoPage(P_ABOUT);
+        back();
     }
 }
 
@@ -3772,7 +3776,7 @@ void Render(HWND hw, bool full = true) {
     // moving over things is no cue; its clicks are.
     if (acted) {
         int cue = -1;
-        if (A.screen != screen0) cue = A.screen == HOME ? uisound::BACK : uisound::CONFIRM;
+        if (A.screen != screen0) cue = A.screen == HOME || screen0 == FUNFACTS ? uisound::BACK : uisound::CONFIRM;
         else if (A.screen == SETTINGS && A.page != page0) cue = uisound::TAB;
         else if (consumed && backed) cue = uisound::BACK;
         else if (g.focus != focus0 && keyNav && g.focusVisible) cue = uisound::MOVE;
