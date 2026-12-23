@@ -1033,7 +1033,10 @@ static void StillLayer(float L, float R, float Wd, float top, float bottom) {
     };
     REAL skyPos[4] = {0.f, 0.50f, 0.80f, 1.f};
     sky.SetInterpolationColors(skyCols, skyPos, 4);
-    g.g->FillRectangle(&sky, L, top, Wd, 622 - top);
+    {
+        FastFill fast(Wd, 622 - top, 255);  // opaque and the whole window wide: half of this layer's time otherwise
+        g.g->FillRectangle(&sky, L, top, Wd, 622 - top);
+    }
     // Bold diagonal motorsport livery bands behind the right hero showcase.
     {
         PushSkew(980, 360, -24);
