@@ -708,6 +708,54 @@ static void MaybeShot() {
     free(px);
 }
 
+// NICECRASH_RACEHASH=<n>[:<dir>] (tests: exact replays): during a race recorded or replayed with NICECRASH_INPUT_RECORD /
+// NICECRASH_INPUT_REPLAY (sdk/input.cpp), log a hash of each presented frame under its race frame (the recorder's own
+// count, so a record and its replay line up however long the load took), and save every n-th as <dir>/r_<frame>.bmp.
+int sdk_input_race_frame();
+static void RaceFrameLog() {
+    static const char* s = getenv("NICECRASH_RACEHASH");
+    if (!s) return;
+    static int every = -1, last = -1;
+    static char dir[260];
+    if (every < 0) {
+        every = atoi(s);
+        const char* c = strchr(s, ':');
+        snprintf(dir, sizeof dir, "%s", c ? c + 1 : "");
+    }
+    const int rf = sdk_input_race_frame();
+    if (rf < 0 || rf == last) return;
+    last = rf;
+    const int w = g_w, h = g_h, stride = (w * 3 + 3) & ~3;
+    static std::vector<unsigned char> px;
+    px.resize((size_t)stride * h);
+    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+    glReadBuffer(GL_BACK);
+    glReadPixels(0, 0, w, h, 0x80E0 /* GL_BGR */, GL_UNSIGNED_BYTE, px.data());
+    u32 hash = 2166136261u;  // FNV-1a
+    for (unsigned char b : px) hash = (hash ^ b) * 16777619u;
+    fprintf(stderr, "[racehash] frame %d retrace %u hash %08x\n", rf, g_retrace, hash);
+    if (every <= 0 || !dir[0] || rf % every) return;
+    char path[300];
+    snprintf(path, sizeof path, "%s/r_%05d.bmp", dir, rf);
+    BITMAPFILEHEADER fh{};
+    BITMAPINFOHEADER ih{};
+    ih.biSize = sizeof ih;
+    ih.biWidth = w;
+    ih.biHeight = h;
+    ih.biPlanes = 1;
+    ih.biBitCount = 24;
+    ih.biSizeImage = stride * h;
+    fh.bfType = 0x4D42;
+    fh.bfOffBits = sizeof fh + sizeof ih;
+    fh.bfSize = fh.bfOffBits + ih.biSizeImage;
+    if (FILE* f = fopen(path, "wb")) {
+        fwrite(&fh, sizeof fh, 1, f);
+        fwrite(&ih, sizeof ih, 1, f);
+        fwrite(px.data(), 1, px.size(), f);
+        fclose(f);
+    }
+}
+
 // NICECRASH_HEAPCHECK=1 (debugging): validate every Windows heap once per presented frame and report the first frame
 // where one is damaged, to find host-side buffer overruns (exit 0xC0000374 only shows up later, at a free).
 static void HeapCheck() {
@@ -727,6 +775,7 @@ void sdk_vi_present_now() {
     if (!g_dc) return;
     LumLog();
     MaybeShot();
+    RaceFrameLog();
     SwapBuffers(g_dc);
 }
 // The EFB's size in pixels: the window's (graphics.internal_scale = window), or n lines at the window's shape.
@@ -816,6 +865,7 @@ static void PresentPicture() {
             sdk_perf_active();  // also starts NICECRASH_PERF's report when its time comes
             sdk_fps_frame(g_w, g_h);  // the counter if on, and the corner notes (controllers, tilt, screenshots, report)
             MaybeShot();
+            RaceFrameLog();
             SwapBuffers(g_dc);
             gxr_gpu_mark("presented");
             g_shown++;
@@ -892,6 +942,28 @@ extern "C" volatile s32 gPhysicsSpeedMode;  // its speed mode (2 = slow motion)
 extern "C++" double sdk_ax_seconds();  // sdk/ax.cpp
 static u32 g_speedCopies;
 
+// NICECRASH_FIXED_CLOCK=1 (sdk/os.cpp, tests: exact replays): a clock made of the game's own work. Each read of the
+// clock on the game's thread moves it on 1 us (kStep), and a retrace falls due when that clock reaches it (one each
+// 1/59.94 s of it), not when real time does; a wait for the retrace moves the clock up to it. VIWaitForRetrace still
+// sleeps to the real retrace, so the game runs at its usual speed, but how much time a frame sees no longer depends on
+// how long it really took: a slow frame, a busy PC or a longer load change nothing. Other threads read the clock
+// without moving it. (A clock that counted real retraces still drifted: a frame that ran long saw two.)
+extern "C" int port_fixed_clock(void);
+static s64 g_fixedNow;                 // Wii ticks
+static const s64 kStep = 61;           // 1 us of Wii time (60.75 ticks) per read on the game's thread
+static const s64 kFixedFrom = 60LL * 60750000;  // the clock reads from 60 s on (as a real clock would, after boot)
+static s64 FixedRetraceAt(u32 r) { return (s64)r * 60750000 * 1001 / 60000; }
+static bool FixedDue() { return g_fixedNow >= FixedRetraceAt(g_retrace + 1); }
+static bool GameThread() { return !g_windowThread || GetCurrentThreadId() == g_windowThread; }
+void sdk_vi_poll();
+s64 sdk_vi_fixed_time() {
+    if (GameThread()) {
+        g_fixedNow += kStep;
+        if (g_hwnd && FixedDue()) sdk_vi_poll();
+    }
+    return kFixedFrom + g_fixedNow;
+}
+
 // Is a retrace due at `now`? (OSGetTime asks with the time it has already read, instead of reading the clock twice.)
 bool sdk_vi_due(long long now) {
     return g_hwnd && (double)(now - g_last.QuadPart) >= (double)g_freq.QuadPart * (host_cfg().frame60 ? 1000.0 : 1001.0) / 60000.0;
@@ -918,6 +990,10 @@ void sdk_vi_poll() {
     QueryPerformanceCounter(&now);
     double frame = (double)g_freq.QuadPart * (host_cfg().frame60 ? 1000.0 : 1001.0) / 60000.0;  // display.frame_rate
     double since = (double)(now.QuadPart - g_last.QuadPart);
+    if (port_fixed_clock()) {  // due by the fixed clock, only on the game's thread; no retraces are dropped
+        if (!GameThread() || !FixedDue()) return;
+        since = frame;
+    }
     if (since < frame) return;
     inside = true;
     sdk_tl_stall((since - frame) * 1000.0 / (double)g_freq.QuadPart);
@@ -1123,6 +1199,10 @@ void VIWaitForRetrace(void) {
         else Sleep(1);
         sdk_cpu_acquire();
         sdk_tl("w.cpu", 0);
+        if (port_fixed_clock() && GameThread()) {  // the real retrace has come: the fixed clock moves up to it
+            QueryPerformanceCounter(&now);
+            if ((double)(now.QuadPart - g_last.QuadPart) >= frame && !FixedDue()) g_fixedNow = FixedRetraceAt(start + 1);
+        }
         sdk_vi_poll();
     }
     sdk_tl("g.vwaited", (int)g_retrace);

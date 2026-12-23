@@ -148,12 +148,27 @@ void sdk_time_add_pause(long long qpc) {
     if (qpc > 0 && !off) InterlockedAdd64(&g_pausedQpc, qpc);
 }
 
+// NICECRASH_FIXED_CLOCK=1 (tests: exact replays): the Wii clock follows the game's own work instead of real time
+// (sdk/vi.cpp sdk_vi_fixed_time), so a race recorded with NICECRASH_INPUT_RECORD and its replay see the same time on
+// every frame: the physics ticks per frame (phystask.cpp GetPhysicsTicksToRun), the race timers and the seeds of the
+// race's random numbers (patches/fixed-clock.patch.txt).
+extern "C" int port_fixed_clock(void) {
+    static const int on = [] {
+        const char* v = getenv("NICECRASH_FIXED_CLOCK");
+        return v && *v && strcmp(v, "0") ? 1 : 0;
+    }();
+    return on;
+}
+s64 sdk_vi_fixed_time();
+
 s64 OSGetTime(void) {
     static LARGE_INTEGER f, t0;
     if (!f.QuadPart) {
         QueryPerformanceFrequency(&f);
         QueryPerformanceCounter(&t0);
+        if (port_fixed_clock()) fprintf(stderr, "[clock] fixed: the Wii clock follows the game, not real time (NICECRASH_FIXED_CLOCK)\n");
     }
+    if (port_fixed_clock()) return sdk_vi_fixed_time();
     LARGE_INTEGER t;
     QueryPerformanceCounter(&t);
     if (sdk_vi_due(t.QuadPart)) {

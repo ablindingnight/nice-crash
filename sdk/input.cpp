@@ -1529,6 +1529,8 @@ struct RecFrame {
     u32 hold;
     f32 x, y, z;
 };
+static int g_raceFrame = -1;  // the recorded or replayed race's frame being driven (-1 = none yet)
+int sdk_input_race_frame() { return g_raceFrame; }  // sdk/vi.cpp NICECRASH_RACEHASH
 static void RecordOrReplay(KStatus* k) {
     static const char* recPath = getenv("NICECRASH_INPUT_RECORD");
     static const char* playPath = getenv("NICECRASH_INPUT_REPLAY");
@@ -1562,9 +1564,11 @@ static void RecordOrReplay(KStatus* k) {
             if (!rec) rec = fopen(recPath, "w");
             if (rec) fprintf(rec, "race %d at retrace %u\n", race + 1, now);
         }
+        if (playPath) fprintf(stderr, "[replay] race %d starts at retrace %u\n", race + 1, now);
     }
     if (!driving) return;
     lastOn = now;
+    g_raceFrame = (int)frame;
     if (rec) {
         fprintf(rec, "%x %.4f %.4f %.4f\n", k->hold, k->accX, k->accY, k->accZ);
         if ((frame & 63) == 0) fflush(rec);

@@ -1,0 +1,19 @@
+@@@ phystask.cpp | PORT-ONLY (testing, not for the decomp): with NICECRASH_FIXED_CLOCK=1 (sdk/os.cpp) the race's random seeds leave out the clock, so a recorded race and its replay start from the same seeds however long the track took to load (the fixed clock counts retraces, and a load takes a different number of them each run)
+<<<
+void MakeRandomSeeds(s32* out) {
+    static s32 seed;
+    s32 t = GetMilliseconds();
+    out[0] = (seed + t) % 30000;
+    seed += 0x9947;
+    t = GetMilliseconds();
+    out[1] = (seed + t) % 30000;
+===
+void MakeRandomSeeds(s32* out) {
+    static s32 seed;
+    extern int port_fixed_clock(void);  // sdk/os.cpp
+    s32 t = port_fixed_clock() ? 0 : GetMilliseconds();
+    out[0] = (seed + t) % 30000;
+    seed += 0x9947;
+    t = port_fixed_clock() ? 0 : GetMilliseconds();
+    out[1] = (seed + t) % 30000;
+>>>
