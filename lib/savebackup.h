@@ -141,11 +141,15 @@ inline void RemoveFolder(const std::string& dir) {
     RemoveDirectoryA(dir.c_str());
 }
 
-// Keep the previous active save even when its timestamp sorts behind the others.
-inline void TrimBackups(const std::string& previous) {
-    int kept = previous.empty() ? 0 : 1;
-    for (const auto& n : List()) {
-        if (n == previous || ++kept <= KEEP) continue;
+// The newest KEEP stay, and those named in `keep` (a restore's: the save it replaced, even when its timestamp sorts
+// behind the others).
+inline void TrimBackups(const std::vector<std::string>& keep) {
+    auto kept = [&](const std::string& n) { return std::find(keep.begin(), keep.end(), n) != keep.end(); };
+    const std::vector<std::string> all = List();
+    int count = 0;
+    for (const auto& n : all) count += kept(n);
+    for (const auto& n : all) {
+        if (kept(n) || ++count <= KEEP) continue;
         // Retire a whole backup before deleting files. An open handle can
         // prevent the rename. Leave that copy intact for the next trim.
         std::string work = Dir() + "\\working";
@@ -155,16 +159,18 @@ inline void TrimBackups(const std::string& previous) {
 
 // During a restore, postpone retention until both renames have succeeded.
 // Pass back the protected name even on a retry that matches an existing backup.
+// `from`: another folder to back up than the save (a restore's <save>_replaced).
 // 1 = backed up, 0 = nothing to do (no save yet, or already backed up), -1 = failed.
-inline int BackUp(std::string* beforeRestore = nullptr) {
+inline int BackUp(std::string* beforeRestore = nullptr, const std::string& from = std::string()) {
     if (beforeRestore) beforeRestore->clear();
+    const std::string src = from.empty() ? SaveDir() : from;
     Files now;
     std::string when;
-    if (GetFileAttributesA(SaveDir().c_str()) == INVALID_FILE_ATTRIBUTES) {
+    if (GetFileAttributesA(src.c_str()) == INVALID_FILE_ATTRIBUTES) {
         DWORD e = GetLastError();
         return e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND ? 0 : -1;
     }
-    if (!Load(SaveDir(), now, &when)) return -1;
+    if (!Load(src, now, &when)) return -1;
     if (!HasSave(now)) return 0;
     for (auto& n : List()) {
         Files old;
@@ -190,7 +196,7 @@ inline int BackUp(std::string* beforeRestore = nullptr) {
         return -1;
     }
     if (beforeRestore) *beforeRestore = name;
-    else TrimBackups(name);
+    else TrimBackups({name});
     return 1;
 }
 
@@ -297,6 +303,14 @@ inline bool Restore(const std::string& name, std::string& err) {
     }
     // Stage a complete folder. Keep the prior progress recoverable across both renames.
     std::string dir = SaveDir(), fresh = dir + "_restoring", old = dir + "_replaced";
+    // A save still in <save>_replaced beside the save (an earlier restore cut off, and a save made since in its place)
+    // may be the player's only copy of that progress: it is backed up, and kept by this restore's trim, before it goes.
+    std::string replaced;
+    if (GetFileAttributesA(dir.c_str()) != INVALID_FILE_ATTRIBUTES && GetFileAttributesA(old.c_str()) != INVALID_FILE_ATTRIBUTES &&
+        BackUp(&replaced, old) < 0) {
+        err = "The save in nand_replaced couldn't be backed up, so nothing was changed.";
+        return false;
+    }
     RemoveFolder(fresh);
     if (GetFileAttributesA(dir.c_str()) != INVALID_FILE_ATTRIBUTES) RemoveFolder(old);
     bool ok = CreateDirectoryA(fresh.c_str(), nullptr) != 0;
@@ -317,7 +331,7 @@ inline bool Restore(const std::string& name, std::string& err) {
         return false;
     }
     if (had) RemoveFolder(old);
-    TrimBackups(previous);
+    TrimBackups({previous, replaced});
     return true;
 }
 

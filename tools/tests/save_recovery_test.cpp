@@ -218,6 +218,36 @@ bool Retention(const std::string& test) {
     if (block) return !ok && !err.empty() && live && source && retained;
     return ok && live && Backed("active") && List().size() == KEEP;
 }
+void Age(const std::string& path) {  // last written in 1999: behind every backup when sorted
+    HANDLE h = CreateFileA(path.c_str(), FILE_WRITE_ATTRIBUTES, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    REQUIRE(h != INVALID_HANDLE_VALUE);
+    SYSTEMTIME utc{1999, 1, 0, 1, 12, 0, 0, 0};
+    FILETIME ft;
+    REQUIRE(SystemTimeToFileTime(&utc, &ft));
+    REQUIRE(SetFileTime(h, nullptr, nullptr, &ft));
+    CloseHandle(h);
+}
+
+// An earlier restore was cut off and a save made since: progress no backup holds is left in <save>_replaced, older
+// than the KEEP backups there are. A restore must back it up, and keep that backup, before the folder goes.
+bool StaleReplaced() {
+    const auto live = SaveDir(), old = live + "_replaced";
+    Make(old);
+    REQUIRE(Put(old + "\\progress", "lost"));
+    Age(old + "\\progress");
+    for (int i = 1; i < KEEP; ++i) {
+        const auto path = Dir() + "\\2001-01-01_00-00-0" + std::to_string(i);
+        Make(path);
+        REQUIRE(Put(path + "\\progress", std::to_string(i)));
+    }
+    std::string err;
+    const bool ok = Restore(selected, err);
+    const bool gone = GetFileAttributesA(old.c_str()) == INVALID_FILE_ATTRIBUTES;
+    std::printf("restored=%d live_selected=%d replaced_gone=%d lost_backed=%d active_backed=%d listed=%zu\n", ok,
+                Contains(live, "selected"), gone, Backed("lost"), Backed("active"), List().size());
+    return ok && Contains(live, "selected") && gone && Backed("lost") && Backed("active");
+}
+
 // Put's flushes, seen by TestFlush: each must be of the whole file, still under its .tmp name (before the rename).
 int flushes, flushedWhole;
 size_t expectSize;
@@ -269,7 +299,7 @@ int main(int argc, char** argv) {
     bool transaction = test == "damaged" || test == "running" || test == "blocked_recovery" ||
                        test == "occupied" || test == "rollback" || test == "failed_rollback" || test == "launch";
     bool locked = test == "locked_file" || test == "locked_directory";
-    if (!interrupted && !transaction && !locked && test != "flushed" && test != "failed_retry" && test != "older_active" &&
+    if (!interrupted && !transaction && !locked && test != "flushed" && test != "stale_replaced" && test != "failed_retry" && test != "older_active" &&
         test != "retry_old" && test != "full_success" && test != "spare_failure" && test != "full_failure") return 2;
 
     // A second invocation must never reuse anything, even when run by hand.
@@ -281,7 +311,7 @@ int main(int argc, char** argv) {
     Make(Dir() + "\\" + selected);
     REQUIRE(Put(SaveDir() + "\\progress", "active"));
     REQUIRE(Put(Dir() + "\\" + selected + "\\progress", "selected"));
-    bool ok = test == "flushed" ? Flushed() : interrupted ? Interrupted(test) : transaction ? Transaction(test) :
+    bool ok = test == "flushed" ? Flushed() : test == "stale_replaced" ? StaleReplaced() : interrupted ? Interrupted(test) : transaction ? Transaction(test) :
               locked ? LockedTrim(test == "locked_directory") : Retention(test);
     std::puts(ok ? "PASS" : "FAIL");
     return ok ? 0 : 1;
