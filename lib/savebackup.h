@@ -248,7 +248,22 @@ inline bool RecoverInterrupted() {
     if (HasSave(cur)) return true;
     if (!Load(old, prev)) return false;
     if (!HasSave(prev)) return true;
-    return RemoveDirectoryA(dir.c_str()) && MoveFileA(old.c_str(), dir.c_str());
+    if (RemoveDirectoryA(dir.c_str())) return MoveFileA(old.c_str(), dir.c_str()) != 0;
+    // Files but no progress (a 0.5.6 game started a new folder after its restore was cut off, and wrote its banner):
+    // that folder is set aside whole, nothing deleted, and the progress goes back in its place.
+    std::string aside;
+    for (int n = 1; n < 100 && aside.empty(); n++) {
+        std::string a = dir + "_set_aside_" + std::to_string(n);
+        if (GetFileAttributesA(a.c_str()) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND) aside = a;
+    }
+    if (aside.empty() || !MoveFileA(dir.c_str(), aside.c_str())) return false;
+    if (!MoveFileA(old.c_str(), dir.c_str())) {
+        MoveFileA(aside.c_str(), dir.c_str());
+        return false;
+    }
+    fprintf(stderr, "[save] an interrupted restore was finished: the save from %s is back, and the folder without progress "
+                    "that stood in its place was kept as %s\n", old.c_str(), aside.c_str());
+    return true;
 }
 
 // Hold the same running marker as the game through the entire transaction,

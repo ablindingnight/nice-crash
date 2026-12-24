@@ -16,7 +16,7 @@ import tempfile
 import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
-CASES = ("helper", "startup", "empty_home", "completed", "retry",
+CASES = ("helper", "startup", "empty_home", "occupied_home", "completed", "retry",
          "spare_failure", "full_failure", "full_success", "failed_retry", "older_active", "retry_old",
          "damaged", "running", "blocked_recovery", "occupied", "rollback", "failed_rollback", "launch",
          "locked_file", "locked_directory")

@@ -118,7 +118,11 @@ bool Interrupted(const std::string& test) {
         std::string err;
         if (!Restore(selected, err)) return false;
     } else {
-        if (test == "empty_home") Make(live);
+        if (test == "empty_home" || test == "occupied_home") Make(live);
+        if (test == "occupied_home") {  // a 0.5.6 game wrote its banner (and an empty save) into a new folder
+            REQUIRE(Put(live + "\\banner.bin", "keep"));
+            REQUIRE(Put(live + "\\foo.bar", ""));
+        }
         if (test == "completed") REQUIRE(MoveFileA(staged.c_str(), live.c_str()));
         sdk_claim_save();
     }
@@ -127,6 +131,13 @@ bool Interrupted(const std::string& test) {
     bool preserved = Backed("active"), source = Backed("selected");
     std::printf("active_live=%d selected_live=%d prior_in_replaced=%d active_backup=%d selected_backup=%d\n",
                 active, restored, Contains(old, "active"), preserved, source);
+    if (test == "occupied_home") {  // the folder without progress is kept whole beside the save
+        Files aside;
+        bool kept = Load(live + "_set_aside_1", aside) && aside == Files{{"banner.bin", "keep"}, {"foo.bar", ""}};
+        std::printf("set_aside_kept=%d replaced_gone=%d\n", kept,
+                    GetFileAttributesA(old.c_str()) == INVALID_FILE_ATTRIBUTES);
+        if (!kept || GetFileAttributesA(old.c_str()) != INVALID_FILE_ATTRIBUTES) return false;
+    }
     return (expectSelected ? restored : active) && preserved && source;
 }
 
@@ -227,7 +238,7 @@ int main(int argc, char** argv) {
     using namespace savebackup;
     if (argc != 2 || SaveDir() != "mock" || Dir() != "mock_backups" || !Guarded()) return 2;
     const std::string test = argv[1];
-    bool interrupted = test == "helper" || test == "startup" || test == "empty_home" ||
+    bool interrupted = test == "helper" || test == "startup" || test == "empty_home" || test == "occupied_home" ||
                        test == "completed" || test == "retry";
     if (test == "probe") return MarkRunning() ? 0 : 3;
     if (test == "startup_probe") {
