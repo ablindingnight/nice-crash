@@ -479,7 +479,8 @@ static void ApplySwapInterval() {
 // (display.frame_rate = 60 allows the first already): only within kNearHz of one of them, so the sound's small
 // clock-keeping (sdk/ax.cpp, a frame in 128 dropped or repeated) absorbs the rest. Each retrace moves at most kStepMs,
 // so no picture or sound comes noticeably early or late. Off while V-sync is off and where DWM gives no timing.
-// on: the same as auto for now (auto is meant to stay where it is measured to help). Testing: NICECRASH_VLOCK_LEAD=<ms>.
+// auto stays where it is measured to help: not under Wine, whose DWM timing is its own and not measured to follow the
+// display; on: there too. Testing: NICECRASH_VLOCK_LEAD=<ms>.
 static const double kLeadMs = 3.0;  // before the refresh (1.5 did a little worse on Intel)
 static const double kStepMs = 0.1;  // the most one retrace moves
 static const double kNearHz = 0.05;
@@ -516,6 +517,7 @@ static void VLockStart() {
     const char* why = nullptr;
     double period = 0, vblank = 0, hz = 0;
     if (!want) why = "display.vsync_lock is off";
+    else if (want == 2 && WineVersion()) why = "under Wine: its DWM timing is not measured to be the display's";
     else if (s_reportInterval != 1) why = "V-sync is off";
     else {
         HMODULE m = LoadLibraryA("dwmapi.dll");
@@ -537,6 +539,11 @@ static void VLockStart() {
     g_lockLead = (lead ? atof(lead) : kLeadMs) * (double)g_freq.QuadPart / 1000.0;
     g_frame60 = fabs(hz - 60.0) < fabs(hz - 60000.0 / 1001.0);
     g_lockChosen = true;
+    const double q = (double)g_freq.QuadPart / 1000.0;
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    fprintf(stderr, "[vi] V-sync lock: DWM's refresh is %.4f ms, the last one %.2f ms ago\n", period / q,
+            ((double)now.QuadPart - vblank) / q);
     fprintf(stderr, "[vi] V-sync lock: on (display.vsync_lock = %s): the display refreshes at %.3f Hz, so %s Hz retraces%s,"
             " each %.1f ms before a refresh\n", want == 1 ? "on" : "auto", hz, g_frame60 ? "60" : "59.94",
             g_frame60 != host_cfg().frame60 ? " (display.frame_rate is set to the other)" : "",
