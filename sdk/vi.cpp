@@ -351,10 +351,12 @@ static LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_DISPLAYCHANGE:
         // A display added or removed, or its mode changed (Batocera 44, Wine 11.17: plugging an HDMI TV into the laptop
         // left the borderless picture black, sound going on). Under Wine the borderless window is not moved or resized
-        // with the new desktop: cover the monitor again and bring the window back. (On Windows, unchanged.)
+        // with the new desktop: cover the monitor again and bring the window back. (On Windows only the line: a display
+        // change, a monitor waking for example, can hold the driver and this thread for most of a second, PORT_ISSUES 29.)
+        fprintf(stderr, "[vi] display changed: %ux%u, %u bits (retrace %u)\n", (unsigned)LOWORD(lp), (unsigned)HIWORD(lp),
+                (unsigned)wp, g_retrace);
+        if (!g_wine) fflush(stderr);
         if (g_wine) {
-            fprintf(stderr, "[vi] display changed: %ux%u, %u bits\n", (unsigned)LOWORD(lp), (unsigned)HIWORD(lp),
-                    (unsigned)wp);
             if (!g_windowed && !getenv("NICECRASH_HIDEWINDOW")) {
                 ApplyWindowMode(false);
                 RECT r{};
@@ -365,6 +367,21 @@ static LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
             InvalidateRect(hw, nullptr, FALSE);
             fflush(stderr);
         }
+        break;
+    case WM_POWERBROADCAST:
+        // Sleep and wake, and the monitors going off or on (GUID_CONSOLE_DISPLAY_STATE, asked for in CreateGameWindow):
+        // one line each, to tell a long frame from one of these.
+        if (wp == 0x8013 && lp) {  // PBT_POWERSETTINGCHANGE: POWERBROADCAST_SETTING { GUID; DWORD length; data }
+            const BYTE* b = (const BYTE*)lp;
+            const DWORD len = *(const DWORD*)(b + 16), state = len >= 4 ? *(const DWORD*)(b + 20) : 99;
+            fprintf(stderr, "[vi] monitors %s (retrace %u)\n",
+                    state == 0 ? "off" : state == 1 ? "on" : state == 2 ? "dimmed" : "in an unknown state", g_retrace);
+        } else if (wp == 4) {  // PBT_APMSUSPEND
+            fprintf(stderr, "[vi] the PC is going to sleep (retrace %u)\n", g_retrace);
+        } else if (wp == 7 || wp == 0x12) {  // PBT_APMRESUMESUSPEND, PBT_APMRESUMEAUTOMATIC
+            fprintf(stderr, "[vi] the PC woke up%s (retrace %u)\n", wp == 7 ? " (by the player)" : "", g_retrace);
+        }
+        fflush(stderr);
         break;
     case WM_CLOSE:
         sdk_input_shutdown();
@@ -467,6 +484,12 @@ static void CreateGameWindow() {
     g_hwnd = CreateWindowA(wc.lpszClassName, PROJECT_NAME, WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 640,
                            480, nullptr, nullptr, wc.hInstance, nullptr);
     ApplyWindowMode(host_cfg().windowMode == 0);
+    {  // The monitors going off or on reach WndProc as WM_POWERBROADCAST (Windows 8 and later; a stub under Wine).
+        typedef HANDLE(WINAPI * RegPower)(HANDLE, const GUID*, DWORD);
+        RegPower reg = (RegPower)(void*)GetProcAddress(GetModuleHandleA("user32.dll"), "RegisterPowerSettingNotification");
+        static const GUID kDisplayState = {0x6fe69556, 0x704a, 0x47a0, {0x8f, 0x24, 0xc2, 0x8d, 0x93, 0x6f, 0xda, 0x47}};
+        if (reg) reg(g_hwnd, &kDisplayState, 0 /* DEVICE_NOTIFY_WINDOW_HANDLE */);
+    }
     // Under Wine, ask for the focus outright: without a window manager nothing else may give it to us (Windows itself
     // activates a newly shown window, so this stays Wine-only). Never for hidden or off-screen test windows.
     if (g_wine && !getenv("NICECRASH_HIDEWINDOW")) {
