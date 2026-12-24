@@ -14,7 +14,7 @@
 s32 GetBetaMeterTotal(int id) {
 ===
 #if defined(_WIN64) || defined(__LP64__)
-ActionSequence* PortBetaStarForAward(int id) { return gBetaMaster->cars[id].star; }
+extern "C" ActionSequence* PortBetaStarForAward(int id) { return gBetaMaster->cars[id].star; }
 #endif
 
 s32 GetBetaMeterTotal(int id) {
