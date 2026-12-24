@@ -358,11 +358,13 @@ inline bool Restore(const std::string& name, std::string& err) {
 }
 
 // A backup made outside the game and a restore (the launcher's updater): under the same claim, so that a game started
-// meanwhile can't run its own backup in the same working folder. -2 = the save is in use (the game runs, or a restore).
+// meanwhile can't run its own backup in the same working folder. A restore cut off between its renames is finished
+// first, as at a game start: else the save it left in <save>_replaced would go unbacked. -2 = the save is in use (the
+// game runs, or a restore); -1 also when that recovery failed.
 inline int BackUpClaimed() {
     HANDLE claim = TryClaimSave();
     if (!claim) return -2;
-    const int r = BackUp();
+    const int r = RecoverInterrupted() ? BackUp() : -1;
     CloseHandle(claim);
     return r;
 }

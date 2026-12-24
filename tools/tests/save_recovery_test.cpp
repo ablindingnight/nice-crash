@@ -310,6 +310,25 @@ bool ClaimedBackup() {
     return whileRunning == -2 && listedRunning == 1 && after == 1 && Backed("active") && again;
 }
 
+// A restore was cut off between its renames: the save, never backed up, is in <save>_replaced, and the save folder is
+// gone (or a 0.5.6 game left one with only its banner). The updater's backup must put it back and back it up.
+bool UpdaterRecovers(bool banner) {
+    const auto live = SaveDir(), old = live + "_replaced";
+    REQUIRE(Put(live + "\\progress", "unbacked"));
+    REQUIRE(MoveFileA(live.c_str(), old.c_str()));
+    if (banner) {
+        Make(live);
+        REQUIRE(Put(live + "\\banner.bin", "keep"));
+    }
+    const int r = BackUpClaimed();
+    Files aside;
+    const bool kept = !banner || (Load(live + "_set_aside_1", aside) && aside == Files{{"banner.bin", "keep"}});
+    const bool gone = GetFileAttributesA(old.c_str()) == INVALID_FILE_ATTRIBUTES;
+    std::printf("backed=%d live_unbacked=%d unbacked_backed=%d replaced_gone=%d banner_kept=%d\n", r,
+                Contains(live, "unbacked"), Backed("unbacked"), gone, kept);
+    return r == 1 && Contains(live, "unbacked") && Backed("unbacked") && gone && kept;
+}
+
 // Put's flushes, seen by TestFlush: each must be of the whole file, still under its .tmp name (before the rename).
 int flushes, flushedWhole;
 size_t expectSize;
@@ -361,7 +380,7 @@ int main(int argc, char** argv) {
     bool transaction = test == "damaged" || test == "running" || test == "blocked_recovery" ||
                        test == "occupied" || test == "rollback" || test == "failed_rollback" || test == "launch";
     bool locked = test == "locked_file" || test == "locked_directory";
-    if (!interrupted && !transaction && !locked && test != "flushed" && test != "stale_replaced" && test != "trim_good" && test != "claimed_backup" && test != "failed_retry" && test != "older_active" &&
+    if (!interrupted && !transaction && !locked && test != "flushed" && test != "stale_replaced" && test != "trim_good" && test != "claimed_backup" && test.rfind("updater_recovers", 0) != 0 && test != "failed_retry" && test != "older_active" &&
         test != "retry_old" && test != "full_success" && test != "spare_failure" && test != "full_failure") return 2;
 
     // A second invocation must never reuse anything, even when run by hand.
@@ -373,7 +392,8 @@ int main(int argc, char** argv) {
     Make(Dir() + "\\" + selected);
     REQUIRE(Put(SaveDir() + "\\progress", "active"));
     REQUIRE(Put(Dir() + "\\" + selected + "\\progress", "selected"));
-    bool ok = test == "flushed" ? Flushed() : test == "stale_replaced" ? StaleReplaced() : test == "trim_good" ? TrimGood() : test == "claimed_backup" ? ClaimedBackup() : interrupted ? Interrupted(test) : transaction ? Transaction(test) :
+    bool ok = test == "flushed" ? Flushed() : test == "stale_replaced" ? StaleReplaced() : test == "trim_good" ? TrimGood() : test == "claimed_backup" ? ClaimedBackup() :
+              test == "updater_recovers" || test == "updater_recovers_banner" ? UpdaterRecovers(test == "updater_recovers_banner") : interrupted ? Interrupted(test) : transaction ? Transaction(test) :
               locked ? LockedTrim(test == "locked_directory") : Retention(test);
     std::puts(ok ? "PASS" : "FAIL");
     return ok ? 0 : 1;
