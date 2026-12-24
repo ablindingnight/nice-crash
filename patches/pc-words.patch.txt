@@ -3,7 +3,7 @@
 const char* LookupLocalizedString(const char* key) {
     if (s_lang.file) {
 ===
-const char* port_words(const char* key);  // sdk/words.cpp: nullptr = the game's own text
+extern "C" const char* port_words(const char* key);  // sdk/words.cpp: nullptr = the game's own text
 
 const char* LookupLocalizedString(const char* key) {
     if (const char* pc = port_words(key)) {

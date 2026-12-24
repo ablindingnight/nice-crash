@@ -2,7 +2,7 @@
 <<<
 void UnloadCurrentLanguage(void) {
 ===
-const char* port_language_res(const char* usaRes);
+extern "C" const char* port_language_res(const char* usaRes);
 
 void UnloadCurrentLanguage(void) {
 >>>

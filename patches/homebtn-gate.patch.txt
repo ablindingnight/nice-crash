@@ -1,3 +1,11 @@
+@@@ homebtn.cpp | PORT-ONLY: port_hbm_enabled is a C function (sdk/hbmglue.cpp); declared once at file scope with its C linkage (homebtn.cpp has no extern "C" block once the decomp names it in C++)
+<<<
+#include "game/sysconfig.h"
+===
+#include "game/sysconfig.h"
+
+extern "C" int port_hbm_enabled(void);  // sdk/hbmglue.cpp
+>>>
 @@@ homebtn.cpp | PORT-ONLY (not for the decomp), the real HOME menu can be switched off (NICECRASH_NOHBM=1, sdk/hbmglue.cpp); the HOME button is then ignored
 <<<
     HBMCreate(&gHomeButtonData);
