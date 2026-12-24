@@ -421,9 +421,14 @@ struct TcScope {
     ~TcScope() { g_tc[i] += __builtin_ia32_rdtsc() - t0; }
 };
 
-// NICECRASH_TEXQUEUE=1 (study prototype): a new texture's pixels are handed to the GL thread and not waited for, and
-// texture ids come 64 at a time, so the render thread decodes the next texture while the driver takes the last one.
-static const bool g_texQueue = getenv("NICECRASH_TEXQUEUE") != nullptr;
+// A new texture's pixels are handed to the GL thread and not waited for, and texture ids come 1024 at a time, so the
+// render thread decodes the next texture while the driver takes the last one. A course brings about 170 new textures
+// (600 levels) in its first picture; waiting for each level cost the laptop's Intel chip 100 ms of that picture.
+// The calls reach the driver in the same order as before. NICECRASH_TEXQUEUE=0 (testing): each upload waited for.
+static const bool g_texQueue = [] {
+    const char* e = getenv("NICECRASH_TEXQUEUE");
+    return !(e && e[0] == '0');
+}();
 // The pixels go with the upload (`rgba` is left empty) unless `keep`, where a copy goes.
 static void TexLevel(int level, int w, int h, std::vector<u8>& rgba, bool keep = false) {
     if (!g_texQueue) {

@@ -106,9 +106,13 @@ static void DecodeGx(int gxfmt, const u8* s, Decoded& o) {
                     Put(o, bx + (i & 3), by + (i >> 2), s[i * 2 + 1], s[32 + i * 2], s[32 + i * 2 + 1], s[i * 2]);
         break;
     case 14: {  // CMPR: 8x8 tiles of four 4x4 DXT1-style blocks (2x2), big-endian colours, 2-bit MSB-first
-        // NICECRASH_FASTCMPR=1 (study prototype): a block that lies wholly inside the picture is written a row of four
-        // pixels at a time, without the per-pixel bounds check. The same bytes as the loop below.
-        static const bool fast = getenv("NICECRASH_FASTCMPR") != nullptr;
+        // A block that lies wholly inside the picture is written a row of four pixels at a time, without the per-pixel
+        // bounds check: the same bytes as the loop below, 1.5 times as fast. Blocks at a cut edge (pictures whose size
+        // is not a multiple of 4) take the loop. NICECRASH_FASTCMPR=0 (testing): every block takes the loop.
+        static const bool fast = [] {
+            const char* e = getenv("NICECRASH_FASTCMPR");
+            return !(e && e[0] == '0');
+        }();
         u8* const out = o.rgba.data();
         for (int by = 0; by < h; by += 8)
             for (int bx = 0; bx < w; bx += 8)

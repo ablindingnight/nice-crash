@@ -20,8 +20,8 @@ BOOL MakeCurrent(HDC dc, HGLRC rc);
 void Kick();                     // hand over what is queued (before the calling thread sleeps)
 void FrameLog(double frames);    // NICECRASH_FRAMETIME: calls queued, calls waited for
 void WaitTotals(unsigned long long* n, unsigned long long* tsc);  // study: waits for the GL thread so far, and their time
-// Study prototype (NICECRASH_TEXQUEUE in sdk/gxrender.cpp): glTexImage2D of pixels from malloc, into the texture bound
-// when it is called. Queued, not waited for: the GL thread uploads the pixels and frees them.
+// New textures' levels (sdk/gxrender.cpp, TexLevel): glTexImage2D of pixels from malloc, into the texture bound when it
+// is called. Queued, not waited for: the GL thread uploads the pixels and keeps or frees the buffer.
 void TexImageOwned(unsigned level, int w, int h, std::vector<unsigned char>& pixels);
 void TexBufTake(std::vector<unsigned char>& out, size_t need);
 }  // namespace glq

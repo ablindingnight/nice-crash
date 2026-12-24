@@ -444,7 +444,7 @@ void APIENTRY glq_glTexImage2D(GLenum target, GLint level, GLint internal, GLsiz
 namespace {
 volatile LONG g_texPendingKb;  // pixels queued and not yet uploaded
 // Pixel buffers the GL thread is done with, kept for the render thread's next decodes: a course brings 170 textures in
-// one picture, and a fresh buffer for each is fresh pages for each. NICECRASH_TEXQUEUE=2: no such keeping.
+// one picture, and a fresh buffer for each is fresh pages for each. NICECRASH_TEXQUEUE=2 (testing): no such keeping.
 SRWLOCK g_bufLock = SRWLOCK_INIT;
 std::vector<unsigned char> g_bufPool[24];
 size_t g_bufPooled;
