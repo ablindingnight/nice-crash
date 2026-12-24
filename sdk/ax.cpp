@@ -277,7 +277,8 @@ int kSlack = kRate * 16 / 1000;
 int kLeast = kRate * 6 / 1000;
 // A PC that stalls now and then (busy, a slow disc, a driver) needs a thicker cushion than one that doesn't: each time
 // the sound ran out, or nearly did (less than a buffer left while buffers waited for it, see g_waiting), the slack to
-// keep grows by kGrow, up to kMostSlack, and shrinks by half of that after a minute without. It costs that much more delay, only there. NICECRASH_AXFIXED=1 (testing): always kSlack.
+// keep grows by kGrow, up to kMostSlack, and shrinks by half of that after a minute without. It costs that much more
+// delay, only there. NICECRASH_AXFIXED=1 (testing): always kSlack.
 const int kGrow = kRate * 16 / 1000, kMostSlack = kRate * 64 / 1000;
 int g_extra;         // kept beyond kSlack now
 DWORD g_ranOutAt;    // the last time it ran out (0 = never)
@@ -540,6 +541,9 @@ void CloseDevice() {
     for (int i = 0; i < kNBuf; i++) waveOutUnprepareHeader(g_wo, &g_hdr[i], sizeof g_hdr[i]);
     waveOutClose(g_wo);
     g_wo = nullptr;
+    // No buffer waits on a closed device: otherwise a long stall before the reopen would mix their sound ahead
+    // (sdk_ax_skipped) and the delay would be that much longer after it.
+    InterlockedExchange(&g_waiting, 0);
 }
 
 // The feeder thread. A device that goes away (a USB or Bluetooth headset switched off, a monitor's speakers on a
