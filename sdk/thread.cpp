@@ -216,6 +216,26 @@ void OSSleepTicks(s64 ticks) {
 
 void OSYieldThread(void) { sdk_cpu_yield(0); }
 
+// The MP3 thread with nothing to play looked for work every 50 ms, and the game waits for it at the end of a race
+// ("mp3: blocking until track aborted"): up to 50 ms on the game's thread. Now the game's requests wake it
+// (patches/results-hitch.patch.txt: RequestMp3Track and the two abort requests call sdk_music_poke); it still looks
+// every 50 ms without one. NICECRASH_MP3POLL=1 (testing): plain 50 ms as before.
+static HANDLE MusicPoke() {
+    static HANDLE h = CreateEventA(nullptr, FALSE, FALSE, nullptr);
+    return h;
+}
+void sdk_music_poke(void) {
+    if (HANDLE h = MusicPoke()) SetEvent(h);
+}
+void sdk_music_idle(void) {
+    static const bool old = getenv("NICECRASH_MP3POLL") != nullptr;
+    HANDLE h = MusicPoke();
+    sdk_cpu_release();
+    if (old || !h) Sleep(50);
+    else WaitForSingleObject(h, 50);
+    sdk_cpu_acquire();
+}
+
 void OSInitMutex(void* mutex) {
     HostMutex* m = FindMutex(mutex, true);
     if (m) {

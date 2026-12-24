@@ -1,0 +1,90 @@
+@@@ sdmp3.cpp | PORT-ONLY (results-screen hitch, issue 3): the two functions of sdk/thread.cpp the blocks below call.
+<<<
+static inline void AdvanceMp3Frame(int& pos, int& off, s32 used, s32 pcm) {
+===
+extern "C" void sdk_music_idle(void);
+extern "C" void sdk_music_poke(void);
+static inline void AdvanceMp3Frame(int& pos, int& off, s32 used, s32 pcm) {
+>>>
+@@@ sdmp3.cpp | PORT-ONLY (results-screen hitch, issue 3): an idle MP3 thread is woken by the game's requests instead of looking every 50 ms, so the game's wait for "track aborted" at the end of a race is over at once (sdk/thread.cpp sdk_music_idle).
+<<<
+        } else {
+            OSSleepTicks((s64)(OSMillisecondsToTicks(50)));
+        }
+        OSLockMutex(&gMp3Mutex);
+===
+        } else {
+            sdk_music_idle();
+        }
+        OSLockMutex(&gMp3Mutex);
+>>>
+@@@ sdmp3.cpp | (same)
+<<<
+void RequestMp3Track(s32 i) { gRequestedMp3Track = i; }
+===
+void RequestMp3Track(s32 i) {
+    gRequestedMp3Track = i;
+    sdk_music_poke();
+}
+>>>
+@@@ sdmp3.cpp | (same)
+<<<
+void RequestMp3Abort(void) {
+    gMp3PreviewPending = false;
+    gMp3AbortRequested = 1;
+}
+===
+void RequestMp3Abort(void) {
+    gMp3PreviewPending = false;
+    gMp3AbortRequested = 1;
+    sdk_music_poke();
+}
+>>>
+@@@ sdmp3.cpp | (same)
+<<<
+void RequestMp3PreviewAbort(void) {
+    gMp3PreviewPending = true;
+    gMp3AbortRequested = 1;
+}
+===
+void RequestMp3PreviewAbort(void) {
+    gMp3PreviewPending = true;
+    gMp3AbortRequested = 1;
+    sdk_music_poke();
+}
+>>>
+@@@ res.cpp | PORT-ONLY (results-screen hitch, issue 3): while the game waits for a resource set it spins 10 ms between two looks. On the Wii the disc is busy meanwhile; here every read is done before the call returns, so each look is a step of the loader and the 10 ms are lost. port_res_poll_ms (sdk/os.cpp) is 1 unless NICECRASH_RESPOLLMS says otherwise.
+<<<
+                while (GetAsyncResourceSetStatus(n->async) != 2) {
+                    KeepSystemAlive();
+                    BusyWaitMilliseconds(10);
+===
+                while (GetAsyncResourceSetStatus(n->async) != 2) {
+                    KeepSystemAlive();
+                    BusyWaitMilliseconds(port_res_poll_ms());
+>>>
+@@@ res.cpp | (same): the queue's flush
+<<<
+            while (GetAsyncResourceSetStatus(n->async) != 2) {
+                KeepSystemAlive();
+                BusyWaitMilliseconds(10);
+            }
+            Process();
+        }
+    }
+===
+            while (GetAsyncResourceSetStatus(n->async) != 2) {
+                KeepSystemAlive();
+                BusyWaitMilliseconds(port_res_poll_ms());
+            }
+            Process();
+        }
+    }
+>>>
+@@@ res.cpp | (same): the declaration
+<<<
+extern "C" int GetAsyncResourceSetStatus(AsyncResourceSet* resource_set) { return resource_set->Status(); }
+===
+extern "C" int GetAsyncResourceSetStatus(AsyncResourceSet* resource_set) { return resource_set->Status(); }
+extern "C" int port_res_poll_ms(void);
+>>>

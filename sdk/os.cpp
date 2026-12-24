@@ -68,6 +68,27 @@ static void TailAdd(const char* fmt, va_list ap) {
 
 void OSVReport(const char* fmt, va_list ap);
 
+// Milliseconds the game spins between two looks at a resource set it waits for (patches/results-hitch.patch.txt).
+// The game's own value is 10; here a read is finished when the call returns, so 1. NICECRASH_RESPOLLMS=10 (testing)
+// gives the old pace.
+extern "C" int port_res_poll_ms(void) {
+    static const int ms = getenv("NICECRASH_RESPOLLMS") ? atoi(getenv("NICECRASH_RESPOLLMS")) : 1;
+    return ms < 0 ? 0 : ms;
+}
+
+// NICECRASH_LOGTIME=1 (testing): milliseconds since the first call, for the front of a log line.
+extern "C" const char* sdk_log_stamp(void) {
+    static const bool on = getenv("NICECRASH_LOGTIME") != nullptr;
+    if (!on) return "";
+    static LARGE_INTEGER f, t0;
+    if (!f.QuadPart) QueryPerformanceFrequency(&f), QueryPerformanceCounter(&t0);
+    LARGE_INTEGER t;
+    QueryPerformanceCounter(&t);
+    static thread_local char b[40];
+    snprintf(b, sizeof b, "[%.1f t%lu] ", (double)(t.QuadPart - t0.QuadPart) * 1000.0 / (double)f.QuadPart, GetCurrentThreadId() % 100000);
+    return b;
+}
+
 void OSReport(const char* fmt, ...) {
     va_list ap;
     va_start(ap, fmt);

@@ -54,6 +54,12 @@ struct DvdFile {
     u32 gen;  // bumped on every open, kept in the tag: a closed file's old struct (or copy) no longer matches
 };
 static DvdFile g_files[64];
+static char g_fileName[64][40];  // NICECRASH_FILELOG (testing)
+extern "C" const char* sdk_log_stamp(void);
+static bool FileLog() {
+    static const bool on = getenv("NICECRASH_FILELOG") != nullptr;
+    return on;
+}
 
 static std::string g_root;
 
@@ -188,6 +194,13 @@ int DVDOpen(const char* path, DVDFileInfo* info) {
     Tag(info, slot);
     info->length = GetFileSize(h, nullptr);
     sdk_log("DVDOpen %s (%u bytes)", path, info->length);
+    if (FileLog()) {
+        const char* b = path;
+        for (const char* c = path; *c; c++)
+            if (*c == '/' || *c == '\\') b = c + 1;
+        snprintf(g_fileName[slot - g_files], sizeof g_fileName[0], "%s", b);
+        fprintf(stderr, "%s[file] open %s (%u bytes)\n", sdk_log_stamp(), b, info->length);
+    }
     return 1;
 }
 
@@ -232,6 +245,15 @@ int DVDClose(DVDFileInfo* info) {
 s32 DVDReadPrio(DVDFileInfo* info, void* dst, s32 size, s32 offset, s32 prio) {
     DvdFile* f = Find(info);
     if (!f) return -1;
+    if (FileLog()) {
+        LARGE_INTEGER q, t0, t1;
+        QueryPerformanceFrequency(&q), QueryPerformanceCounter(&t0);
+        s32 r = ReadKeepingSound(f->h, dst, size, offset);
+        QueryPerformanceCounter(&t1);
+        fprintf(stderr, "%s[file] read %s %d bytes at %d: %.2f ms\n", sdk_log_stamp(), g_fileName[f - g_files], size, offset,
+                (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)q.QuadPart);
+        return r;
+    }
     return ReadKeepingSound(f->h, dst, size, offset);
 }
 

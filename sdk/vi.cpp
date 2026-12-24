@@ -2,6 +2,7 @@
 // frame's GX commands, presents, paces to 59.94 Hz, pumps window messages and runs the retrace callbacks, giving
 // the Wii "CPU" to other game threads while it waits (as a thread blocked on retrace does on the Wii).
 #define WIN32_LEAN_AND_MEAN
+extern "C" const char* sdk_log_stamp(void);
 #include <windows.h>
 #include <GL/gl.h>
 #include "glq.h"  // after gl.h: the calls go through the GL thread's wrappers
@@ -1371,6 +1372,7 @@ void GXCopyDisp(void* dest, u8 clear) {
         QueryPerformanceCounter(&now);
         const double ms = last.QuadPart ? (now.QuadPart - last.QuadPart) * 1000.0 / f.QuadPart : 0;
         if (ms > 50) fprintf(stderr, "[hitch] %.0f ms before the picture of retrace %u\n", ms, g_retrace);
+        if (ms > 50 && *sdk_log_stamp()) fprintf(stderr, "%s[hitch] ends here\n", sdk_log_stamp());
         last = now;
     }
     __sdk_unused_GXCopyDisp(dest, clear);

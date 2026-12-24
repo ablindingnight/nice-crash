@@ -5,7 +5,10 @@ void DebugVPrint(const char* fmt, va_list args, const char* prefix) {}
 int vprintf(const char* fmt, va_list args);
 int printf(const char* fmt, ...);
 int fflush(struct _iobuf* f);
+const char* sdk_log_stamp(void);  // sdk/os.cpp: empty unless NICECRASH_LOGTIME (testing)
 void DebugVPrint(const char* fmt, va_list args, const char* prefix) {
+    const char* stamp = sdk_log_stamp();
+    if (*stamp) printf("%s", stamp);
     if (prefix) printf("%s", prefix);
     vprintf(fmt, args);
     printf("\n");
