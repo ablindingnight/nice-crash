@@ -75,7 +75,10 @@ def build32(work, jobs):
     rc = run([shutil.which('sh') or 'sh', 'tools/gametrial/link.sh'], log, env=env)
     stray = os.path.join(ROOT, 'probe.lib')  # the link leaves this behind
     if os.path.exists(stray):
-        os.replace(stray, os.path.join(work, 'probe.lib'))
+        dest = os.path.join(work, 'probe.lib')
+        if os.path.exists(dest):
+            os.remove(dest)
+        shutil.move(stray, dest)  # not os.replace: --work may be on another drive than the checkout
     exe = os.path.join(ROOT, 'build', 'NiceCrashGame.exe')
     ok = rc == 0 and os.path.exists(exe) and 'link OK' in open(log, errors='replace').read()
     obj = os.path.join(work, 'obj32')
@@ -147,8 +150,8 @@ def slot_done():
 
 
 def take_shared_slot(most):
-    """The shared game slot of this desktop's test runners (tools/tests/game_slot.py, a named mutex), held until
-    slot_done(). Order: this slot first, then wait_free's lock file."""
+    """The shared game slot of this desktop's test runners (tools/tests/game_slot.py: a named mutex, handed out in
+    the order the runners asked), held until slot_done(). Order: this slot first, then wait_free's lock file."""
     global _shared
     if _shared is not None:
         return
@@ -181,8 +184,11 @@ def wait_free(quiet=20, most=7200):
                 time.sleep(2)
         last = time.time()
     while time.time() - last < quiet:
-        out = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq NiceCrashGame.exe', '/NH'], capture_output=True, text=True,
-                             errors='replace').stdout
+        try:
+            out = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq NiceCrashGame.exe', '/NH'], capture_output=True,
+                                 text=True, errors='replace', timeout=60).stdout
+        except subprocess.TimeoutExpired:  # a loaded PC: no answer counts as a game running, and is asked again
+            out = 'NiceCrashGame'
         if 'NiceCrashGame' in out:
             last = time.time()
         if time.time() - t0 > most:
