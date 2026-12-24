@@ -289,6 +289,21 @@ bool TrimGood() {
     return b == 1 && kept && healed == 1 && back && (int)List().size() == KEEP;
 }
 
+// The launcher's updater backs up under the save's claim: none while a game holds it, and the claim is free after.
+bool ClaimedBackup() {
+    HANDLE game = TryClaimSave();
+    REQUIRE(game);
+    const int whileRunning = BackUpClaimed();
+    const size_t listedRunning = List().size();
+    CloseHandle(game);
+    const int after = BackUpClaimed();
+    HANDLE again = TryClaimSave();
+    std::printf("while_running=%d listed=%zu after=%d active_backed=%d claim_free=%d\n", whileRunning, listedRunning,
+                after, Backed("active"), again != nullptr);
+    if (again) CloseHandle(again);
+    return whileRunning == -2 && listedRunning == 1 && after == 1 && Backed("active") && again;
+}
+
 // Put's flushes, seen by TestFlush: each must be of the whole file, still under its .tmp name (before the rename).
 int flushes, flushedWhole;
 size_t expectSize;
@@ -340,7 +355,7 @@ int main(int argc, char** argv) {
     bool transaction = test == "damaged" || test == "running" || test == "blocked_recovery" ||
                        test == "occupied" || test == "rollback" || test == "failed_rollback" || test == "launch";
     bool locked = test == "locked_file" || test == "locked_directory";
-    if (!interrupted && !transaction && !locked && test != "flushed" && test != "stale_replaced" && test != "trim_good" && test != "failed_retry" && test != "older_active" &&
+    if (!interrupted && !transaction && !locked && test != "flushed" && test != "stale_replaced" && test != "trim_good" && test != "claimed_backup" && test != "failed_retry" && test != "older_active" &&
         test != "retry_old" && test != "full_success" && test != "spare_failure" && test != "full_failure") return 2;
 
     // A second invocation must never reuse anything, even when run by hand.
@@ -352,7 +367,7 @@ int main(int argc, char** argv) {
     Make(Dir() + "\\" + selected);
     REQUIRE(Put(SaveDir() + "\\progress", "active"));
     REQUIRE(Put(Dir() + "\\" + selected + "\\progress", "selected"));
-    bool ok = test == "flushed" ? Flushed() : test == "stale_replaced" ? StaleReplaced() : test == "trim_good" ? TrimGood() : interrupted ? Interrupted(test) : transaction ? Transaction(test) :
+    bool ok = test == "flushed" ? Flushed() : test == "stale_replaced" ? StaleReplaced() : test == "trim_good" ? TrimGood() : test == "claimed_backup" ? ClaimedBackup() : interrupted ? Interrupted(test) : transaction ? Transaction(test) :
               locked ? LockedTrim(test == "locked_directory") : Retention(test);
     std::puts(ok ? "PASS" : "FAIL");
     return ok ? 0 : 1;

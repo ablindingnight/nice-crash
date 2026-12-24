@@ -509,7 +509,12 @@ std::wstring Work(const Result& r) {
     }
     if (GameOpen()) return L"The game is running. Close it, then update.";
     if (g_busy && g_busy()) return L"Something is still being prepared. Update when that has finished.";
-    if (savebackup::Guarded() && savebackup::BackUp() < 0) return L"Couldn't back up your save, so nothing was changed.";
+    // Under the save's claim: a game started since the check above can't back up into the same folder meanwhile.
+    if (savebackup::Guarded()) {
+        const int backed = savebackup::BackUpClaimed();
+        if (backed == -2) return L"The game is running. Close it, then update.";
+        if (backed < 0) return L"Couldn't back up your save, so nothing was changed.";
+    }
     const std::wstring why = Swap(items);
     if (!why.empty()) return why;
     Set(STARTING, L"Starting the new version");

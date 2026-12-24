@@ -347,6 +347,16 @@ inline bool Restore(const std::string& name, std::string& err) {
     return true;
 }
 
+// A backup made outside the game and a restore (the launcher's updater): under the same claim, so that a game started
+// meanwhile can't run its own backup in the same working folder. -2 = the save is in use (the game runs, or a restore).
+inline int BackUpClaimed() {
+    HANDLE claim = TryClaimSave();
+    if (!claim) return -2;
+    const int r = BackUp();
+    CloseHandle(claim);
+    return r;
+}
+
 // Home has claimed the save and completed recovery before creating a new folder.
 inline int AtGameStart() {
     if (!Guarded()) return 0;
