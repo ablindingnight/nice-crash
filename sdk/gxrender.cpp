@@ -409,6 +409,18 @@ void PlainLevels() {
     glTexParameterf(GL_TEXTURE_2D, 0x8501 /* GL_TEXTURE_LOD_BIAS */, 0.0f);
 }
 
+// Study (NICECRASH_FRAMETIME=2, the [texcost] line of a slow picture): the texture path's time by step, TSC.
+// 0 checksum, 1 decode of level 0, 2 new id and bind, 3 upload of level 0, 4 decode of the game's mip levels,
+// 5 their upload, 6 mip levels made by the driver, 7 texture-pack and bigger-image look-ups; g_tcLevels = levels sent.
+unsigned long long g_tc[8];
+unsigned g_tcLevels;
+struct TcScope {
+    int i;
+    unsigned long long t0;
+    explicit TcScope(int k) : i(k), t0(__builtin_ia32_rdtsc()) {}
+    ~TcScope() { g_tc[i] += __builtin_ia32_rdtsc() - t0; }
+};
+
 // The game's own smaller versions of a texture (after level 0 in RAM). Returns the levels uploaded.
 int UploadGameMips(int fmt, const u8* src, size_t bytes, int w, int h, u32 mode1) {
     int want = (int)(((mode1 >> 8) & 0xFF) + 15) / 16, n = 0;
@@ -417,7 +429,12 @@ int UploadGameMips(int fmt, const u8* src, size_t bytes, int w, int h, u32 mode1
         int lw = w >> l ? w >> l : 1, lh = h >> l ? h >> l : 1;
         size_t sz = tex::GXImageSize(fmt, lw, lh);
         std::vector<u8> rgba;
-        if (!sz || !HostOk(p, sz) || !tex::DecodeRawGX(fmt, p, lw, lh, rgba)) break;
+        {
+            TcScope tc(4);
+            if (!sz || !HostOk(p, sz) || !tex::DecodeRawGX(fmt, p, lw, lh, rgba)) break;
+        }
+        TcScope tc(5);
+        g_tcLevels++;
         glTexImage2D(GL_TEXTURE_2D, l, GL_RGBA8, lw, lh, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
         p += sz;
         n = l;
@@ -519,6 +536,7 @@ bool BindTexMap(int m) {
     g_nTexBind++;
     u32 sum = t.sum;
     if (!t.id || t.frame != g_frameNo) {
+        TcScope tc(0);
         sum = Checksum(src, bytes) ^ (ci ? Checksum(g_tmem + tlutOff, fmt == 8 ? 32 : 512) : 0);
         t.frame = g_frameNo;
         g_nTexSum++;
@@ -542,6 +560,7 @@ bool BindTexMap(int m) {
         }
     }
     if ((!t.id || t.sum != sum) && t.changes <= 3 && (g_cmpMode < 0 || (g_cmpMode & 2)) && texpack_active()) {
+        TcScope tc(7);
         packName = texpack_name(fmt, w, h, ((mode0 >> 5) & 3) != 0, src, bytes, ci ? g_tmem + tlutOff : nullptr);
         if (!t.id) glGenTextures(1, &t.id);
         glBindTexture(GL_TEXTURE_2D, t.id);
@@ -570,6 +589,7 @@ bool BindTexMap(int m) {
     }
     if (!t.id || t.sum != sum) {
         std::vector<u8> rgba;
+        const unsigned long long tcDec = __builtin_ia32_rdtsc();
         if (ci) DecodeCI(fmt, src, w, h, g_tmem + tlutOff, (int)tlutFmt, rgba);
         else if (!tex::DecodeRawGX(fmt, src, w, h, rgba)) {
             if (NC_ENV("NICECRASH_TEXFAILLOG")) {  // each texture that cannot be decoded, once
@@ -596,6 +616,8 @@ bool BindTexMap(int m) {
                 fclose(fp);
             }
         }
+        g_tc[1] += __builtin_ia32_rdtsc() - tcDec;
+        const unsigned long long tcGen = __builtin_ia32_rdtsc();
         if (!t.id) glGenTextures(1, &t.id);
         t.params = ~0u;
         port_trace("tex-upload", addr, (unsigned)(fmt << 24 | w << 12 | h));
@@ -605,11 +627,18 @@ bool BindTexMap(int m) {
             fprintf(stderr, "[texup] frame %u %08x fmt %d %dx%d changes %u\n", g_frameNo, addr, fmt, w, h, t.changes);
         glBindTexture(GL_TEXTURE_2D, t.id);
         PlainLevels();
+        g_tc[2] += __builtin_ia32_rdtsc() - tcGen;
         // graphics.ui_filter (sdk/uiscale.cpp): 2D art uploaded bigger and smoothed, with mip levels.
         t.scaling = false;
+        const unsigned long long tcUi = __builtin_ia32_rdtsc();
         bool upscaled = !t.packing && t.changes <= 3 && uiscale_upload(rgba, w, h, mode0, fmt, key, sum, &t.scaling);
+        g_tc[7] += __builtin_ia32_rdtsc() - tcUi;
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-        if (!upscaled) glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+        if (!upscaled) {
+            TcScope tc(3);
+            g_tcLevels++;
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+        }
         // Mip levels where the game uses them (the 3D world): without them the distant ground and plants sparkle.
         t.mips = false;
         if (!upscaled && wantMips && !ci)
@@ -619,6 +648,7 @@ bool BindTexMap(int m) {
         } else if (!upscaled && wantMips && ci) {  // palette images: made on the GPU
             typedef void(APIENTRY * GenMip_t)(GLenum);
             static GenMip_t genMip = (GenMip_t)(void*)wglGetProcAddress("glGenerateMipmap");
+            TcScope tc(6);
             if (genMip) genMip(GL_TEXTURE_2D);
             t.mips = genMip != nullptr;
         }
@@ -3047,6 +3077,7 @@ static void CopyImpl(u32 bp52) {
                 static unsigned long long c0, sec0[6];
                 static unsigned tex0;
                 static size_t kb0;
+                static unsigned long long tcWn0, tcWt0;
                 LARGE_INTEGER q1;
                 QueryPerformanceCounter(&q1);
                 unsigned long long c1 = __builtin_ia32_rdtsc();
@@ -3058,11 +3089,24 @@ static void CopyImpl(u32 bp52) {
                     fprintf(stderr, "[ftslow] retrace %u: %.0f ms; draw calls %.0f, texture binds %.0f (%u new, %zu KB), vertices %.0f, state %.0f, copies %.0f, resolves %.0f\n",
                             sdk_vi_retrace_count(), ms, part(0), part(1), g_nTexUp - (g_nTexUp >= tex0 ? tex0 : 0),
                             (g_texUpBytes - (g_texUpBytes >= kb0 ? kb0 : 0)) / 1024, part(2), part(3), part(4), part(5));
+                    if (g_nTexUp - (g_nTexUp >= tex0 ? tex0 : 0)) {
+                        unsigned long long wn, wt;
+                        glq::WaitTotals(&wn, &wt);
+                        fprintf(stderr, "[texcost] retrace %u: %u new textures, %u levels sent; checksums %.1f ms, decode %.1f, new id and bind %.1f, "
+                                "upload %.1f, mip decode %.1f, mip upload %.1f, driver mips %.1f, pack and bigger-image look-ups %.1f; "
+                                "waits for the GL thread in the picture %llu, %.1f ms\n",
+                                sdk_vi_retrace_count(), g_nTexUp - (g_nTexUp >= tex0 ? tex0 : 0), g_tcLevels, g_tc[0] * k1, g_tc[1] * k1,
+                                g_tc[2] * k1, g_tc[3] * k1, g_tc[4] * k1, g_tc[5] * k1, g_tc[6] * k1, g_tc[7] * k1, wn - tcWn0,
+                                (wt - tcWt0) * k1);
+                    }
                     void sdk_prof_slow(double ms, unsigned retrace);  // sdk/prof.cpp (NICECRASH_PROFILE)
                     sdk_prof_slow(ms, sdk_vi_retrace_count());
                     QueryPerformanceCounter(&q1);  // not the time that took
                 }
                 q0 = q1, c0 = c1, tex0 = g_nTexUp, kb0 = g_texUpBytes;
+                memset(g_tc, 0, sizeof g_tc);
+                g_tcLevels = 0;
+                glq::WaitTotals(&tcWn0, &tcWt0);
                 memcpy(sec0, g_sec, sizeof sec0);
             }
             if (++n == 120) {

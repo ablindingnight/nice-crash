@@ -18,6 +18,7 @@ BOOL Swap(HDC dc);               // SwapBuffers
 BOOL MakeCurrent(HDC dc, HGLRC rc);
 void Kick();                     // hand over what is queued (before the calling thread sleeps)
 void FrameLog(double frames);    // NICECRASH_FRAMETIME: calls queued, calls waited for
+void WaitTotals(unsigned long long* n, unsigned long long* tsc);  // study: waits for the GL thread so far, and their time
 }  // namespace glq
 
 // kind, return type, name, (parameters), (arguments). Kinds: A = queued; S = waits for the GL thread (and gives its

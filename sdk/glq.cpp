@@ -65,6 +65,7 @@ alignas(64) u32 g_at;                  // written up to here (writer only)
 u32 g_pending;                         // calls written since the last hand-over
 u32 g_rdSeen;                          // g_rd when the writer last looked (looking moves its cache line here)
 unsigned long long g_nQueued, g_nWaited, g_waitTsc;
+unsigned long long g_waitAllN, g_waitAllTsc;  // never reset (study: sdk/gxrender.cpp [texcost])
 // NICECRASH_FRAMETIME: the waits by call: how long until the GL thread reached the call (what was queued before
 // it), and how long the call itself took there.
 struct WaitStat {
@@ -240,6 +241,7 @@ void Finish() {
     }
     const unsigned long long t1 = __builtin_ia32_rdtsc(), at = g_reached;
     g_waitTsc += t1 - t0;
+    g_waitAllN++, g_waitAllTsc += t1 - t0;
     int i = 0;
     while (i < g_nWaits && g_waits[i].name != g_why) i++;
     if (i < 48) {
@@ -382,6 +384,8 @@ BOOL MakeCurrent(HDC dc, HGLRC rc) {
     g_why = "wglMakeCurrent";
     return SyncR<BOOL, HDC, HGLRC>(&::wglMakeCurrent, dc, rc);
 }
+
+void WaitTotals(unsigned long long* n, unsigned long long* tsc) { *n = g_waitAllN, *tsc = g_waitAllTsc; }
 
 void FrameLog(double frames) {
     if (!On() || frames <= 0) return;
