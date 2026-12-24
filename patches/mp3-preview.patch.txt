@@ -4,7 +4,7 @@ void ApplyTrackMusicSelection(void) {
     ClearMp3TrackRequest();
     RequestMp3Abort();
 ===
-void RequestMp3PreviewAbort(void);
+extern "C" void RequestMp3PreviewAbort(void);  // sdmp3.cpp
 
 void ApplyTrackMusicSelection(void) {
     ClearMp3TrackRequest();

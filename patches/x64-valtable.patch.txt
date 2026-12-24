@@ -212,7 +212,7 @@ static ValueFile* PortBuildValueFile(u8* res) {
     return f;
 }
 
-void PortValueFileGone(void* res) {
+extern "C" void PortValueFileGone(void* res) {
     int i = PortFindValueFile(res);
     if (i >= 0) {
         free(sPortValtObj[i]);

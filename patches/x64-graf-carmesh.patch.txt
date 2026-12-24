@@ -332,9 +332,9 @@ void ReleaseCarMesh(CarMesh* mesh) { ReleaseResource(mesh); }
 
 // PORT: res.cpp calls this as a fixed-up resource's data goes (its set unloads, or an extracted copy is freed);
 // the next ResourceGet fixes the data up again. Both collision objects and widened mesh arrays go with it.
-void PortSolGroupGone(void* resource);  // sphcoll.cpp
-void PortValueFileGone(void* resource);  // valtable.cpp
-void PortResourceGone(ResEntry* e) {
+extern "C" void PortSolGroupGone(void* resource);  // sphcoll.cpp
+extern "C" void PortValueFileGone(void* resource);  // valtable.cpp
+extern "C" void PortResourceGone(ResEntry* e) {
     if (!e->data) return;
     if (e->type == 'SOBL') {
         PortSolGroupGone(e->data->body);

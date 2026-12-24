@@ -8,9 +8,9 @@ void MakeRandomSeeds(s32* out) {
     t = GetMilliseconds();
     out[1] = (seed + t) % 30000;
 ===
+extern "C" int port_fixed_clock(void);  // sdk/os.cpp
 void MakeRandomSeeds(s32* out) {
     static s32 seed;
-    extern int port_fixed_clock(void);  // sdk/os.cpp
     s32 t = port_fixed_clock() ? 0 : GetMilliseconds();
     out[0] = (seed + t) % 30000;
     seed += 0x9947;
