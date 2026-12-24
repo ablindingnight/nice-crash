@@ -413,13 +413,18 @@ Replacement* Find(const std::string& base) {
 // interpolated (the game's TEV samples them bilinear too), then contrast-adaptive sharpening on luma (after AMD's
 // FidelityFX CAS: a 5-tap unsharp mask weakened where the neighbourhood already has contrast, so edges don't ring
 // and noise isn't boosted). gxr_host_quad then draws it bicubic at the window's size. ~2-3 ms per movie frame
-// (every other game frame at 30 fps).
+// (every other game frame at 30 fps) on a fast PC, 15 ms on a laptop processor.
+// The game decodes every game frame, into its two buffers in turn, and the movie moves on every second one: half of
+// the decoded pictures are the one before again. Those are found by comparing the planes (SamePicture) and not
+// converted again. (Before, every game frame was converted: with 15 ms of it the menus' frames took 17.2 ms on the
+// laptop, over a retrace, and one frame in 30 to 50 took two. 2026-12-23)
 struct Live {
     GLuint tex = 0;
     u32 w = 0, h = 0, frame = ~0u;
     int cur = -1;
     std::vector<float> y;
-    std::vector<u8> px;  // BGRA
+    std::vector<u8> px;   // BGRA
+    std::vector<u8> src;  // the planes of the picture converted last: Y, then the two half-size planes, row by row
 };
 std::unordered_map<std::string, Live> g_live;
 
@@ -470,6 +475,35 @@ void LiveConvert(Live& L, const VideoH* v) {
     }
 }
 
+// Is this decoded picture the one converted last? Keeps a copy of its planes either way.
+// NICECRASH_MOVIELOG=1 (testing): every 600 pictures, how many were converted.
+bool SamePicture(Live& L, const VideoH* v) {
+    static const bool tiled = NC_ENV("NICECRASH_VIDEODUMP_TILED") != nullptr;  // the other texel layout (TexelI8): always convert
+    static const bool always = NC_ENV("NICECRASH_MOVIE_ALWAYS") != nullptr;    // testing: as before
+    const FrameH& f = v->frames[v->cur];
+    const u32 w = v->width, h = v->height, cw = (w + 1) / 2, ch = (h + 1) / 2;
+    const size_t need = (size_t)w * h + 2 * (size_t)cw * ch;
+    bool same = !tiled && !always && L.src.size() == need && f.y.width >= w && f.u.width >= cw && f.v.width >= cw;
+    L.src.resize(need);
+    u8* d = L.src.data();
+    auto plane = [&](const PlaneH& p, u32 pw, u32 ph) {
+        for (u32 y = 0; y < ph; y++, d += pw) {
+            const u8* row = p.buf + (size_t)y * p.width;
+            if (same && memcmp(d, row, pw)) same = false;
+            if (!same) memcpy(d, row, pw);
+        }
+    };
+    if (tiled || f.y.width < w || f.u.width < cw || f.v.width < cw) L.src.clear();
+    else plane(f.y, w, h), plane(f.u, cw, ch), plane(f.v, cw, ch);
+    static const bool log = NC_ENV("NICECRASH_MOVIELOG") != nullptr;
+    if (log) {
+        static unsigned n, conv;
+        conv += !same;
+        if (++n % 600 == 0) fprintf(stderr, "[movie] the last 600 decoded pictures: %u converted, %u the same as the one before\n", conv, 600 - conv), conv = 0;
+    }
+    return same;
+}
+
 // The live texture for this movie frame, or 0 (off, or the frame isn't decoded yet).
 GLuint LiveFrame(const std::string& base, u32* bink, const VideoH* v) {
     if (!host_cfg().videoSharpen || !bink[3] || !v->width || !v->height || v->cur < 0 || v->cur > 1) return 0;
@@ -489,17 +523,18 @@ GLuint LiveFrame(const std::string& base, u32* bink, const VideoH* v) {
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, L.w, L.h, 0, 0x80E1 /* GL_BGRA */, GL_UNSIGNED_BYTE, nullptr);
         });
         L.frame = ~0u;
+        L.src.clear();  // a new texture is empty: the next picture is converted whatever it is
     }
-    if (L.frame != bink[3] || L.cur != v->cur) {
+    if ((L.frame != bink[3] || L.cur != v->cur) && !SamePicture(L, v)) {
         LiveConvert(L, v);
         rt_run([&] {
         glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
         glBindTexture(GL_TEXTURE_2D, L.tex);
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, L.w, L.h, 0x80E1 /* GL_BGRA */, GL_UNSIGNED_BYTE, L.px.data());
         });
-        L.frame = bink[3];
-        L.cur = v->cur;
     }
+    L.frame = bink[3];
+    L.cur = v->cur;
     return L.tex;
 }
 
