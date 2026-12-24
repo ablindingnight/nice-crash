@@ -421,6 +421,30 @@ struct TcScope {
     ~TcScope() { g_tc[i] += __builtin_ia32_rdtsc() - t0; }
 };
 
+// NICECRASH_TEXQUEUE=1 (study prototype): a new texture's pixels are handed to the GL thread and not waited for, and
+// texture ids come 64 at a time, so the render thread decodes the next texture while the driver takes the last one.
+static const bool g_texQueue = getenv("NICECRASH_TEXQUEUE") != nullptr;
+static void TexLevel(int level, int w, int h, const std::vector<u8>& rgba) {
+    if (!g_texQueue) {
+        glTexImage2D(GL_TEXTURE_2D, level, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+        return;
+    }
+    void* px = malloc(rgba.size() ? rgba.size() : 1);
+    memcpy(px, rgba.data(), rgba.size());
+    glq::TexImageOwned((unsigned)level, w, h, px, rgba.size());
+}
+static GLuint NewTexId() {
+    GLuint id = 0;
+    if (!g_texQueue) {
+        glGenTextures(1, &id);
+        return id;
+    }
+    static GLuint pool[64];
+    static int left;
+    if (!left) glGenTextures(64, pool), left = 64;
+    return pool[--left];
+}
+
 // The game's own smaller versions of a texture (after level 0 in RAM). Returns the levels uploaded.
 int UploadGameMips(int fmt, const u8* src, size_t bytes, int w, int h, u32 mode1) {
     int want = (int)(((mode1 >> 8) & 0xFF) + 15) / 16, n = 0;
@@ -435,7 +459,7 @@ int UploadGameMips(int fmt, const u8* src, size_t bytes, int w, int h, u32 mode1
         }
         TcScope tc(5);
         g_tcLevels++;
-        glTexImage2D(GL_TEXTURE_2D, l, GL_RGBA8, lw, lh, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+        TexLevel(l, lw, lh, rgba);
         p += sz;
         n = l;
     }
@@ -618,7 +642,7 @@ bool BindTexMap(int m) {
         }
         g_tc[1] += __builtin_ia32_rdtsc() - tcDec;
         const unsigned long long tcGen = __builtin_ia32_rdtsc();
-        if (!t.id) glGenTextures(1, &t.id);
+        if (!t.id) t.id = NewTexId();
         t.params = ~0u;
         port_trace("tex-upload", addr, (unsigned)(fmt << 24 | w << 12 | h));
         g_nTexUp++;
@@ -637,7 +661,7 @@ bool BindTexMap(int m) {
         if (!upscaled) {
             TcScope tc(3);
             g_tcLevels++;
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+            TexLevel(0, w, h, rgba);
         }
         // Mip levels where the game uses them (the 3D world): without them the distant ground and plants sparkle.
         t.mips = false;

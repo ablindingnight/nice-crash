@@ -441,6 +441,29 @@ void APIENTRY glq_glTexImage2D(GLenum target, GLint level, GLint internal, GLsiz
     g_why = "glTexImage2D";
     QS(&::glTexImage2D, target, level, internal, w, h, border, format, type, pixels);
 }
+namespace {
+volatile LONG g_texPendingKb;  // pixels queued and not yet uploaded
+void APIENTRY TexJob(GLint level, GLsizei w, GLsizei h, void* pixels, GLint kb) {
+    ::glTexImage2D(GL_TEXTURE_2D, level, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    free(pixels);
+    InterlockedExchangeAdd(&g_texPendingKb, -kb);
+}
+}  // namespace
+void glq::TexImageOwned(unsigned level, int w, int h, void* pixels, size_t bytes) {
+    if (!On() || g_unpackBuf) {
+        glq_glTexImage2D(GL_TEXTURE_2D, (GLint)level, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+        free(pixels);
+        return;
+    }
+    const GLint kb = (GLint)(bytes >> 10) + 1;
+    InterlockedExchangeAdd(&g_texPendingKb, kb);
+    QA(&TexJob, (GLint)level, w, h, pixels, kb);
+    Publish();
+    if (g_texPendingKb > (64 << 10)) {  // the GL thread is far behind: no more than 64 MB of pixels wait
+        g_why = "queued texture uploads";
+        Finish();
+    }
+}
 void APIENTRY glq_glReadPixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format, GLenum type, GLvoid* pixels) {
     if (!On()) return ::glReadPixels(x, y, w, h, format, type, pixels);
     if (g_packBuf) QA(&::glReadPixels, x, y, w, h, format, type, pixels);  // into the bound buffer: an offset

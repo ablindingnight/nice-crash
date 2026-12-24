@@ -8,6 +8,7 @@
 // documented publicly (e.g. Dolphin's TextureDecoder, YAGCD) and implemented here from that description.
 #include "texture.h"
 #include <cstring>
+#include <cstdlib>
 
 namespace tex {
 
@@ -104,7 +105,11 @@ static void DecodeGx(int gxfmt, const u8* s, Decoded& o) {
                 for (int i = 0; i < 16; i++)
                     Put(o, bx + (i & 3), by + (i >> 2), s[i * 2 + 1], s[32 + i * 2], s[32 + i * 2 + 1], s[i * 2]);
         break;
-    case 14:  // CMPR: 8x8 tiles of four 4x4 DXT1-style blocks (2x2), big-endian colours, 2-bit MSB-first
+    case 14: {  // CMPR: 8x8 tiles of four 4x4 DXT1-style blocks (2x2), big-endian colours, 2-bit MSB-first
+        // NICECRASH_FASTCMPR=1 (study prototype): a block that lies wholly inside the picture is written a row of four
+        // pixels at a time, without the per-pixel bounds check. The same bytes as the loop below.
+        static const bool fast = getenv("NICECRASH_FASTCMPR") != nullptr;
+        u8* const out = o.rgba.data();
         for (int by = 0; by < h; by += 8)
             for (int bx = 0; bx < w; bx += 8)
                 for (int sb = 0; sb < 4; sb++, s += 8) {
@@ -125,6 +130,17 @@ static void DecodeGx(int gxfmt, const u8* s, Decoded& o) {
                     pal[2][3] = 255;
                     pal[3][3] = c0 > c1 ? 255 : 0;
                     int ox = bx + (sb & 1) * 4, oy = by + (sb >> 1) * 4;
+                    if (fast && ox + 4 <= w && oy + 4 <= h) {
+                        u8* row = out + ((size_t)oy * w + ox) * 4;
+                        for (int y = 0; y < 4; y++, row += (size_t)w * 4) {
+                            const u8 bits = s[4 + y];
+                            memcpy(row, pal[bits >> 6], 4);
+                            memcpy(row + 4, pal[bits >> 4 & 3], 4);
+                            memcpy(row + 8, pal[bits >> 2 & 3], 4);
+                            memcpy(row + 12, pal[bits & 3], 4);
+                        }
+                        continue;
+                    }
                     for (int y = 0; y < 4; y++) {
                         u8 bits = s[4 + y];
                         for (int x = 0; x < 4; x++) {
@@ -134,6 +150,7 @@ static void DecodeGx(int gxfmt, const u8* s, Decoded& o) {
                     }
                 }
         break;
+    }
     }
 }
 
