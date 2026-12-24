@@ -637,8 +637,9 @@ static bool PrepareImage(const std::string& img, std::string& folder, std::strin
         RemoveTree(data);
         return false;
     }
-    // dtk writes some tiny files empty (the three 5-byte vc.cfg; the game never reads them). Log every empty file
-    // (the player sees nothing), so a resource that matters one day doesn't go missing silently.
+    // dtk (1.8.3) writes the three vc.cfg empty, though the disc has 5, 6 and 6 bytes in them (`dtk vfs ls` shows
+    // the sizes; copying one alone is empty too). Nothing reads them. Log every empty file (the player sees
+    // nothing), so a resource that matters one day doesn't go missing silently.
     {
         std::vector<std::string> stack{data};
         while (!stack.empty()) {
@@ -651,8 +652,16 @@ static bool PrepareImage(const std::string& img, std::string& folder, std::strin
                 std::string n = fd.cFileName;
                 if (n == "." || n == "..") continue;
                 if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) stack.push_back(d + "\\" + n);
-                else if (!fd.nFileSizeLow && !fd.nFileSizeHigh)
-                    LogLine("[launcher] disc image: %s\\%s came out empty (dtk tiny-file quirk?)", d.c_str(), n.c_str());
+                else if (!fd.nFileSizeLow && !fd.nFileSizeHigh) {
+                    if (!_stricmp(n.c_str(), "vc.cfg"))
+                        LogLine("[launcher] disc image: %s\\%s is empty here, but the disc has a few bytes in it: the unpacking tool "
+                                "drops them. The game never reads this file.",
+                                d.c_str(), n.c_str());
+                    else
+                        LogLine("[launcher] disc image: %s\\%s is empty after unpacking. It may be empty on the disc too, or the "
+                                "unpacking tool dropped what it had.",
+                                d.c_str(), n.c_str());
+                }
             } while (FindNextFileA(h, &fd));
             FindClose(h);
         }
