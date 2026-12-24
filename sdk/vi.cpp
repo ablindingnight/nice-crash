@@ -334,8 +334,12 @@ static LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
             // The game reads Enter as HOME by polling the key, not from this message: tell the input that this Enter, and
             // its auto-repeat and key-up, are the toggle's and never HOME (sdk/input.cpp).
             sdk_input_alt_enter(true);
-            ApplyWindowMode(!g_windowed);
-            fprintf(stderr, "[vi] Alt+Enter: %s\n", g_windowed ? "windowed" : "borderless full screen");
+            // Held down, the key repeats this message: one toggle per press (a held Alt+Enter went back and forth 24
+            // times in 1.5 s under Wine, ending in either mode).
+            if (!(lp & (1 << 30))) {
+                ApplyWindowMode(!g_windowed);
+                fprintf(stderr, "[vi] Alt+Enter: %s\n", g_windowed ? "windowed" : "borderless full screen");
+            }
             return 0;
         }
         break;
