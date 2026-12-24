@@ -132,17 +132,15 @@ std::wstring Resolve(const char* path) {
     return out;
 }
 
-// The game's FindData (sdmp3.cpp): 0x22C bytes of the SDK's own state (the host's search handle goes there), then
-// the attribute byte, the 8.3 short name and the long name.
+// The game's FindData (sdmp3.cpp): 0x22C bytes of the SDK's own state, then the attribute byte, the 8.3 short name
+// and the long name. The first part is left alone: the listing it belongs to is kept by the struct's address
+// (g_findDir).
 struct FindData {
-    HANDLE h;
-    u8 pad[0x22C - sizeof(HANDLE)];
+    u8 pad[0x22C];
     u8 attr;
     char shortName[0xD];
     char longName[0x20E];
 };
-// The first 0x22C bytes are the SDK's own (the game never reads them), so the host handle fits on 64-bit too; the part
-// the game reads keeps its place.
 static_assert(offsetof(FindData, attr) == 0x22C && offsetof(FindData, shortName) == 0x22D, "the game's FindData layout");
 
 // A track's name as the game shows it: its font has only plain letters, so accents come off ("Beyoncé" -> "Beyonce",
@@ -197,9 +195,15 @@ std::string UniqueName(const std::wstring& full, const std::wstring& dir, const 
     return given[full] = out;
 }
 
-// FindNext needs the folder being listed: kept here by search handle (the game's struct has room for only 275
-// characters of a wide path, too few for deep music folders).
-std::map<HANDLE, std::wstring> g_findDir;
+// The open listings, by the game's FindData they fill: the search handle, and the folder being listed (the game's
+// struct has room for only 275 characters of a wide path, too few for deep music folders). Keyed by the struct's
+// address, never by anything read from it: the game never sets its first bytes, so a value left there on the stack
+// could name another listing still in use (a scan of nested folders, one FindData per level).
+struct Listing {
+    HANDLE h;
+    std::wstring dir;
+};
+std::map<void*, Listing> g_findDir;
 
 // Only folders and .mp3 files are shown to the game: every file is presented as .MP3, so a FLAC or a cover picture
 // would otherwise reach the MP3 decoder.
@@ -276,14 +280,12 @@ s32 VFDetachDrive(char) { return 0; }
 
 s32 VFFindFirst(const char* pattern, s32, void* fdp) {
     FindData* fd = (FindData*)fdp;
-    // A listing left unfinished with this FindData: closed now. Anything else in h (the game's memory, never ours) is
-    // left alone.
-    auto prev = fd->h ? g_findDir.find(fd->h) : g_findDir.end();
+    // A listing left unfinished with this FindData (the game stops a scan at 100 songs): closed now.
+    auto prev = g_findDir.find(fdp);
     if (prev != g_findDir.end()) {
-        FindClose(prev->first);
+        FindClose(prev->second.h);
         g_findDir.erase(prev);
     }
-    fd->h = nullptr;
     std::string pat = pattern ? pattern : "";
     size_t star = pat.rfind("/*");
     std::string dir = star == std::string::npos ? pat : pat.substr(0, star);
@@ -300,8 +302,7 @@ s32 VFFindFirst(const char* pattern, s32, void* fdp) {
                 return -1;
             }
     }
-    fd->h = h;
-    g_findDir[h] = wdir;
+    g_findDir[fdp] = {h, wdir};
     Fill(fd, w, wdir);
     return 0;
 }
@@ -309,22 +310,21 @@ s32 VFFindFirst(const char* pattern, s32, void* fdp) {
 s32 VFFindNext(void* fdp) {
     FindData* fd = (FindData*)fdp;
     WIN32_FIND_DATAW w;
-    auto dir = fd->h ? g_findDir.find(fd->h) : g_findDir.end();
+    auto dir = g_findDir.find(fdp);
+    if (dir == g_findDir.end()) return -1;
+    const HANDLE h = dir->second.h;
     bool more;
     {
         DiskWait io;
-        more = dir != g_findDir.end() && FindNextFileW(fd->h, &w);
-        while (more && !Wanted(w)) more = FindNextFileW(fd->h, &w) != 0;
+        more = FindNextFileW(h, &w) != 0;
+        while (more && !Wanted(w)) more = FindNextFileW(h, &w) != 0;
     }
     if (!more) {
-        if (dir != g_findDir.end()) {  // only a handle of ours
-            FindClose(fd->h);
-            g_findDir.erase(dir);
-        }
-        fd->h = nullptr;
+        FindClose(h);
+        g_findDir.erase(dir);
         return -1;
     }
-    Fill(fd, w, dir->second);
+    Fill(fd, w, dir->second.dir);
     return 0;
 }
 
