@@ -104,7 +104,9 @@ std::string GameExe64() {
     return ExeDir() + "NiceCrashGame64.exe";
 }
 bool Have64() { return IsFile(GameExe64()); }
-bool Use64() { return Settings_Get("launcher.game_bits") == std::string("64") && Have64(); }
+bool Want64() { return Settings_Get("launcher.game_bits") == std::string("64"); }
+bool Use64() { return Want64() && Have64(); }
+bool Missing64() { return Want64() && !Have64(); }
 
 std::string LogDir() {
     std::string d = portcfg::Dir() + "\\logs";

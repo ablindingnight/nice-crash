@@ -12,7 +12,9 @@ std::string RepoRoot();     // the source checkout (has tools/gametrial/link.py)
 std::string GameExe();      // ExeDir() + "NiceCrashGame.exe" (NICECRASH_GAME_EXE overrides, for debugging)
 std::string GameExe64();    // ExeDir() + "NiceCrashGame64.exe" (NICECRASH_GAME64_EXE overrides)
 bool Have64();              // the 64-bit game is there, so the launcher offers it
+bool Want64();              // launcher.game_bits is 64: the 64-bit game is the one chosen
 bool Use64();               // launcher.game_bits is 64 and the 64-bit game is there: PLAY starts it
+bool Missing64();           // 64-bit is chosen but its game is gone: PLAY starts the 32-bit game, and the launcher says so
 std::string LogDir();       // %LOCALAPPDATA%\NiceCrash\logs (created)
 std::string LogPath();      // LogDir() + "\nicecrash_log.txt"
 

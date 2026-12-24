@@ -89,6 +89,7 @@ struct App {
     bool unsavedWarned = false;
     bool focusBinds = false;     // "Change buttons": Controls opens on its first button row  // closing with settings the disk refused: told once
     std::wstring start64Error;  // the 64-bit game didn't start: Home says so and offers the 32-bit one
+    bool ran32For64 = false;    // PLAY started the 32-bit game because the chosen 64-bit one is missing
     bool gameRunning = false;
     Screen browseFrom = DISC;                                // our own file chooser: where it returns to
     Screen guideFrom = HOME;                                 // the button guide: where Done goes back to
@@ -344,7 +345,7 @@ void Play() {
     std::string err;
     A.playError.clear();
     A.start64Error.clear();
-    const bool b64 = tasks::Use64();
+    const bool b64 = tasks::Use64(), missing64 = tasks::Missing64();
     UiCue(uisound::LAUNCH);
     uisound::Close(150);  // the cue finishes and the output is let go before the game opens its own
     if (!tasks::StartGame(err)) {
@@ -354,7 +355,9 @@ void Play() {
         return;
     }
     A.gameRunning = true;
-    tasks::LogLine("[launcher] %s game started", b64 ? "64-bit" : "32-bit");
+    A.ran32For64 = missing64;  // Home says so when the launcher is back
+    tasks::LogLine("[launcher] %s game started%s", b64 ? "64-bit" : "32-bit",
+                   missing64 ? " (64-bit is chosen, but NiceCrashGame64.exe is missing)" : "");
     // "Enhance my game" still running in the background (it pauses while the game runs): the launcher only minimises,
     // and stays after the game, or the upscale would die with it.
     if (Settings_GetInt("launcher.close_on_play") && !tasks::Snapshot().running) {
@@ -673,6 +676,7 @@ void HomeScreen() {
     const bool longPath = tasks::ExeDir().size() > 190;  // the deepest files then pass Windows' 260 characters
     const bool gameGone = GameFileGone();  // the ready-made game's exe is gone (an antivirus may have taken it)
     const bool badDisc = s.haveDump && act == ACT_SELECT_DISC;
+    const bool missing64 = tasks::Missing64();  // chosen, but its exe is gone: PLAY starts the 32-bit game
     tasks::Checklist ec = tasks::Snapshot();
     const bool enhancing = ec.kind == 1 && ec.running && ec.steps.size() > 2;
     update::Start();
@@ -795,6 +799,18 @@ void HomeScreen() {
                                         L"run it. Dump or extract it again."
                                       : L"Nice Crash can't find it where it was. Choose your disc image or dump folder again.",
                          0, 0, nullptr);
+    } else if (missing64) {
+        py += HomeBanner(x, py, bannerW, col::warn,
+                         A.ran32For64 ? L"The 64-bit game is missing, so the 32-bit game started."
+                                      : L"The 64-bit game is missing, so PLAY starts the 32-bit game.",
+                         L"Reinstall or update to get it back.", TextWidth(L"Use 32-bit", F_BODY_SEMI, 13.5f) + 24, 1,
+                         [&](float rx, float ly, float) {
+            if (Link(L"Use 32-bit", rx, ly, 13.5f, col::gold, true, nullptr, RIGHT)) {
+                Settings_Set("launcher.game_bits", "32");
+                A.ran32For64 = false;
+                Toast(L"PLAY starts the 32-bit game. You can change it in Builds.");
+            }
+        });
     } else if (enhancing) {
         const tasks::Step& sc = ec.steps[2];
         std::wstring d = sc.state == tasks::ACTIVE && !sc.detail.empty() ? sc.detail : L"Getting ready\u2026";
@@ -2452,11 +2468,28 @@ void PageBuilds() {
     SegRow(L"Launcher text", "launcher.text_size", {{"auto", L"Auto"}, {"normal", L"Normal"}, {"large", L"Large"}},
            L"Large makes the small text in this launcher easier to read. Auto: large when the window is small.");
     SubHead(L"Advanced");
-    if (tasks::Have64())
+    // Shown while the 64-bit game is there or chosen. Chosen but gone (an antivirus, a part-copied folder): the row
+    // stays and says so, with 64-bit marked missing, and it stays for this session after 32-bit is picked.
+    static bool row64 = false;
+    const bool have64 = tasks::Have64();
+    if (have64 || tasks::Want64()) row64 = true;
+    if (have64) {
         SegRow(L"Game version", "launcher.game_bits", {{"32", L"32-bit (default)"}, {"64", L"64-bit"}},
-               Settings_Get("launcher.game_bits") == std::string("64")
-                   ? L"New and less tested. The same game and the same save; switch back here any time."
-                   : L"The tested game. 64-bit is new: your save is backed up before it first starts.");
+               tasks::Want64() ? L"New and less tested. The same game and the same save; switch back here any time."
+                               : L"The tested game. 64-bit is new: your save is backed up before it first starts.");
+    } else if (row64) {
+        float cy;
+        const int idx = Row(L"Game version",
+                            tasks::Want64() ? L"The 64-bit game is missing, so PLAY starts the 32-bit game. Reinstall or update "
+                                              L"to get it back."
+                                            : L"The 64-bit game is missing. Reinstall or update to get it back.",
+                            "launcher.game_bits", 34, &cy);
+        int sel = tasks::Want64() ? 1 : 0;
+        if (Seg({L"32-bit (default)", L"64-bit (missing)"}, &sel, kCtlX, cy, idx, 34, kMainX + kMainW - 4 - kCtlX)) {
+            if (sel == 0) Settings_Set("launcher.game_bits", "32");
+            else Toast(L"The 64-bit game is missing. Reinstall or update to get it back.");
+        }
+    }
     PickerRow(L"Renderer", "graphics.renderer", {"gl"}, {L"OpenGL"}, L"Only one backend for now.");
     EndRows();
     if (!g_compact) {
@@ -4547,6 +4580,8 @@ int LauncherShot(const std::string& which, const std::string& out, int w, int h)
     }
     // NICECRASH_UISHOT_START64=<message>: Home as after PLAY failed to start the 64-bit game with that message.
     if (const char* e = getenv("NICECRASH_UISHOT_START64")) A.start64Error = ui::W(e);
+    // NICECRASH_UISHOT_RAN32: Home as after PLAY started the 32-bit game because the chosen 64-bit one is missing.
+    if (getenv("NICECRASH_UISHOT_RAN32")) A.ran32For64 = true;
     if (const char* e = getenv("NICECRASH_UISHOT_WAIT")) {
         int a = atoi(e);
         if (a >= 0 && a < bind::COUNT) {
