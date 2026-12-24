@@ -15,6 +15,14 @@ extern "C" int port_autopilot_air(const u8* car);  // sdk/input.cpp
 
 extern "C" int port_tutlevel(int level);  // sdk/input.cpp
 >>>
+@@@ aicar.cpp | PORT-ONLY: port_ai_turbo is a C function (sdk/input.cpp); declared once at file scope with its C linkage
+<<<
+#include "game/floatops.h"
+===
+#include "game/floatops.h"
+
+extern "C" int port_ai_turbo(const u8* car, int aiTurbo);  // sdk/input.cpp
+>>>
 @@@ playcar.cpp | PORT-ONLY (testing, not for the decomp): NICECRASH_AUTOPILOT=1 drives the player's truck with the game's own AI driver, as the title screen's attract mode does (profile flag 0x100: an AI controller in the Hybrid and gCheckCarProgress set), so scripted runs can get through the Tutorial and races. Anchored on the controller test that follows the profile checks (not on the profile constants, so the decomp can turn those into enums)
 <<<
     if (!ctl) {
@@ -86,6 +94,5 @@ int port_tutlevel(int level);  // sdk/input.cpp (patches/autopilot)
 <<<
     SetCarBoostHeld(d->body, (d->flags >> 10) & 1);
 ===
-    extern int port_ai_turbo(const u8* car, int aiTurbo);  // sdk/input.cpp
     SetCarBoostHeld(d->body, port_ai_turbo((const u8*)d->body, (d->flags >> 10) & 1));
 >>>
