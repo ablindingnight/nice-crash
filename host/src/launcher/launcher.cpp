@@ -1231,11 +1231,12 @@ void FirstRunScreen() {
     if (c.finished && !A.checkRefreshed) {
         A.st = tasks::Refresh();
         A.checkRefreshed = true;
-        // Offer shortcuts once, after a first run (not a rebuild), for the ones that don't exist yet.
+        // Offer shortcuts once, after a first run (not a rebuild), for the ones that don't exist yet. Not under Wine
+        // (Batocera): there is no desktop or Start menu to put them on, and the ticks would do nothing.
         bool rebuild = c.title.find(L"Rebuild") != std::wstring::npos;
         A.scDesktop = !tasks::ShortcutExists(0);
         A.scStart = !tasks::ShortcutExists(1);
-        A.offerShortcuts = !c.failed && !rebuild && (A.scDesktop || A.scStart);
+        A.offerShortcuts = !c.failed && !rebuild && !portcfg::UnderWine() && (A.scDesktop || A.scStart);
         A.pendingFocus = true;  // the footer changed (Cancel -> PLAY / Try again): focus its default
 
     }
