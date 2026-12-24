@@ -44,5 +44,5 @@ int IsBracketPassed(const char* name) {
 int IsBracketPassed(const char* name);
 ===
 int IsBracketPassed(const char* name);
-int port_unlockall(void);  // sdk/input.cpp (patches/unlockall)
+extern "C" int port_unlockall(void);  // sdk/input.cpp (patches/unlockall)
 >>>

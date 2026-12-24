@@ -1,3 +1,20 @@
+@@@ playcar.cpp | PORT-ONLY: port_autopilot and port_autopilot_air are C functions (sdk/input.cpp); declared once at file scope with their C linkage (playcar.cpp has no extern "C" block once the decomp names it in C++)
+<<<
+#include "game/idriver_inl.h"
+===
+#include "game/idriver_inl.h"
+
+extern "C" int port_autopilot(void);              // sdk/input.cpp
+extern "C" int port_autopilot_air(const u8* car);  // sdk/input.cpp
+>>>
+@@@ tutorial.cpp | PORT-ONLY: port_tutlevel is a C function (sdk/input.cpp); declare it once at file scope with its C linkage, so the declarations below keep it whether or not their game functions sit in an extern "C" block
+<<<
+#include "game/zonelite.h"
+===
+#include "game/zonelite.h"
+
+extern "C" int port_tutlevel(int level);  // sdk/input.cpp
+>>>
 @@@ playcar.cpp | PORT-ONLY (testing, not for the decomp): NICECRASH_AUTOPILOT=1 drives the player's truck with the game's own AI driver, as the title screen's attract mode does (profile flag 0x100: an AI controller in the Hybrid and gCheckCarProgress set), so scripted runs can get through the Tutorial and races. Anchored on the controller test that follows the profile checks (not on the profile constants, so the decomp can turn those into enums)
 <<<
     if (!ctl) {
