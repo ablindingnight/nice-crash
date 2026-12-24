@@ -475,10 +475,10 @@ static void ApplySwapInterval() {
 // nothing to a whole refresh and back every 16.7 s (5 ms of each 18 ms frame on average, on the laptop's Intel chip),
 // and at 60 Hz it still drifts, more slowly, as no display runs at exactly 60. Locked, it is about kLeadMs every time:
 // Solo 57-58 fps there instead of 52-54 (handoff/PORT_PERF_NEXT_061.md). The refresh times come from DWM, which
-// composes every window. The retraces then run at the display's rate, 60 or 59.94 Hz, whichever it is closer to
-// (display.frame_rate = 60 allows the first already), or at a whole part of it (120 or 240 Hz: each picture shown for
-// two or four refreshes, never one or three): only within kNearHz of one of them, so the sound's small clock-keeping
-// (sdk/ax.cpp, a frame in 128 dropped or repeated) absorbs the rest. Each retrace moves at most kStepMs,
+// composes every window. The retraces then run at the monitor's rate, 60 or 59.94 Hz (display.frame_rate = 60 allows
+// the first already), or a half or quarter of it (120 or 240 Hz: each picture shown for two or four refreshes, never
+// one or three). The lock follows DWM's refresh only while it is within kNearHz of that rate, so the sound's small
+// clock-keeping (sdk/ax.cpp, a frame in 128 dropped or repeated) absorbs the rest. Each retrace moves at most kStepMs,
 // so no picture or sound comes noticeably early or late. Off while V-sync is off and where DWM gives no timing.
 // auto stays where it is measured to help: not under Wine, whose DWM timing is its own and not measured to follow the
 // display; on: there too. Testing: NICECRASH_VLOCK_LEAD=<ms>.
@@ -511,30 +511,26 @@ const char* sdk_vi_lock_note() {
     return b;
 }
 
-// When the window is made, after the swap interval: whether to lock, and so the run's rate. Says why in the log.
+// When the window is made, after the swap interval: whether to lock, and so the run's rate. Says why in the log. The
+// monitor's mode decides (60, 120 or 240 Hz: 60 Hz retraces; 59, 119 or 239, as Windows names 59.94 and its
+// multiples: 59.94), not DWM's refresh at this moment: a laptop panel idling at a lower rate (Windows' dynamic refresh
+// rate) gave 48 Hz here once, and the lock was off for the whole run.
+static int g_lockEach;  // refreshes a picture: 1, 2 or 4
 static void VLockStart() {
     g_frame60 = host_cfg().frame60;
     const int want = host_cfg().vsyncLock;
     const char* why = nullptr;
-    double period = 0, vblank = 0, hz = 0, rate = 0;
-    int each = 0;  // refreshes a picture
+    int w = 0, h = 0, monHz = 0;
     if (!want) why = "display.vsync_lock is off";
     else if (want == 2 && WineVersion()) why = "under Wine: its DWM timing is not measured to be the display's";
     else if (s_reportInterval != 1) why = "V-sync is off";
+    else if (!sdk_vi_display_mode(&w, &h, &monHz) || !monHz) why = "the monitor's refresh rate is unknown";
+    else if ((monHz % 60 && (monHz + 1) % 60) || (monHz + 1) / 60 == 3 || (monHz + 1) / 60 > 4)
+        why = "the monitor is not at 60 or 59.94 Hz, or twice or four times that";
     else {
         HMODULE m = LoadLibraryA("dwmapi.dll");
         g_dwmTiming = m ? (decltype(&DwmGetCompositionTimingInfo))(void*)GetProcAddress(m, "DwmGetCompositionTimingInfo") : nullptr;
-        if (!DisplayTiming(&period, &vblank)) why = "DWM gives no refresh timing";
-        else {
-            hz = (double)g_freq.QuadPart / period;
-            each = (int)floor(hz / 60.0 + 0.5);
-            rate = each ? hz / each : 0;
-            int w = 0, h = 0, monHz = 0;
-            if (!each || (fabs(rate - 60.0) > kNearHz && fabs(rate - 60000.0 / 1001.0) > kNearHz))
-                why = "the display is not at 60 or 59.94 Hz, or a multiple of them";
-            else if (sdk_vi_display_mode(&w, &h, &monHz) && monHz && abs(monHz - 60 * each) > 1)
-                why = "the game's monitor runs at another rate than DWM's";  // DWM's timing is another monitor's
-        }
+        if (!g_dwmTiming) why = "no DWM timing (dwmapi.dll)";
     }
     if (why) {
         fprintf(stderr, "[vi] V-sync lock: off (%s); %s Hz retraces\n", why, g_frame60 ? "60" : "59.94");
@@ -542,32 +538,40 @@ static void VLockStart() {
     }
     const char* lead = getenv("NICECRASH_VLOCK_LEAD");
     g_lockLead = (lead ? atof(lead) : kLeadMs) * (double)g_freq.QuadPart / 1000.0;
-    g_frame60 = fabs(rate - 60.0) < fabs(rate - 60000.0 / 1001.0);
+    g_lockEach = (monHz + 1) / 60;
+    g_frame60 = monHz % 60 == 0;
     g_lockChosen = true;
+    fprintf(stderr, "[vi] V-sync lock: on (display.vsync_lock = %s): the monitor is at %d Hz%s, so %s Hz retraces%s, each %.1f ms"
+            " before a refresh\n", want == 1 ? "on" : "auto", monHz, g_lockEach > 1 ? " (each picture for whole refreshes)" : "",
+            g_frame60 ? "60" : "59.94", g_frame60 != host_cfg().frame60 ? " (display.frame_rate is set to the other)" : "",
+            g_lockLead * 1000.0 / (double)g_freq.QuadPart);
+    double period, vblank;
     const double q = (double)g_freq.QuadPart / 1000.0;
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
-    fprintf(stderr, "[vi] V-sync lock: DWM's refresh is %.4f ms, the last one %.2f ms ago\n", period / q,
-            ((double)now.QuadPart - vblank) / q);
-    fprintf(stderr, "[vi] V-sync lock: on (display.vsync_lock = %s): the display refreshes at %.3f Hz%s, so %s Hz retraces%s,"
-            " each %.1f ms before a refresh\n", want == 1 ? "on" : "auto", hz,
-            each == 2 ? " (each picture for 2 refreshes)" : each > 2 ? " (each picture for several refreshes)" : "",
-            g_frame60 ? "60" : "59.94",
-            g_frame60 != host_cfg().frame60 ? " (display.frame_rate is set to the other)" : "",
-            g_lockLead * 1000.0 / (double)g_freq.QuadPart);
+    if (DisplayTiming(&period, &vblank))
+        fprintf(stderr, "[vi] V-sync lock: DWM's refresh is %.4f ms now, the last one %.2f ms ago\n", period / q,
+                ((double)now.QuadPart - vblank) / q);
+    else fprintf(stderr, "[vi] V-sync lock: DWM gives no refresh timing yet\n");
 }
 
 // At each retrace on schedule (sdk_vi_poll), after the schedule moved on: move it toward its place before a refresh.
 static void VLockAdjust(double frame) {
     if (!g_lockChosen) return;
-    double period, vblank;
-    const bool vsync = s_reportInterval == 1, timed = vsync && DisplayTiming(&period, &vblank);
+    double period = 0, vblank = 0;
+    const bool vsync = s_reportInterval == 1;
+    bool timed = vsync && DisplayTiming(&period, &vblank);
+    // DWM's refresh must be the monitor's mode: not while a panel idles at a lower rate, or DWM follows another monitor.
+    const double hz = timed ? (double)g_freq.QuadPart / period / g_lockEach : 0;
+    if (timed && fabs(hz - (g_frame60 ? 60.0 : 60000.0 / 1001.0)) > kNearHz) timed = false;
     if (timed) g_lockFails = 0;
-    const bool idle = !vsync || (!timed && ++g_lockFails >= 60);  // a second of failed reads: stand down
+    const bool idle = !vsync || (!timed && ++g_lockFails >= 60);  // a second without a usable refresh time: stand down
     if (idle != g_lockIdle) {
         g_lockIdle = idle;
-        fprintf(stderr, "[vi] V-sync lock: %s\n", !idle ? "on again" : !vsync ? "standing down (V-sync is off)"
-                                                                         : "standing down (DWM gives no refresh timing)");
+        if (!idle) fprintf(stderr, "[vi] V-sync lock: on again\n");
+        else if (!vsync) fprintf(stderr, "[vi] V-sync lock: standing down (V-sync is off)\n");
+        else if (period) fprintf(stderr, "[vi] V-sync lock: standing down (DWM's refresh is %.3f Hz)\n", (double)g_freq.QuadPart / period);
+        else fprintf(stderr, "[vi] V-sync lock: standing down (DWM gives no refresh timing)\n");
     }
     if (idle || !timed) return;
     const double q = (double)g_freq.QuadPart / 1000.0;  // ticks per ms
