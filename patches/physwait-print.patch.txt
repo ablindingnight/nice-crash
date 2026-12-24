@@ -1,0 +1,15 @@
+@@@ physics.cpp | PORT-ONLY (not for the decomp): the "waiting" line counted loop turns (65,536), so a 64-bit game, whose turns are about twice as fast, printed it for ordinary 11 ms waits; it now prints one line after a single wait over 20 ms, with how long it took, the same on 32-bit, 64-bit and Wine. The wait itself is unchanged
+<<<
+        if ((u16)++n == 0) {
+            DebugPrint("PhysicsGetStatePacked: waiting...%d", n);
+        }
+        now = GetMicroseconds();
+    }
+===
+        ++n;
+        now = GetMicroseconds();
+    }
+    if (now - start > 20000) {
+        DebugPrint("PhysicsGetStatePacked: waited %d ms (%d turns)", (int)((now - start) / 1000), n);
+    }
+>>>
