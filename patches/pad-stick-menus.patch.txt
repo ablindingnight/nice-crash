@@ -17,3 +17,13 @@
 #include "game/keycode.h"
 extern "C" int port_tilt_is_motion(int chan);
 >>>
+@@@ joy.cpp | PORT-ONLY (same): up and down from the stick past 0.275, not 0.5. The port's full stick leans the remote 67.5 degrees (sdk/input.cpp), which reads as exactly 0.5 here, so a full push up or down never moved a menu; 0.275 is the push left and right need (steer 0.55, through CalculateSteerResponse's dead zone), and a stick at rest (0) or pushed halfway (0.25) stays below it
+<<<
+            if (p->status.y < -0.5f) {
+                dir |= kJoyUp;
+            } else if (p->status.y > 0.5f) {
+===
+            if (p->status.y < -0.275f) {
+                dir |= kJoyUp;
+            } else if (p->status.y > 0.275f) {
+>>>
