@@ -276,8 +276,8 @@ int kSlack = kRate * 16 / 1000;
 // playing one frame in kSkipEvery twice, before it runs out. Nothing did that before: each skip had to come first.
 int kLeast = kRate * 6 / 1000;
 // A PC that stalls now and then (busy, a slow disc, a driver) needs a thicker cushion than one that doesn't: each time
-// the sound ran out, the slack to keep grows by kGrow, up to kMostSlack, and shrinks by half of that after a minute
-// without. It costs that much more delay, only there. NICECRASH_AXFIXED=1 (testing): always kSlack.
+// the sound ran out, or nearly did (less than a buffer left while buffers waited for it, see g_waiting), the slack to
+// keep grows by kGrow, up to kMostSlack, and shrinks by half of that after a minute without. It costs that much more delay, only there. NICECRASH_AXFIXED=1 (testing): always kSlack.
 const int kGrow = kRate * 16 / 1000, kMostSlack = kRate * 64 / 1000;
 int g_extra;         // kept beyond kSlack now
 DWORD g_ranOutAt;    // the last time it ran out (0 = never)
@@ -291,6 +291,18 @@ long long g_missed;  // frames (at kRate) the sound card had to be given as sile
 int g_gaps;          // buffers that had any
 int g_reopens;       // the output was lost and opened again
 volatile LONG g_pauses;  // the game paused because another window was in front
+// Waiting for the sound (0.6.1). A buffer the device gives back used to be refilled at once with what the ring held,
+// and silence for the rest: when the game had stalled for a moment, that silence went into the device's queue about
+// 100 ms before it was due, while the game was often back long before then (0.6.0, a skip at the truck picker: 99 ms
+// missing in 4 buffers). Now a buffer that would be short waits, as long as the device still has sound queued; it is
+// filled as soon as the game has made a whole buffer, or with what there is when the device is about to run out. So
+// a stall is covered by everything queued (the device's buffers and the ring), not only by the ring's slack, and
+// normal play queues as much as before (handoff/PORT_SOUND_HOME_061.md: 147 against 145 ms in a simulation; a 150 ms
+// stall loses 28 ms of sound instead of 115). NICECRASH_AXNOWAIT=1 (testing): the old way.
+volatile LONG g_waiting;  // buffers back from the device and not refilled yet (sdk_ax_skipped makes their sound)
+int g_waits, g_waitLogs;  // stalls the waiting covered (waits of 20 ms or more), and lines printed about them
+int g_waitMost;           // the longest a buffer waited, ms (for the 30 s line)
+int g_dry;                // rounds in which the device had nothing queued at all (after the start)
 
 // Settings, read once on the game thread (Settings_Get's pointer is per thread).
 std::string g_wantDev;
@@ -332,6 +344,18 @@ std::string MmErr(MMRESULT r) {
 }
 
 void WavHeader(FILE* f, u32 frames, u32 rate);
+
+// The sound ran out (or nearly did, see g_waiting): keep kGrow more in reserve, once per stall.
+void MoreReserve() {
+    const DWORD at = GetTickCount();
+    EnterCriticalSection(&g_cs);
+    if (!g_ranOutAt || at - g_ranOutAt >= 500) {  // once per gap, not per buffer
+        g_extra = std::max(0, std::min(g_extra + kGrow, kMostSlack - kSlack));
+        g_slackAt = at - 500;  // build it up from the next buffer on
+    }
+    g_ranOutAt = at ? at : 1;
+    LeaveCriticalSection(&g_cs);
+}
 
 constexpr int kEdge = 64;  // frames to fade sound back in after an underrun (2 ms at 32 kHz)
 bool Fill(WAVEHDR* h) {  // false: the device no longer takes buffers
@@ -463,16 +487,7 @@ bool Fill(WAVEHDR* h) {  // false: the device no longer takes buffers
         static int logged;
         g_missed += (long long)missing * kRate / g_ladder[g_cur].rate;
         g_gaps++;
-        if (sdk_vi_retrace_count() > 60) {  // (the first second is the start of everything)
-            const DWORD at = GetTickCount();
-            EnterCriticalSection(&g_cs);
-            if (!g_ranOutAt || at - g_ranOutAt >= 500) {  // once per gap, not per buffer
-                g_extra = std::max(0, std::min(g_extra + kGrow, kMostSlack - kSlack));
-                g_slackAt = at - 500;  // build it up from the next buffer on
-            }
-            g_ranOutAt = at ? at : 1;
-            LeaveCriticalSection(&g_cs);
-        }
+        if (sdk_vi_retrace_count() > 60) MoreReserve();  // (the first second is the start of everything)
         if (logged++ < 40)
             fprintf(stderr, "[ax] underrun: %d of %d frames missing (retrace %u)\n", missing, g_bufFrames, sdk_vi_retrace_count());
         sdk_tl("f.missing", missing);
@@ -555,8 +570,17 @@ DWORD WINAPI Feeder(void*) {
     DWORD winStart = start;
     int winPlayed = 0, winSkips = 0, clockLogs = 0;
     long long winMissed = 0;
-    int winGaps = 0, gapLogs = 0, winMutes = 0, winReopens = 0;
+    int winGaps = 0, gapLogs = 0, winMutes = 0, winReopens = 0, winWaits = 0;
     LONG winPauses = 0;
+    // Waiting for the sound (see g_waiting): when the latest buffer came back (the one after it started playing then),
+    // and since when buffers have been waiting.
+    static const bool noWait = getenv("NICECRASH_AXNOWAIT") != nullptr;
+    LARGE_INTEGER qf, backAt{}, waitFrom{};
+    QueryPerformanceFrequency(&qf);
+    int backBefore = 0;  // buffers that were back after the last pass
+    double leastLeft = 1e9;  // the least sound the device had left while buffers waited, ms
+    bool waitRanOut = false;  // the device was about to run out before the game's sound came (a gap after all)
+    static const double kWaitMargin = getenv("NICECRASH_AXWAITMS") ? atof(getenv("NICECRASH_AXWAITMS")) : 12.0;
     for (;;) {
         // The pause menu chose another output (also while none is open: the chosen one may be the one that works).
         if (InterlockedExchange(&g_switchReq, 0)) {
@@ -584,6 +608,11 @@ DWORD WINAPI Feeder(void*) {
                     winStart = GetTickCount();
                     winPlayed = 0;
                     winSkips = g_skips;
+                    backBefore = 0;  // a new device: no buffer is waiting
+                    waitFrom.QuadPart = 0;
+                    waitRanOut = false;
+                    leastLeft = 1e9;
+                    InterlockedExchange(&g_waiting, 0);
                 }
             }
             Sleep(50);
@@ -624,12 +653,45 @@ DWORD WINAPI Feeder(void*) {
                 latN = dry = 0;
             }
         }
+        // Which buffers are back, and has the game made the sound to fill them? (g_waiting)
+        int back = 0;
+        for (int i = 0; i < kNBuf; i++) back += (g_hdr[i].dwFlags & WHDR_DONE) != 0;
+        LARGE_INTEGER now;
+        QueryPerformanceCounter(&now);
+        if (back > backBefore) {  // one came back: the next one has been playing since about now
+            backAt = now;
+            lastDone = GetTickCount();
+        }
+        if (back == kNBuf && played > kNBuf) g_dry++;  // nothing left in the device at all
+        const double bufMs = g_bufFrames * 1000.0 / g_ladder[g_cur].rate;
+        // Ring frames one buffer takes (resampled, and the frames the trim may drop).
+        const long long need = ((long long)g_bufFrames * g_step >> 16) + g_bufFrames / kSkipEvery + 2;
+        int filled = 0;
         for (int i = 0; i < kNBuf && !lost; i++)
             if (g_hdr[i].dwFlags & WHDR_DONE) {
-                lastDone = GetTickCount();
+                if (!noWait && played >= kNBuf && !g_stalled) {
+                    const int inDevice = kNBuf - back + filled;  // buffers still queued, one of them playing
+                    const double left = inDevice ? inDevice * bufMs - (now.QuadPart - backAt.QuadPart) * 1000.0 / qf.QuadPart : 0;
+                    EnterCriticalSection(&g_cs);
+                    const bool whole = g_wr - g_rd >= need;
+                    LeaveCriticalSection(&g_cs);
+                    // Keep kWaitMargin ms in the device (two of this thread's 4 ms rounds, and Windows' own mixing);
+                    // under Wine, where buffers can come back in bursts, a whole buffer besides the playing one.
+                    const bool room = g_wine ? inDevice >= 2 : left > kWaitMargin;
+                    if (!whole && room) {
+                        if (!waitFrom.QuadPart) {
+                            waitFrom = now;
+                            sdk_tl("f.wait", (int)left);
+                        }
+                        if (left < leastLeft) leastLeft = left;
+                        continue;
+                    }
+                    if (!whole && waitFrom.QuadPart) waitRanOut = true;  // the device is about to run out: fill as it is
+                }
                 sdk_tl("f.fill", i);
                 lost = !Fill(&g_hdr[i]);
                 sdk_tl("f.filled", i);
+                filled++;
                 played++;
                 winPlayed++;
                 if (sinceReopen >= 0 && ++sinceReopen == 100) {
@@ -637,6 +699,26 @@ DWORD WINAPI Feeder(void*) {
                     sinceReopen = -1;
                 }
             }
+        const int stillBack = back - filled;
+        backBefore = stillBack;
+        InterlockedExchange(&g_waiting, waitFrom.QuadPart ? stillBack : 0);
+        if (waitFrom.QuadPart && !stillBack) {  // every buffer is filled again: the wait is over
+            const int ms = (int)((now.QuadPart - waitFrom.QuadPart) * 1000 / qf.QuadPart);
+            if (ms > g_waitMost) g_waitMost = ms;
+            sdk_tl("f.waited", ms);
+            if (!waitRanOut && ms >= 20) {  // (shorter waits are the retraces' own unevenness)
+                g_waits++;
+                // A close call (less than a buffer was left): on this PC the game stalls that long, so keep more in
+                // reserve from now on, as after a gap; it goes back down after a minute without (g_extra).
+                if (leastLeft < bufMs && sdk_vi_retrace_count() > 60) MoreReserve();
+                if (ms >= 50 && g_waitLogs++ < 40)
+                    fprintf(stderr, "[ax] the game stalled: buffers waited %d ms for its sound, and the device still had "
+                                    "%.0f ms of it (retrace %u)\n", ms, leastLeft, sdk_vi_retrace_count());
+            }
+            waitFrom.QuadPart = 0;
+            waitRanOut = false;
+            leastLeft = 1e9;
+        }
         // Once, 5 s after an open: is sound reaching the device, and is it loud? (A report with "out peak 0" and
         // "mix peak" > 0 means the volume or the focus mute; "mix peak 0" means the game made no sound.)
         if (GetTickCount() - winStart >= 30000) {
@@ -650,11 +732,14 @@ DWORD WINAPI Feeder(void*) {
             }
             // The lines for single gaps and mutes stop after 40; this goes on telling whether they do, and which kind.
             const LONG pauses = g_pauses;
-            if ((g_gaps != winGaps || g_muteChanges != winMutes || pauses != winPauses || g_reopens != winReopens) && gapLogs++ < 200)
+            if ((g_gaps != winGaps || g_muteChanges != winMutes || pauses != winPauses || g_reopens != winReopens ||
+                 g_waits != winWaits) && gapLogs++ < 200)
                 fprintf(stderr, "[ax] last %.0f s: %lld ms missing in %d buffers, %d mute changes, %ld pauses, %d reopened; "
-                                "reserve %d ms\n",
+                                "reserve %d ms; %d stalls covered by waiting (longest wait %d ms), device empty %d times\n",
                         secs, (g_missed - winMissed) * 1000 / kRate, g_gaps - winGaps, g_muteChanges - winMutes, pauses - winPauses,
-                        g_reopens - winReopens, (kSlack + g_extra) * 1000 / kRate);
+                        g_reopens - winReopens, (kSlack + g_extra) * 1000 / kRate, g_waits - winWaits, g_waitMost, g_dry);
+            g_waitMost = 0;
+            winWaits = g_waits;
             winMissed = g_missed;
             winGaps = g_gaps;
             winMutes = g_muteChanges;
@@ -960,6 +1045,12 @@ std::string sdk_ax_output_name() {
 }
 
 double sdk_ax_seconds() { return g_produced / kRate; }  // audio mixed so far (NICECRASH_SPEEDLOG)
+// For the stall test hook (sdk/vi.cpp, NICECRASH_STALLTEST): sound the device was given as silence so far, ms, and the
+// stalls the waiting covered.
+void sdk_ax_test_counts(double* missedMs, int* covered) {
+    *missedMs = g_missed * 1000.0 / kRate;
+    *covered = g_waits;
+}
 
 // Retraces whose sound was mixed ahead of them (sdk_ax_pump): their sdk_ax_tick only counts them off.
 static int g_ahead;
@@ -982,14 +1073,16 @@ void sdk_ax_pump(int due) {
 }
 // The video skipped `n` overdue retraces (a long stall): those were never delivered, so their sound is not owed again.
 // Without a pump (the game itself was busy), the sound that ran out meanwhile is gone, but the queue is filled up to
-// its usual slack again: otherwise the next short wait would be a skip too.
+// its usual slack again: otherwise the next short wait would be a skip too. Buffers that waited for the sound
+// (g_waiting) are part of that queue: their sound is made too, so the sound goes on where it was, without a gap and
+// without the delay growing.
 void sdk_ax_skipped(int n) {
     int owed = n - g_ahead;
     g_ahead = n >= g_ahead ? 0 : g_ahead - n;
     static const bool oldStall = getenv("NICECRASH_OLDSTALL") != nullptr;  // testing (sdk/vi.cpp)
     while (!oldStall && g_outOn && owed-- > 0) {
         EnterCriticalSection(&g_cs);
-        const bool low = g_wr - g_rd < kBuf + kSlack + g_extra;
+        const bool low = g_wr - g_rd < kBuf * (1 + (long long)g_waiting) + kSlack + g_extra;
         LeaveCriticalSection(&g_cs);
         if (!low) break;
         Tick();

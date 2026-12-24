@@ -1154,7 +1154,9 @@ static void Present() {
     else PresentPicture();
 }
 
-const int kRefill = 8;  // after a pause: more retraces of sound than the queue holds, so it is filled to its slack at once
+// After a pause: more retraces of sound than the queue holds, so it is filled to its slack at once (with the device's
+// buffers that waited for sound meanwhile, sdk/ax.cpp: up to 3 x 32 ms more than the ring's slack).
+const int kRefill = 12;
 
 static void RunMenu() {
     sdk_menu_begin();
@@ -1397,6 +1399,40 @@ void sdk_vi_poll() {
     if (g_post) g_post(g_retrace);
     sdk_tl("v.done", 0);
     inside = false;
+    // Test hook, NICECRASH_STALLTEST=<first retrace>:<every n retraces>:<ms>[/<ms>...]: after that retrace the game's
+    // thread stops for that long, holding the Wii CPU as a long load step does (the lengths are taken in turn). For
+    // what a stall does to the sound (sdk/ax.cpp, waiting for the sound).
+    static const char* stallTest = getenv("NICECRASH_STALLTEST");
+    if (stallTest) {
+        static unsigned first, every, n, next;
+        static int ms[16];
+        static bool parsed;
+        if (!parsed) {
+            parsed = true;
+            const char* p = strchr(stallTest, ':');
+            if (sscanf(stallTest, "%u:%u", &first, &every) == 2 && every && p && (p = strchr(p + 1, ':')))
+                while (n < 16) {
+                    ms[n++] = atoi(++p);
+                    if (!(p = strchr(p, '/'))) break;
+                }
+            if (!n) every = 0;
+        }
+        if (every && n && g_retrace >= first && (g_retrace - first) % every == 0) {
+            const int m = ms[next++ % n];
+            void sdk_ax_test_counts(double* missedMs, int* covered);
+            double missed;
+            int covered;
+            sdk_ax_test_counts(&missed, &covered);
+            fprintf(stderr, "[stalltest] retrace %u: the game stops for %d ms (sound missing so far %.0f ms, stalls covered %d)\n",
+                    g_retrace, m, missed, covered);
+            LARGE_INTEGER s0, s1;
+            QueryPerformanceCounter(&s0);
+            do {
+                Sleep(1);
+                QueryPerformanceCounter(&s1);
+            } while ((s1.QuadPart - s0.QuadPart) * 1000 < (LONGLONG)m * g_freq.QuadPart);
+        }
+    }
 }
 
 // Waits until the next retrace is due on a high-resolution timer (Windows 10 1803+): Sleep(1) woke up to 2 ms late,
