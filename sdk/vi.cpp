@@ -293,8 +293,10 @@ static LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == VK_RETURN) sdk_input_alt_enter(false);
         break;
     case WM_KEYDOWN:
-        if (wp == VK_RETURN && sdk_input_alt_enter_active()) {
-            // Alt was let go before Enter: its auto-repeat is still the toggle's. A new press is the game's again.
+        if (wp == VK_RETURN) {
+            // Enter (HOME) is read by polling the key: its auto-repeat never starts a press, so it is not passed on. One
+            // queued behind the release (Wine: the key is up in the key state before the repeat is read; seen after an
+            // Alt+Enter with Alt let go first) would look like a new tap. After an Alt+Enter, a new press is the game's.
             if (lp & (1 << 30)) break;
             sdk_input_alt_enter(false);
         }
