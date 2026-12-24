@@ -56,10 +56,10 @@ which every graphics card and laptop chip from the last ten years has. The game 
 missing (a fresh Windows install, "Microsoft Basic Display Adapter", some virtual machines).
 
 **Laptop: the game is slow.**
-First turn **V-sync** off in Settings > Display. On some laptops V-sync holds the game far below 60 fps, on either
-graphics chip. If it's still slow, try the other chip: in Windows Settings > System > Display > Graphics, set Nice
-Crash's exes (`NiceCrash.exe`, `NiceCrashGame.exe`, and `NiceCrashGame64.exe` if you use 64-bit) to *High performance*
-or *Power saving*, and keep whichever runs faster. The faster-looking chip isn't always faster for this game.
+Laptops with two graphics chips should pick the faster one by themselves. If yours doesn't, set Nice Crash's exes
+(`NiceCrash.exe`, `NiceCrashGame.exe`, and `NiceCrashGame64.exe` if you use 64-bit) to *High performance* in Windows
+Settings > System > Display > Graphics. If it still runs well under 60 fps, try turning **V-sync** off in
+Settings > Display.
 
 **Races don't hold 60 fps.**
 Try the **Balanced** (720p) or **Low** graphics preset and turn MSAA off. Check that Settings > Graphics >
@@ -67,8 +67,7 @@ Try the **Balanced** (720p) or **Low** graphics preset and turn MSAA off. Check 
 processor threads). To help fix it, open the Nice Crash menu during a
 race (`Esc`, or hold Start), choose System > **Measure performance**, and attach the report it saves in the logs folder.
 
-On Windows, if the game runs well under 60 fps, most of all on a laptop or Intel graphics, turn **V-sync** off in
-Settings > Display.
+Intel graphics on Windows: if a course runs well under 60 fps, try turning **V-sync** off in Settings > Display.
 
 **The game runs slowly on a TV or a 50 Hz screen.**
 The game turns V-sync off by itself on a display slower than 60 Hz, which would otherwise hold it back. If it still runs
