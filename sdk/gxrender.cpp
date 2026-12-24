@@ -424,14 +424,18 @@ struct TcScope {
 // NICECRASH_TEXQUEUE=1 (study prototype): a new texture's pixels are handed to the GL thread and not waited for, and
 // texture ids come 64 at a time, so the render thread decodes the next texture while the driver takes the last one.
 static const bool g_texQueue = getenv("NICECRASH_TEXQUEUE") != nullptr;
-static void TexLevel(int level, int w, int h, const std::vector<u8>& rgba) {
+// The pixels go with the upload (`rgba` is left empty) unless `keep`, where a copy goes.
+static void TexLevel(int level, int w, int h, std::vector<u8>& rgba, bool keep = false) {
     if (!g_texQueue) {
         glTexImage2D(GL_TEXTURE_2D, level, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
         return;
     }
-    void* px = malloc(rgba.size() ? rgba.size() : 1);
-    memcpy(px, rgba.data(), rgba.size());
-    glq::TexImageOwned((unsigned)level, w, h, px, rgba.size());
+    if (keep) {
+        std::vector<u8> copy(rgba);
+        glq::TexImageOwned((unsigned)level, w, h, copy);
+    } else {
+        glq::TexImageOwned((unsigned)level, w, h, rgba);
+    }
 }
 static GLuint NewTexId() {
     GLuint id = 0;
@@ -457,6 +461,7 @@ int UploadGameMips(int fmt, const u8* src, size_t bytes, int w, int h, u32 mode1
         std::vector<u8> rgba;
         {
             TcScope tc(4);
+            if (g_texQueue) glq::TexBufTake(rgba, (size_t)lw * lh * 4);
             if (!sz || !HostOk(p, sz) || !tex::DecodeRawGX(fmt, p, lw, lh, rgba)) break;
         }
         TcScope tc(5);
@@ -616,6 +621,7 @@ bool BindTexMap(int m) {
     if (!t.id || t.sum != sum) {
         std::vector<u8> rgba;
         const unsigned long long tcDec = __builtin_ia32_rdtsc();
+        if (g_texQueue) glq::TexBufTake(rgba, (size_t)w * h * 4);
         if (ci) DecodeCI(fmt, src, w, h, g_tmem + tlutOff, (int)tlutFmt, rgba);
         else if (!tex::DecodeRawGX(fmt, src, w, h, rgba)) {
             if (NC_ENV("NICECRASH_TEXFAILLOG")) {  // each texture that cannot be decoded, once
@@ -663,7 +669,7 @@ bool BindTexMap(int m) {
         if (!upscaled) {
             TcScope tc(3);
             g_tcLevels++;
-            TexLevel(0, w, h, rgba);
+            TexLevel(0, w, h, rgba, !packName.empty() && !t.packing);  // kept for the pack dump below
         }
         // Mip levels where the game uses them (the 3D world): without them the distant ground and plants sparkle.
         t.mips = false;

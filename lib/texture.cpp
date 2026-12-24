@@ -262,6 +262,7 @@ bool DecodeRawGX(int gxfmt, const u8* data, int w, int h, std::vector<u8>& rgba)
     Decoded o;
     o.w = w;
     o.h = h;
+    o.rgba.swap(rgba);  // the caller's buffer, when it has room, is written again (no new pages for each texture)
     o.rgba.assign((size_t)w * h * 4, 0);
     DecodeGx(gxfmt, data, o);
     rgba.swap(o.rgba);

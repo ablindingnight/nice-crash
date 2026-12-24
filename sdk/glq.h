@@ -10,6 +10,7 @@
 #pragma once
 #include <windows.h>
 #include <GL/gl.h>
+#include <vector>
 
 namespace glq {
 bool Threaded();
@@ -21,7 +22,8 @@ void FrameLog(double frames);    // NICECRASH_FRAMETIME: calls queued, calls wai
 void WaitTotals(unsigned long long* n, unsigned long long* tsc);  // study: waits for the GL thread so far, and their time
 // Study prototype (NICECRASH_TEXQUEUE in sdk/gxrender.cpp): glTexImage2D of pixels from malloc, into the texture bound
 // when it is called. Queued, not waited for: the GL thread uploads the pixels and frees them.
-void TexImageOwned(unsigned level, int w, int h, void* pixels, size_t bytes);
+void TexImageOwned(unsigned level, int w, int h, std::vector<unsigned char>& pixels);
+void TexBufTake(std::vector<unsigned char>& out, size_t need);
 }  // namespace glq
 
 // kind, return type, name, (parameters), (arguments). Kinds: A = queued; S = waits for the GL thread (and gives its

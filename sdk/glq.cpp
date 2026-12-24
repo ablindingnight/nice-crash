@@ -443,21 +443,65 @@ void APIENTRY glq_glTexImage2D(GLenum target, GLint level, GLint internal, GLsiz
 }
 namespace {
 volatile LONG g_texPendingKb;  // pixels queued and not yet uploaded
-void APIENTRY TexJob(GLint level, GLsizei w, GLsizei h, void* pixels, GLint kb) {
-    ::glTexImage2D(GL_TEXTURE_2D, level, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-    free(pixels);
+// Pixel buffers the GL thread is done with, kept for the render thread's next decodes: a course brings 170 textures in
+// one picture, and a fresh buffer for each is fresh pages for each. NICECRASH_TEXQUEUE=2: no such keeping.
+SRWLOCK g_bufLock = SRWLOCK_INIT;
+std::vector<unsigned char> g_bufPool[24];
+size_t g_bufPooled;
+DWORD g_bufLastTake;
+const bool g_bufPoolOn = !(getenv("NICECRASH_TEXQUEUE") && atoi(getenv("NICECRASH_TEXQUEUE")) == 2);
+void APIENTRY TexJob(GLint level, GLsizei w, GLsizei h, void* vec, GLint kb) {
+    std::vector<unsigned char>* v = (std::vector<unsigned char>*)vec;
+    ::glTexImage2D(GL_TEXTURE_2D, level, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, v->data());
+    if (g_bufPoolOn) {
+        AcquireSRWLockExclusive(&g_bufLock);
+        if (g_bufPooled + v->capacity() <= ((size_t)32 << 20))
+            for (auto& s : g_bufPool)
+                if (!s.capacity()) {
+                    g_bufPooled += v->capacity();
+                    s.swap(*v);
+                    break;
+                }
+        ReleaseSRWLockExclusive(&g_bufLock);
+    }
+    delete v;
     InterlockedExchangeAdd(&g_texPendingKb, -kb);
 }
 }  // namespace
-void glq::TexImageOwned(unsigned level, int w, int h, void* pixels, size_t bytes) {
+// Gives `out` a kept buffer with room for `need` bytes when there is one. Kept buffers are let go when no texture
+// was decoded for two seconds (the next lone texture frees them).
+void glq::TexBufTake(std::vector<unsigned char>& out, size_t need) {
+    if (!g_bufPoolOn || !On()) return;
+    AcquireSRWLockExclusive(&g_bufLock);
+    const DWORD now = GetTickCount();
+    if (now - g_bufLastTake > 2000) {
+        for (auto& s : g_bufPool) std::vector<unsigned char>().swap(s);
+        g_bufPooled = 0;
+    }
+    g_bufLastTake = now;
+    int best = -1;
+    for (int i = 0; i < 24; i++) {
+        const size_t c = g_bufPool[i].capacity();
+        if (c >= need && c && (best < 0 || c < g_bufPool[best].capacity())) best = i;
+    }
+    if (best >= 0) {
+        g_bufPooled -= g_bufPool[best].capacity();
+        std::vector<unsigned char> none;
+        out.swap(g_bufPool[best]);
+        g_bufPool[best].swap(none);
+    }
+    ReleaseSRWLockExclusive(&g_bufLock);
+}
+// Takes the pixels away from the caller (the vector is left empty) and uploads them on the GL thread, not waited for.
+void glq::TexImageOwned(unsigned level, int w, int h, std::vector<unsigned char>& pixels) {
     if (!On() || g_unpackBuf) {
-        glq_glTexImage2D(GL_TEXTURE_2D, (GLint)level, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-        free(pixels);
+        glq_glTexImage2D(GL_TEXTURE_2D, (GLint)level, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
         return;
     }
-    const GLint kb = (GLint)(bytes >> 10) + 1;
+    const GLint kb = (GLint)(pixels.size() >> 10) + 1;
+    std::vector<unsigned char>* v = new std::vector<unsigned char>(std::move(pixels));
     InterlockedExchangeAdd(&g_texPendingKb, kb);
-    QA(&TexJob, (GLint)level, w, h, pixels, kb);
+    QA(&TexJob, (GLint)level, w, h, (void*)v, kb);
     Publish();
     if (g_texPendingKb > (64 << 10)) {  // the GL thread is far behind: no more than 64 MB of pixels wait
         g_why = "queued texture uploads";
