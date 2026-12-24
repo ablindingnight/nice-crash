@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CASES = ("helper", "startup", "empty_home", "occupied_home", "completed", "retry",
          "spare_failure", "full_failure", "full_success", "failed_retry", "older_active", "retry_old",
          "damaged", "running", "blocked_recovery", "occupied", "rollback", "failed_rollback", "launch",
-         "locked_file", "locked_directory")
+         "locked_file", "locked_directory", "flushed")
 
 
 def compiler():
@@ -53,6 +53,11 @@ def check():
     before, restore = header.split("inline bool Restore(")
     if restore.count("MoveFileA(") != 3:
         raise RuntimeError("Check the restore rename sequence before running")
+    # Every flush goes through TestFlush too, which notes what was on the disk when it was asked.
+    if before.count("namespace savebackup {") != 1 or "FlushFileBuffers(" not in before:
+        raise RuntimeError("Check the flush in Put before running")
+    before = before.replace("namespace savebackup {", "namespace savebackup {\nBOOL TestFlush(HANDLE);", 1)
+    before = before.replace("FlushFileBuffers(", "TestFlush(")
     test_header = (before.replace(marker, private) + "BOOL TestMove(const char*, const char*);\n"
                    + "inline bool Restore(" + restore.replace("MoveFileA(", "TestMove("))
     (work / "savebackup.h").write_text(test_header, encoding="utf-8")

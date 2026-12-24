@@ -2,6 +2,7 @@
 #include "savebackup.h"
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 
 void sdk_claim_save();
@@ -217,7 +218,27 @@ bool Retention(const std::string& test) {
     if (block) return !ok && !err.empty() && live && source && retained;
     return ok && live && Backed("active") && List().size() == KEEP;
 }
+// Put's flushes, seen by TestFlush: each must be of the whole file, still under its .tmp name (before the rename).
+int flushes, flushedWhole;
+size_t expectSize;
+bool Flushed() {
+    flushes = flushedWhole = 0;
+    expectSize = std::string("active").size();
+    const bool backed = BackUp() == 1 && Backed("active");
+    std::printf("backed=%d flushes=%d whole_before_rename=%d\n", backed, flushes, flushedWhole);
+    return backed && flushes == 1 && flushedWhole == 1;
+}
 }  // namespace
+
+BOOL savebackup::TestFlush(HANDLE h) {
+    flushes++;
+    LARGE_INTEGER size{};
+    char name[MAX_PATH * 2] = "";
+    const DWORD n = GetFinalPathNameByHandleA(h, name, sizeof name, 0);
+    const bool tmp = n > 4 && n < sizeof name && !strcmp(name + n - 4, ".tmp");
+    if (GetFileSizeEx(h, &size) && (size_t)size.QuadPart == expectSize && tmp) flushedWhole++;
+    return FlushFileBuffers(h);
+}
 
 BOOL savebackup::TestMove(const char* from, const char* to) {
     if (from == SaveDir() + "_restoring") {
@@ -248,7 +269,7 @@ int main(int argc, char** argv) {
     bool transaction = test == "damaged" || test == "running" || test == "blocked_recovery" ||
                        test == "occupied" || test == "rollback" || test == "failed_rollback" || test == "launch";
     bool locked = test == "locked_file" || test == "locked_directory";
-    if (!interrupted && !transaction && !locked && test != "failed_retry" && test != "older_active" &&
+    if (!interrupted && !transaction && !locked && test != "flushed" && test != "failed_retry" && test != "older_active" &&
         test != "retry_old" && test != "full_success" && test != "spare_failure" && test != "full_failure") return 2;
 
     // A second invocation must never reuse anything, even when run by hand.
@@ -260,7 +281,7 @@ int main(int argc, char** argv) {
     Make(Dir() + "\\" + selected);
     REQUIRE(Put(SaveDir() + "\\progress", "active"));
     REQUIRE(Put(Dir() + "\\" + selected + "\\progress", "selected"));
-    bool ok = interrupted ? Interrupted(test) : transaction ? Transaction(test) :
+    bool ok = test == "flushed" ? Flushed() : interrupted ? Interrupted(test) : transaction ? Transaction(test) :
               locked ? LockedTrim(test == "locked_directory") : Retention(test);
     std::puts(ok ? "PASS" : "FAIL");
     return ok ? 0 : 1;

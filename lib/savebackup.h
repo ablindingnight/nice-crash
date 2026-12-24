@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <io.h>
 #include <map>
 #include <string>
 #include <vector>
@@ -92,12 +93,15 @@ inline bool HasSave(const Files& f) {
     return false;
 }
 
-// Writes a file whole or not at all.
+// Writes a file whole or not at all. Its data is on the disk before the rename makes it count: a rename is kept
+// through a power cut sooner than the data it names (as NANDClose, sdk/nand.cpp).
 inline bool Put(const std::string& path, const std::string& b) {
     std::string tmp = path + ".tmp";
     FILE* f = fopen(tmp.c_str(), "wb");
     if (!f) return false;
     bool ok = fwrite(b.data(), 1, b.size(), f) == b.size();
+    ok = fflush(f) == 0 && ok;
+    ok = ok && FlushFileBuffers((HANDLE)_get_osfhandle(_fileno(f)));
     ok = fclose(f) == 0 && ok;
     ok = ok && MoveFileExA(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
     if (!ok) DeleteFileA(tmp.c_str());
