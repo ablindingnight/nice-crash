@@ -4,26 +4,35 @@
 ===
     gMenuKeyMap.stickDirs = 1;
 >>>
-@@@ joy.cpp | PORT-ONLY (same): but not when that tilt came from the pad's motion sensor (tilt steering, controls.steer_source = motion; sdk/input.cpp port_tilt_is_motion): holding the pad tilted would scroll every menu
+@@@ joy.cpp | PORT-ONLY (same): but not the axes whose tilt came from the pad's motion sensor (tilt steering, controls.steer_source = motion; sdk/input.cpp port_tilt_motion_axes, 1 sideways, 2 forward): holding the pad tilted would scroll every menu, and tilting it while the stick holds a menu down would add a Left or Right. Up and down count past 0.275, not 0.5: the port's full stick leans the remote 67.5 degrees (sdk/input.cpp), which reads as exactly 0.5 here, so a full push up or down never moved a menu; 0.275 is the push left and right need (steer 0.55, through CalculateSteerResponse's dead zone), and a stick at rest (0) or pushed halfway (0.25) stays below it
 <<<
         if (dir == 0 && m->stickDirs && gStickArrowsEnabled) {
+            if (p->status.x < -0.5f) {
+                dir |= kJoyLeft;
+            } else if (p->status.x > 0.5f) {
+                dir |= kJoyRight;
+            }
+            if (p->status.y < -0.5f) {
+                dir |= kJoyUp;
+            } else if (p->status.y > 0.5f) {
 ===
-        if (dir == 0 && m->stickDirs && gStickArrowsEnabled && !port_tilt_is_motion(chan)) {
+        const int motionAxes = port_tilt_motion_axes(chan);
+        if (dir == 0 && m->stickDirs && gStickArrowsEnabled) {
+            if (motionAxes & 1) {
+            } else if (p->status.x < -0.5f) {
+                dir |= kJoyLeft;
+            } else if (p->status.x > 0.5f) {
+                dir |= kJoyRight;
+            }
+            if (motionAxes & 2) {
+            } else if (p->status.y < -0.275f) {
+                dir |= kJoyUp;
+            } else if (p->status.y > 0.275f) {
 >>>
 @@@ joy.cpp | PORT-ONLY (same): its declaration (sdk/input.cpp)
 <<<
 #include "game/keycode.h"
 ===
 #include "game/keycode.h"
-extern "C" int port_tilt_is_motion(int chan);
->>>
-@@@ joy.cpp | PORT-ONLY (same): up and down from the stick past 0.275, not 0.5. The port's full stick leans the remote 67.5 degrees (sdk/input.cpp), which reads as exactly 0.5 here, so a full push up or down never moved a menu; 0.275 is the push left and right need (steer 0.55, through CalculateSteerResponse's dead zone), and a stick at rest (0) or pushed halfway (0.25) stays below it
-<<<
-            if (p->status.y < -0.5f) {
-                dir |= kJoyUp;
-            } else if (p->status.y > 0.5f) {
-===
-            if (p->status.y < -0.275f) {
-                dir |= kJoyUp;
-            } else if (p->status.y > 0.275f) {
+extern "C" int port_tilt_motion_axes(int chan);
 >>>
