@@ -1233,19 +1233,18 @@ void FirstRunScreen() {
         const bool notHere = c.kind == 0 && c.steps.size() == 8 && (i == 6 || (packaged && (i == 2 || i == 3 || i == 5)));
         if (A.showDetails || st == tasks::FAILED || st == tasks::ACTIVE || (st != tasks::SKIPPED && !notHere)) vis.push_back(i);
     }
-    int cur = 0, done = 0;
+    int done = 0;
     for (size_t k = 0; k < vis.size(); k++) {
         const tasks::StepState st = c.steps[vis[k]].state;
         if (st == tasks::DONE || st == tasks::SKIPPED) done++;
-        if (st == tasks::ACTIVE || st == tasks::FAILED) cur = (int)k;
-        else if (st != tasks::PENDING) cur = std::max(cur, (int)k);
     }
-    // 01 DISC, 02 SETUP, 03 RACE, and beside them where this run is (or that it was cancelled or went wrong).
+    // 01 DISC, 02 SETUP, 03 RACE, and beside them where this run is (or that it was cancelled or went wrong). The
+    // count is of those three, not of the rows under them: this screen is SETUP until all is set.
     ArcadeStages(c.finished && !c.failed ? 2 : 1, x, y - 6);
     {
         wchar_t eb[64];
         if (c.finished && !c.failed) swprintf(eb, 64, L"All set");
-        else swprintf(eb, 64, L"Step %d of %d", cur + 1, (int)vis.size());
+        else swprintf(eb, 64, L"Step 2 of 3");
         const wchar_t* names[3] = {L"01 DISC", L"02 SETUP", L"03 RACE"};
         float ex = x;
         for (const wchar_t* n : names) ex += TextWidth(n, F_DISPLAY_CAPS, 12, 0.18f) + 26 + 12;
@@ -2410,7 +2409,7 @@ void PageBuilds() {
             : can             ? L"Downloads it from GitHub, backs up your save, then restarts Nice Crash. Settings and saves stay."
             : avail           ? L"Download it from its page on GitHub and unzip it over this folder. Settings and saves stay."
             : up.state == update::FAILED ? update::Describe(up.why)
-                                         : L"Nothing is downloaded until you press Update.";
+                                         : L"Nothing is downloaded until a new version is out and you press Update.";
         const int idx = Row(L"Updates", help, nullptr, 44, &cy);
         std::wstring t = update::Managed()                  ? L"From your game launcher"
                          : ip.Busy() || ip.phase == update::HANDED_OVER ? ip.text
@@ -2692,8 +2691,10 @@ void PageAbout() {
     Para paras[] = {
         {L"Credits", L"Built from the community decompilation of the game on your disc, and its contributors' matching "
                      L"source. The launcher's art (star, tilt ring, truck) is our own."},
-        {L"Licence", L"Nice Crash's own code is CC0 1.0 (public domain; see LICENSE). The game itself, its pictures, "
-                     L"sounds and music come from your own disc and stay Nintendo's."},
+        // The download keeps the licence in LICENSES\nicecrash-CC0.txt; a checkout has it as LICENSE.
+        {L"Licence", std::wstring(L"Nice Crash's own code is CC0 1.0 (public domain; see ") +
+                         (tasks::RepoRoot().empty() ? L"LICENSES\\nicecrash-CC0.txt" : L"LICENSE") +
+                         L"). The game itself, its pictures, sounds and music come from your own disc and stay Nintendo's."},
         {L"Fonts", fonts},
         {L"What Nice Crash connects to", L"Only GitHub, once each time the launcher opens, to read the newest release's "
                                          L"version number, and to download a new version when you press Update. Nothing "

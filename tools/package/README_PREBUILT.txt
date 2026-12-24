@@ -1,5 +1,5 @@
-NICE CRASH - tester build
-=========================
+NICE CRASH
+==========
 
 Nice Crash is a PC version of Excite Truck (Wii), made from a community decompilation and played with YOUR OWN copy
 of the game. This download contains no game data at all: no disc files, no music, no textures, no tables from the
@@ -26,6 +26,11 @@ FIRST RUN (about a minute)
   3. The launcher asks for your game: drag your disc image (or the extracted folder) onto the window, or pick it.
   4. It checks that it is a retail disc, unpacks it and indexes the files. Nothing is compiled.
   5. When it says "Ready to play", press PLAY. The launcher can put a shortcut on your desktop.
+
+32-BIT OR 64-BIT
+  PLAY starts the 32-bit game: the default, and the most tested. Since 0.6.0 Nice Crash also comes with a 64-bit
+  game, as an extra choice under Settings > Builds > Game version. Both use the same save and settings. Your save
+  is backed up before the 64-bit game first starts, and you can switch back there at any time.
 
 BATOCERA (tested on Batocera 44: tell us how it goes on yours)
   1. Rename this folder to NiceCrash.pc and copy it to /userdata/roms/windows.
@@ -56,7 +61,7 @@ IF SOMETHING GOES WRONG
 
 WHAT'S IN THIS FOLDER
   build\NiceCrash.exe       the launcher         build\NiceCrashGame.exe   the game (no game data inside)
-  build\NiceCrashGame64.exe the 64-bit game, in builds that have it (Settings > Builds > Game version)
+  build\NiceCrashGame64.exe the 64-bit game, an extra choice (Settings > Builds > Game version)
   build\build_info.txt      which source it was made from (github.com/ablindingnight/nice-crash)
   build\tools\              dtk (disc reader), the optional AI upscaler
   LICENSES                  licences of everything included
