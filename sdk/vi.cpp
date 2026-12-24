@@ -476,8 +476,9 @@ static void ApplySwapInterval() {
 // and at 60 Hz it still drifts, more slowly, as no display runs at exactly 60. Locked, it is about kLeadMs every time:
 // Solo 57-58 fps there instead of 52-54 (handoff/PORT_PERF_NEXT_061.md). The refresh times come from DWM, which
 // composes every window. The retraces then run at the display's rate, 60 or 59.94 Hz, whichever it is closer to
-// (display.frame_rate = 60 allows the first already): only within kNearHz of one of them, so the sound's small
-// clock-keeping (sdk/ax.cpp, a frame in 128 dropped or repeated) absorbs the rest. Each retrace moves at most kStepMs,
+// (display.frame_rate = 60 allows the first already), or at a whole part of it (120 or 240 Hz: each picture shown for
+// two or four refreshes, never one or three): only within kNearHz of one of them, so the sound's small clock-keeping
+// (sdk/ax.cpp, a frame in 128 dropped or repeated) absorbs the rest. Each retrace moves at most kStepMs,
 // so no picture or sound comes noticeably early or late. Off while V-sync is off and where DWM gives no timing.
 // auto stays where it is measured to help: not under Wine, whose DWM timing is its own and not measured to follow the
 // display; on: there too. Testing: NICECRASH_VLOCK_LEAD=<ms>.
@@ -515,7 +516,8 @@ static void VLockStart() {
     g_frame60 = host_cfg().frame60;
     const int want = host_cfg().vsyncLock;
     const char* why = nullptr;
-    double period = 0, vblank = 0, hz = 0;
+    double period = 0, vblank = 0, hz = 0, rate = 0;
+    int each = 0;  // refreshes a picture
     if (!want) why = "display.vsync_lock is off";
     else if (want == 2 && WineVersion()) why = "under Wine: its DWM timing is not measured to be the display's";
     else if (s_reportInterval != 1) why = "V-sync is off";
@@ -525,10 +527,13 @@ static void VLockStart() {
         if (!DisplayTiming(&period, &vblank)) why = "DWM gives no refresh timing";
         else {
             hz = (double)g_freq.QuadPart / period;
+            each = (int)floor(hz / 60.0 + 0.5);
+            rate = each ? hz / each : 0;
             int w = 0, h = 0, monHz = 0;
-            if (fabs(hz - 60.0) > kNearHz && fabs(hz - 60000.0 / 1001.0) > kNearHz) why = "the display is not at 60 or 59.94 Hz";
-            else if (sdk_vi_display_mode(&w, &h, &monHz) && monHz && monHz != 59 && monHz != 60)
-                why = "the game's monitor is not at 60 Hz";  // DWM's timing is another monitor's
+            if (!each || (fabs(rate - 60.0) > kNearHz && fabs(rate - 60000.0 / 1001.0) > kNearHz))
+                why = "the display is not at 60 or 59.94 Hz, or a multiple of them";
+            else if (sdk_vi_display_mode(&w, &h, &monHz) && monHz && abs(monHz - 60 * each) > 1)
+                why = "the game's monitor runs at another rate than DWM's";  // DWM's timing is another monitor's
         }
     }
     if (why) {
@@ -537,15 +542,17 @@ static void VLockStart() {
     }
     const char* lead = getenv("NICECRASH_VLOCK_LEAD");
     g_lockLead = (lead ? atof(lead) : kLeadMs) * (double)g_freq.QuadPart / 1000.0;
-    g_frame60 = fabs(hz - 60.0) < fabs(hz - 60000.0 / 1001.0);
+    g_frame60 = fabs(rate - 60.0) < fabs(rate - 60000.0 / 1001.0);
     g_lockChosen = true;
     const double q = (double)g_freq.QuadPart / 1000.0;
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
     fprintf(stderr, "[vi] V-sync lock: DWM's refresh is %.4f ms, the last one %.2f ms ago\n", period / q,
             ((double)now.QuadPart - vblank) / q);
-    fprintf(stderr, "[vi] V-sync lock: on (display.vsync_lock = %s): the display refreshes at %.3f Hz, so %s Hz retraces%s,"
-            " each %.1f ms before a refresh\n", want == 1 ? "on" : "auto", hz, g_frame60 ? "60" : "59.94",
+    fprintf(stderr, "[vi] V-sync lock: on (display.vsync_lock = %s): the display refreshes at %.3f Hz%s, so %s Hz retraces%s,"
+            " each %.1f ms before a refresh\n", want == 1 ? "on" : "auto", hz,
+            each == 2 ? " (each picture for 2 refreshes)" : each > 2 ? " (each picture for several refreshes)" : "",
+            g_frame60 ? "60" : "59.94",
             g_frame60 != host_cfg().frame60 ? " (display.frame_rate is set to the other)" : "",
             g_lockLead * 1000.0 / (double)g_freq.QuadPart);
 }
@@ -564,7 +571,8 @@ static void VLockAdjust(double frame) {
     }
     if (idle || !timed) return;
     const double q = (double)g_freq.QuadPart / 1000.0;  // ticks per ms
-    double e = fmod((double)g_last.QuadPart + frame - (vblank - g_lockLead), period);  // the next retrace against its place
+    // The next retrace against its place, before whichever refresh is nearest (one refresh, or one of each two or four).
+    double e = fmod((double)g_last.QuadPart + frame - (vblank - g_lockLead), period);
     if (e < 0) e += period;
     if (e > period / 2) e -= period;  // > 0: late
     const double most = kStepMs * q;
