@@ -8,15 +8,18 @@
 #include <GL/gl.h>
 #include "glq.h"  // after gl.h: the calls go through the GL thread's wrappers
 #include "gxsync.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <iterator>
 #include <string>
 #include <unordered_map>
+#include <vector>
 #include "env.h"
 #include "gxinterp.h"
 #include "gxtev.h"
 #include "hostcfg.h"
+#include "portconfig.h"
 
 namespace {
 
@@ -90,7 +93,10 @@ struct Prog {
     float vReg[16], vKon[16], vAref[4], vDims[16], vMtx[18], vShift[3], vFog[8];
     GLint fog = -1;
 };
-std::unordered_map<std::string, Prog> g_progs;
+// By key (the register fields). Several keys often generate the same program text (293 keys, 78 texts in a menus-race-
+// menus run): those share one Prog, so the text is linked once and draws that differ only in such fields keep the
+// program bound. NICECRASH_SHADERSHARE=0 (testing): one program per key, as before.
+std::unordered_map<std::string, Prog*> g_progs;
 
 const char* kVS =
     "#version 120\n"
@@ -592,6 +598,181 @@ typedef GLuint(APIENTRY* GetUBI_t)(GLuint, const GLchar_*);
 typedef void(APIENTRY* UBB_t)(GLuint, GLuint, GLuint);
 GetUBI_t s_getUBI;
 UBB_t s_ubb;
+// ---- Linked programs kept on disk ----
+// The first draw with a new TEV combination compiles and links its program. A driver takes 15-300 ms for one, and a
+// screen change needs dozens: the long frames when a menu screen or a course first shows. Some drivers keep their own
+// cache between runs; Intel's (UHD 620, Windows) links everything again in every run. A linked program is therefore
+// saved (glGetProgramBinary) and loaded the next time (glProgramBinary, about a millisecond), in this run or a later
+// one.
+// * Where: <the port's own folder>\shadercache\<driver>\<program>.bin. The port's folder is portcfg::Dir(), where the
+//   save and settings are: %LOCALAPPDATA%\NiceCrash, or userdata in a portable install. Never beside the exe.
+// * <driver> is a hash of the driver's vendor, renderer and version texts, its count of binary formats, and whether
+//   this is the 32-bit or the 64-bit game: another card, a driver update or the other game gets a folder of its own
+//   and never sees these files. <program> is a hash of both program texts and the attribute layout; a second hash of
+//   the same sits inside the file and is compared.
+// * A file the driver refuses (the link status says so) is deleted, compiled again and written anew.
+// * At most four driver folders are kept; the ones written to longest ago go (only our own *.bin files in them).
+// * Nothing is cached when the driver offers no binary format, or the folder cannot be made.
+// NICECRASH_SHADERCACHE=0 turns it off, =<folder> uses that folder in place of shadercache (testing).
+#define GL_PROGRAM_BINARY_LENGTH_ 0x8741
+#define GL_NUM_PROGRAM_BINARY_FORMATS_ 0x87FE
+#define GL_PROGRAM_BINARY_RETRIEVABLE_HINT_ 0x8257
+typedef void(APIENTRY* GetProgBin_t)(GLuint, GLsizei, GLsizei*, GLenum*, void*);
+typedef void(APIENTRY* ProgBin_t)(GLuint, GLenum, const void*, GLsizei);
+typedef void(APIENTRY* ProgParam_t)(GLuint, GLenum, GLint);
+GetProgBin_t s_getProgBin;
+ProgBin_t s_progBin;
+ProgParam_t s_progParam;
+void(APIENTRY* s_delProg)(GLuint);
+std::string g_cacheDir;  // with a trailing backslash; empty = no cache
+u64 g_cacheSalt;
+unsigned g_cacheHits, g_cacheSaves;
+
+u64 Fnv(const void* p, size_t n, u64 h) {
+    const unsigned char* b = (const unsigned char*)p;
+    for (size_t i = 0; i < n; i++) h = (h ^ b[i]) * 1099511628211ull;
+    return h;
+}
+bool CacheName(const char* n, size_t hex, const char* tail) {  // <hex digits><tail>
+    size_t i = 0;
+    for (; i < hex; i++)
+        if (!((n[i] >= '0' && n[i] <= '9') || (n[i] >= 'a' && n[i] <= 'f'))) return false;
+    return !strncmp(n + i, tail, strlen(tail));
+}
+// Keeps the four driver folders written to last (and `mine`); of the others, our files go and then the folder.
+void CachePrune(const std::string& root, const char* mine) {
+    struct Dir {
+        std::string name;
+        ULONGLONG when;
+    };
+    std::vector<Dir> dirs;
+    WIN32_FIND_DATAA fd;
+    HANDLE f = FindFirstFileA((root + "\\*").c_str(), &fd);
+    if (f == INVALID_HANDLE_VALUE) return;
+    do {
+        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && CacheName(fd.cFileName, 16, "") && !fd.cFileName[16] && strcmp(fd.cFileName, mine))
+            dirs.push_back({fd.cFileName, (ULONGLONG)fd.ftLastWriteTime.dwHighDateTime << 32 | fd.ftLastWriteTime.dwLowDateTime});
+    } while (FindNextFileA(f, &fd));
+    FindClose(f);
+    std::sort(dirs.begin(), dirs.end(), [](const Dir& a, const Dir& b) { return a.when > b.when; });
+    for (size_t i = 3; i < dirs.size(); i++) {
+        const std::string d = root + "\\" + dirs[i].name;
+        f = FindFirstFileA((d + "\\*.bin*").c_str(), &fd);
+        if (f != INVALID_HANDLE_VALUE) {
+            do {
+                if (CacheName(fd.cFileName, 16, ".bin")) DeleteFileA((d + "\\" + fd.cFileName).c_str());
+            } while (FindNextFileA(f, &fd));
+            FindClose(f);
+        }
+        RemoveDirectoryA(d.c_str());  // fails, harmlessly, when something else is in it
+    }
+}
+bool CacheOn() {
+    static int on = -1;
+    if (on >= 0) return on;
+    on = 0;
+    const char* e = NC_ENV("NICECRASH_SHADERCACHE");
+    if (e && !strcmp(e, "0")) return false;
+    s_getProgBin = (GetProgBin_t)(void*)wglGetProcAddress("glGetProgramBinary");
+    s_progBin = (ProgBin_t)(void*)wglGetProcAddress("glProgramBinary");
+    s_progParam = (ProgParam_t)(void*)wglGetProcAddress("glProgramParameteri");
+    s_delProg = (void(APIENTRY*)(GLuint))(void*)wglGetProcAddress("glDeleteProgram");
+    if (!s_getProgBin || !s_progBin || !s_progParam) return false;
+    GLint formats = 0;
+    glGetIntegerv(GL_NUM_PROGRAM_BINARY_FORMATS_, &formats);
+    if (formats <= 0) return false;
+    u64 h = 1469598103934665603ull;
+    for (GLenum what : {(GLenum)GL_VENDOR, (GLenum)GL_RENDERER, (GLenum)GL_VERSION}) {
+        const char* t = (const char*)glGetString(what);
+        if (t) h = Fnv(t, strlen(t) + 1, h);
+    }
+    h = Fnv(&formats, sizeof formats, h);
+    const u32 ptr = sizeof(void*);  // the 32-bit and the 64-bit game load different builds of the driver
+    g_cacheSalt = Fnv(&ptr, sizeof ptr, h);
+    const std::string root = e && *e ? std::string(e) : portcfg::Dir() + "\\shadercache";
+    char sub[24];
+    snprintf(sub, sizeof sub, "%016llx", (unsigned long long)g_cacheSalt);
+    const std::string dir = root + "\\" + sub;
+    CreateDirectoryA(root.c_str(), nullptr);
+    CreateDirectoryA(dir.c_str(), nullptr);
+    const DWORD attr = GetFileAttributesA(dir.c_str());
+    if (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY)) return false;
+    g_cacheDir = dir + "\\";
+    CachePrune(root, sub);
+    fprintf(stderr, "[tev] linked programs are kept on disk (%d driver format%s)\n", (int)formats, formats == 1 ? "" : "s");
+    return on = 1;
+}
+struct CacheHead {
+    u32 magic, format, size;
+    u64 check;  // a second hash of the same sources: a file found by name is still the right one
+};
+const u32 kCacheMagic = 0x3153434E;  // 'NCS1'
+void CacheKey(const std::string& vsrc, const std::string& fsrc, bool gpu, int G, u64* name, u64* check) {
+    u64 h[2] = {g_cacheSalt, g_cacheSalt ^ 0x9E3779B97F4A7C15ull};
+    const u32 kind = gpu ? 0x100 | (u32)G : 0;  // the plain vertex program is the same for every count
+    for (u64& x : h) {
+        x = Fnv(&kind, sizeof kind, x);
+        x = Fnv(vsrc.c_str(), vsrc.size() + 1, x);
+        x = Fnv(fsrc.c_str(), fsrc.size() + 1, x);
+    }
+    *name = h[0], *check = h[1];
+}
+std::string CacheFile(u64 name) {
+    char b[32];
+    snprintf(b, sizeof b, "%016llx.bin", (unsigned long long)name);
+    return g_cacheDir + b;
+}
+// The saved program for these sources, linked; 0 when there is none (or the driver no longer takes it).
+GLuint CacheLoad(const std::string& vsrc, const std::string& fsrc, bool gpu, int G) {
+    if (!CacheOn()) return 0;
+    u64 name, check;
+    CacheKey(vsrc, fsrc, gpu, G, &name, &check);
+    FILE* f = fopen(CacheFile(name).c_str(), "rb");
+    if (!f) return 0;
+    CacheHead hd{};
+    std::string body;
+    bool ok = fread(&hd, sizeof hd, 1, f) == 1 && hd.magic == kCacheMagic && hd.check == check && hd.size > 0 && hd.size < (64u << 20);
+    if (ok) {
+        body.resize(hd.size);
+        ok = fread(&body[0], 1, hd.size, f) == hd.size;
+    }
+    fclose(f);
+    if (!ok) return 0;
+    GLuint id = p_glCreateProgram();
+    s_progBin(id, hd.format, body.data(), (GLsizei)hd.size);
+    GLint linked = 0;
+    p_glGetProgramiv(id, GL_LINK_STATUS_, &linked);
+    if (!linked) {
+        if (s_delProg) s_delProg(id);
+        DeleteFileA(CacheFile(name).c_str());
+        return 0;
+    }
+    g_cacheHits++;
+    return id;
+}
+void CacheSave(GLuint id, const std::string& vsrc, const std::string& fsrc, bool gpu, int G) {
+    if (!CacheOn()) return;
+    GLint len = 0;
+    p_glGetProgramiv(id, GL_PROGRAM_BINARY_LENGTH_, &len);
+    if (len <= 0 || len > (64 << 20)) return;
+    std::string body((size_t)len, '\0');
+    GLsizei got = 0;
+    GLenum format = 0;
+    s_getProgBin(id, len, &got, &format, &body[0]);
+    if (got <= 0) return;
+    u64 name, check;
+    CacheKey(vsrc, fsrc, gpu, G, &name, &check);
+    CacheHead hd{kCacheMagic, (u32)format, (u32)got, check};
+    // Written under another name first: a second game running at the same time never reads half a file.
+    const std::string path = CacheFile(name), tmp = path + "." + std::to_string(GetCurrentProcessId());
+    FILE* f = fopen(tmp.c_str(), "wb");
+    if (!f) return;
+    const bool ok = fwrite(&hd, sizeof hd, 1, f) == 1 && fwrite(body.data(), 1, (size_t)got, f) == (size_t)got;
+    fclose(f);
+    if (ok && MoveFileExA(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) g_cacheSaves++;
+    else DeleteFileA(tmp.c_str());
+}
+
 // Links fs with the vertex program of the kind wanted; 0 when it fails.
 GLuint LinkProg(GLuint fs, bool gpu, int G) {
     GLuint vs = g_vs;
@@ -614,6 +795,7 @@ GLuint LinkProg(GLuint fs, bool gpu, int G) {
     } else {
         p_glBindAttribLocation(id, 6, "col1in");
     }
+    if (CacheOn()) s_progParam(id, GL_PROGRAM_BINARY_RETRIEVABLE_HINT_, 1);
     p_glLinkProgram(id);
     GLint ok = 0;
     p_glGetProgramiv(id, GL_LINK_STATUS_, &ok);
@@ -698,14 +880,39 @@ bool gxt_begin(const bool texOk[8]) {
     if (it == g_progs.end()) {
         LARGE_INTEGER t0, t1, fq;
         QueryPerformanceCounter(&t0);
-        if (!g_vs) g_vs = Compile(GL_VERTEX_SHADER_, kVS);
         std::string fsrc = BuildFS(nStages, texOk);
-        GLuint fs = g_vs ? Compile(GL_FRAGMENT_SHADER_, fsrc) : 0;
         Prog pr{};
         pr.gpu = gpu;
-        if (fs) {
-            int G = g_gx.bp[0x00] & 15;
-            pr.id = LinkProg(fs, gpu, G < 8 ? G : 8);
+        int G = g_gx.bp[0x00] & 15;
+        if (G > 8) G = 8;
+        static std::string uvsSrc[9];  // the GPU vertex program's text by texture-coordinate count (for the cache's key)
+        if (gpu && uvsSrc[G].empty() && CacheOn()) uvsSrc[G] = UberVS(G);
+        static const bool share = !(NC_ENV("NICECRASH_SHADERSHARE") && *NC_ENV("NICECRASH_SHADERSHARE") == '0');
+        static std::unordered_map<std::string, Prog*> byText;
+        const std::string textKey = (gpu ? std::string(1, (char)('0' + G)) : std::string("c")) + fsrc;
+        auto same = share ? byText.find(textKey) : byText.end();
+        Prog* made = same != byText.end() ? same->second : nullptr;
+        const bool shared = made != nullptr;
+        bool fromDisk = false;
+        if (!shared) {
+        pr.id = CacheLoad(gpu ? uvsSrc[G] : std::string(kVS), fsrc, gpu, G);
+        if (pr.id) {
+            fromDisk = true;
+            if (gpu) {
+                s_ubb(pr.id, s_getUBI(pr.id, "Pal"), 0);
+                s_ubb(pr.id, s_getUBI(pr.id, "Set"), 1);
+            }
+        }
+        GLuint fs = 0;
+        if (!pr.id) {
+            if (!g_vs) g_vs = Compile(GL_VERTEX_SHADER_, kVS);
+            fs = g_vs ? Compile(GL_FRAGMENT_SHADER_, fsrc) : 0;
+        }
+        if (fs || pr.id) {
+            if (!pr.id) {
+                pr.id = LinkProg(fs, gpu, G);
+                if (pr.id) CacheSave(pr.id, gpu ? uvsSrc[G] : std::string(kVS), fsrc, gpu, G);
+            }
             if (!pr.id && gpu) {
                 fprintf(stderr, "[gputl] the GPU vertex program failed: transform and lighting back on the CPU\n");
                 g_palN = 0;
@@ -721,23 +928,27 @@ bool gxt_begin(const bool texOk[8]) {
                 pr.fog = p_glGetUniformLocation(pr.id, "fog");
             }
         }
+        made = new Prog(pr);
+        if (share) byText.emplace(textKey, made);
+        }
         if (NC_ENV("NICECRASH_TEVLOG")) fprintf(stderr, "[tev] program %zu (%s):\n%s\n", g_progs.size(), key.c_str(), fsrc.c_str());
         if (NC_ENV("NICECRASH_TEVTIME")) {  // first-use cost of each TEV program (stutter)
-            if (pr.id) {
+            if (made->id && !shared) {
                 GLint ok = 0;
-                p_glGetProgramiv(pr.id, GL_LINK_STATUS_, &ok);  // forces the driver to finish the link
+                p_glGetProgramiv(made->id, GL_LINK_STATUS_, &ok);  // forces the driver to finish the link
             }
             QueryPerformanceCounter(&t1);
             QueryPerformanceFrequency(&fq);
             u32 sdk_vi_retrace_count();
-            fprintf(stderr, "[tevtime] retrace %u program %zu %.2f ms\n", sdk_vi_retrace_count(), g_progs.size(),
-                    (t1.QuadPart - t0.QuadPart) * 1000.0 / fq.QuadPart);
+            fprintf(stderr, "[tevtime] retrace %u program %zu %.2f ms%s\n", sdk_vi_retrace_count(), g_progs.size(),
+                    (t1.QuadPart - t0.QuadPart) * 1000.0 / fq.QuadPart,
+                    shared ? " (same text as an earlier one)" : fromDisk ? " (from disk)" : "");
         }
-        it = g_progs.emplace(key, pr).first;
+        it = g_progs.emplace(key, made).first;
     }
-    fast[h] = &it->second;
-    if (!it->second.id) return false;
-    g_cur = &it->second;
+    fast[h] = it->second;
+    if (!it->second->id) return false;
+    g_cur = it->second;
     if (NC_ENV("NICECRASH_TEVLOG") && atoi(NC_ENV("NICECRASH_TEVLOG")) > 1)
         fprintf(stderr, "[tev] use %.40s gen %06x F3 %06x reg %06x %06x konst %06x %06x map0 %06x/%06x map1 %06x/%06x tlut %06x %06x\n", it->first.c_str(), g_gx.bp[0] & 0xFFFFFF,
                 g_gx.bp[0xF3] & 0xFFFFFF, g_gx.tevReg[2], g_gx.tevReg[3], g_gx.tevKonst[0], g_gx.tevKonst[1], g_gx.bp[0x88] & 0xFFFFFF, g_gx.bp[0x94] & 0xFFFFFF, g_gx.bp[0x89] & 0xFFFFFF, g_gx.bp[0x95] & 0xFFFFFF, g_gx.bp[0x98] & 0xFFFFFF, g_gx.bp[0x99] & 0xFFFFFF);

@@ -513,6 +513,7 @@ typedef void* GLsync_;
     X(S, GLuint, glCreateProgram, (void), ())                                                                          \
     X(S, GLuint, glCreateShader, (GLenum a), (a))                                                                      \
     X(S, void, glDebugMessageCallback, (void* a, const void* b), (a, b))                                               \
+    X(A, void, glDeleteProgram, (GLuint a), (a))                                                                       \
     X(H, void, glDeleteSync, (GLsync_ a), (a))                                                                         \
     X(A, void, glDisableVertexAttribArray, (GLuint a), (a))                                                            \
     X(H, void, glDrawRangeElements, (GLenum a, GLuint b, GLuint c, GLsizei d, GLenum e, const void* f),                \
@@ -528,7 +529,10 @@ typedef void* GLsync_;
     X(S, void, glGenQueries, (GLsizei a, GLuint* b), (a, b))                                                           \
     X(S, void, glGenRenderbuffers, (GLsizei a, GLuint* b), (a, b))                                                     \
     X(A, void, glGenerateMipmap, (GLenum a), (a))                                                                      \
+    X(S, void, glGetProgramBinary, (GLuint a, GLsizei b, GLsizei* c, GLenum* d, void* e), (a, b, c, d, e))             \
     X(S, void, glGetProgramInfoLog, (GLuint a, GLsizei b, GLsizei* c, GLchar_* d), (a, b, c, d))                       \
+    X(S, void, glProgramBinary, (GLuint a, GLenum b, const void* c, GLsizei d), (a, b, c, d))                          \
+    X(A, void, glProgramParameteri, (GLuint a, GLenum b, GLint c), (a, b, c))                                          \
     X(S, void, glGetProgramiv, (GLuint a, GLenum b, GLint* c), (a, b, c))                                              \
     X(S, void, glGetQueryObjectiv, (GLuint a, GLenum b, GLint* c), (a, b, c))                                          \
     X(S, void, glGetQueryObjectui64v, (GLuint a, GLenum b, GLuint64_* c), (a, b, c))                                   \
