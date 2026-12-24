@@ -248,6 +248,47 @@ bool StaleReplaced() {
     return ok && Contains(live, "selected") && gone && Backed("lost") && Backed("active");
 }
 
+// A foo.bar the game's check passes (savebackup::Damaged): the header at 0x2040, `n` bytes of data from 0x20D0.
+std::string GameSave(char fill, unsigned n = 64) {
+    std::string b(0x20D0 + n, fill);
+    const unsigned char* p = (const unsigned char*)b.data() + 0x20D0;
+    unsigned crc = ~((unsigned)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]);
+    for (unsigned i = 4; i < n; i++) {
+        unsigned top = crc & 0xFF000000u;
+        for (int k = 0; k < 8; k++) top = top & 0x80000000u ? top << 1 ^ 0x04C11DB7u : top << 1;
+        crc = (crc << 8 | p[i]) ^ top;
+    }
+    const unsigned h[5] = {0x4D435348, 4, 0x20D0, n, ~crc};
+    memcpy(&b[0x2040], h, sizeof h);
+    return b;
+}
+
+// The save is damaged on every start (a failing disk): each start backs up another damaged copy. The one good
+// backup, older than KEEP of those, must stay, so that Heal can still put it back.
+bool TrimGood() {
+    const auto good = Dir() + "\\2000-01-01_00-00-00";
+    Make(good);
+    REQUIRE(Put(good + "\\foo.bar", GameSave('g')));
+    REQUIRE(Damaged(Files{{"foo.bar", GameSave('g').substr(0, 0x2100)}}) && !Damaged(Files{{"foo.bar", GameSave('g')}}));
+    for (int i = 1; i < KEEP; ++i) {
+        const auto path = Dir() + "\\2001-01-01_00-00-0" + std::to_string(i);
+        Make(path);
+        REQUIRE(Put(path + "\\foo.bar", "damaged " + std::to_string(i)));
+    }
+    REQUIRE(DeleteFileA((SaveDir() + "\\progress").c_str()));
+    REQUIRE(Put(SaveDir() + "\\foo.bar", "damaged now"));  // newest: backed up at this start, then the trim
+    const int b = BackUp();
+    Files f;
+    const bool kept = Load(good, f) && f == Files{{"foo.bar", GameSave('g')}};
+    std::string from;
+    const int healed = Heal(&from);
+    Files live;
+    const bool back = Load(SaveDir(), live) && live.count("foo.bar") && live["foo.bar"] == GameSave('g');
+    std::printf("backed=%d listed=%zu good_kept=%d heal=%d from=%s live_good=%d\n", b, List().size(), kept, healed,
+                from.c_str(), back);
+    return b == 1 && kept && healed == 1 && back && (int)List().size() == KEEP;
+}
+
 // Put's flushes, seen by TestFlush: each must be of the whole file, still under its .tmp name (before the rename).
 int flushes, flushedWhole;
 size_t expectSize;
@@ -299,7 +340,7 @@ int main(int argc, char** argv) {
     bool transaction = test == "damaged" || test == "running" || test == "blocked_recovery" ||
                        test == "occupied" || test == "rollback" || test == "failed_rollback" || test == "launch";
     bool locked = test == "locked_file" || test == "locked_directory";
-    if (!interrupted && !transaction && !locked && test != "flushed" && test != "stale_replaced" && test != "failed_retry" && test != "older_active" &&
+    if (!interrupted && !transaction && !locked && test != "flushed" && test != "stale_replaced" && test != "trim_good" && test != "failed_retry" && test != "older_active" &&
         test != "retry_old" && test != "full_success" && test != "spare_failure" && test != "full_failure") return 2;
 
     // A second invocation must never reuse anything, even when run by hand.
@@ -311,7 +352,7 @@ int main(int argc, char** argv) {
     Make(Dir() + "\\" + selected);
     REQUIRE(Put(SaveDir() + "\\progress", "active"));
     REQUIRE(Put(Dir() + "\\" + selected + "\\progress", "selected"));
-    bool ok = test == "flushed" ? Flushed() : test == "stale_replaced" ? StaleReplaced() : interrupted ? Interrupted(test) : transaction ? Transaction(test) :
+    bool ok = test == "flushed" ? Flushed() : test == "stale_replaced" ? StaleReplaced() : test == "trim_good" ? TrimGood() : interrupted ? Interrupted(test) : transaction ? Transaction(test) :
               locked ? LockedTrim(test == "locked_directory") : Retention(test);
     std::puts(ok ? "PASS" : "FAIL");
     return ok ? 0 : 1;
