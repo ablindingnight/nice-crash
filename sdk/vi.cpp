@@ -242,8 +242,8 @@ static volatile bool g_holding;     // the menu or the focus pause already holds
 void sdk_input_shutdown();          // sdk/input.cpp: every motor off before the process ends
 
 // The mouse cursor over the game's picture hides after 3 s without a mouse move or click, and comes back at once on
-// the next one (the mouse is also the Wii Remote pointer in the menus, and works the pause menu). Only while this
-// window is the foreground one and the cursor is over its client area: over the title bar, over another window, or
+// the next one (the mouse is also the Wii Remote pointer in the menus, and works the pause menu). Only while the
+// game is focused and the cursor is over its client area: over the title bar, over another window, or
 // with the game in the background the cursor is left alone. NICECRASH_KEEPCURSOR=1: never hidden.
 static DWORD g_mouseAt;         // GetTickCount of the last mouse move or click in the window
 static bool g_mouseCounting;    // g_mouseAt is set
@@ -262,7 +262,11 @@ static void CursorIdle() {  // the window's thread, after its messages
     if (keep || g_cursorHidden || !g_hwnd) return;
     const DWORD now = GetTickCount();
     if (!g_mouseCounting) g_mouseAt = now, g_mouseCounting = true;
-    if (now - g_mouseAt < 3000 || GetForegroundWindow() != g_hwnd) return;
+    // Focused as for the keyboard, pad and sound (FocusedNow), not "our window in front": in a Batocera run Wine makes
+    // its own desktop window the foreground one whenever the X focus leaves for a window that isn't Wine's, and the
+    // game, which then counts as focused through the Wine fallback, would keep its cursor for good. Elsewhere (Windows,
+    // a Linux desktop) FocusedNow is the foreground test, unless game.ignore_focus=1.
+    if (now - g_mouseAt < 3000 || !FocusedNow()) return;
     POINT p;
     RECT r;
     if (!GetCursorPos(&p) || WindowFromPoint(p) != g_hwnd || !ScreenToClient(g_hwnd, &p) || !GetClientRect(g_hwnd, &r) ||
