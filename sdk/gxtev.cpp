@@ -612,6 +612,10 @@ UBB_t s_ubb;
 //   the same sits inside the file and is compared.
 // * A file the driver refuses (the link status says so) is deleted, compiled again and written anew.
 // * At most four driver folders are kept; the ones written to longest ago go (only our own *.bin files in them).
+// * In the folder in use, a program no run has used for 30 days goes (at the start of the run, once). "Used" is the
+//   file's write time: a saved file has its time, and a file loaded from disk gets today's (at most once a day). A file
+//   another run has open cannot be deleted (Windows and Wine refuse), and one this run loads is needed again at once, so
+//   nothing in use is lost; at worst a program is linked once more.
 // * Nothing is cached when the driver offers no binary format, or the folder cannot be made.
 // NICECRASH_SHADERCACHE=0 turns it off, =<folder> uses that folder in place of shadercache (testing).
 #define GL_PROGRAM_BINARY_LENGTH_ 0x8741
@@ -667,6 +671,46 @@ void CachePrune(const std::string& root, const char* mine) {
         RemoveDirectoryA(d.c_str());  // fails, harmlessly, when something else is in it
     }
 }
+const ULONGLONG kCacheDay = 864000000000ull;  // a day in FILETIME's 100 ns
+const ULONGLONG kCacheKeepDays = 30;
+ULONGLONG FileTime64(const FILETIME& t) { return (ULONGLONG)t.dwHighDateTime << 32 | t.dwLowDateTime; }
+ULONGLONG CacheNow() {
+    FILETIME t;
+    GetSystemTimeAsFileTime(&t);
+    return FileTime64(t);
+}
+// Goes through the folder in use once per run (CacheOn): deletes a <16 hex digits>.bin whose time is over 30 days old.
+// A time in the future (a clock that was set back) is not old. Only our own names go (not a *.bin.<pid> being written).
+void CacheExpire(const std::string& dir) {
+    const ULONGLONG now = CacheNow();
+    unsigned gone = 0;
+    WIN32_FIND_DATAA fd;
+    HANDLE f = FindFirstFileA((dir + "\\*.bin").c_str(), &fd);
+    if (f == INVALID_HANDLE_VALUE) return;
+    do {
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        if (!CacheName(fd.cFileName, 16, ".bin") || fd.cFileName[20]) continue;
+        const ULONGLONG t = FileTime64(fd.ftLastWriteTime);
+        if (now > t && now - t > kCacheKeepDays * kCacheDay && DeleteFileA((dir + "\\" + fd.cFileName).c_str())) gone++;
+    } while (FindNextFileA(f, &fd));
+    FindClose(f);
+    if (gone) fprintf(stderr, "[tev] %u saved programs not used for %d days were deleted\n", gone, (int)kCacheKeepDays);
+}
+// A program loaded from disk counts as used today. Its file's time is moved up unless it is under a day old, so a run
+// writes at most once a day per file: CacheExpire's 30 days count from the last run that needed the file.
+void CacheTouch(const std::string& path) {
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    if (!GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &a)) return;
+    const ULONGLONG now = CacheNow(), t = FileTime64(a.ftLastWriteTime);
+    if (now <= t || now - t < kCacheDay) return;
+    HANDLE h = CreateFileA(path.c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                           OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return;
+    FILETIME ft;
+    GetSystemTimeAsFileTime(&ft);
+    SetFileTime(h, nullptr, nullptr, &ft);
+    CloseHandle(h);
+}
 bool CacheOn() {
     static int on = -1;
     if (on >= 0) return on;
@@ -699,6 +743,7 @@ bool CacheOn() {
     if (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY)) return false;
     g_cacheDir = dir + "\\";
     CachePrune(root, sub);
+    CacheExpire(dir);
     fprintf(stderr, "[tev] linked programs are kept on disk (%d driver format%s)\n", (int)formats, formats == 1 ? "" : "s");
     return on = 1;
 }
@@ -748,6 +793,7 @@ GLuint CacheLoad(const std::string& vsrc, const std::string& fsrc, bool gpu, int
         return 0;
     }
     g_cacheHits++;
+    CacheTouch(CacheFile(name));
     return id;
 }
 void CacheSave(GLuint id, const std::string& vsrc, const std::string& fsrc, bool gpu, int G) {
