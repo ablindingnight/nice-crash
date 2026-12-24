@@ -50,6 +50,17 @@ inline bool GameHasSave() {
 }
 
 // Every file in `dir`; false if any can't be read in full. `when`: the save's own last write, as a folder name.
+// A backup's name: the local time, as 2024-01-31_18-05-09.
+inline std::string Stamp(const FILETIME& utc) {
+    FILETIME lt;
+    SYSTEMTIME t{};
+    FileTimeToLocalFileTime(&utc, &lt);
+    FileTimeToSystemTime(&lt, &t);
+    char s[64];
+    snprintf(s, sizeof s, "%04d-%02d-%02d_%02d-%02d-%02d", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+    return s;
+}
+
 inline bool Load(const std::string& dir, Files& out, std::string* when = nullptr) {
     out.clear();
     FILETIME newest{};
@@ -75,15 +86,7 @@ inline bool Load(const std::string& dir, Files& out, std::string* when = nullptr
     } while (ok && FindNextFileA(h, &fd));
     if (ok && GetLastError() != ERROR_NO_MORE_FILES) ok = false;
     FindClose(h);
-    if (when) {
-        FILETIME lt;
-        SYSTEMTIME t{};
-        FileTimeToLocalFileTime(&newest, &lt);
-        FileTimeToSystemTime(&lt, &t);
-        char s[64];
-        snprintf(s, sizeof s, "%04d-%02d-%02d_%02d-%02d-%02d", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
-        *when = s;
-    }
+    if (when) *when = Stamp(newest);
     return ok;
 }
 // Is there any progress in it (more than the Wii Menu's banner)?
@@ -191,7 +194,8 @@ inline void TrimBackups(std::vector<std::string> keep) {
 
 // During a restore, postpone retention until both renames have succeeded.
 // Pass back the protected name even on a retry that matches an existing backup.
-// `from`: another folder to back up than the save (a restore's <save>_replaced).
+// `from`: another folder to back up than the save (a restore's <save>_replaced). That backup is named by the time
+// now, not by its old save time, so that the trims to come take it for a new one and keep it as long as any other.
 // 1 = backed up, 0 = nothing to do (no save yet, or already backed up), -1 = failed.
 inline int BackUp(std::string* beforeRestore = nullptr, const std::string& from = std::string()) {
     if (beforeRestore) beforeRestore->clear();
@@ -210,6 +214,11 @@ inline int BackUp(std::string* beforeRestore = nullptr, const std::string& from 
             if (beforeRestore) *beforeRestore = n;
             return 0;
         }
+    }
+    if (!from.empty()) {
+        FILETIME now;
+        GetSystemTimeAsFileTime(&now);
+        when = Stamp(now);
     }
     CreateDirectoryA(Dir().c_str(), nullptr);
     std::string name = when;
@@ -316,7 +325,8 @@ inline bool Restore(const std::string& name, std::string& err) {
     // Stage a complete folder. Keep the prior progress recoverable across both renames.
     std::string dir = SaveDir(), fresh = dir + "_restoring", old = dir + "_replaced";
     // A save still in <save>_replaced beside the save (an earlier restore cut off, and a save made since in its place)
-    // may be the player's only copy of that progress: it is backed up, and kept by this restore's trim, before it goes.
+    // may be the player's only copy of that progress: it is backed up before it goes, under the time now (BackUp), and
+    // kept by this restore's trim.
     std::string replaced;
     if (GetFileAttributesA(dir.c_str()) != INVALID_FILE_ATTRIBUTES && GetFileAttributesA(old.c_str()) != INVALID_FILE_ATTRIBUTES &&
         BackUp(&replaced, old) < 0) {

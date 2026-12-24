@@ -229,7 +229,8 @@ void Age(const std::string& path) {  // last written in 1999: behind every backu
 }
 
 // An earlier restore was cut off and a save made since: progress no backup holds is left in <save>_replaced, older
-// than the KEEP backups there are. A restore must back it up, and keep that backup, before the folder goes.
+// than the KEEP backups there are. A restore must back it up, and keep that backup, before the folder goes; and the
+// backup must still be there after the player plays on and starts the game again (whose trim takes it for a new one).
 bool StaleReplaced() {
     const auto live = SaveDir(), old = live + "_replaced";
     Make(old);
@@ -243,9 +244,14 @@ bool StaleReplaced() {
     std::string err;
     const bool ok = Restore(selected, err);
     const bool gone = GetFileAttributesA(old.c_str()) == INVALID_FILE_ATTRIBUTES;
+    const bool restored = ok && Contains(live, "selected") && gone && Backed("lost") && Backed("active");
     std::printf("restored=%d live_selected=%d replaced_gone=%d lost_backed=%d active_backed=%d listed=%zu\n", ok,
                 Contains(live, "selected"), gone, Backed("lost"), Backed("active"), List().size());
-    return ok && Contains(live, "selected") && gone && Backed("lost") && Backed("active");
+    REQUIRE(Put(live + "\\progress", "played"));  // played on: the next start backs up, then trims
+    const int started = AtGameStart();
+    std::printf("next_start=%d played_backed=%d lost_still_backed=%d listed=%zu\n", started, Backed("played"),
+                Backed("lost"), List().size());
+    return restored && started == 1 && Backed("played") && Backed("lost") && (int)List().size() == KEEP;
 }
 
 // A foo.bar the game's check passes (savebackup::Damaged): the header at 0x2040, `n` bytes of data from 0x20D0.
