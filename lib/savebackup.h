@@ -38,6 +38,14 @@ inline HANDLE TryClaimSave() {
 }
 // The game's handle stays open until process exit.
 inline bool MarkRunning() { return TryClaimSave() != nullptr; }
+// Held with the claim while the launcher's updater backs up the save, so that a game started then can say why it has
+// to wait, rather than that it is already running.
+inline std::string BackingUpName() { return std::string(RunningName()) + "_BackingUp"; }
+inline bool BackingUp() {
+    HANDLE h = OpenMutexA(SYNCHRONIZE, FALSE, BackingUpName().c_str());
+    if (h) CloseHandle(h);
+    return h != nullptr;
+}
 // Saves are guarded (the running marker, backups) unless a test points the game at its own folder.
 inline bool Guarded() {
     const char* t = getenv("NICECRASH_SAVEBACKUP");
@@ -365,10 +373,11 @@ inline bool Restore(const std::string& name, std::string& err) {
 // first, as at a game start: else the save it left in <save>_replaced would go unbacked. -2 = the save is in use (the
 // game runs, or a restore); -1 also when that recovery failed.
 inline int BackUpClaimed() {
+    HANDLE busy = CreateMutexA(nullptr, FALSE, BackingUpName().c_str());  // before the claim: no gap a game could see
     HANDLE claim = TryClaimSave();
-    if (!claim) return -2;
-    const int r = RecoverInterrupted() ? BackUp() : -1;
-    CloseHandle(claim);
+    const int r = !claim ? -2 : RecoverInterrupted() ? BackUp() : -1;
+    if (claim) CloseHandle(claim);
+    if (busy) CloseHandle(busy);
     return r;
 }
 

@@ -307,7 +307,7 @@ bool ClaimedBackup() {
     std::printf("while_running=%d listed=%zu after=%d active_backed=%d claim_free=%d\n", whileRunning, listedRunning,
                 after, Backed("active"), again != nullptr);
     if (again) CloseHandle(again);
-    return whileRunning == -2 && listedRunning == 1 && after == 1 && Backed("active") && again;
+    return whileRunning == -2 && listedRunning == 1 && after == 1 && Backed("active") && again && !BackingUp();
 }
 
 // A restore was cut off between its renames: the save, never backed up, is in <save>_replaced, and the save folder is
@@ -327,6 +327,31 @@ bool UpdaterRecovers(bool banner) {
     std::printf("backed=%d live_unbacked=%d unbacked_backed=%d replaced_gone=%d banner_kept=%d\n", r,
                 Contains(live, "unbacked"), Backed("unbacked"), gone, kept);
     return r == 1 && Contains(live, "unbacked") && Backed("unbacked") && gone && kept;
+}
+
+// A game started while the save is claimed says why: during the updater's backup, that the save is being backed up
+// (there is no game window to switch to); while a game runs, that it is already running.
+bool BusyMessage() {
+    auto startLog = [] {
+        DeleteFileA("probe.log");
+        REQUIRE(Child(L"startup_log") == 0);
+        std::string log;
+        if (FILE* f = fopen("probe.log", "rb")) {
+            char b[512];
+            for (size_t n; (n = fread(b, 1, sizeof b, f)) > 0;) log.append(b, n);
+            fclose(f);
+        }
+        return log;
+    };
+    HANDLE busy = CreateMutexA(nullptr, FALSE, BackingUpName().c_str());
+    HANDLE claim = TryClaimSave();
+    REQUIRE(busy && claim);
+    const bool backing = startLog().find("being backed up for an update") != std::string::npos;
+    CloseHandle(busy);
+    const bool running = startLog().find("another copy of the game") != std::string::npos;
+    CloseHandle(claim);
+    std::printf("during_backup_says_backing_up=%d while_running_says_running=%d\n", backing, running);
+    return backing && running;
 }
 
 // Put's flushes, seen by TestFlush: each must be of the whole file, still under its .tmp name (before the rename).
@@ -386,6 +411,11 @@ int main(int argc, char** argv) {
     bool interrupted = test == "helper" || test == "startup" || test == "empty_home" || test == "occupied_home" ||
                        test == "completed" || test == "retry";
     if (test == "probe") return MarkRunning() ? 0 : 3;
+    if (test == "startup_log") {  // a game start, its log in probe.log
+        REQUIRE(freopen("probe.log", "w", stderr));
+        sdk_claim_save();
+        return 0;
+    }
     if (test == "startup_probe") {
         sdk_claim_save();
         return 0;
@@ -393,7 +423,7 @@ int main(int argc, char** argv) {
     bool transaction = test == "damaged" || test == "running" || test == "blocked_recovery" ||
                        test == "occupied" || test == "rollback" || test == "failed_rollback" || test == "launch";
     bool locked = test == "locked_file" || test == "locked_directory";
-    if (!interrupted && !transaction && !locked && test != "flushed" && test != "flush_refused" && test != "stale_replaced" && test != "trim_good" && test != "claimed_backup" && test.rfind("updater_recovers", 0) != 0 && test != "failed_retry" && test != "older_active" &&
+    if (!interrupted && !transaction && !locked && test != "flushed" && test != "busy_message" && test != "flush_refused" && test != "stale_replaced" && test != "trim_good" && test != "claimed_backup" && test.rfind("updater_recovers", 0) != 0 && test != "failed_retry" && test != "older_active" &&
         test != "retry_old" && test != "full_success" && test != "spare_failure" && test != "full_failure") return 2;
 
     // A second invocation must never reuse anything, even when run by hand.
@@ -405,7 +435,7 @@ int main(int argc, char** argv) {
     Make(Dir() + "\\" + selected);
     REQUIRE(Put(SaveDir() + "\\progress", "active"));
     REQUIRE(Put(Dir() + "\\" + selected + "\\progress", "selected"));
-    bool ok = test == "flushed" ? Flushed() : test == "flush_refused" ? FlushRefused() : test == "stale_replaced" ? StaleReplaced() : test == "trim_good" ? TrimGood() : test == "claimed_backup" ? ClaimedBackup() :
+    bool ok = test == "flushed" ? Flushed() : test == "busy_message" ? BusyMessage() : test == "flush_refused" ? FlushRefused() : test == "stale_replaced" ? StaleReplaced() : test == "trim_good" ? TrimGood() : test == "claimed_backup" ? ClaimedBackup() :
               test == "updater_recovers" || test == "updater_recovers_banner" ? UpdaterRecovers(test == "updater_recovers_banner") : interrupted ? Interrupted(test) : transaction ? Transaction(test) :
               locked ? LockedTrim(test == "locked_directory") : Retention(test);
     std::puts(ok ? "PASS" : "FAIL");

@@ -53,6 +53,13 @@ const char* const kTmp = ".nctmp";
 // Another copy of the game holds the save: bring it to the front, tell the player, and end this one before it
 // touches any save file.
 [[noreturn]] void AnotherCopyRunning() {
+    if (savebackup::BackingUp()) {  // the launcher is backing up the save for an update: a moment, no game to switch to
+        fprintf(stderr, "[nand] the save is being backed up for an update: closing this one\n");
+        if (!getenv("NICECRASH_HIDEWINDOW"))
+        MessageBoxA(nullptr, "Your save is being backed up for an update.\n\nTry again in a moment.", PROJECT_NAME,
+                    MB_OK | MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND);
+        ExitProcess(0);
+    }
     fprintf(stderr, "[nand] another copy of the game is using the save: closing this one\n");
     if (HWND other = FindWindowA("NiceCrashGame", nullptr)) {
         if (IsIconic(other)) ShowWindow(other, SW_RESTORE);
