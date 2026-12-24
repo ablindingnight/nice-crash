@@ -102,6 +102,15 @@ threads), then start the game again. If the game stopped unexpectedly, the launc
 **Use safe settings**, which turns the drawing thread off along with the heaviest graphics options. Either way, please
 tell us in a bug report with the report from the **Logs** page.
 
+**The picture looks wrong after a graphics driver update** (parts missing, black or oddly coloured, or something
+else the game didn't do before).
+Nice Crash keeps your graphics card's finished shaders in a `shadercache` folder, so screens and courses open faster
+the next time. A new driver or another graphics card gets a fresh set by itself. If the picture still looks wrong,
+close the game and delete the `shadercache` folder in `%LOCALAPPDATA%\NiceCrash` (in a portable install:
+`userdata\NiceCrash\shadercache`, next to `NiceCrash.exe`). It is made again the next time you play, so the truck
+picker and the first course may take a moment longer to open, once. Your saves and settings are not in it. If the
+picture is still wrong afterwards, it isn't the cache: please send a bug report with the report from the **Logs** page.
+
 **The game window opened off-screen.**
 In the launcher, open Settings > **Display** and press *Reset this page*.
 
