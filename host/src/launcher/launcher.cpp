@@ -2934,9 +2934,7 @@ bool g_dirty = true;  // something changed (input, size, a message): the next fr
 
 void SettingsScreen() {
     UpdateSettingsLayout();
-    // The tabs, between the page keys (Q / E, LB / RB).
-    const wchar_t* titles[P_COUNT] = {L"Game files", L"Display", L"Graphics", L"Audio", L"Controls", L"Game & language",
-                                      L"Builds", L"Logs", L"About"};
+    // The tabs, between the page keys (Q / E, LB / RB). The footer's "Next:" uses the same names.
     const wchar_t* shortLabels[P_COUNT] = {L"Files", L"Display", L"Graphics", L"Audio", L"Controls", L"Language",
                                            L"Builds", L"Logs", L"About"};
     const float barY = 64, barH = 44;
@@ -3085,7 +3083,7 @@ void SettingsScreen() {
     Line(kMainX + 5, fy + 25, kMainX + 5, fy + 37, col::fg, 1.8f);
     Line(kMainX + 0.5f, fy + 32.5f, kMainX + 5, fy + 37, col::fg, 1.8f);
     Line(kMainX + 9.5f, fy + 32.5f, kMainX + 5, fy + 37, col::fg, 1.8f);
-    Text(std::wstring(L"Next: ") + (A.page + 1 < P_COUNT ? titles[A.page + 1] : L"Back to home"), F_BODY_SEMI, 14,
+    Text(std::wstring(L"Next: ") + (A.page + 1 < P_COUNT ? shortLabels[A.page + 1] : L"Back to home"), F_BODY_SEMI, 14,
          kMainX + 18, fy + 22, col::fg);
 
     // Up/Down stops on this page (SettingsFlow). Done is the stop between the last page (About) and the first (Game

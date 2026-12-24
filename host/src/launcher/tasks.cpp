@@ -1131,9 +1131,12 @@ static DWORD WINAPI CheckThread(void* p) {
     bool haveGame = IsFile(GameExe());
     // A ready-made download (no source here) never builds: "Check again" re-verifies and re-indexes the disc.
     bool prebuilt = haveGame && root.empty();
+    // A ready-made download whose game file is gone (an antivirus may have taken it) can't build one either: no
+    // source, no compiler. The disc is still checked and indexed; the build step says what is missing.
+    const bool gone = !haveGame && root.empty();
     bool needBuild = (args.rebuild && !prebuilt) || !haveGame;
-    const wchar_t* notNeeded = prebuilt ? L"Not needed: this download comes with the game ready-made"
-                                        : L"Not needed: the game is already built";
+    const wchar_t* notNeeded = prebuilt || gone ? L"Not needed: this download comes with the game ready-made"
+                                                : L"Not needed: the game is already built";
 
     // 1. Find the dump.
     SetStep(FIND, ACTIVE);
@@ -1158,7 +1161,7 @@ static DWORD WINAPI CheckThread(void* p) {
 
     // 3. Build tools. A player install will unpack the bundled zig and Python here (handoff Q14); a source
     // checkout uses the developer's own.
-    if (!needBuild) {
+    if (!needBuild || gone) {
         SetStep(TOOLS, SKIPPED, notNeeded);
     } else {
         SetStep(TOOLS, ACTIVE);
@@ -1184,12 +1187,9 @@ static DWORD WINAPI CheckThread(void* p) {
     }
     if (Cancelled(SOURCE)) goto out;
 
-    // 4. Source.
-    if (!needBuild) {
+    // 4. Source (with no source here, needBuild means gone).
+    if (!needBuild || gone) {
         SetStep(SOURCE, SKIPPED, notNeeded);
-    } else if (root.empty()) {
-        Fail(SOURCE, L"The Nice Crash source isn't on this PC. Downloads arrive with the update host.");
-        goto out;
     } else {
         State st = Refresh();
         SetStep(SOURCE, DONE,
@@ -1231,6 +1231,12 @@ static DWORD WINAPI CheckThread(void* p) {
         State st = Refresh();
         SetStep(BUILD, SKIPPED, prebuilt ? W("Ready-made (" + st.builtWhen + "), no build needed")
                                          : W("Already built (" + st.builtWhen + ")"));
+    } else if (gone) {
+        // One line under the row (it shrinks to fit): Home and Builds show the longer help with its links.
+        Fail(BUILD, update::Managed() ? L"NiceCrashGame.exe isn't in the build folder. Repair Nice Crash in your game launcher."
+                                      : L"NiceCrashGame.exe isn't in the build folder (an antivirus may have taken it). Put it "
+                                        L"back, or get Nice Crash again.");
+        goto out;
     } else {
         SetStep(BUILD, ACTIVE, L"Compiling the decomp into a PC game. This takes a few minutes.", -1);
         FILETIME before{};
