@@ -331,6 +331,7 @@ bool UpdaterRecovers(bool banner) {
 
 // Put's flushes, seen by TestFlush: each must be of the whole file, still under its .tmp name (before the rename).
 int flushes, flushedWhole;
+bool refuseFlush;  // a drive whose flush fails
 size_t expectSize;
 bool Flushed() {
     flushes = flushedWhole = 0;
@@ -339,10 +340,22 @@ bool Flushed() {
     std::printf("backed=%d flushes=%d whole_before_rename=%d\n", backed, flushes, flushedWhole);
     return backed && flushes == 1 && flushedWhole == 1;
 }
+// A drive that refuses every flush but keeps the data: backups still work there (as the game's own saves do).
+bool FlushRefused() {
+    refuseFlush = true;
+    flushes = 0;
+    const int b = BackUp();
+    std::printf("backed=%d flushes=%d active_backed=%d\n", b, flushes, Backed("active"));
+    return b == 1 && flushes == 1 && Backed("active");
+}
 }  // namespace
 
 BOOL savebackup::TestFlush(HANDLE h) {
     flushes++;
+    if (refuseFlush) {
+        SetLastError(ERROR_INVALID_FUNCTION);
+        return FALSE;
+    }
     LARGE_INTEGER size{};
     char name[MAX_PATH * 2] = "";
     const DWORD n = GetFinalPathNameByHandleA(h, name, sizeof name, 0);
@@ -380,7 +393,7 @@ int main(int argc, char** argv) {
     bool transaction = test == "damaged" || test == "running" || test == "blocked_recovery" ||
                        test == "occupied" || test == "rollback" || test == "failed_rollback" || test == "launch";
     bool locked = test == "locked_file" || test == "locked_directory";
-    if (!interrupted && !transaction && !locked && test != "flushed" && test != "stale_replaced" && test != "trim_good" && test != "claimed_backup" && test.rfind("updater_recovers", 0) != 0 && test != "failed_retry" && test != "older_active" &&
+    if (!interrupted && !transaction && !locked && test != "flushed" && test != "flush_refused" && test != "stale_replaced" && test != "trim_good" && test != "claimed_backup" && test.rfind("updater_recovers", 0) != 0 && test != "failed_retry" && test != "older_active" &&
         test != "retry_old" && test != "full_success" && test != "spare_failure" && test != "full_failure") return 2;
 
     // A second invocation must never reuse anything, even when run by hand.
@@ -392,7 +405,7 @@ int main(int argc, char** argv) {
     Make(Dir() + "\\" + selected);
     REQUIRE(Put(SaveDir() + "\\progress", "active"));
     REQUIRE(Put(Dir() + "\\" + selected + "\\progress", "selected"));
-    bool ok = test == "flushed" ? Flushed() : test == "stale_replaced" ? StaleReplaced() : test == "trim_good" ? TrimGood() : test == "claimed_backup" ? ClaimedBackup() :
+    bool ok = test == "flushed" ? Flushed() : test == "flush_refused" ? FlushRefused() : test == "stale_replaced" ? StaleReplaced() : test == "trim_good" ? TrimGood() : test == "claimed_backup" ? ClaimedBackup() :
               test == "updater_recovers" || test == "updater_recovers_banner" ? UpdaterRecovers(test == "updater_recovers_banner") : interrupted ? Interrupted(test) : transaction ? Transaction(test) :
               locked ? LockedTrim(test == "locked_directory") : Retention(test);
     std::puts(ok ? "PASS" : "FAIL");
