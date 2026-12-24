@@ -240,6 +240,8 @@ static void SaveScreenshot(int w, int h) {
 static LARGE_INTEGER g_modalSince;  // in Windows' move/size or menu loop since (0 = not)
 static volatile bool g_holding;     // the menu or the focus pause already holds the game (and counts the time)
 void sdk_input_shutdown();          // sdk/input.cpp: every motor off before the process ends
+void sdk_input_alt_enter(bool on);  // sdk/input.cpp: Alt+Enter is the window's, not the game's HOME button
+bool sdk_input_alt_enter_active();
 
 // The mouse cursor over the game's picture hides after 3 s without a mouse move or click, and comes back at once on
 // the next one (the mouse is also the Wii Remote pointer in the menus, and works the pause menu). Only while the
@@ -285,8 +287,17 @@ static LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_KEYUP:  // Print Screen arrives only as a key-up
         if (wp == VK_SNAPSHOT && ShotKey() == VK_SNAPSHOT) g_shotWanted = true;
+        if (wp == VK_RETURN) sdk_input_alt_enter(false);  // let go of Enter (Alt already up): the toggle is over
+        break;
+    case WM_SYSKEYUP:  // Enter let go with Alt still down (the default handling, for Alt alone, stays)
+        if (wp == VK_RETURN) sdk_input_alt_enter(false);
         break;
     case WM_KEYDOWN:
+        if (wp == VK_RETURN && sdk_input_alt_enter_active()) {
+            // Alt was let go before Enter: its auto-repeat is still the toggle's. A new press is the game's again.
+            if (lp & (1 << 30)) break;
+            sdk_input_alt_enter(false);
+        }
         if (wp != VK_SNAPSHOT && wp == ShotKey() && !(lp & (1 << 30))) {
             g_shotWanted = true;
             break;
@@ -318,9 +329,13 @@ static LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
             return TRUE;
         }
         break;
-    case WM_SYSKEYDOWN:  // Alt+Enter: windowed <-> borderless full screen
+    case WM_SYSKEYDOWN:  // Alt+Enter (either Enter key): windowed <-> borderless full screen
         if (wp == VK_RETURN && (HIWORD(lp) & KF_ALTDOWN)) {
+            // The game reads Enter as HOME by polling the key, not from this message: tell the input that this Enter, and
+            // its auto-repeat and key-up, are the toggle's and never HOME (sdk/input.cpp).
+            sdk_input_alt_enter(true);
             ApplyWindowMode(!g_windowed);
+            fprintf(stderr, "[vi] Alt+Enter: %s\n", g_windowed ? "windowed" : "borderless full screen");
             return 0;
         }
         break;

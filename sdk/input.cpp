@@ -153,6 +153,13 @@ bool sdk_input_take_menu_request() {
     g_menuRequest = false;
     return r;
 }
+// Alt+Enter is the window's full screen toggle (sdk/vi.cpp), not the HOME button, but the keyboard is read by polling
+// and Enter is HOME: from the toggle until Enter is let go, Enter is not the game's. Set by the window procedure at the
+// toggle (a poll can be a retrace or more ahead of its message) and by the poll itself when Enter comes down with Alt
+// held; cleared when Enter is up (a poll or its key-up message) or a new press of it arrives.
+static std::atomic<bool> g_altEnter;
+void sdk_input_alt_enter(bool on) { g_altEnter = on; }
+bool sdk_input_alt_enter_active() { return g_altEnter; }
 void sdk_input_key_down(unsigned vk) {
     if (sdk_menu_open()) {
         sdk_menu_key(vk);
@@ -169,7 +176,7 @@ static bool g_swallowKey[256];
 static WORD g_swallowPad[4];
 static bool g_scriptKey[256];  // NICECRASH_INPUT KEY_<name>: held now
 static u32 g_scriptPad;        // NICECRASH_INPUT PAD_<name>: held now (pad 1)
-static bool Key(int vk) {
+static bool KeyState(int vk) {
     if (vk < 256 && g_scriptKey[vk]) return true;
     // The real keyboard only with focus (a script's KEY_ entries get here without it).
     if (!sdk_vi_has_focus() || sdk_vi_no_real_input()) return false;
@@ -179,6 +186,20 @@ static bool Key(int vk) {
         g_swallowKey[vk] = false;
     }
     return down || (vk < 256 && g_keyTapped[vk]);
+}
+static bool AltHeld() {  // either Alt: a script's, or the real one
+    if (g_scriptKey[VK_MENU]) return true;
+    return sdk_vi_has_focus() && !sdk_vi_no_real_input() && (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
+}
+static bool Key(int vk) {
+    const bool k = KeyState(vk);
+    if (vk != VK_RETURN) return k;  // (the main Enter and the numpad's are both VK_RETURN)
+    if (!k) {  // up: nothing left to hold back
+        g_altEnter = false;
+        return false;
+    }
+    if (!g_altEnter && AltHeld()) g_altEnter = true;  // Enter came down with Alt held (or Alt came first): the toggle's
+    return !g_altEnter;
 }
 // The mappings (controls.key_* / controls.pad_*). Read at start, and again whenever settings.ini changes (the launcher's
 // Settings > Controls page edits it while the game runs): checked twice a second. "none" is a button-less action.
