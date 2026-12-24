@@ -439,9 +439,11 @@ static GLuint NewTexId() {
         glGenTextures(1, &id);
         return id;
     }
-    static GLuint pool[64];
+    // 1024 at a time: asking for ids waits for every upload queued before it, so a course's 170 new textures must
+    // not ask in the middle (measured with 64 at a time: three waits, 31 ms of a 71 ms load picture).
+    static GLuint pool[1024];
     static int left;
-    if (!left) glGenTextures(64, pool), left = 64;
+    if (!left) glGenTextures(1024, pool), left = 1024;
     return pool[--left];
 }
 
