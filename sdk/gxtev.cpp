@@ -814,6 +814,183 @@ GLuint LinkProg(GLuint fs, bool gpu, int G) {
 
 }  // namespace
 
+u32 sdk_vi_retrace_count();
+namespace {
+// The program for this fragment text and vertex kind: one already made for the same text (`shared`), one saved on
+// disk (`fromDisk`), or compiled and linked now (and saved). Keys with the same text share it.
+std::unordered_map<std::string, Prog*> g_byText;
+Prog* ProgFor(const std::string& fsrc, bool gpu, int G, bool* shared, bool* fromDisk) {
+    static std::string uvsSrc[9];  // the GPU vertex program's text by texture-coordinate count (for the cache's key)
+    if (gpu && uvsSrc[G].empty() && CacheOn()) uvsSrc[G] = UberVS(G);
+    static const bool share = !(NC_ENV("NICECRASH_SHADERSHARE") && *NC_ENV("NICECRASH_SHADERSHARE") == '0');
+    const std::string textKey = (gpu ? std::string(1, (char)('0' + G)) : std::string("c")) + fsrc;
+    auto same = share ? g_byText.find(textKey) : g_byText.end();
+    *shared = same != g_byText.end();
+    *fromDisk = false;
+    if (*shared) return same->second;
+    Prog pr{};
+    pr.gpu = gpu;
+    pr.id = CacheLoad(gpu ? uvsSrc[G] : std::string(kVS), fsrc, gpu, G);
+    if (pr.id) {
+        *fromDisk = true;
+        if (gpu) {
+            s_ubb(pr.id, s_getUBI(pr.id, "Pal"), 0);
+            s_ubb(pr.id, s_getUBI(pr.id, "Set"), 1);
+        }
+    }
+    GLuint fs = 0;
+    if (!pr.id) {
+        if (!g_vs) g_vs = Compile(GL_VERTEX_SHADER_, kVS);
+        fs = g_vs ? Compile(GL_FRAGMENT_SHADER_, fsrc) : 0;
+    }
+    if (fs || pr.id) {
+        if (!pr.id) {
+            pr.id = LinkProg(fs, gpu, G);
+            if (pr.id) CacheSave(pr.id, gpu ? uvsSrc[G] : std::string(kVS), fsrc, gpu, G);
+        }
+        if (!pr.id && gpu) {
+            fprintf(stderr, "[gputl] the GPU vertex program failed: transform and lighting back on the CPU\n");
+            g_palN = 0;
+        }
+        if (pr.id) {
+            pr.reg = p_glGetUniformLocation(pr.id, "reg");
+            pr.kon = p_glGetUniformLocation(pr.id, "kon");
+            pr.aref = p_glGetUniformLocation(pr.id, "aref");
+            pr.tex = p_glGetUniformLocation(pr.id, "tex");
+            pr.tdim = p_glGetUniformLocation(pr.id, "tdim");
+            pr.imtx = p_glGetUniformLocation(pr.id, "imtx");
+            pr.ishift = p_glGetUniformLocation(pr.id, "ishift");
+            pr.fog = p_glGetUniformLocation(pr.id, "fog");
+        }
+    }
+    Prog* made = new Prog(pr);
+    if (share) g_byText.emplace(textKey, made);
+    return made;
+}
+
+// ---- HOME's programs, built ahead (0.6.1) ----
+// The first HOME open of a run made about 40 programs and its close a dozen more: with no saved copies (a first run,
+// a new driver) the links took 0.9-1.1 s at the open on the laptop's Intel driver (handoff/PORT_MENU_HITCHES.md). So
+// the register fields each of HOME's programs was made from are kept in <port folder>\shadercache\home.txt, beside the
+// driver folders (a driver update keeps it), and at the first course load of a run they are made again on the render
+// thread, while the game loads behind its loading picture: linked once if the driver folder has no copy, or loaded
+// from it (about a millisecond each). HOME's first open then finds all of them made. The list is learned on the
+// player's own PC; the first open on a new PC still links.
+// The fields are the BP registers the program text is built from (BuildFS), the texture maps in use and the vertex
+// kind: nothing else goes into the text. A line whose text turns out different (a newer port builds other texts)
+// just makes a program nobody asks for. NICECRASH_HOMEAHEAD=0: off (nothing kept, nothing built ahead).
+volatile LONG g_homeShowing;  // the game shows the HOME menu (port_hbm_showing)
+u32 g_homeUntil;              // ... and the retraces up to this one still count (the render thread is a frame behind)
+const unsigned char kHomeRegs[] = {0x00, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B,
+                                   0x1C, 0x1D, 0x1E, 0x1F, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D,
+                                   0x2E, 0x2F, 0x80, 0x81, 0x82, 0x83, 0xA0, 0xA1, 0xA2, 0xA3, 0xC0, 0xC1, 0xC2,
+                                   0xC3, 0xC4, 0xC5, 0xC6, 0xC7, 0xC8, 0xC9, 0xCA, 0xCB, 0xCC, 0xCD, 0xCE, 0xCF,
+                                   0xD0, 0xD1, 0xD2, 0xD3, 0xD4, 0xD5, 0xD6, 0xD7, 0xD8, 0xD9, 0xDA, 0xDB, 0xDC,
+                                   0xDD, 0xDE, 0xDF, 0xF1, 0xF3, 0xF6, 0xF7, 0xF8, 0xF9, 0xFA, 0xFB, 0xFC, 0xFD};
+const int kHomeN = (int)sizeof kHomeRegs;
+bool HomeOn() {
+    static const bool on = !(NC_ENV("NICECRASH_HOMEAHEAD") && *NC_ENV("NICECRASH_HOMEAHEAD") == '0');
+    return on && CacheOn();  // (with no cache folder there is nowhere to keep the list)
+}
+std::string HomeFile() { return g_cacheDir.substr(0, g_cacheDir.size() - 17) + "home.txt"; }  // shadercache\home.txt
+// The lines already in the file (or added this run), by the hash of their program text.
+std::unordered_map<u64, std::string> g_homeLines;
+bool g_homeRead;
+void HomeRead() {
+    if (g_homeRead) return;
+    g_homeRead = true;
+    FILE* f = fopen(HomeFile().c_str(), "r");
+    if (!f) return;
+    char ln[2048];
+    while (fgets(ln, sizeof ln, f)) {
+        unsigned long long h = 0;
+        if (!strncmp(ln, "home1 ", 6) && sscanf(ln + 6, "%llx", &h) == 1) {
+            std::string t = ln;
+            while (!t.empty() && (t.back() == '\n' || t.back() == '\r')) t.pop_back();
+            g_homeLines.emplace((u64)h, t);
+        }
+    }
+    fclose(f);
+}
+// A program HOME uses: keep its fields (once per text).
+void HomeKeep(const std::string& fsrc, bool gpu, int G, const bool texOk[8]) {
+    if (!HomeOn()) return;
+    HomeRead();
+    const std::string textKey = (gpu ? std::string(1, (char)('0' + G)) : std::string("c")) + fsrc;
+    const u64 h = Fnv(textKey.data(), textKey.size(), 1469598103934665603ull);
+    if (g_homeLines.count(h)) return;
+    unsigned tex = 0;
+    for (int i = 0; i < 8; i++) tex |= texOk[i] ? 1u << i : 0;
+    char b[32];
+    snprintf(b, sizeof b, "home1 %016llx %c %02x", (unsigned long long)h, gpu ? 'g' : 'c', tex);
+    std::string line = b;
+    for (int i = 0; i < kHomeN; i++) {
+        snprintf(b, sizeof b, " %x", g_gx.bp[kHomeRegs[i]]);
+        line += b;
+    }
+    g_homeLines.emplace(h, line);
+    if (FILE* f = fopen(HomeFile().c_str(), "a")) {
+        fprintf(f, "%s\n", line.c_str());
+        fclose(f);
+    }
+}
+}  // namespace
+
+// The game shows the HOME menu, or stopped showing it (patches/home-ahead).
+extern "C" void port_hbm_showing(int on) {
+    InterlockedExchange(&g_homeShowing, on);
+    if (!on) g_homeUntil = sdk_vi_retrace_count() + 30;
+}
+
+// Render thread: make HOME's kept programs (once a run). Returns how many were wanted.
+void gxt_home_ahead() {
+    static bool done;
+    if (done || !Load() || !HomeOn()) return;
+    done = true;
+    HomeRead();
+    if (g_homeLines.empty()) return;
+    LARGE_INTEGER t0, t1, fq;
+    QueryPerformanceCounter(&t0);
+    int made = 0, linked = 0, disk = 0, bad = 0;
+    u32 keep[kHomeN];
+    for (int i = 0; i < kHomeN; i++) keep[i] = g_gx.bp[kHomeRegs[i]];
+    for (auto& e : g_homeLines) {
+        const char* p = e.second.c_str() + 6 + 17;  // after "home1 " and the hash
+        char kind = 0;
+        unsigned tex = 0;
+        int used = 0;
+        bool ok = sscanf(p, " %c %x%n", &kind, &tex, &used) == 2 && (kind == 'g' || kind == 'c');
+        u32 v[kHomeN];
+        for (int i = 0; ok && i < kHomeN; i++) {
+            p += used;
+            ok = sscanf(p, " %x%n", &v[i], &used) == 1;
+        }
+        if (!ok) {
+            bad++;
+            continue;
+        }
+        const bool gpu = kind == 'g';
+        if (gpu && g_palN <= 0) continue;  // no GPU vertex path on this PC (now)
+        for (int i = 0; i < kHomeN; i++) g_gx.bp[kHomeRegs[i]] = v[i];
+        bool texOk[8];
+        for (int i = 0; i < 8; i++) texOk[i] = (tex >> i) & 1;
+        const int nStages = ((g_gx.bp[0x00] >> 10) & 15) + 1;
+        int G = g_gx.bp[0x00] & 15;
+        if (G > 8) G = 8;
+        const std::string fsrc = BuildFS(nStages, texOk);
+        for (int i = 0; i < kHomeN; i++) g_gx.bp[kHomeRegs[i]] = keep[i];
+        bool shared, fromDisk;
+        ProgFor(fsrc, gpu, G, &shared, &fromDisk);
+        if (shared) continue;
+        made++;
+        fromDisk ? disk++ : linked++;
+    }
+    QueryPerformanceCounter(&t1);
+    QueryPerformanceFrequency(&fq);
+    fprintf(stderr, "[tev] HOME's programs made ahead: %d (%d linked, %d from disk) in %.0f ms%s\n", made, linked, disk,
+            (t1.QuadPart - t0.QuadPart) * 1000.0 / fq.QuadPart, bad ? " (some lines of home.txt unreadable)" : "");
+}
+
 bool gxt_begin(const bool texOk[8]) {
     if (!Load()) return false;
     int nStages = ((g_gx.bp[0x00] >> 10) & 15) + 1;
@@ -881,56 +1058,11 @@ bool gxt_begin(const bool texOk[8]) {
         LARGE_INTEGER t0, t1, fq;
         QueryPerformanceCounter(&t0);
         std::string fsrc = BuildFS(nStages, texOk);
-        Prog pr{};
-        pr.gpu = gpu;
         int G = g_gx.bp[0x00] & 15;
         if (G > 8) G = 8;
-        static std::string uvsSrc[9];  // the GPU vertex program's text by texture-coordinate count (for the cache's key)
-        if (gpu && uvsSrc[G].empty() && CacheOn()) uvsSrc[G] = UberVS(G);
-        static const bool share = !(NC_ENV("NICECRASH_SHADERSHARE") && *NC_ENV("NICECRASH_SHADERSHARE") == '0');
-        static std::unordered_map<std::string, Prog*> byText;
-        const std::string textKey = (gpu ? std::string(1, (char)('0' + G)) : std::string("c")) + fsrc;
-        auto same = share ? byText.find(textKey) : byText.end();
-        Prog* made = same != byText.end() ? same->second : nullptr;
-        const bool shared = made != nullptr;
-        bool fromDisk = false;
-        if (!shared) {
-        pr.id = CacheLoad(gpu ? uvsSrc[G] : std::string(kVS), fsrc, gpu, G);
-        if (pr.id) {
-            fromDisk = true;
-            if (gpu) {
-                s_ubb(pr.id, s_getUBI(pr.id, "Pal"), 0);
-                s_ubb(pr.id, s_getUBI(pr.id, "Set"), 1);
-            }
-        }
-        GLuint fs = 0;
-        if (!pr.id) {
-            if (!g_vs) g_vs = Compile(GL_VERTEX_SHADER_, kVS);
-            fs = g_vs ? Compile(GL_FRAGMENT_SHADER_, fsrc) : 0;
-        }
-        if (fs || pr.id) {
-            if (!pr.id) {
-                pr.id = LinkProg(fs, gpu, G);
-                if (pr.id) CacheSave(pr.id, gpu ? uvsSrc[G] : std::string(kVS), fsrc, gpu, G);
-            }
-            if (!pr.id && gpu) {
-                fprintf(stderr, "[gputl] the GPU vertex program failed: transform and lighting back on the CPU\n");
-                g_palN = 0;
-            }
-            if (pr.id) {
-                pr.reg = p_glGetUniformLocation(pr.id, "reg");
-                pr.kon = p_glGetUniformLocation(pr.id, "kon");
-                pr.aref = p_glGetUniformLocation(pr.id, "aref");
-                pr.tex = p_glGetUniformLocation(pr.id, "tex");
-                pr.tdim = p_glGetUniformLocation(pr.id, "tdim");
-                pr.imtx = p_glGetUniformLocation(pr.id, "imtx");
-                pr.ishift = p_glGetUniformLocation(pr.id, "ishift");
-                pr.fog = p_glGetUniformLocation(pr.id, "fog");
-            }
-        }
-        made = new Prog(pr);
-        if (share) byText.emplace(textKey, made);
-        }
+        bool shared = false, fromDisk = false;
+        Prog* made = ProgFor(fsrc, gpu, G, &shared, &fromDisk);
+        if (g_homeShowing || sdk_vi_retrace_count() < g_homeUntil) HomeKeep(fsrc, gpu, G, texOk);
         if (NC_ENV("NICECRASH_TEVLOG")) fprintf(stderr, "[tev] program %zu (%s):\n%s\n", g_progs.size(), key.c_str(), fsrc.c_str());
         if (NC_ENV("NICECRASH_TEVTIME")) {  // first-use cost of each TEV program (stutter)
             if (made->id && !shared) {
@@ -939,7 +1071,6 @@ bool gxt_begin(const bool texOk[8]) {
             }
             QueryPerformanceCounter(&t1);
             QueryPerformanceFrequency(&fq);
-            u32 sdk_vi_retrace_count();
             fprintf(stderr, "[tevtime] retrace %u program %zu %.2f ms%s\n", sdk_vi_retrace_count(), g_progs.size(),
                     (t1.QuadPart - t0.QuadPart) * 1000.0 / fq.QuadPart,
                     shared ? " (same text as an earlier one)" : fromDisk ? " (from disk)" : "");
