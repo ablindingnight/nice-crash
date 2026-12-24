@@ -25,7 +25,7 @@ inline const Info& Of(int a) {
         {"up", L"Turbo, up", nullptr},        {"down", L"Down", L"D-pad"},
         {"left", L"Steer left", L"Stick, D-pad"}, {"right", L"Steer right", L"Stick, D-pad"},
         {"lean", L"Lean (+ up / down)", L"Stick up / down"},
-        {"spin", L"Air spin (+ left / right)", nullptr}, {"a", L"Wii Remote A", nullptr},
+        {"spin", L"Air spin (+ left / right)", nullptr}, {"a", L"Reset (Wii Remote A)", nullptr},
         {"b", L"Wii Remote B", nullptr},      {"plus", L"Pause (+)", nullptr},
         {"minus", L"Wii Remote −", nullptr}, {"home", L"Wii HOME menu", nullptr},
     };
@@ -121,22 +121,26 @@ inline std::vector<unsigned> Parse(bool pad, const std::string& list) {
     }
     return r;
 }
-// Every action's buttons on that device. The air spin button came in v0.4.8: where its default is already a button
-// the player gave to something else, that stays and air spin has none.
+// Every action's buttons on that device. Two defaults came later (air spin's in v0.4.8, the pad's Wii A, the
+// race's Reset, in v0.6.1): where one is already a button the player gave to something else, that stays and the
+// newer job has none there.
 template <class Get>
 std::vector<std::vector<unsigned>> Load(bool pad, Get setting) {
     std::vector<std::vector<unsigned>> all(COUNT);
     for (int a = 0; a < COUNT; a++)
         if (!(pad && Of(a).fixedPad)) all[a] = Parse(pad, setting(SettingKey(pad, a).c_str()));
-    std::vector<unsigned> left;
-    for (unsigned c : all[SPIN]) {
-        bool taken = false;
-        for (int a = 0; a < COUNT; a++)
-            if (a != SPIN)
-                for (unsigned o : all[a]) taken |= o == c;
-        if (!taken) left.push_back(c);
+    // (Wii A first: a player's own air spin button, e.g. RS, then keeps it.)
+    for (int late : {RA, SPIN}) {
+        std::vector<unsigned> left;
+        for (unsigned c : all[late]) {
+            bool taken = false;
+            for (int a = 0; a < COUNT; a++)
+                if (a != late)
+                    for (unsigned o : all[a]) taken |= o == c;
+            if (!taken) left.push_back(c);
+        }
+        all[late] = left;
     }
-    all[SPIN] = left;
     return all;
 }
 inline std::string Join(bool pad, const std::vector<unsigned>& v) {

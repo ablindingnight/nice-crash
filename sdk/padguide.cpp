@@ -23,7 +23,7 @@ const wchar_t* JobWord(int a) {
     case bind::SPIN: return L"Air spin";
     case bind::PLUS: return L"Pause";
     case bind::HOME: return L"Wii HOME";
-    case bind::RA: return L"Wii A";
+    case bind::RA: return L"Reset";
     case bind::RB: return L"Wii B";
     case bind::MINUS: return L"Wii −";
     case bind::LEFT: return L"Steer left";

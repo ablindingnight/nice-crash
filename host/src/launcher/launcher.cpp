@@ -3194,7 +3194,7 @@ const wchar_t* RaceWord(int a) {
     case bind::BRAKE: return L"Brake";
     case bind::UP: return L"Turbo";
     case bind::SPIN: return L"Air spin";
-    case bind::RA: return L"Wii Remote A";
+    case bind::RA: return L"Reset";
     case bind::RB: return L"Wii Remote B";
     case bind::PLUS: return L"Pause";
     case bind::MINUS: return L"Wii Remote \u2212";
@@ -3240,6 +3240,7 @@ GuideEntry GuideFor(unsigned code, const std::vector<std::vector<unsigned>>& pad
                        : a == bind::BRAKE ? L"In menus: back"
                        : a == bind::SPIN ? L"In a jump: hold it, push the stick left or right"
                        : a == bind::HOME ? L"The original game\u2019s own menu"
+                       : a == bind::RA ? L"Stuck off the course: back on it. In menus: Records"
                        : a == bind::PLUS ? L"Shows the game\u2019s pause screen" : L"";
         if (!d.empty() && e.detail.empty()) e.detail = d;
     }

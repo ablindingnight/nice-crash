@@ -1181,6 +1181,7 @@ static u32 PadHold(int chan, f32* steer, f32* lean, bool* spin, bool* isWheel) {
     u32 hold = 0;
     u32 b = (s.buttons & ~(bind::PAD_LT | bind::PAD_RT)) | (s.lt > 64 ? bind::PAD_LT : 0) | (s.rt > 64 ? bind::PAD_RT : 0);
     if (chan == 0) b |= g_scriptPad;
+    if ((b & 0xC0) == 0xC0) b &= ~0xC0u;  // L3 + R3 together sets a tilt pad's level (sdk/motion.cpp): no button's job
     const Binds& m = TheBinds();  // the same mapping for every pad
     static u32 ownHeld[4];  // a wheel's buttons held when the Nice Crash menu closed wait until they are let go
     if (pad >= 0 && g_swallowPedals[pad]) ownHeld[chan] = w.own;
