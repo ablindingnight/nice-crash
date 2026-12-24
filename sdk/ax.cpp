@@ -18,6 +18,7 @@
 #include <cstring>
 #include <string>
 #include "sdk.h"
+bool sdk_vi_frame60();  // sdk/vi.cpp: the retraces' rate this run (display.frame_rate, or the display's with the V-sync lock)
 #include "hostcfg.h"
 #include "settings.h"
 #include "audiodev.h"
@@ -998,7 +999,7 @@ static void Tick() {
     OpenOutput();
     g_ticks++;
     sdk_tl("a.mix", (int)g_ticks);
-    double target = g_ticks * (double)kRate / (host_cfg().frame60 ? 60.0 : 60000.0 / 1001.0);  // display.frame_rate
+    double target = g_ticks * (double)kRate / (sdk_vi_frame60() ? 60.0 : 60000.0 / 1001.0);  // the retraces' rate
     while (g_produced + kFrame <= target) {
         if (g_frameCb) g_frameCb();
         s32 acc[kFrame * 2] = {};

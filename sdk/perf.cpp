@@ -23,6 +23,8 @@
 
 bool sdk_vi_display_mode(int* w, int* h, int* hz);  // sdk/vi.cpp: the display the game window is on
 int sdk_vi_swap_interval();  // sdk/vi.cpp: -1 if WGL could not set it
+bool sdk_vi_frame60();  // sdk/vi.cpp: the retraces' rate this run
+const char* sdk_vi_lock_note();  // sdk/vi.cpp: the V-sync lock's state, for the report
 
 namespace {
 
@@ -121,8 +123,8 @@ void Write() {
         fprintf(f, "  Display:        %dx%d at %d Hz%s\n", dw, dh, dhz,
                 dhz >= 100 && dhz % 60 && dhz % 50 ? " (not a multiple of 60: pictures show for uneven times unless G-Sync/FreeSync is on)" : "");
     const int interval = sdk_vi_swap_interval();
-    fprintf(f, "  V-sync:         %s;  frame rate %s\n", interval < 0 ? "unknown" : interval ? "on" : "off",
-            c.frame60 ? "60 Hz" : "59.94 Hz (the Wii's)");
+    fprintf(f, "  V-sync:         %s%s;  frame rate %s\n", interval < 0 ? "unknown" : interval ? "on" : "off",
+            sdk_vi_lock_note(), sdk_vi_frame60() ? "60 Hz" : "59.94 Hz (the Wii's)");
     fprintf(f, "  MSAA:           %s\n", c.msaa ? (std::to_string(c.msaa) + "x").c_str() : "off");
     fprintf(f, "  Resolution:     %s\n", c.internalLines < 0 ? "auto" : c.internalLines ? (std::to_string(c.internalLines) + " lines").c_str() : "window size");
     const int tf = host_tex_filter();

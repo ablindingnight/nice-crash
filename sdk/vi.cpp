@@ -6,6 +6,7 @@ extern "C" const char* sdk_log_stamp(void);
 #include <windows.h>
 #include <GL/gl.h>
 #include "glq.h"  // after gl.h: the calls go through the GL thread's wrappers
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <climits>
@@ -20,6 +21,7 @@ void sdk_tl_stall(double lateMs);      // sdk/renderthread.cpp (NICECRASH_STALLL
 #include "hostcfg.h"
 #include <shlobj.h>
 #include <mmsystem.h>
+#include <dwmapi.h>
 #include <string>
 #include <atomic>
 #include "kiosk.h"
@@ -57,6 +59,10 @@ static u32 sdk_vi_copies_since_retrace() { return g_copiesSinceRetrace; }
 static bool g_black = true;
 static void* g_nextFb;
 static LARGE_INTEGER g_freq, g_last;
+// The retraces' rate this run: display.frame_rate, or the display's own while the V-sync lock is on (VLockStart). Set
+// when the window is made, before the first retrace; the sound (sdk/ax.cpp) makes its samples by it.
+static bool g_frame60;
+bool sdk_vi_frame60() { return g_frame60; }
 static DWORD g_windowThread;  // the thread that made the window: only it can pump its messages
 void sdk_input_motors_hold(bool hold);  // sdk/input.cpp: rumble off while the game is held
 
@@ -463,6 +469,107 @@ static void ApplySwapInterval() {
     s_reportInterval = si && si(interval) ? interval : -1;
 }
 
+// display.vsync_lock = auto (the default) | on | off: while V-sync is on, each retrace falls a set time before one of
+// the display's refreshes. The game asks for a picture at its retrace and SwapBuffers then waits for the display's
+// next refresh, drawing nothing meanwhile. With the Wii's 59.94 Hz against a 60 Hz display that wait sweeps from
+// nothing to a whole refresh and back every 16.7 s (5 ms of each 18 ms frame on average, on the laptop's Intel chip),
+// and at 60 Hz it still drifts, more slowly, as no display runs at exactly 60. Locked, it is about kLeadMs every time:
+// Solo 57-58 fps there instead of 52-54 (handoff/PORT_PERF_NEXT_061.md). The refresh times come from DWM, which
+// composes every window. The retraces then run at the display's rate, 60 or 59.94 Hz, whichever it is closer to
+// (display.frame_rate = 60 allows the first already): only within kNearHz of one of them, so the sound's small
+// clock-keeping (sdk/ax.cpp, a frame in 128 dropped or repeated) absorbs the rest. Each retrace moves at most kStepMs,
+// so no picture or sound comes noticeably early or late. Off while V-sync is off and where DWM gives no timing.
+// on: the same as auto for now (auto is meant to stay where it is measured to help). Testing: NICECRASH_VLOCK_LEAD=<ms>.
+static const double kLeadMs = 3.0;  // before the refresh (1.5 did a little worse on Intel)
+static const double kStepMs = 0.1;  // the most one retrace moves
+static const double kNearHz = 0.05;
+static decltype(&DwmGetCompositionTimingInfo) g_dwmTiming;  // looked up at run time (dwmapi.lib is not linked)
+static bool g_lockChosen;    // the lock was chosen at the start: the retraces follow the display's rate
+static bool g_lockIdle;      // standing down now (V-sync turned off in the menu, or no timing)
+static double g_lockLead;    // kLeadMs in performance-counter ticks
+static double g_lockSum, g_lockMost;  // phase error over the current minute (ticks)
+static int g_lockN, g_lockFails;
+
+// The display's refresh period and its last refresh, in performance-counter ticks (DWM).
+static bool DisplayTiming(double* period, double* vblank) {
+    if (!g_dwmTiming) return false;
+    DWM_TIMING_INFO ti{};
+    ti.cbSize = sizeof ti;
+    if (FAILED(g_dwmTiming(nullptr, &ti)) || !ti.qpcRefreshPeriod || !ti.qpcVBlank) return false;
+    *period = (double)ti.qpcRefreshPeriod;
+    *vblank = (double)ti.qpcVBlank;
+    return true;
+}
+
+const char* sdk_vi_lock_note() {
+    static char b[64];
+    if (!g_lockChosen) return ", not locked to the display";
+    snprintf(b, sizeof b, g_lockIdle ? ", lock standing down" : ", locked to the display's refreshes (%.1f ms before)",
+             g_lockLead * 1000.0 / (double)g_freq.QuadPart);
+    return b;
+}
+
+// When the window is made, after the swap interval: whether to lock, and so the run's rate. Says why in the log.
+static void VLockStart() {
+    g_frame60 = host_cfg().frame60;
+    const int want = host_cfg().vsyncLock;
+    const char* why = nullptr;
+    double period = 0, vblank = 0, hz = 0;
+    if (!want) why = "display.vsync_lock is off";
+    else if (s_reportInterval != 1) why = "V-sync is off";
+    else {
+        HMODULE m = LoadLibraryA("dwmapi.dll");
+        g_dwmTiming = m ? (decltype(&DwmGetCompositionTimingInfo))(void*)GetProcAddress(m, "DwmGetCompositionTimingInfo") : nullptr;
+        if (!DisplayTiming(&period, &vblank)) why = "DWM gives no refresh timing";
+        else {
+            hz = (double)g_freq.QuadPart / period;
+            int w = 0, h = 0, monHz = 0;
+            if (fabs(hz - 60.0) > kNearHz && fabs(hz - 60000.0 / 1001.0) > kNearHz) why = "the display is not at 60 or 59.94 Hz";
+            else if (sdk_vi_display_mode(&w, &h, &monHz) && monHz && monHz != 59 && monHz != 60)
+                why = "the game's monitor is not at 60 Hz";  // DWM's timing is another monitor's
+        }
+    }
+    if (why) {
+        fprintf(stderr, "[vi] V-sync lock: off (%s); %s Hz retraces\n", why, g_frame60 ? "60" : "59.94");
+        return;
+    }
+    const char* lead = getenv("NICECRASH_VLOCK_LEAD");
+    g_lockLead = (lead ? atof(lead) : kLeadMs) * (double)g_freq.QuadPart / 1000.0;
+    g_frame60 = fabs(hz - 60.0) < fabs(hz - 60000.0 / 1001.0);
+    g_lockChosen = true;
+    fprintf(stderr, "[vi] V-sync lock: on (display.vsync_lock = %s): the display refreshes at %.3f Hz, so %s Hz retraces%s,"
+            " each %.1f ms before a refresh\n", want == 1 ? "on" : "auto", hz, g_frame60 ? "60" : "59.94",
+            g_frame60 != host_cfg().frame60 ? " (display.frame_rate is set to the other)" : "",
+            g_lockLead * 1000.0 / (double)g_freq.QuadPart);
+}
+
+// At each retrace on schedule (sdk_vi_poll), after the schedule moved on: move it toward its place before a refresh.
+static void VLockAdjust(double frame) {
+    if (!g_lockChosen) return;
+    double period, vblank;
+    const bool vsync = s_reportInterval == 1, timed = vsync && DisplayTiming(&period, &vblank);
+    if (timed) g_lockFails = 0;
+    const bool idle = !vsync || (!timed && ++g_lockFails >= 60);  // a second of failed reads: stand down
+    if (idle != g_lockIdle) {
+        g_lockIdle = idle;
+        fprintf(stderr, "[vi] V-sync lock: %s\n", !idle ? "on again" : !vsync ? "standing down (V-sync is off)"
+                                                                         : "standing down (DWM gives no refresh timing)");
+    }
+    if (idle || !timed) return;
+    const double q = (double)g_freq.QuadPart / 1000.0;  // ticks per ms
+    double e = fmod((double)g_last.QuadPart + frame - (vblank - g_lockLead), period);  // the next retrace against its place
+    if (e < 0) e += period;
+    if (e > period / 2) e -= period;  // > 0: late
+    const double most = kStepMs * q;
+    g_last.QuadPart -= (LONGLONG)(e > most ? most : e < -most ? -most : e);
+    g_lockSum += fabs(e), g_lockMost = fabs(e) > g_lockMost ? fabs(e) : g_lockMost;
+    if (++g_lockN == 3600) {
+        fprintf(stderr, "[vi] V-sync lock, the last minute: off its place by %.2f ms on average, %.2f ms at most;"
+                " refresh %.3f ms\n", g_lockSum / g_lockN / q, g_lockMost / q, period / q);
+        g_lockN = 0, g_lockSum = g_lockMost = 0;
+    }
+}
+
 void sdk_claim_save();  // sdk/nand.cpp: a second copy of the game on the same save leaves here
 
 static void CreateGameWindow() {
@@ -570,6 +677,7 @@ static void CreateGameWindow() {
     });
     QueryPerformanceFrequency(&g_freq);
     QueryPerformanceCounter(&g_last);
+    VLockStart();
 }
 
 // The monitor display.monitor names (0 = primary, then the others in Windows' order, which does not always start with
@@ -983,7 +1091,7 @@ static void PresentPicture() {
                 LARGE_INTEGER t;
                 QueryPerformanceCounter(&t);
                 g_hPresent.add(PaceMs(pace0.QuadPart, t.QuadPart));
-                double retraceMs = (host_cfg().frame60 ? 1000.0 : 1001.0) / 60.0;
+                double retraceMs = (g_frame60 ? 1000.0 : 1001.0) / 60.0;
                 if (prevSwap) g_hGap.add(fabs(PaceMs(prevSwap, t.QuadPart) - retraceMs));
                 prevSwap = t.QuadPart;
             }
@@ -1078,7 +1186,7 @@ s64 sdk_vi_fixed_time() {
 
 // Is a retrace due at `now`? (OSGetTime asks with the time it has already read, instead of reading the clock twice.)
 bool sdk_vi_due(long long now) {
-    return g_hwnd && (double)(now - g_last.QuadPart) >= (double)g_freq.QuadPart * (host_cfg().frame60 ? 1000.0 : 1001.0) / 60000.0;
+    return g_hwnd && (double)(now - g_last.QuadPart) >= (double)g_freq.QuadPart * (g_frame60 ? 1000.0 : 1001.0) / 60000.0;
 }
 
 // The VI retrace interrupt: every 1/59.94 s. Called from OSGetTime (polled by every wait in the game) and
@@ -1091,7 +1199,7 @@ int sdk_vi_overdue() {
     if (!g_hwnd || g_holding) return 0;
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
-    double frame = (double)g_freq.QuadPart * (host_cfg().frame60 ? 1000.0 : 1001.0) / 60000.0;
+    double frame = (double)g_freq.QuadPart * (g_frame60 ? 1000.0 : 1001.0) / 60000.0;
     double since = (double)(now.QuadPart - g_last.QuadPart);
     return since < frame ? 0 : (int)(since / frame);
 }
@@ -1100,7 +1208,7 @@ void sdk_vi_poll() {
     if (!g_hwnd || inside) return;
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
-    double frame = (double)g_freq.QuadPart * (host_cfg().frame60 ? 1000.0 : 1001.0) / 60000.0;  // display.frame_rate
+    double frame = (double)g_freq.QuadPart * (g_frame60 ? 1000.0 : 1001.0) / 60000.0;  // display.frame_rate
     double since = (double)(now.QuadPart - g_last.QuadPart);
     if (port_fixed_clock()) {  // due by the fixed clock, only on the game's thread; no retraces are dropped
         if (!GameThread() || !FixedDue()) return;
@@ -1120,7 +1228,7 @@ void sdk_vi_poll() {
     // passed, up to 16 ms of sound that nothing made up (small skips after every load, 2026-12-15).
     // NICECRASH_OLDSTALL=1 (testing): as it was.
     static const bool oldStall = getenv("NICECRASH_OLDSTALL") != nullptr;
-    if (since <= 4 * frame) g_last.QuadPart += (LONGLONG)frame;
+    if (since <= 4 * frame) g_last.QuadPart += (LONGLONG)frame, VLockAdjust(frame);
     else if (oldStall) g_last.QuadPart = now.QuadPart;
     else g_last.QuadPart += (LONGLONG)((int)(since / frame) * frame);
     // The retrace can land on any game thread (whichever holds the Wii CPU), but only the window's thread receives its
@@ -1286,7 +1394,7 @@ void VIWaitForRetrace(void) {
     while (g_retrace == start) {
         LARGE_INTEGER now;
         QueryPerformanceCounter(&now);
-        double frame = (double)g_freq.QuadPart * (host_cfg().frame60 ? 1000.0 : 1001.0) / 60000.0;
+        double frame = (double)g_freq.QuadPart * (g_frame60 ? 1000.0 : 1001.0) / 60000.0;
         double left = (double)(g_last.QuadPart - now.QuadPart) + frame;  // QPC ticks until the retrace is due
         // Give the Wii CPU to other game threads while this one is blocked on the retrace.
         sdk_cpu_release();

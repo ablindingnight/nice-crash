@@ -31,6 +31,7 @@ const Def kDefs[] = {
     {"display.window_y", "", 0, nullptr},
     {"display.vsync", "1", 0, nullptr},
     {"display.frame_rate", "59.94", 0, nullptr},
+    {"display.vsync_lock", "auto", kRestart, nullptr},  // auto | on | off: retraces locked to the display's refreshes while V-sync is on (sdk/vi.cpp)
     {"display.monitor", "0", kRestart, nullptr},
     {"display.background_animation", "auto", 0, nullptr},  // launcher Home: auto | on | off
     {"display.button_prompts", "auto", 0, nullptr},  // auto: the player's own buttons in the game's prompts | wii (sdk/prompts.cpp)
