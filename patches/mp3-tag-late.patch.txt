@@ -1,0 +1,52 @@
+@@@ sdmp3.cpp | PORT-ONLY (GitHub issue 8: custom music starts late on a slow disk): the ID3v1 tag at the end of a song is read once its first block is decoding, not before the first block. Before, a new song cost three disk requests before its first sound (the open, the seek to the end for the tag, the first block); now two
+<<<
+static u8 gMp3Id3Tag[0x80];    // ID3v1 tag
+===
+static u8 gMp3Id3Tag[0x80];    // ID3v1 tag
+static bool gMp3Id3Pending;    // PC: the song's ID3v1 tag is still to be read (after its first block)
+static TagInfo gMp3TagAtOpen;  // PC: the tags as the open left them (the file name as the title)
+>>>
+@@@ sdmp3.cpp | (same): opening a song no longer reads its ID3v1 tag first
+<<<
+            errs = 0;
+            if (r && r->Seek(r->Size() - 0x80) && r->Read(gMp3Id3Tag, 0x80) &&
+                strncmp((char*)gMp3Id3Tag, "TAG", 3) == 0) {
+                const char* tag = (const char*)gMp3Id3Tag;
+                CopyMp3Field(gMp3TagInfo.title, tag + 3, 0x1E);
+                CopyMp3Field(gMp3TagInfo.artist, tag + 0x21, 0x1E);
+                CopyMp3Field(gMp3TagInfo.album, tag + 0x3F, 0x1E);
+            }
+            gRequestedMp3Track = -1;
+===
+            errs = 0;
+            gMp3Id3Pending = r != 0;
+            if (r) gMp3TagAtOpen = gMp3TagInfo;
+            gRequestedMp3Track = -1;
+>>>
+@@@ sdmp3.cpp | (same): the late ID3v1 read. It used to come before the ID3v2 tag (parsed from the first block), which then overwrote it, so it now fills only the fields the ID3v2 tag left as the open set them: ID3v2 still wins
+<<<
+/* Helper name unproven */ // complete ID3v2.2 frame reader.
+===
+static void ReadLateMp3Id3v1(Mp3Reader* r) {
+    gMp3Id3Pending = false;
+    if (r->Seek(r->Size() - 0x80) && r->Read(gMp3Id3Tag, 0x80) && strncmp((char*)gMp3Id3Tag, "TAG", 3) == 0) {
+        const char* tag = (const char*)gMp3Id3Tag;
+        if (!strcmp(gMp3TagInfo.title, gMp3TagAtOpen.title)) CopyMp3Field(gMp3TagInfo.title, tag + 3, 0x1E);
+        if (!strcmp(gMp3TagInfo.artist, gMp3TagAtOpen.artist)) CopyMp3Field(gMp3TagInfo.artist, tag + 0x21, 0x1E);
+        if (!strcmp(gMp3TagInfo.album, gMp3TagAtOpen.album)) CopyMp3Field(gMp3TagInfo.album, tag + 0x3F, 0x1E);
+    }
+    DebugPrint("mp3: tags: title \"%s\" artist \"%s\" album \"%s\"", gMp3TagInfo.title, gMp3TagInfo.artist,
+               gMp3TagInfo.album);
+}
+
+/* Helper name unproven */ // complete ID3v2.2 frame reader.
+>>>
+@@@ sdmp3.cpp | (same): read after the first block is decoded and counted as buffered, so the main thread can start the song meanwhile (UpdateMp3 needs no lock for that); the next loop turn seeks back to its place as every turn does
+<<<
+                        gMp3BytesBuffered = gMp3WritePosition - rp;
+                    }
+===
+                        gMp3BytesBuffered = gMp3WritePosition - rp;
+                    }
+                    if (gMp3Id3Pending && !done) ReadLateMp3Id3v1(r);
+>>>

@@ -17,6 +17,8 @@
 #include <map>
 #include <set>
 #include <string>
+#include <utility>
+#include <vector>
 #include "sdk.h"
 #include "settings.h"
 
@@ -90,19 +92,22 @@ struct DiskWait {
 };
 
 // NICECRASH_VFSLOWMS=<ms> (testing): a slow, cold disk (an N100 under Proton or Batocera reading a song for the first
-// time). Opening a song and every read past what was already read take that much longer; each slow read brings in 1 MB
-// more (the system's read-ahead), so reading the same part again is free.
+// time). Opening a song and every read outside what was already read take that much longer. Each slow read brings in
+// the part from its start to 1 MB past its end (the system's read-ahead runs forward from the read, never back to the
+// start of the file), and reading inside a part brought in before is free. So a song's tag read at the end of the file
+// and its first block at the start are two waits, as on a real disk.
 int SlowMs() {
     static const int ms = getenv("NICECRASH_VFSLOWMS") ? atoi(getenv("NICECRASH_VFSLOWMS")) : 0;
     return ms;
 }
-std::map<FILE*, long> g_readAhead;  // per open song: how far the disk has read it (NICECRASH_VFSLOWMS)
-void SlowDisk(FILE* f, long end) {
+std::map<FILE*, std::vector<std::pair<long, long>>> g_readAhead;  // per open song: the parts read in (NICECRASH_VFSLOWMS)
+void SlowDisk(FILE* f, long start, long end) {
     if (SlowMs() <= 0) return;
-    long& have = g_readAhead[f];
-    if (end <= have && end >= 0) return;
+    auto& parts = g_readAhead[f];
+    for (const auto& p : parts)
+        if (start >= p.first && end <= p.second) return;
     Sleep(SlowMs());
-    have = end + (1 << 20);
+    parts.push_back({start, end + (1 << 20)});
 }
 
 bool Inserted() {
@@ -337,7 +342,7 @@ void* VFOpenFile(const char* path, const char* mode) {
         f = _wfopen(LongPath(p).c_str(), L"rb");
         if (f && SlowMs() > 0) {
             Sleep(SlowMs());
-            g_readAhead[f] = 0;
+            g_readAhead[f].clear();
         }
     }
     if (!f) sdk_log("VF: can't open %s", Utf8(p).c_str());
@@ -367,7 +372,10 @@ s32 VFSeekFile(void* fp, s32 pos, s32 origin) {
 }
 s32 VFReadFile(void* buf, u32 size, u32 n, void* fp) {
     DiskWait io;  // the buffer is the MP3 thread's own (sdmp3.cpp's gMp3Buffer): nothing else touches it meanwhile
-    if (fp) SlowDisk((FILE*)fp, ftell((FILE*)fp) + (long)(size * n));
+    if (fp) {
+        const long at = ftell((FILE*)fp);
+        SlowDisk((FILE*)fp, at, at + (long)(size * n));
+    }
     return fp ? (s32)fread(buf, size, n, (FILE*)fp) : 0;
 }
 
