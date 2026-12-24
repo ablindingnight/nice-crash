@@ -92,6 +92,7 @@ struct Prog {
     bool sent = false;
     float vReg[16], vKon[16], vAref[4], vDims[16], vMtx[18], vShift[3], vFog[8];
     GLint fog = -1;
+    bool homeKept = false;  // HOME drew with this text this run (its fields are in home.txt)
 };
 // By key (the register fields). Several keys often generate the same program text (293 keys, 78 texts in a menus-race-
 // menus run): those share one Prog, so the text is linked once and draws that differ only in such fields keep the
@@ -815,6 +816,7 @@ GLuint LinkProg(GLuint fs, bool gpu, int G) {
 }  // namespace
 
 u32 sdk_vi_retrace_count();
+bool gxr_gpu_tl();  // sdk/gxrender.cpp
 namespace {
 // The program for this fragment text and vertex kind: one already made for the same text (`shared`), one saved on
 // disk (`fromDisk`), or compiled and linked now (and saved). Keys with the same text share it.
@@ -872,13 +874,15 @@ Prog* ProgFor(const std::string& fsrc, bool gpu, int G, bool* shared, bool* from
 // The first HOME open of a run made about 40 programs and its close a dozen more: with no saved copies (a first run,
 // a new driver) the links took 0.9-1.1 s at the open on the laptop's Intel driver (handoff/PORT_MENU_HITCHES.md). So
 // the register fields each of HOME's programs was made from are kept in <port folder>\shadercache\home.txt, beside the
-// driver folders (a driver update keeps it), and at the first course load of a run they are made again on the render
-// thread, while the game loads behind its loading picture: linked once if the driver folder has no copy, or loaded
-// from it (about a millisecond each). HOME's first open then finds all of them made. The list is learned on the
-// player's own PC; the first open on a new PC still links.
+// driver folders (a driver update keeps it), and they are made again early in each run on the render thread: at the
+// game's first program (the start, before the title) and, for any left over, when a course starts loading. Each is
+// linked once if the driver folder has no copy, or loaded from it (about a millisecond each). HOME's first open then
+// finds all of them made. The list is learned on the player's own PC, so the very first open on a PC still links;
+// no list is shipped.
 // The fields are the BP registers the program text is built from (BuildFS), the texture maps in use and the vertex
-// kind: nothing else goes into the text. A line whose text turns out different (a newer port builds other texts)
-// just makes a program nobody asks for. NICECRASH_HOMEAHEAD=0: off (nothing kept, nothing built ahead).
+// kind: nothing else goes into the text. Each line carries the hash of the text it made; a newer port that builds
+// other texts from the same fields re-keys the line (and drops lines that now make the same text), so the file does
+// not grow from version to version. NICECRASH_HOMEAHEAD=0: off (nothing kept, nothing built ahead).
 volatile LONG g_homeShowing;  // the game shows the HOME menu (port_hbm_showing)
 u32 g_homeUntil;              // ... and the retraces up to this one still count (the render thread is a frame behind)
 const unsigned char kHomeRegs[] = {0x00, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B,
@@ -888,13 +892,20 @@ const unsigned char kHomeRegs[] = {0x00, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x1
                                    0xD0, 0xD1, 0xD2, 0xD3, 0xD4, 0xD5, 0xD6, 0xD7, 0xD8, 0xD9, 0xDA, 0xDB, 0xDC,
                                    0xDD, 0xDE, 0xDF, 0xF1, 0xF3, 0xF6, 0xF7, 0xF8, 0xF9, 0xFA, 0xFB, 0xFC, 0xFD};
 const int kHomeN = (int)sizeof kHomeRegs;
+const size_t kHomeMax = 512;  // lines kept at most (HOME makes about 60; the rest of a bad file is ignored)
 bool HomeOn() {
     static const bool on = !(NC_ENV("NICECRASH_HOMEAHEAD") && *NC_ENV("NICECRASH_HOMEAHEAD") == '0');
     return on && CacheOn();  // (with no cache folder there is nowhere to keep the list)
 }
+bool HomeWindow() { return g_homeShowing || sdk_vi_retrace_count() < g_homeUntil; }
 std::string HomeFile() { return g_cacheDir.substr(0, g_cacheDir.size() - 17) + "home.txt"; }  // shadercache\home.txt
-// The lines already in the file (or added this run), by the hash of their program text.
+u64 HomeHash(const std::string& fsrc, bool gpu, int G) {
+    const std::string textKey = (gpu ? std::string(1, (char)('0' + G)) : std::string("c")) + fsrc;
+    return Fnv(textKey.data(), textKey.size(), 1469598103934665603ull);
+}
+// The lines of the file (and those added this run), by the hash of their program text; the ones made this run.
 std::unordered_map<u64, std::string> g_homeLines;
+std::unordered_map<u64, bool> g_homeMade;
 bool g_homeRead;
 void HomeRead() {
     if (g_homeRead) return;
@@ -902,7 +913,7 @@ void HomeRead() {
     FILE* f = fopen(HomeFile().c_str(), "r");
     if (!f) return;
     char ln[2048];
-    while (fgets(ln, sizeof ln, f)) {
+    while (fgets(ln, sizeof ln, f) && g_homeLines.size() < kHomeMax) {
         unsigned long long h = 0;
         if (!strncmp(ln, "home1 ", 6) && sscanf(ln + 6, "%llx", &h) == 1) {
             std::string t = ln;
@@ -912,13 +923,23 @@ void HomeRead() {
     }
     fclose(f);
 }
-// A program HOME uses: keep its fields (once per text).
+// The whole list again (after re-keyed or dropped lines): written beside, then put in place.
+void HomeWrite() {
+    const std::string path = HomeFile(), tmp = path + ".new";
+    FILE* f = fopen(tmp.c_str(), "w");
+    if (!f) return;
+    bool ok = true;
+    for (auto& e : g_homeLines) ok = fprintf(f, "%s\n", e.second.c_str()) > 0 && ok;
+    ok = fclose(f) == 0 && ok;
+    if (!ok || !MoveFileExA(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) DeleteFileA(tmp.c_str());
+}
+// A program HOME uses, drawn now (the current registers): keep its fields (once per text).
 void HomeKeep(const std::string& fsrc, bool gpu, int G, const bool texOk[8]) {
     if (!HomeOn()) return;
     HomeRead();
-    const std::string textKey = (gpu ? std::string(1, (char)('0' + G)) : std::string("c")) + fsrc;
-    const u64 h = Fnv(textKey.data(), textKey.size(), 1469598103934665603ull);
-    if (g_homeLines.count(h)) return;
+    const u64 h = HomeHash(fsrc, gpu, G);
+    g_homeMade[h] = true;
+    if (g_homeLines.count(h) || g_homeLines.size() >= kHomeMax) return;
     unsigned tex = 0;
     for (int i = 0; i < 8; i++) tex |= texOk[i] ? 1u << i : 0;
     char b[32];
@@ -934,43 +955,45 @@ void HomeKeep(const std::string& fsrc, bool gpu, int G, const bool texOk[8]) {
         fclose(f);
     }
 }
-}  // namespace
-
-// The game shows the HOME menu, or stopped showing it (patches/home-ahead).
-extern "C" void port_hbm_showing(int on) {
-    InterlockedExchange(&g_homeShowing, on);
-    if (!on) g_homeUntil = sdk_vi_retrace_count() + 30;
-}
-
-// Render thread: make HOME's kept programs (once a run). Returns how many were wanted.
-void gxt_home_ahead() {
-    static bool done;
-    if (done || !Load() || !HomeOn()) return;
-    done = true;
+// Render thread: make the kept programs not made yet this run. `when` names the moment for the log line.
+void HomeAhead(const char* when) {
+    if (!Load() || !HomeOn()) return;
     HomeRead();
     if (g_homeLines.empty()) return;
     LARGE_INTEGER t0, t1, fq;
     QueryPerformanceCounter(&t0);
-    int made = 0, linked = 0, disk = 0, bad = 0;
+    int made = 0, linked = 0, disk = 0, bad = 0, later = 0;
+    bool rekey = false;
     u32 keep[kHomeN];
     for (int i = 0; i < kHomeN; i++) keep[i] = g_gx.bp[kHomeRegs[i]];
+    std::unordered_map<u64, std::string> now;  // the lines by the text this port makes from them
     for (auto& e : g_homeLines) {
-        const char* p = e.second.c_str() + 6 + 17;  // after "home1 " and the hash
+        if (g_homeMade.count(e.first)) {
+            now.emplace(e.first, e.second);
+            continue;
+        }
+        const char* p = e.second.c_str() + (e.second.size() > 6 + 16 ? 6 + 16 : 0);  // after "home1 " and the hash
         char kind = 0;
         unsigned tex = 0;
         int used = 0;
-        bool ok = sscanf(p, " %c %x%n", &kind, &tex, &used) == 2 && (kind == 'g' || kind == 'c');
+        bool ok = e.second.size() > 6 + 16 + 4 &&
+                  sscanf(p, " %c %x%n", &kind, &tex, &used) == 2 && (kind == 'g' || kind == 'c');
         u32 v[kHomeN];
         for (int i = 0; ok && i < kHomeN; i++) {
             p += used;
             ok = sscanf(p, " %x%n", &v[i], &used) == 1;
         }
-        if (!ok) {
+        if (!ok) {  // dropped from the file
             bad++;
+            rekey = true;
             continue;
         }
         const bool gpu = kind == 'g';
-        if (gpu && g_palN <= 0) continue;  // no GPU vertex path on this PC (now)
+        if (gpu && g_palN <= 0 && !gxr_gpu_tl()) {  // the GPU vertex path is not (yet) on: kept for a later pass
+            later++;
+            now.emplace(e.first, e.second);
+            continue;
+        }
         for (int i = 0; i < kHomeN; i++) g_gx.bp[kHomeRegs[i]] = v[i];
         bool texOk[8];
         for (int i = 0; i < 8; i++) texOk[i] = (tex >> i) & 1;
@@ -979,20 +1002,59 @@ void gxt_home_ahead() {
         if (G > 8) G = 8;
         const std::string fsrc = BuildFS(nStages, texOk);
         for (int i = 0; i < kHomeN; i++) g_gx.bp[kHomeRegs[i]] = keep[i];
+        const u64 h = HomeHash(fsrc, gpu, G);
+        if (h != e.first) {  // a port that builds another text from these fields
+            rekey = true;
+            if (now.count(h) || g_homeLines.count(h)) continue;  // a line that makes the same text is kept instead
+            char hx[24];
+            snprintf(hx, sizeof hx, "%016llx", (unsigned long long)h);
+            now.emplace(h, e.second.substr(0, 6) + hx + e.second.substr(6 + 16));
+        } else {
+            now.emplace(h, e.second);
+        }
+        g_homeMade[h] = true;
         bool shared, fromDisk;
         ProgFor(fsrc, gpu, G, &shared, &fromDisk);
         if (shared) continue;
         made++;
         fromDisk ? disk++ : linked++;
     }
+    if (rekey) {
+        g_homeLines.swap(now);
+        HomeWrite();
+    }
     QueryPerformanceCounter(&t1);
     QueryPerformanceFrequency(&fq);
-    fprintf(stderr, "[tev] HOME's programs made ahead: %d (%d linked, %d from disk) in %.0f ms%s\n", made, linked, disk,
-            (t1.QuadPart - t0.QuadPart) * 1000.0 / fq.QuadPart, bad ? " (some lines of home.txt unreadable)" : "");
+    fprintf(stderr, "[tev] HOME's programs made ahead %s: %d (%d linked, %d from disk) in %.0f ms%s%s\n", when, made,
+            linked, disk, (t1.QuadPart - t0.QuadPart) * 1000.0 / fq.QuadPart,
+            bad ? " (unreadable lines of home.txt dropped)" : rekey ? " (home.txt re-keyed for this port)" : "",
+            later ? " (some wait for the GPU vertex path)" : "");
 }
+// gxt_begin, HOME on screen: the program now bound, if HOME has not used its text yet this run.
+void HomeSeen(Prog* p, int nStages, bool gpu, const bool texOk[8]) {
+    p->homeKept = true;
+    int G = g_gx.bp[0x00] & 15;
+    if (G > 8) G = 8;
+    HomeKeep(BuildFS(nStages, texOk), gpu, G, texOk);
+}
+}  // namespace
+
+// The game shows the HOME menu, or stopped showing it (patches/home-ahead).
+extern "C" void port_hbm_showing(int on) {
+    InterlockedExchange(&g_homeShowing, on);
+    if (!on) g_homeUntil = sdk_vi_retrace_count() + 30;
+}
+
+// Render thread, a course starts loading: make HOME's kept programs left over from the start of the run.
+void gxt_home_ahead() { HomeAhead("at a course load"); }
 
 bool gxt_begin(const bool texOk[8]) {
     if (!Load()) return false;
+    static bool started;  // the run's first program: HOME's kept programs are made now, before the title
+    if (!started) {
+        started = true;
+        HomeAhead("at the start");
+    }
     int nStages = ((g_gx.bp[0x00] >> 10) & 15) + 1;
     // Fast path: a numeric hash of the same register fields the string key below is made of (the string is built
     // only for a new combination; tens of thousands of draws per frame look programs up).
@@ -1062,7 +1124,6 @@ bool gxt_begin(const bool texOk[8]) {
         if (G > 8) G = 8;
         bool shared = false, fromDisk = false;
         Prog* made = ProgFor(fsrc, gpu, G, &shared, &fromDisk);
-        if (g_homeShowing || sdk_vi_retrace_count() < g_homeUntil) HomeKeep(fsrc, gpu, G, texOk);
         if (NC_ENV("NICECRASH_TEVLOG")) fprintf(stderr, "[tev] program %zu (%s):\n%s\n", g_progs.size(), key.c_str(), fsrc.c_str());
         if (NC_ENV("NICECRASH_TEVTIME")) {  // first-use cost of each TEV program (stutter)
             if (made->id && !shared) {
@@ -1084,6 +1145,7 @@ bool gxt_begin(const bool texOk[8]) {
         fprintf(stderr, "[tev] use %.40s gen %06x F3 %06x reg %06x %06x konst %06x %06x map0 %06x/%06x map1 %06x/%06x tlut %06x %06x\n", it->first.c_str(), g_gx.bp[0] & 0xFFFFFF,
                 g_gx.bp[0xF3] & 0xFFFFFF, g_gx.tevReg[2], g_gx.tevReg[3], g_gx.tevKonst[0], g_gx.tevKonst[1], g_gx.bp[0x88] & 0xFFFFFF, g_gx.bp[0x94] & 0xFFFFFF, g_gx.bp[0x89] & 0xFFFFFF, g_gx.bp[0x95] & 0xFFFFFF, g_gx.bp[0x98] & 0xFFFFFF, g_gx.bp[0x99] & 0xFFFFFF);
     }
+    if (!g_cur->homeKept && HomeWindow()) HomeSeen(g_cur, nStages, gpu, texOk);
     if (g_bound != g_cur) p_glUseProgram(g_cur->id);
     g_bound = g_cur;
     float reg[16], kon[16];
