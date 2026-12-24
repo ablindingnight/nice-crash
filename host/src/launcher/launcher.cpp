@@ -2596,7 +2596,7 @@ const wchar_t* const kFunFactsIntro =
 
 const wchar_t* const kDidYouKnow[3] = {
     L"The game holds a full set of race-radio calls, like \"Pacecar's out\", that never play.",
-    L"Pick the garage with a keyboard and press R: the game has a key for a random truck.",
+    L"When you choose your truck, press R on the keyboard: the game has a key for a random one.",
     L"Under every track, the game parks a ball far below the road, out of sight.",
 };
 
@@ -2639,8 +2639,8 @@ const FunFact kFunFacts[15] = {
      L"to a text file.",
      L"Found in: the cutscene code", 4},
     {L"R for random",
-     L"In the garage, the R key on a keyboard picks a random truck. The Wii had no keyboard in the box, so this was likely for "
-     L"the developers.",
+     L"When you choose your truck, the R key on a keyboard picks a random one. The Wii had no keyboard in the box, so this "
+     L"was likely for the developers.",
      L"Found in: the garage code", 3},
     {L"A secret code for the demo",
      L"The demo mode for show floors checks for a button code: up, down, left, right. It turns the menu music down and then does "

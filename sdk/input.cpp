@@ -254,6 +254,19 @@ static bool KeyFor(int action) {
     return on;
 }
 
+// patches/random-truck-key: the vehicle picker's poll asks every frame. R going down there is the Wii keyboard's
+// 'r' (a random vehicle), unless the player gave R a job of their own. The remote + 1 of the keyboard, else 0.
+static int KeysChan();
+extern "C" int port_random_pick_key(void) {
+    static bool was;
+    bool now = Key('R');
+    for (int a = 0; a < bind::COUNT && now; a++)
+        for (unsigned vk : TheBinds().key[a]) now &= vk != 'R';
+    const bool down = now && !was;
+    was = now;
+    return down ? KeysChan() + 1 : 0;
+}
+
 // ---- Pads: XInput and DirectInput (both part of Windows, loaded at run time; nothing to install) ----
 // Pad slots 0-3 are the connected XInput pads first, then DirectInput game controllers that are not XInput
 // devices (those show up in both APIs). Slot n drives remote n+1, held sideways as Excite Truck wants it:

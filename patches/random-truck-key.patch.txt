@@ -1,0 +1,10 @@
+@@@ garage.cpp | PORT-ONLY (keyboard): the vehicle picker's random pick (MenuItem 0x72, PickRandomGarageCar) waits for an 'r' from the Wii's USB keyboard, whose reads (game/keybd.cpp) are compiled out, so nothing ever sent it. The PC keyboard's R now queues that key while the picker is open (2026-12-24)
+<<<
+int CarChooseMenuCallback(int* item) { return PollFrontEndSelectionMenu(item); }
+===
+int CarChooseMenuCallback(int* item) {
+    extern int port_random_pick_key(void);  // sdk/input.cpp: R just went down (the keyboard's remote + 1), else 0
+    if (int c = port_random_pick_key()) QueueKey(0x72 | (c - 1) << 12);
+    return PollFrontEndSelectionMenu(item);
+}
+>>>
