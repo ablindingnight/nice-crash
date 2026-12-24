@@ -100,7 +100,15 @@ static void OwnLog() {
     setvbuf(stderr, nullptr, _IONBF, 0);
     // The crash report (runtime/crash.cpp) writes to the Windows stderr handle: point it at the log too.
     SetStdHandle(STD_ERROR_HANDLE, (HANDLE)_get_osfhandle(_fileno(stderr)));
-    if (freopen(p.c_str(), "a", stdout)) setvbuf(stdout, nullptr, _IONBF, 0);
+    // stdout (the game's debug prints) into the same file through the same Windows file object as stderr ([hitch] and
+    // the other port lines): two opens of the file each kept their own position, so the lines came out of order and
+    // stderr's could overwrite stdout's. freopen first makes stdout a working stream (no console in a GUI program),
+    // then _dup2 swaps its descriptor for a copy of stderr's, whose handle shares the one file position.
+    if (freopen(p.c_str(), "a", stdout)) {
+        if (_dup2(_fileno(stderr), _fileno(stdout)) == 0)
+            SetStdHandle(STD_OUTPUT_HANDLE, (HANDLE)_get_osfhandle(_fileno(stdout)));
+        setvbuf(stdout, nullptr, _IONBF, 0);
+    }
     time_t t = time(nullptr);
     char b[32];
     strftime(b, sizeof b, "%Y-%m-%d %H:%M:%S", localtime(&t));
