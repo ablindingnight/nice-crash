@@ -191,15 +191,20 @@ static bool AltHeld() {  // either Alt: a script's, or the real one
     if (g_scriptKey[VK_MENU]) return true;
     return sdk_vi_has_focus() && !sdk_vi_no_real_input() && (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
 }
+static bool EnterDown() { return g_scriptKey[VK_RETURN] || (GetAsyncKeyState(VK_RETURN) & 0x8000) != 0; }
 static bool Key(int vk) {
+    if (vk != VK_RETURN) return KeyState(vk);  // (the main Enter and the numpad's are both VK_RETURN)
+    // The window's thread clears the latch at Enter's key-up, right after Enter is up: read it before the key, so a
+    // poll that straddles the release sees the latch or the key up, never the key down with the latch gone (that was
+    // one HOME press in about 6 Alt+Enter presses held longer than Alt, Wine on the NucBox).
+    bool latched = g_altEnter;
     const bool k = KeyState(vk);
-    if (vk != VK_RETURN) return k;  // (the main Enter and the numpad's are both VK_RETURN)
-    if (!k) {  // up: nothing left to hold back
-        g_altEnter = false;
-        return false;
-    }
-    if (!g_altEnter && AltHeld()) g_altEnter = true;  // Enter came down with Alt held (or Alt came first): the toggle's
-    return !g_altEnter;
+    // Let go of: the key itself, not "not read" (a swallowed key, or no focus for a moment after the toggle's window
+    // change, must not end it while Enter is still held: its next repeat would be HOME).
+    if (!EnterDown()) g_altEnter = false;
+    if (!k) return false;
+    if (!latched && AltHeld()) g_altEnter = latched = true;  // Enter came down with Alt held (or Alt came first): the toggle's
+    return !latched;
 }
 // The mappings (controls.key_* / controls.pad_*). Read at start, and again whenever settings.ini changes (the launcher's
 // Settings > Controls page edits it while the game runs): checked twice a second. "none" is a button-less action.
