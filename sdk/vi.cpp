@@ -1058,19 +1058,22 @@ static u32 g_speedCopies;
 // how long it really took: a slow frame, a busy PC or a longer load change nothing. Other threads read the clock
 // without moving it. (A clock that counted real retraces still drifted: a frame that ran long saw two.)
 extern "C" int port_fixed_clock(void);
-static s64 g_fixedNow;                 // Wii ticks
+// Wii ticks. Moved on the game's thread only, read on any: atomic, so that a read on another thread (the music's, the
+// sound's) never sees half of a move, which on the 32-bit game is two 4-byte writes (70 s off for that one read).
+static std::atomic<s64> g_fixedNow{0};
+static_assert(std::atomic<s64>::is_always_lock_free, "the fixed clock is read without a lock");
 static const s64 kStep = 61;           // 1 us of Wii time (60.75 ticks) per read on the game's thread
 static const s64 kFixedFrom = 60LL * 60750000;  // the clock reads from 60 s on (as a real clock would, after boot)
 static s64 FixedRetraceAt(u32 r) { return (s64)r * 60750000 * 1001 / 60000; }
-static bool FixedDue() { return g_fixedNow >= FixedRetraceAt(g_retrace + 1); }
+static bool FixedDue() { return g_fixedNow.load(std::memory_order_relaxed) >= FixedRetraceAt(g_retrace + 1); }
 static bool GameThread() { return !g_windowThread || GetCurrentThreadId() == g_windowThread; }
 void sdk_vi_poll();
 s64 sdk_vi_fixed_time() {
     if (GameThread()) {
-        g_fixedNow += kStep;
+        g_fixedNow.store(g_fixedNow.load(std::memory_order_relaxed) + kStep, std::memory_order_relaxed);
         if (g_hwnd && FixedDue()) sdk_vi_poll();
     }
-    return kFixedFrom + g_fixedNow;
+    return kFixedFrom + g_fixedNow.load(std::memory_order_relaxed);
 }
 
 // Is a retrace due at `now`? (OSGetTime asks with the time it has already read, instead of reading the clock twice.)
@@ -1310,7 +1313,8 @@ void VIWaitForRetrace(void) {
         sdk_tl("w.cpu", 0);
         if (port_fixed_clock() && GameThread()) {  // the real retrace has come: the fixed clock moves up to it
             QueryPerformanceCounter(&now);
-            if ((double)(now.QuadPart - g_last.QuadPart) >= frame && !FixedDue()) g_fixedNow = FixedRetraceAt(start + 1);
+            if ((double)(now.QuadPart - g_last.QuadPart) >= frame && !FixedDue())
+                g_fixedNow.store(FixedRetraceAt(start + 1), std::memory_order_relaxed);
         }
         sdk_vi_poll();
     }
