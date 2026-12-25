@@ -64,6 +64,7 @@ struct Candidate {
     int kind = 0;              // 0 ready, 1 not supported (other region/build), 2 incomplete,
                                // 3 a disc image the search found, not read yet (choosing it reads it)
     std::wstring title, why;
+    bool file = false;         // a file (an image, or something else), not a folder
 };
 Candidate JudgeDump(const std::string& path);  // inspect a folder the player chose
 void StartDiscScan();

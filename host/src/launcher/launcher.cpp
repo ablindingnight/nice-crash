@@ -1123,8 +1123,8 @@ void DiscScreen() {
         const wchar_t* bl = c.kind == 0   ? L"READY"
                             : c.kind == 1 ? L"NOT SUPPORTED"
                             : c.kind == 3 ? L"NOT CHECKED"
-                            : tasks::IsDiscImage(c.info.path) ? L"CAN'T READ"  // a file, not a half-copied folder
-                                                              : L"INCOMPLETE";
+                            : c.file ? L"CAN'T READ"  // a file, not a half-copied folder
+                                     : L"INCOMPLETE";
         Color bc = c.kind == 0 ? col::ok : c.kind == 1 ? col::bad : c.kind == 3 ? col::tilt : col::warn;
         Badge(bl, x + colW - 16 - BadgeWidth(bl, c.kind == 0), cy + 20, bc, c.kind == 0);
         if (!c.why.empty()) {

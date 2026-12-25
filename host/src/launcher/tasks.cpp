@@ -945,6 +945,9 @@ Candidate JudgeDump(const std::string& path) {
     Candidate c;
     t_dtkNote.clear();
     c.info = InspectDump(path, true);
+    // What was read: a folder holding one image is judged as that image.
+    const std::string& seen = c.info.path.empty() ? path : c.info.path;
+    c.file = IsFile(seen);
     std::string id = c.info.gameId;
     if (c.info.verified) {
         c.kind = 0;
@@ -960,7 +963,8 @@ Candidate JudgeDump(const std::string& path) {
     } else {
         c.kind = 2;
         c.title = SupportedGameId(id) ? L"Wii disc, " + W(RegionName(id)) + L" (" + W(id) + L")"
-                  : IsDiscImage(path)  ? L"Disc image"
+                  : IsDiscImage(seen)  ? L"Disc image"
+                  : c.file             ? L"Not a disc image"  // a .zip, a .txt...
                                        : L"Disc folder";
         c.why = W(c.info.why);
     }
