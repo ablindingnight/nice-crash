@@ -62,6 +62,7 @@ static HostCfg Load() {
     c.videoSharpen = Settings_GetInt("graphics.video_sharpen") != 0;
     const char* uf = Settings_Get("graphics.ui_filter");
     c.uiFilter = !strcmp(uf, "smooth") ? 1 : !strcmp(uf, "sharp") ? 2 : 0;
+    c.texCache = !strcmp(Settings_Get("graphics.texture_cache"), "game") ? 0 : 1;
     return c;
 }
 
