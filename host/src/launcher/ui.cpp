@@ -246,6 +246,15 @@ static float Draw(const std::wstring& s, Font f, float size, float x, float y, c
     Gdiplus::Font* font = GetFont(f, size);
     SolidBrush br(c);
     y += TopPad(f, size);
+    // Light letters in the heavy display fonts (headings, the Fun facts titles, tile names, "DID YOU KNOW?") blend
+    // plainly. Gamma-correct blending, right for the shapes, lifts the soft edge of light text on a dark card: a pale
+    // halo that fills the small holes of the bold italic and reads as a glow, most of all at 150% and up. Plain
+    // blending leaves the edge where the letter's coverage puts it. Dark letters (PLAY, the gold chips) keep the
+    // gamma-correct blending, which keeps their edges thin; body text keeps it too.
+    const bool plain = (f == F_DISPLAY || f == F_DISPLAY_CAPS) &&
+                       0.2126f * c.GetR() + 0.7152f * c.GetG() + 0.0722f * c.GetB() >= 64.f;
+    const CompositingQuality oldQ = g.g->GetCompositingQuality();
+    if (plain) g.g->SetCompositingQuality(CompositingQualityHighSpeed);
     if (tracking == 0) {
         g.g->DrawString(s.c_str(), (int)s.size(), font, PointF(x, y), Fmt(), &br);
     } else {
@@ -254,6 +263,7 @@ static float Draw(const std::wstring& s, Font f, float size, float x, float y, c
             x += Measure(std::wstring(1, ch), f, size) + tracking * size;
         }
     }
+    if (plain) g.g->SetCompositingQuality(oldQ);
     return w;
 }
 
@@ -413,7 +423,7 @@ static void RoundPath(GraphicsPath& p, float x, float y, float w, float h, float
 
 // Large, mostly opaque fills (panels, cards, bars) blend linearly: GDI+'s gamma-correct blending
 // (CompositingQualityHighQuality) costs several milliseconds for each screen-sized panel, and such a fill looks the same
-// either way. Faint layers (glows), outlines and text keep the gamma-correct blending.
+// either way. Faint layers (glows), outlines and text keep the gamma-correct blending (but light display text: Draw).
 struct FastFill {
     bool on;
     CompositingQuality old;
