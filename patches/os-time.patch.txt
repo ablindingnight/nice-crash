@@ -1,0 +1,6 @@
+@@@ include/revolution/OS/OSTime.h | PORT-ONLY (not for the decomp): the tick macros read the bus clock from its Wii address, 0x800000F8, where runtime/wiimem.cpp puts it, as the game's own code did before the decomp named it (kernel.cpp's clock, sdmp3's and spu's waits, binkaudio's frame time). On the Wii OS_BUS_CLOCK_SPEED is that word (DECL_ADDRESS); on the PC DECL_ADDRESS places nothing, so it is a variable of its own that stays 0, and GetMicroseconds divided by it at start-up (KernelInit). The HOME menu library's own copy is left as it was
+<<<
+#define OS_TIME_SPEED (OS_BUS_CLOCK_SPEED / 4)
+===
+#define OS_TIME_SPEED (*(u32*)0x800000F8 / 4)  // PORT: the word itself (OS_BUS_CLOCK_SPEED is not placed there on the PC)
+>>>
