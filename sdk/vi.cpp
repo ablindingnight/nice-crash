@@ -479,7 +479,8 @@ static void ApplySwapInterval() {
 // the first already), or a half or quarter of it (120 or 240 Hz: each picture shown for two or four refreshes, never
 // one or three). The lock follows DWM's refresh only while it is within kNearHz of that rate, so the sound's small
 // clock-keeping (sdk/ax.cpp, a frame in 128 dropped or repeated) absorbs the rest. Each retrace moves at most kStepMs,
-// so no picture or sound comes noticeably early or late. Off while V-sync is off and where DWM gives no timing.
+// so no picture or sound comes noticeably early or late. It stands down (and says so) while V-sync is off, while DWM
+// gives no timing or a refresh other than the monitor's mode, and while the window is on a monitor at another rate.
 // auto stays where it is measured to help: not under Wine, whose DWM timing is its own and not measured to follow the
 // display; on: there too. Testing: NICECRASH_VLOCK_LEAD=<ms>.
 static const double kLeadMs = 3.0;  // before the refresh (1.5 did a little worse on Intel)
@@ -490,7 +491,10 @@ static bool g_lockChosen;    // the lock was chosen at the start: the retraces f
 static bool g_lockIdle;      // standing down now (V-sync turned off in the menu, or no timing)
 static double g_lockLead;    // kLeadMs in performance-counter ticks
 static double g_lockSum, g_lockMost;  // phase error over the current minute (ticks)
-static int g_lockN, g_lockFails;
+static int g_lockN, g_lockFails, g_lockReport = 3600;  // the accuracy line: after a minute, then every ten (NICECRASH_VLOCK_LOG=1: every minute)
+static int g_lockMonHz;      // the monitor's mode at the start
+static bool g_lockOtherMon;  // the window is now on a monitor at another rate (checked once a second)
+static HMONITOR g_lockMon;   // the window's monitor when last checked
 
 // The display's refresh period and its last refresh, in performance-counter ticks (DWM).
 static bool DisplayTiming(double* period, double* vblank) {
@@ -539,6 +543,8 @@ static void VLockStart() {
     const char* lead = getenv("NICECRASH_VLOCK_LEAD");
     g_lockLead = (lead ? atof(lead) : kLeadMs) * (double)g_freq.QuadPart / 1000.0;
     g_lockEach = (monHz + 1) / 60;
+    g_lockMonHz = monHz;
+    g_lockMon = MonitorFromWindow(g_hwnd, MONITOR_DEFAULTTONEAREST);
     g_frame60 = monHz % 60 == 0;
     g_lockChosen = true;
     fprintf(stderr, "[vi] V-sync lock: on (display.vsync_lock = %s): the monitor is at %d Hz%s, so %s Hz retraces%s, each %.1f ms"
@@ -559,8 +565,18 @@ static void VLockStart() {
 static void VLockAdjust(double frame) {
     if (!g_lockChosen) return;
     double period = 0, vblank = 0;
+    static int sinceCheck;
+    if (++sinceCheck >= 60) {  // once a second: the window moved to another monitor (windowed)? Its mode is read only
+        sinceCheck = 0;        // then, as reading it can take milliseconds; a new rate on the same monitor shows in DWM's
+        const HMONITOR mon = MonitorFromWindow(g_hwnd, MONITOR_DEFAULTTONEAREST);
+        if (mon != g_lockMon) {
+            g_lockMon = mon;
+            int w = 0, h = 0, monHz = 0;
+            g_lockOtherMon = sdk_vi_display_mode(&w, &h, &monHz) && monHz && monHz != g_lockMonHz;
+        }
+    }
     const bool vsync = s_reportInterval == 1;
-    bool timed = vsync && DisplayTiming(&period, &vblank);
+    bool timed = vsync && !g_lockOtherMon && DisplayTiming(&period, &vblank);
     // DWM's refresh must be the monitor's mode: not while a panel idles at a lower rate, or DWM follows another monitor.
     const double hz = timed ? (double)g_freq.QuadPart / period / g_lockEach : 0;
     if (timed && fabs(hz - (g_frame60 ? 60.0 : 60000.0 / 1001.0)) > kNearHz) timed = false;
@@ -570,6 +586,7 @@ static void VLockAdjust(double frame) {
         g_lockIdle = idle;
         if (!idle) fprintf(stderr, "[vi] V-sync lock: on again\n");
         else if (!vsync) fprintf(stderr, "[vi] V-sync lock: standing down (V-sync is off)\n");
+        else if (g_lockOtherMon) fprintf(stderr, "[vi] V-sync lock: standing down (the window's monitor is not at %d Hz now)\n", g_lockMonHz);
         else if (period) fprintf(stderr, "[vi] V-sync lock: standing down (DWM's refresh is %.3f Hz)\n", (double)g_freq.QuadPart / period);
         else fprintf(stderr, "[vi] V-sync lock: standing down (DWM gives no refresh timing)\n");
     }
@@ -582,9 +599,11 @@ static void VLockAdjust(double frame) {
     const double most = kStepMs * q;
     g_last.QuadPart -= (LONGLONG)(e > most ? most : e < -most ? -most : e);
     g_lockSum += fabs(e), g_lockMost = fabs(e) > g_lockMost ? fabs(e) : g_lockMost;
-    if (++g_lockN == 3600) {
-        fprintf(stderr, "[vi] V-sync lock, the last minute: off its place by %.2f ms on average, %.2f ms at most;"
-                " refresh %.3f ms\n", g_lockSum / g_lockN / q, g_lockMost / q, period / q);
+    if (++g_lockN == g_lockReport) {
+        fprintf(stderr, "[vi] V-sync lock, the last %d min: off its place by %.2f ms on average, %.2f ms at most;"
+                " refresh %.3f ms\n", g_lockN / 3600, g_lockSum / g_lockN / q, g_lockMost / q, period / q);
+        static const bool everyMinute = getenv("NICECRASH_VLOCK_LOG") != nullptr;
+        g_lockReport = everyMinute ? 3600 : 36000;
         g_lockN = 0, g_lockSum = g_lockMost = 0;
     }
 }
