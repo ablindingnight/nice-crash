@@ -194,6 +194,57 @@ static_assert(sizeof(Surf) == 0x40, "a surface keeps its Wii size in its file");
     return (s32)ToGameAddr(NewBoneFrameCmd(0, skin, nd));  // PORT: a game address
 >>>
 
+@@@ animobj.cpp | (same): the point-colour texture's bone command, as model.cpp's scroll command (the decomp casts the BoneCmd* to s32)
+<<<
+        tex = (s32)mrCreateBoneVectorWordCommand(1, (const ValVec3*)gAnimPointColorTexBuffer, 0x50, 1, src, 2);
+===
+        tex = (s32)ToGameAddr(mrCreateBoneVectorWordCommand(1, (const ValVec3*)gAnimPointColorTexBuffer, 0x50, 1, src, 2));  // PORT: a game address
+>>>
+
+@@@ carmodel.cpp | (same): the dent and x-ray bone commands and the chassis draw's (three casts of a BoneCmd* to s32/u32)
+<<<
+        s32 h = (s32)mrCreateBoneVectorWordCommand(1, &car->dents[bone_surface->first + 1],
+                                                   bone_surface->last - bone_surface->first, 1, (const u32*)&arg, 2);
+===
+        s32 h = (s32)ToGameAddr(mrCreateBoneVectorWordCommand(1, &car->dents[bone_surface->first + 1],
+                                                   bone_surface->last - bone_surface->first, 1, (const u32*)&arg, 2));  // PORT: a game address
+>>>
+
+@@@ carmodel.cpp | (same)
+<<<
+        s32 h = (s32)mrCreateBoneVectorCommand(1, &car->meshPoints[1], xrayBones);
+===
+        s32 h = (s32)ToGameAddr(mrCreateBoneVectorCommand(1, &car->meshPoints[1], xrayBones));  // PORT: a game address
+>>>
+
+@@@ carmodel.cpp | (same)
+<<<
+        DrawModelMasked(chassis, &frame, (u32)mrCreateBoneVectorCommand(1, &bone_vectors[1], 22), 0xFFFFFFFF);
+===
+        DrawModelMasked(chassis, &frame, ToGameAddr(mrCreateBoneVectorCommand(1, &bone_vectors[1], 22)), 0xFFFFFFFF);  // PORT: a game address
+>>>
+
+@@@ caruimod.cpp | (same): the menu truck's animation and wheel bone commands (casts of a BoneCmd* to s32/u32)
+<<<
+    s32 mat = (s32)mrCreateBoneVectorWordCommand(1, tmp, 0x50, 1, (const u32*)&frameNo, 1);
+===
+    s32 mat = (s32)ToGameAddr(mrCreateBoneVectorWordCommand(1, tmp, 0x50, 1, (const u32*)&frameNo, 1));  // PORT: a game address
+>>>
+
+@@@ caruimod.cpp | (same)
+<<<
+        DrawModelMasked(efx, f, (u32)mrCreateBoneVectorCommand(1, &bones[1], numBones), groupMask);
+===
+        DrawModelMasked(efx, f, ToGameAddr(mrCreateBoneVectorCommand(1, &bones[1], numBones)), groupMask);  // PORT: a game address
+>>>
+
+@@@ xraysusp.cpp | (same): the x-ray suspension's bone command (a cast of a BoneCmd* to u32)
+<<<
+    DrawModelMasked(context->model, &m, (u32)mrCreateBoneVectorCommand(1, ends, 2), -1);
+===
+    DrawModelMasked(context->model, &m, ToGameAddr(mrCreateBoneVectorCommand(1, ends, 2)), -1);  // PORT: a game address
+>>>
+
 @@@ include/game/byteswap.h | (same): the slot type
 <<<
 #include <types.h>

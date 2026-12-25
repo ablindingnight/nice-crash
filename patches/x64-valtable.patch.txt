@@ -269,7 +269,7 @@ class ValueFile;
 #ifdef PORT_FILE_SLOTS
 extern "C" void* malloc(size_t size);  // the PC's heap, as mem.cpp's untagged operator new
 extern "C" void free(void* p);
-extern "C" int ReleaseResourceWithCallback(void* p, void (*cb)(void*, void*), void* arg);
+int ReleaseResourceWithCallback(void* p, void (*cb)(void*, void*), void* arg);  // res.h (C++)
 // A 32-bit word of the file. The game's files are little-endian (the Wii swaps them; byteswap.h), so: host order.
 static inline u32 PortFile32(const u8* p) {
     u32 v;
