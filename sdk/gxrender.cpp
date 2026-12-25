@@ -972,7 +972,7 @@ int gxr_vertex_size(int vat) {
 namespace reuse { extern bool g_cap; void Replay(); }
 void gxr_flush_batch();
 namespace sky {  // the sky drawn after the ground (below SetUpState)
-extern bool g_holdCur, g_check, g_inJob;
+extern bool g_holdCur, g_check, g_inJob, g_passStart;
 bool Active();
 void EndOther();
 void Hold(const u8* v, int stride, size_t nV, int nTex, const unsigned* idx, size_t nI);
@@ -2008,6 +2008,7 @@ bool g_drawing;   // DrawList: the held batches are being drawn
 bool g_inJob;     // gxr_job_done: the hold goes on into the next job
 bool g_stencil;   // the stencil has been cleared in this span
 bool g_check;     // NICECRASH_SKYCHECK: this span is drawn into the second EFB too
+bool g_passStart; // the next batch is the first after a copy with a clear: only there can a hold start (the sky)
 int g_rounds;     // footprints in this span (values 2, 3, ...)
 int g_skyMask;    // what the held sky writes: colour 1, alpha 2
 const size_t kMaxBytes = 8u << 20, kMaxRun = 256;
@@ -2267,13 +2268,18 @@ void Begin(bool sameWindow, bool triKind) {
     g_holdCur = false;
     if (Off() || !triKind || !sameWindow || GpuTL() || reuse::g_cap || reuse::g_replay || g_v.size() > kMaxBytes) {
         End(kOther);
+        g_passStart = false;
         return;
     }
     const Kind k = Classify(g_gx.bp);
     for (;;) {
         switch (g_phase) {
         case IDLE:
-            if (k != S) return;
+            if (k != S || !g_passStart) {
+                g_passStart = false;
+                return;
+            }
+            g_passStart = false;
             g_phase = HOLD;
             g_n.spans++;
             g_check = CheckOn() && xfb_shadow_start();
@@ -2288,7 +2294,7 @@ void Begin(bool sameWindow, bool triKind) {
                 ClearStencil();
                 g_phase = MARK;
                 Stencil(GL_ALWAYS, 1, GL_REPLACE);
-            } else if (k == G && Hills() && g_rounds < 8) {
+            } else if (k == G && Hills() && g_rounds < 2) {
                 g_phase = HILLS;
                 HoldThis(true);
             } else {
@@ -3587,6 +3593,7 @@ static void CopyImpl(u32 bp52) {
     reuse::g_inCopy = false;
     sdk_tl("r.endbatched", 0);
     bool toXfb = (bp52 >> 14) & 1, clear = (bp52 >> 11) & 1;
+    sky::g_passStart = clear;  // a pass begins on the cleared EFB: the sky, if it comes first
     if (toXfb && NC_ENV("NICECRASH_COPYLOG")) {
         static int n;
         if (n++ < 3)
