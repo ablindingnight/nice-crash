@@ -897,6 +897,11 @@ bool HomeOn() {
     static const bool on = !(NC_ENV("NICECRASH_HOMEAHEAD") && *NC_ENV("NICECRASH_HOMEAHEAD") == '0');
     return on && CacheOn();  // (with no cache folder there is nowhere to keep the list)
 }
+// NICECRASH_HOMEAHEAD=learn (testing): the list is kept, nothing is made ahead.
+bool HomeLearnOnly() {
+    static const bool on = NC_ENV("NICECRASH_HOMEAHEAD") && !strcmp(NC_ENV("NICECRASH_HOMEAHEAD"), "learn");
+    return on;
+}
 bool HomeWindow() { return g_homeShowing || sdk_vi_retrace_count() < g_homeUntil; }
 std::string HomeFile() { return g_cacheDir.substr(0, g_cacheDir.size() - 17) + "home.txt"; }  // shadercache\home.txt
 u64 HomeHash(const std::string& fsrc, bool gpu, int G) {
@@ -957,7 +962,7 @@ void HomeKeep(const std::string& fsrc, bool gpu, int G, const bool texOk[8]) {
 }
 // Render thread: make the kept programs not made yet this run. `when` names the moment for the log line.
 void HomeAhead(const char* when) {
-    if (!Load() || !HomeOn()) return;
+    if (!Load() || !HomeOn() || HomeLearnOnly()) return;
     HomeRead();
     if (g_homeLines.empty()) return;
     LARGE_INTEGER t0, t1, fq;
@@ -1033,9 +1038,19 @@ void HomeAhead(const char* when) {
 // gxt_begin, HOME on screen: the program now bound, if HOME has not used its text yet this run.
 void HomeSeen(Prog* p, int nStages, bool gpu, const bool texOk[8]) {
     p->homeKept = true;
+    if (!HomeOn()) return;
+    static const bool tevtime = NC_ENV("NICECRASH_TEVTIME") != nullptr;
+    LARGE_INTEGER t0, t1, fq;
+    if (tevtime) QueryPerformanceCounter(&t0);
     int G = g_gx.bp[0x00] & 15;
     if (G > 8) G = 8;
     HomeKeep(BuildFS(nStages, texOk), gpu, G, texOk);
+    if (tevtime) {
+        QueryPerformanceCounter(&t1);
+        QueryPerformanceFrequency(&fq);
+        fprintf(stderr, "[tevtime] retrace %u home list %.2f ms\n", sdk_vi_retrace_count(),
+                (t1.QuadPart - t0.QuadPart) * 1000.0 / fq.QuadPart);
+    }
 }
 }  // namespace
 
