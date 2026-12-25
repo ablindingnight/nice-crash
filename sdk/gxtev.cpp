@@ -874,11 +874,14 @@ Prog* ProgFor(const std::string& fsrc, bool gpu, int G, bool* shared, bool* from
 // The first HOME open of a run made about 40 programs and its close a dozen more: with no saved copies (a first run,
 // a new driver) the links took 0.9-1.1 s at the open on the laptop's Intel driver (handoff/PORT_MENU_HITCHES.md). So
 // the register fields each of HOME's programs was made from are kept in <port folder>\shadercache\home.txt, beside the
-// driver folders (a driver update keeps it), and they are made again early in each run on the render thread: at the
-// game's first program (the start, before the title) and, for any left over, when a course starts loading. Each is
-// linked once if the driver folder has no copy, or loaded from it (about a millisecond each). HOME's first open then
-// finds all of them made. The list is learned on the player's own PC, so the very first open on a PC still links;
-// no list is shipped.
+// driver folders (a driver update keeps it), and at the first course load of each run the render thread makes them
+// again while the game loads behind its loading picture: linked once if the driver folder has no copy, or loaded
+// from it (about a millisecond each). HOME's first open then finds all of them made. The list is learned on the
+// player's own PC, so the very first open on a PC still links; no list is shipped. A HOME open before the first
+// course of a run makes its programs itself, as before (from the driver folder when it has them).
+// The moment matters on Intel: its driver recompiles a program at its first draw when the GL state differs from the
+// state it was linked in. Made at the course load, HOME's draws recompile none of them; made at the run's first
+// program 54 and in the course intro 48, about 5 ms each at the HOME open (laptop rounds 20 and 23).
 // The fields are the BP registers the program text is built from (BuildFS), the texture maps in use and the vertex
 // kind: nothing else goes into the text. Each line carries the hash of the text it made; a newer port that builds
 // other texts from the same fields re-keys the line (and drops lines that now make the same text), so the file does
@@ -897,12 +900,11 @@ bool HomeOn() {
     static const bool on = !(NC_ENV("NICECRASH_HOMEAHEAD") && *NC_ENV("NICECRASH_HOMEAHEAD") == '0');
     return on && CacheOn();  // (with no cache folder there is nowhere to keep the list)
 }
-// When the kept programs are made (NICECRASH_HOMEAHEAD_AT, testing): 's'tart = the run's first program, 'c'ourse =
-// when a course starts loading, 'r'ace = the first program drawn 240 retraces after a course started loading (the
-// course intro). Intel's driver recompiles a program at its first draw when the GL state differs from the state it
-// was linked in (round 23), so the moment matters.
+// When the kept programs are made (NICECRASH_HOMEAHEAD_AT, testing): 'c'ourse = when a course starts loading (the
+// default), 's'tart = the run's first program, 'r'ace = the first program drawn 240 retraces after a course started
+// loading (the course intro). See above for why the course load.
 char HomeAt() {
-    static const char at = NC_ENV("NICECRASH_HOMEAHEAD_AT") ? NC_ENV("NICECRASH_HOMEAHEAD_AT")[0] : 's';
+    static const char at = NC_ENV("NICECRASH_HOMEAHEAD_AT") ? NC_ENV("NICECRASH_HOMEAHEAD_AT")[0] : 'c';
     return at;
 }
 volatile u32 g_homeRaceAt;  // retrace from which gxt_begin makes them ('r'); 0 = not due
@@ -1069,7 +1071,7 @@ extern "C" void port_hbm_showing(int on) {
     if (!on) g_homeUntil = sdk_vi_retrace_count() + 30;
 }
 
-// Render thread, a course starts loading: make HOME's kept programs left over from the start of the run.
+// Render thread, a course starts loading: make HOME's kept programs not made yet this run.
 void gxt_home_ahead() {
     if (HomeAt() == 'r') {
         static bool once;
@@ -1082,7 +1084,7 @@ void gxt_home_ahead() {
 
 bool gxt_begin(const bool texOk[8]) {
     if (!Load()) return false;
-    static bool started;  // the run's first program: HOME's kept programs are made now, before the title
+    static bool started;  // the run's first program (NICECRASH_HOMEAHEAD_AT=s: HOME's kept programs are made now)
     if (!started) {
         started = true;
         if (HomeAt() == 's') HomeAhead("at the start");

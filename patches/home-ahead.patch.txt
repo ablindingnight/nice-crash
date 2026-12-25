@@ -16,7 +16,7 @@
             extern void port_hbm_showing(int on);
             port_hbm_showing(0);
 >>>
-@@@ world.cpp | (same): a course starts loading, so the render thread can make any of HOME's programs left from the start while the game loads
+@@@ world.cpp | (same): a course starts loading, so the render thread can make HOME's kept programs while the game loads
 <<<
     t0 = GetMilliseconds();
     WaitForResourceSet("race.res");
