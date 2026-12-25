@@ -463,11 +463,15 @@ static int SwapInterval() {
 // including the slow-display and test overrides. The driver may still impose its own pacing.
 static int s_reportInterval = -1;
 int sdk_vi_swap_interval() { return s_reportInterval; }
-// display.queued_swap = off (the default) | on | auto: with the drawing thread on, the render thread hands the swap to
+// display.queued_swap = auto (the default) | on | off: with the drawing thread on, the render thread hands the swap to
 // the GL thread and goes on with the next picture, instead of waiting for the display's next refresh itself
 // (sdk/glq.cpp, glq::Swap). auto: while V-sync is on (with it off the swap does not wait for the display), and not
 // under Wine (not measured there; its window calls wait for a lock that its swap holds). on: whenever the drawing
 // thread is on. With the drawing thread off there is no other thread to hand it to, and the swap is as before.
+// The GL thread makes the swap where it did (it always made it, the render thread only waited), so the driver gets
+// the same calls in the same order and the picture reaches the display no later; the game's frames follow its
+// retrace clock, not the swap. Measured on Intel's UHD 620 (V-sync on): +1.0 fps alone, +0.4 with the V-sync lock,
+// steadier frames both ways; nothing to gain where the driver does not wait in the swap (NVIDIA: 0.5 ms a frame).
 // Writer thread only (the render thread, or the game's with NICECRASH_RENDERTHREAD=0), as the swaps.
 static void ApplyQueuedSwap() {
     const int s = host_cfg().queuedSwap;
