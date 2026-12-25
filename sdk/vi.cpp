@@ -481,8 +481,9 @@ static void ApplySwapInterval() {
 // clock-keeping (sdk/ax.cpp, a frame in 128 dropped or repeated) absorbs the rest. Each retrace moves at most kStepMs,
 // so no picture or sound comes noticeably early or late. It stands down (and says so) while V-sync is off, while DWM
 // gives no timing or a refresh other than the monitor's mode, and while the window is on a monitor at another rate.
-// auto stays where it is measured to help: not under Wine, whose DWM timing is its own and not measured to follow the
-// display; on: there too. Testing: NICECRASH_VLOCK_LEAD=<ms>.
+// auto is off for now: the lock helped on an Intel UHD 620 laptop, but on an Iris Xe laptop that already showed every
+// refresh it made the pacing less even (more frames over 20 ms, the same 60 fps; handoff/PORT_VSYNC_LOCK_061.md).
+// on: the lock, under Wine too. Testing: NICECRASH_VLOCK_LEAD=<ms>.
 static const double kLeadMs = 3.0;  // before the refresh (1.5 did a little worse on Intel)
 static const double kStepMs = 0.1;  // the most one retrace moves
 static const double kNearHz = 0.05;
@@ -526,7 +527,7 @@ static void VLockStart() {
     const char* why = nullptr;
     int w = 0, h = 0, monHz = 0;
     if (!want) why = "display.vsync_lock is off";
-    else if (want == 2 && WineVersion()) why = "under Wine: its DWM timing is not measured to be the display's";
+    else if (want == 2) why = "display.vsync_lock is auto: off for now, on turns it on";
     else if (s_reportInterval != 1) why = "V-sync is off";
     else if (!sdk_vi_display_mode(&w, &h, &monHz) || !monHz) why = "the monitor's refresh rate is unknown";
     else if ((monHz % 60 && (monHz + 1) % 60) || (monHz + 1) / 60 == 3 || (monHz + 1) / 60 > 4)
