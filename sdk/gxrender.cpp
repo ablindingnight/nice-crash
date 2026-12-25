@@ -2016,9 +2016,11 @@ struct {
 } g_n;
 unsigned long long g_same, g_diff;
 
+// Also off without framebuffer objects: the window's own framebuffer may have no stencil, and then every stencil test
+// passes (the sky would be drawn over the ground).
 bool Off() {
     static const bool off = NC_ENV("NICECRASH_NOSKYLAST") || NC_ENV("NICECRASH_BLENDAB");
-    return off;
+    return off || !xfb_active();
 }
 bool Hills() {
     static const bool on = !NC_ENV("NICECRASH_SKYHILLS") || *NC_ENV("NICECRASH_SKYHILLS") != '0';
