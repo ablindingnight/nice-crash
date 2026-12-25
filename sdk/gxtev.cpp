@@ -897,6 +897,15 @@ bool HomeOn() {
     static const bool on = !(NC_ENV("NICECRASH_HOMEAHEAD") && *NC_ENV("NICECRASH_HOMEAHEAD") == '0');
     return on && CacheOn();  // (with no cache folder there is nowhere to keep the list)
 }
+// When the kept programs are made (NICECRASH_HOMEAHEAD_AT, testing): 's'tart = the run's first program, 'c'ourse =
+// when a course starts loading, 'r'ace = the first program drawn 240 retraces after a course started loading (the
+// course intro). Intel's driver recompiles a program at its first draw when the GL state differs from the state it
+// was linked in (round 23), so the moment matters.
+char HomeAt() {
+    static const char at = NC_ENV("NICECRASH_HOMEAHEAD_AT") ? NC_ENV("NICECRASH_HOMEAHEAD_AT")[0] : 's';
+    return at;
+}
+volatile u32 g_homeRaceAt;  // retrace from which gxt_begin makes them ('r'); 0 = not due
 // NICECRASH_HOMEAHEAD=learn (testing): the list is kept, nothing is made ahead.
 bool HomeLearnOnly() {
     static const bool on = NC_ENV("NICECRASH_HOMEAHEAD") && !strcmp(NC_ENV("NICECRASH_HOMEAHEAD"), "learn");
@@ -1061,14 +1070,26 @@ extern "C" void port_hbm_showing(int on) {
 }
 
 // Render thread, a course starts loading: make HOME's kept programs left over from the start of the run.
-void gxt_home_ahead() { HomeAhead("at a course load"); }
+void gxt_home_ahead() {
+    if (HomeAt() == 'r') {
+        static bool once;
+        if (!once) g_homeRaceAt = sdk_vi_retrace_count() + 240;
+        once = true;
+        return;
+    }
+    HomeAhead("at a course load");
+}
 
 bool gxt_begin(const bool texOk[8]) {
     if (!Load()) return false;
     static bool started;  // the run's first program: HOME's kept programs are made now, before the title
     if (!started) {
         started = true;
-        HomeAhead("at the start");
+        if (HomeAt() == 's') HomeAhead("at the start");
+    }
+    if (g_homeRaceAt && sdk_vi_retrace_count() >= g_homeRaceAt) {
+        g_homeRaceAt = 0;
+        HomeAhead("in the course intro");
     }
     int nStages = ((g_gx.bp[0x00] >> 10) & 15) + 1;
     // Fast path: a numeric hash of the same register fields the string key below is made of (the string is built
