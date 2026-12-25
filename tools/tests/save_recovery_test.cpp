@@ -59,6 +59,20 @@ DWORD Child(const wchar_t* mode) {
     return result;
 }
 
+// A game started now: what it said (its log, from probe.log).
+std::string StartLog() {
+    DeleteFileA("probe.log");
+    REQUIRE(Child(L"startup_log") == 0);
+    std::string log;
+    if (FILE* f = fopen("probe.log", "rb")) {
+        char b[512];
+        for (size_t n; (n = fread(b, 1, sizeof b, f)) > 0;) log.append(b, n);
+        fclose(f);
+    }
+    return log;
+}
+std::string restoreLog;  // restore_message: what a game started during the restore said
+
 bool Transaction(const std::string& test) {
     const auto live = SaveDir(), old = live + "_replaced", source = Dir() + "\\" + selected;
     std::string err;
@@ -98,6 +112,13 @@ bool Transaction(const std::string& test) {
     bool ok = Restore(selected, err);
     if (GameHasSave() || !Backed("active") || !Backed("selected")) return false;
     if (test == "launch") return ok && launchDenied && Contains(live, "selected") && Child(L"probe") == 0;
+    if (test == "restore_message") {  // a game started during the restore says so, not that a game already runs
+        const bool restoring = restoreLog.find("backup is being restored") != std::string::npos;
+        const bool notRunning = restoreLog.find("another copy of the game") == std::string::npos;
+        std::printf("during_restore_says_restoring=%d not_already_running=%d marker_free_after=%d\n", restoring,
+                    notRunning, !Restoring());
+        return ok && restoring && notRunning && !Restoring() && Contains(live, "selected");
+    }
     if (ok || err.empty()) return false;
     if (test == "failed_rollback") {
         if (err.find("_replaced") == std::string::npos || !Contains(old, "active") ||
@@ -405,23 +426,12 @@ bool UpdaterRecovers(bool banner) {
 // A game started while the save is claimed says why: during the updater's backup, that the save is being backed up
 // (there is no game window to switch to); while a game runs, that it is already running.
 bool BusyMessage() {
-    auto startLog = [] {
-        DeleteFileA("probe.log");
-        REQUIRE(Child(L"startup_log") == 0);
-        std::string log;
-        if (FILE* f = fopen("probe.log", "rb")) {
-            char b[512];
-            for (size_t n; (n = fread(b, 1, sizeof b, f)) > 0;) log.append(b, n);
-            fclose(f);
-        }
-        return log;
-    };
     HANDLE busy = CreateMutexA(nullptr, FALSE, BackingUpName().c_str());
     HANDLE claim = TryClaimSave();
     REQUIRE(busy && claim);
-    const bool backing = startLog().find("being backed up for an update") != std::string::npos;
+    const bool backing = StartLog().find("being backed up for an update") != std::string::npos;
     CloseHandle(busy);
-    const bool running = startLog().find("another copy of the game") != std::string::npos;
+    const bool running = StartLog().find("another copy of the game") != std::string::npos;
     CloseHandle(claim);
     std::printf("during_backup_says_backing_up=%d while_running_says_running=%d\n", backing, running);
     return backing && running;
@@ -465,6 +475,7 @@ BOOL savebackup::TestFlush(HANDLE h) {
 BOOL savebackup::TestMove(const char* from, const char* to) {
     if (from == SaveDir() + "_restoring") {
         if (scenario == "launch") launchDenied = Child(L"probe") == 3;
+        if (scenario == "restore_message") restoreLog = StartLog();
         if (scenario == "rollback" || scenario == "failed_rollback") {
             SetLastError(ERROR_SHARING_VIOLATION);
             return FALSE;
@@ -494,7 +505,7 @@ int main(int argc, char** argv) {
         return 0;
     }
     bool transaction = test == "damaged" || test == "running" || test == "blocked_recovery" ||
-                       test == "occupied" || test == "rollback" || test == "failed_rollback" || test == "launch";
+                       test == "occupied" || test == "rollback" || test == "failed_rollback" || test == "launch" || test == "restore_message";
     bool locked = test == "locked_file" || test == "locked_directory";
     if (!interrupted && !transaction && !locked && test != "flushed" && test != "busy_message" && test != "game_check" && test != "flush_refused" && test != "stale_replaced" && test != "trim_good" && test != "claimed_backup" && test.rfind("updater_recovers", 0) != 0 && test != "failed_retry" && test != "older_active" &&
         test != "retry_old" && test != "full_success" && test != "spare_failure" && test != "full_failure") return 2;

@@ -41,11 +41,15 @@ inline bool MarkRunning() { return TryClaimSave() != nullptr; }
 // Held with the claim while the launcher's updater backs up the save, so that a game started then can say why it has
 // to wait, rather than that it is already running.
 inline std::string BackingUpName() { return std::string(RunningName()) + "_BackingUp"; }
-inline bool BackingUp() {
-    HANDLE h = OpenMutexA(SYNCHRONIZE, FALSE, BackingUpName().c_str());
+// Held the same way while the launcher puts a backup back (Restore).
+inline std::string RestoringName() { return std::string(RunningName()) + "_Restoring"; }
+inline bool Held(const std::string& name) {
+    HANDLE h = OpenMutexA(SYNCHRONIZE, FALSE, name.c_str());
     if (h) CloseHandle(h);
     return h != nullptr;
 }
+inline bool BackingUp() { return Held(BackingUpName()); }
+inline bool Restoring() { return Held(RestoringName()); }
 // Saves are guarded (the running marker, backups) unless a test points the game at its own folder.
 inline bool Guarded() {
     const char* t = getenv("NICECRASH_SAVEBACKUP");
@@ -335,9 +339,15 @@ inline bool RecoverInterrupted() {
 // Hold the same running marker as the game through the entire transaction,
 // including rollback and pruning. A game can start while the launcher is open.
 inline bool Restore(const std::string& name, std::string& err) {
+    // The restoring marker before the claim, as BackUpClaimed: a game started meanwhile says the save is being put
+    // back, not that the game is already running.
     struct Claim {
+        HANDLE busy = CreateMutexA(nullptr, FALSE, RestoringName().c_str());
         HANDLE h = TryClaimSave();
-        ~Claim() { if (h) CloseHandle(h); }
+        ~Claim() {
+            if (h) CloseHandle(h);
+            if (busy) CloseHandle(busy);
+        }
     } claim;
     if (!claim.h) {
         err = "Close the game and finish any other restore first.";

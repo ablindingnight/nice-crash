@@ -60,6 +60,13 @@ const char* const kTmp = ".nctmp";
                     MB_OK | MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND);
         ExitProcess(0);
     }
+    if (savebackup::Restoring()) {  // the launcher is putting a backup back (Game files page): the same, a moment
+        fprintf(stderr, "[nand] a save backup is being restored: closing this one\n");
+        if (!getenv("NICECRASH_HIDEWINDOW"))
+        MessageBoxA(nullptr, "A save backup is being restored.\n\nTry again in a moment.", PROJECT_NAME,
+                    MB_OK | MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND);
+        ExitProcess(0);
+    }
     fprintf(stderr, "[nand] another copy of the game is using the save: closing this one\n");
     if (HWND other = FindWindowA("NiceCrashGame", nullptr)) {
         if (IsIconic(other)) ShowWindow(other, SW_RESTORE);
