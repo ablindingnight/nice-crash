@@ -129,6 +129,7 @@
 <<<
 // Turns a file offset into a pointer: byte order first, then the base. Zero stays a null pointer.
 extern "C++" template <class T>
+// Swaps the byte order of the pointer and, when it is not null, adds the base address to it.
 void FixupGrafPointer(T*& p, u32 base) {
     SwapWord(&p);
     if (p) {
@@ -138,6 +139,7 @@ void FixupGrafPointer(T*& p, u32 base) {
 ===
 // Turns a file offset into a pointer: byte order first, then the base. Zero stays a null pointer.
 extern "C++" template <class T>
+// Swaps the byte order of the pointer and, when it is not null, adds the base address to it.
 void FixupGrafPointer(T*& p, u32 base) {
     SwapWord(&p);
     if (p) {

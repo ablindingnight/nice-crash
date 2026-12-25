@@ -161,6 +161,39 @@ static_assert(sizeof(Surf) == 0x40, "a surface keeps its Wii size in its file");
     u32 mat = ToGameAddr(mrCreateTextureScrollCommand(a, b, range));  // PORT: a game address
 >>>
 
+@@@ terchunk.cpp | (same): the terrain chunks' scroll command, as model.cpp's (the decomp now casts the BoneCmd* to s32, which a 64-bit pointer does not fit)
+<<<
+    s32 color = (s32)mrCreateTextureScrollCommand(1.0f - frac, 0.0f, 50.0f);
+===
+    s32 color = (s32)ToGameAddr(mrCreateTextureScrollCommand(1.0f - frac, 0.0f, 50.0f));  // PORT: a game address
+>>>
+
+@@@ boneset.cpp | (same): the bone frame command UpdateBoneTransforms and its twin return, a game address in an s32 (both returns)
+<<<
+            skin[dest] = world[i];
+        }
+    }
+    return (s32)NewBoneFrameCmd(0, skin, nd);
+===
+            skin[dest] = world[i];
+        }
+    }
+    return (s32)ToGameAddr(NewBoneFrameCmd(0, skin, nd));  // PORT: a game address
+>>>
+
+@@@ boneset.cpp | (same)
+<<<
+            MakeSkinPose(&skin[d], *world_pose, bone->rest);
+        }
+    }
+    return (s32)NewBoneFrameCmd(0, skin, nd);
+===
+            MakeSkinPose(&skin[d], *world_pose, bone->rest);
+        }
+    }
+    return (s32)ToGameAddr(NewBoneFrameCmd(0, skin, nd));  // PORT: a game address
+>>>
+
 @@@ include/game/byteswap.h | (same): the slot type
 <<<
 #include <types.h>

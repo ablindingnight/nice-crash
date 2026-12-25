@@ -45,14 +45,14 @@ void RequestMp3PreviewAbort(void) {
 @@@ sdmp3.cpp | After the menu fade, discard the old PCM instead of playing the rest of the ring at zero volume. Keep the normal drain on natural track changes.
 <<<
                         for (int w = 0; gMp3Underruns[1] < 4 && !gMp3RestartRequested && gMp3Enabled && !gMp3AbortRequested; w++) {
-                            OSSleepTicks((s64)(OSMillisecondsToTicks(5)));
+                            OSSleepTicks((s64)(OS_MSEC_TO_TICKS(5)));
                         }
                         gMp3RingChannels = gMp3Channels;
 ===
                         while (gMp3Underruns[1] < 4 && !gMp3RestartRequested && gMp3Enabled && !gMp3AbortRequested) {
                             if (gMp3PreviewPending && gMp3FadingOut &&
                                 (u32)GetMilliseconds() - (u32)gMp3FadeStart >= 250u) break;
-                            OSSleepTicks((s64)(OSMillisecondsToTicks(5)));
+                            OSSleepTicks((s64)(OS_MSEC_TO_TICKS(5)));
                         }
                         if (gMp3PreviewPending && gMp3AbortRequested) {
                             // Another choice arrived during the fade. Leave the old channel format intact.

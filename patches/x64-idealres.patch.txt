@@ -1,9 +1,11 @@
 @@@ include/game/centerline.h | PORT-ONLY (64-bit): the ideal-line resource (ILIN) is relocated in place: its point, start, extension and line-info words and each point's next are 4-byte game-address slots
 <<<
 #include "game/common.h"
+#include "game/floatops.h"
 #include "game/v2.h"
 ===
 #include "game/common.h"
+#include "game/floatops.h"
 #include "game/v2.h"
 #include "port_fileslot.h"  // PORT_FILE_SLOTS, GameRef
 >>>

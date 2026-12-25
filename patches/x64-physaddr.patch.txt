@@ -1,9 +1,9 @@
-@@@ drtex.cpp | PORT-ONLY (64-bit): GXGetTexObjData gives the image's physical address, and the game reaches its uncached view by subtracting 0x40000000 with 32-bit wrap-around (0x10xxxxxx -> 0xD0xxxxxx); the subtraction is done in a game address (GameAddr, u32: shim/include/port_gameaddr.h) and turned back into a pointer, under PORT_FILE_SLOTS (the 32-bit release keeps its code)
+@@@ drtex.cpp | PORT-ONLY (64-bit): GXGetTexObjData gives the image's physical address, and the game reaches its uncached view with OSPhysicalToUncached, which adds 0xC0000000 in a u32 (32-bit wrap-around: 0x10xxxxxx -> 0xD0xxxxxx, the same as subtracting 0x40000000); a 64-bit pointer does not fit the u32, so the subtraction is done in a game address (GameAddr, u32: shim/include/port_gameaddr.h) and turned back into a pointer, under PORT_FILE_SLOTS (the 32-bit release keeps its code)
 <<<
-    dst_pixel = (u32*)((u8*)GXGetTexObjData(&dst->obj) - 0x40000000);
+    dst_pixel = (u32*)OSPhysicalToUncached((u32)GXGetTexObjData(&dst->obj));
 ===
 #ifndef PORT_FILE_SLOTS
-    dst_pixel = (u32*)((u8*)GXGetTexObjData(&dst->obj) - 0x40000000);
+    dst_pixel = (u32*)OSPhysicalToUncached((u32)GXGetTexObjData(&dst->obj));
 #else
     dst_pixel = (u32*)FromGameAddr((GameAddr)((uintptr_t)GXGetTexObjData(&dst->obj) - 0x40000000));  // PORT: wraps as on the Wii
 #endif
@@ -11,10 +11,10 @@
 
 @@@ drtex.cpp | (same)
 <<<
-    first_pixel = (u32*)((u8*)GXGetTexObjData(&a->obj) - 0x40000000);
+    first_pixel = (u32*)OSPhysicalToUncached((u32)GXGetTexObjData(&a->obj));
 ===
 #ifndef PORT_FILE_SLOTS
-    first_pixel = (u32*)((u8*)GXGetTexObjData(&a->obj) - 0x40000000);
+    first_pixel = (u32*)OSPhysicalToUncached((u32)GXGetTexObjData(&a->obj));
 #else
     first_pixel = (u32*)FromGameAddr((GameAddr)((uintptr_t)GXGetTexObjData(&a->obj) - 0x40000000));  // PORT: wraps as on the Wii
 #endif
@@ -22,10 +22,10 @@
 
 @@@ drtex.cpp | (same)
 <<<
-    second_pixel = (u32*)((u8*)GXGetTexObjData(&b->obj) - 0x40000000);
+    second_pixel = (u32*)OSPhysicalToUncached((u32)GXGetTexObjData(&b->obj));
 ===
 #ifndef PORT_FILE_SLOTS
-    second_pixel = (u32*)((u8*)GXGetTexObjData(&b->obj) - 0x40000000);
+    second_pixel = (u32*)OSPhysicalToUncached((u32)GXGetTexObjData(&b->obj));
 #else
     second_pixel = (u32*)FromGameAddr((GameAddr)((uintptr_t)GXGetTexObjData(&b->obj) - 0x40000000));  // PORT: wraps as on the Wii
 #endif
@@ -35,12 +35,12 @@
 <<<
     w = GXGetTexObjWidth(&t->obj);
     GXGetTexObjHeight(&t->obj);
-    u8* data = (u8*)GXGetTexObjData(&t->obj) - 0x40000000;
+    u8* data = (u8*)OSPhysicalToUncached((u32)GXGetTexObjData(&t->obj));
 ===
     w = GXGetTexObjWidth(&t->obj);
     GXGetTexObjHeight(&t->obj);
 #ifndef PORT_FILE_SLOTS
-    u8* data = (u8*)GXGetTexObjData(&t->obj) - 0x40000000;
+    u8* data = (u8*)OSPhysicalToUncached((u32)GXGetTexObjData(&t->obj));
 #else
     u8* data = (u8*)FromGameAddr((GameAddr)((uintptr_t)GXGetTexObjData(&t->obj) - 0x40000000));  // PORT: wraps as on the Wii
 #endif
@@ -50,13 +50,24 @@
 <<<
     int w = GXGetTexObjWidth(&t->obj);
     GXGetTexObjHeight(&t->obj);
-    u8* data = (u8*)GXGetTexObjData(&t->obj) - 0x40000000;
+    u8* data = (u8*)OSPhysicalToUncached((u32)GXGetTexObjData(&t->obj));
 ===
     int w = GXGetTexObjWidth(&t->obj);
     GXGetTexObjHeight(&t->obj);
 #ifndef PORT_FILE_SLOTS
-    u8* data = (u8*)GXGetTexObjData(&t->obj) - 0x40000000;
+    u8* data = (u8*)OSPhysicalToUncached((u32)GXGetTexObjData(&t->obj));
 #else
     u8* data = (u8*)FromGameAddr((GameAddr)((uintptr_t)GXGetTexObjData(&t->obj) - 0x40000000));  // PORT: wraps as on the Wii
+#endif
+>>>
+
+@@@ gndtex.cpp | PORT-ONLY (64-bit): the CPU lightmap's texels through their cached view: the decomp's OSPhysicalToCached adds 0x80000000 to the image's physical address in a u32, which a 64-bit pointer does not fit; the sum is made in a game address (GameAddr) and turned back into a pointer, under PORT_FILE_SLOTS (the 32-bit release keeps its code)
+<<<
+    gLightmapTexels = (u8*)OSPhysicalToCached((u32)GXGetTexObjData(&t->obj));
+===
+#ifndef PORT_FILE_SLOTS
+    gLightmapTexels = (u8*)OSPhysicalToCached((u32)GXGetTexObjData(&t->obj));
+#else
+    gLightmapTexels = (u8*)FromGameAddr((GameAddr)((uintptr_t)GXGetTexObjData(&t->obj) + 0x80000000));  // PORT: a game address
 #endif
 >>>

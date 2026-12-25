@@ -3,7 +3,7 @@
 struct SolGroup {
     s32 count;                     // offset 0x0
     StaticCollObject** items;      // offset 0x4
-    u32 index_count;                      // offset 0x8
+    s32 index_count;               // offset 0x8
     u16* index;                    // offset 0xC
     QuadNode* nodes;               // offset 0x10
     void (*release)(SolGroup* g);  // offset 0x14
@@ -14,7 +14,7 @@ struct SolGroup {
 struct SolGroup {
     s32 count;                     // offset 0x0
     StaticCollObject** items;      // offset 0x4
-    u32 index_count;                      // offset 0x8
+    s32 index_count;               // offset 0x8
     u16* index;                    // offset 0xC
     QuadNode* nodes;               // offset 0x10
     void (*release)(SolGroup* g);  // offset 0x14
@@ -24,7 +24,7 @@ struct SolGroup {
 struct SolGroup {
     s32 count;                                     // offset 0x0
     FileRel<FileRel<StaticCollObject> > items;     // offset 0x4: offset of an array of offsets
-    u32 index_count;                               // offset 0x8
+    s32 index_count;                               // offset 0x8
     FileRel<u16> index;                            // offset 0xC
     FileRel<QuadNode> nodes;                       // offset 0x10
     HostRef<void (*)(SolGroup* g)> release;        // offset 0x14: set by the loader
@@ -53,10 +53,10 @@ SolGroup* LoadSolFile(const char* name) {
             SwapWord(&group->items[i]);
             Relocate(group->items[i], (u32)group);
         }
-        for (i = 0; i < (s32)group->index_count; i++) {
+        for (i = 0; i < group->index_count; i++) {
             SwapHalf(&group->index[i]);
         }
-        SwapQuadtreeNodeBytes((u8*)group->nodes, 0);
+        SwapQuadtreeNodeBytes(group->nodes, 0);
         for (i = 0; i < group->count; i++) {
             u8* object_mem = (u8*)group->items[i];
             bool sw = swapped;
@@ -88,10 +88,10 @@ SolGroup* LoadSolFile(const char* name) {
             SwapWord(&group->items[i]);
             Relocate(group->items[i], (u32)group);
         }
-        for (i = 0; i < (s32)group->index_count; i++) {
+        for (i = 0; i < group->index_count; i++) {
             SwapHalf(&group->index[i]);
         }
-        SwapQuadtreeNodeBytes((u8*)group->nodes, 0);
+        SwapQuadtreeNodeBytes(group->nodes, 0);
         for (i = 0; i < group->count; i++) {
             u8* object_mem = (u8*)group->items[i];
             bool sw = swapped;
@@ -190,10 +190,10 @@ SolGroup* LoadSolFile(const char* name) {
             SwapWord(&group->items[i]);
             group->items[i].Fix(group, (u32)size);
         }
-        for (i = 0; i < (s32)group->index_count; i++) {
+        for (i = 0; i < group->index_count; i++) {
             SwapHalf(&group->index[i]);
         }
-        SwapQuadtreeNodeBytes((u8*)group->nodes.Get(), 0);
+        SwapQuadtreeNodeBytes(group->nodes.Get(), 0);
         u8* block = group->count > 0 ? (u8*)operator new(group->count * kPortSoblStride, "SOBLobjs") : 0;
         for (i = 0; i < group->count; i++) {
             const u8* rec = (const u8*)group->items[i].Get();
@@ -313,11 +313,10 @@ struct GTextFont {
     t->nodes = (QuadNode*)(t->index + t->index_count);
     t->release = FreeSolTable;
     CopyStaticCollObjectList(t->items, n, *head);
-    {
-        QuadTree root;
-        gSolEntriesUsed = 0;
-        gSolEntries = new ("sobjlnode") SolEntry[0x8000];
-        InsertSolObjects(&root, t->items, t->count);
+    QuadTree root;
+    gSolEntriesUsed = 0;
+    gSolEntries = new ("sobjlnode") SolEntry[0x8000];
+    InsertSolObjects(&root, t->items, t->count);
 ===
 #ifndef PORT_FILE_SLOTS
     SolGroup* t = (SolGroup*)MemAlloc("SOL", sizeof(SolGroup) + n * sizeof(StaticCollObject*) +
@@ -329,11 +328,10 @@ struct GTextFont {
     t->nodes = (QuadNode*)(t->index + t->index_count);
     t->release = FreeSolTable;
     CopyStaticCollObjectList(t->items, n, *head);
-    {
-        QuadTree root;
-        gSolEntriesUsed = 0;
-        gSolEntries = new ("sobjlnode") SolEntry[0x8000];
-        InsertSolObjects(&root, t->items, t->count);
+    QuadTree root;
+    gSolEntriesUsed = 0;
+    gSolEntries = new ("sobjlnode") SolEntry[0x8000];
+    InsertSolObjects(&root, t->items, t->count);
 #else
     SolGroup* t = (SolGroup*)MemAlloc("SOL", sizeof(SolGroup) + n * sizeof(FileRel<StaticCollObject>) +
                                                  gSolEntryCount * sizeof(u16) + gSolCellCount * sizeof(QuadNode));
@@ -349,11 +347,10 @@ struct GTextFont {
     for (int k = 0; k < n; k++) {
         items[k] = plain[k];
     }
-    {
-        QuadTree root;
-        gSolEntriesUsed = 0;
-        gSolEntries = new ("sobjlnode") SolEntry[0x8000];
-        InsertSolObjects(&root, plain, t->count);
-        delete[] plain;
+    QuadTree root;
+    gSolEntriesUsed = 0;
+    gSolEntries = new ("sobjlnode") SolEntry[0x8000];
+    InsertSolObjects(&root, plain, t->count);
+    delete[] plain;
 #endif
 >>>

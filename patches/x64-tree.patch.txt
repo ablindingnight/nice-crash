@@ -11,7 +11,7 @@ struct TCell {
 #endif
 >>>
 
-@@@ tree.cpp | (same)
+@@@ include/game/tree.h | (same): each placed tree's shadow and volume (TreeRec, in tree.h since the decomp moved it out of tree.cpp)
 <<<
     u8 pad0[0x4];
     Shadow* hit;      // offset 0x4
@@ -32,6 +32,14 @@ struct TCell {
 #else
     GameRef<ValMatrix> vol;  // offset 0x3C (PORT: a 4-byte slot)
 #endif
+>>>
+
+@@@ include/game/tree.h | (same): the slot type
+<<<
+#include "game/common.h"
+===
+#include "game/common.h"
+#include "port_fileslot.h"  // PORT_FILE_SLOTS, GameRef
 >>>
 
 @@@ tree.cpp | (same)
