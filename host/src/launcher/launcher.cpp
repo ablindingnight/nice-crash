@@ -4728,6 +4728,17 @@ int LauncherPrepare(const char* path) {
     if (r) {
         tasks::Checklist c = tasks::Snapshot();
         for (auto& l : c.log) printf("%s\n", l.c_str());
+        // The failed step's reason, last and not as a "progress" line: a game launcher shows only the last lines that
+        // aren't progress (Quiver Launcher: "stopped with code 1" and its last 10), which held the reason nowhere.
+        auto u8 = [](const std::wstring& w) {
+            int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+            std::string s(n, 0);
+            WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), &s[0], n, nullptr, nullptr);
+            return s;
+        };
+        for (const tasks::Step& s : c.steps)
+            if (s.state == tasks::FAILED) printf("%s failed: %s\n", u8(s.title).c_str(), u8(s.detail).c_str());
+        fflush(stdout);
     }
     return r;
 }
