@@ -1895,8 +1895,20 @@ void PageDisplay() {
            a == "4:3" ? L"4:3 is how the game looks on a standard TV. Takes effect the next time the game starts."
                       : L"16:9 uses the game's own widescreen mode. Takes effect the next time the game starts.");
     ToggleRow(L"V-sync", "display.vsync");
+    // display.vsync_lock (sdk/vi.cpp VLockStart), the in-game menu's choices (sdk/menu.cpp, Display tab). When the lock
+    // takes hold at the start, the monitor's mode sets the retraces' rate (60, 120 or 240 Hz: 60; 59.94 and its
+    // multiples: 59.94) and display.frame_rate is not used; when it doesn't (off, Wine with auto, V-sync off, a 144 Hz
+    // monitor), Frame rate decides. Frame rate's hint says so while the lock may take hold.
+    const std::string lock = Settings_Get("display.vsync_lock");
+    const bool lockOff = lock == "off" || lock == "0", lockOn = lock == "on" || lock == "1";
+    SegRow(L"V-sync lock", "display.vsync_lock", {{"auto", L"Auto"}, {"on", L"On"}, {"off", L"Off"}},
+           lockOff ? L"As before 0.6.1: the Frame rate setting below decides."
+           : lockOn ? L"As Auto, and under Wine (Linux) too."
+                    : L"With V-sync on, frames follow the monitor: smoother, and faster on some built-in graphics.");
+    const bool locking = Settings_GetInt("display.vsync") != 0 && (lockOn || (!lockOff && !portcfg::UnderWine()));
     SegRow(L"Frame rate", "display.frame_rate", {{"59.94", L"59.94 Hz (Wii)"}, {"60", L"60 Hz"}},
-           L"The game runs one step per TV frame, so it can't go faster without speeding up the race.");
+           locking ? L"The V-sync lock uses the monitor's rate instead, when it can (60 or 59.94 Hz)."
+                   : L"The game runs one step per TV frame, so it can't go faster without speeding up the race.");
     if (M.monitors.size() > 1) {
         std::vector<std::string> mv;
         for (size_t i = 0; i < M.monitors.size(); i++) mv.push_back(std::to_string(i));
