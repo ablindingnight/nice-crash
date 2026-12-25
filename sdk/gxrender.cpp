@@ -3425,7 +3425,8 @@ std::vector<Range> g_ranges;
 CRITICAL_SECTION g_cs;
 volatile bool g_ready;  // g_cs and the handler are set up (the first Guard)
 volatile LONG g_hitsRead, g_hitsWrite, g_hitsDraw;
-__declspec(thread) uintptr_t t_rearm;
+thread_local uintptr_t t_rearm;  // the page to guard again after the one instruction
+thread_local bool t_step;               // this thread's trap flag is ours
 void Protect(uintptr_t lo, uintptr_t hi, bool guard) {
     DWORD old;
     for (uintptr_t base : {lo, lo + 0x40000000u}) {
@@ -3483,18 +3484,24 @@ LONG WINAPI OnGuard(EXCEPTION_POINTERS* ep) {
             }
         }
         t_rearm = a & ~(uintptr_t)0xFFF;
+        t_step = true;
         ep->ContextRecord->EFlags |= 0x100;  // one instruction, then OnGuard again (single step) to guard the page again
         return EXCEPTION_CONTINUE_EXECUTION;
     }
-    if (code == EXCEPTION_SINGLE_STEP && t_rearm) {
+    if (code == EXCEPTION_SINGLE_STEP && t_step) {
+        // The trap flag goes off again here (a rep instruction would trap after every round, with nothing to re-arm).
+        ep->ContextRecord->EFlags &= ~0x100u;
+        t_step = false;
         const uintptr_t p = t_rearm;
         t_rearm = 0;
-        EnterCriticalSection(&g_cs);
-        if (OnPage(p)) {
-            DWORD old;
-            VirtualProtect((void*)p, 0x1000, PAGE_READWRITE | PAGE_GUARD, &old);
+        if (p) {
+            EnterCriticalSection(&g_cs);
+            if (OnPage(p)) {
+                DWORD old;
+                VirtualProtect((void*)p, 0x1000, PAGE_READWRITE | PAGE_GUARD, &old);
+            }
+            LeaveCriticalSection(&g_cs);
         }
-        LeaveCriticalSection(&g_cs);
         return EXCEPTION_CONTINUE_EXECUTION;
     }
     return EXCEPTION_CONTINUE_SEARCH;
