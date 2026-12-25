@@ -374,10 +374,56 @@ void Kick() {
     if (On() && g_buf) Publish();
 }
 
+// The queued swap (display.queued_swap; sdk/vi.cpp turns it on and off with SetQueuedSwap). With V-sync on,
+// SwapBuffers waits in the driver for the display's next refresh, 0 to 16 ms of every frame (5 ms of an 18 ms race
+// frame on Intel's UHD 620), and a writer that waits for it draws nothing meanwhile. Queued, the swap is a call like
+// the others: the GL thread makes it in its turn, and the writer goes on with the next picture. The order of the
+// calls does not change, and neither does what the driver is given: the GL thread still makes the next picture's
+// calls only after the swap. Only the writer stops waiting for it.
+// At most one is out: the next swap first waits for everything written before it, the swap before included. So the
+// GL thread is never more than one picture behind, and each swap is waited for one picture later instead of at once.
+static bool g_queueSwaps;                       // writer only
+static volatile LONG g_swapsOut;                // queued swaps the GL thread has not made yet (or is making)
+static volatile LONG64 g_swapTsc, g_swapsMade;  // NICECRASH_FRAMETIME: the GL thread's time in them
+static void APIENTRY SwapJob(HDC dc) {
+    const unsigned long long t0 = __builtin_ia32_rdtsc();
+    ::SwapBuffers(dc);
+    InterlockedExchangeAdd64(&g_swapTsc, (LONG64)(__builtin_ia32_rdtsc() - t0));
+    InterlockedIncrement64(&g_swapsMade);
+    InterlockedDecrement(&g_swapsOut);
+}
+
 BOOL Swap(HDC dc) {
     if (!On()) return ::SwapBuffers(dc);
-    g_why = "SwapBuffers";
+    if (g_queueSwaps) {
+        if (g_swapsOut) {
+            g_why = "SwapBuffers (queued: the picture before it)";
+            Finish();
+        }
+        InterlockedIncrement(&g_swapsOut);
+        QA(&SwapJob, dc);
+        Publish();  // the GL thread may start on it now
+        return TRUE;
+    }
+    g_why = "SwapBuffers";  // a swap queued before is made first, as every call before this one
     return SyncR<BOOL, HDC>(&::SwapBuffers, dc);
+}
+void SetQueuedSwap(bool on) { g_queueSwaps = on && On(); }
+bool SwapQueued() { return g_queueSwaps; }
+void WaitSwap() {
+    if (!g_swapsOut) return;
+    g_why = "SwapBuffers (queued, waited for)";
+    Finish();
+}
+bool SwapSettled(DWORD ms) {
+    const DWORD t0 = GetTickCount();
+    for (;;) {
+        LONG seen = g_swapsOut;
+        if (!seen) return true;
+        if (GetTickCount() - t0 >= ms) return false;
+        if (p_wait) p_wait(&g_swapsOut, &seen, sizeof seen, 1);
+        else Sleep(1);
+    }
 }
 BOOL MakeCurrent(HDC dc, HGLRC rc) {
     if (!On()) return ::wglMakeCurrent(dc, rc);
@@ -398,6 +444,10 @@ void FrameLog(double frames) {
     const double msPerTick = t0 && t > t0 ? (double)(q.QuadPart - (LONGLONG)q0) * 1000.0 / f.QuadPart / (double)(t - t0) : 0;
     fprintf(stderr, "[ft] GL thread: %.0f calls queued a frame, %.1f waited for, %.2f ms a frame waiting\n",
             g_nQueued / frames, g_nWaited / frames, g_waitTsc * msPerTick / frames);
+    const LONG64 swaps = InterlockedExchange64(&g_swapsMade, 0), swapTsc = InterlockedExchange64(&g_swapTsc, 0);
+    if (swaps)  // the driver's wait for the display, which the writer no longer sees
+        fprintf(stderr, "[ft]   queued swaps: %.2f a frame, %.2f ms a frame in them on the GL thread\n", swaps / frames,
+                swapTsc * msPerTick / frames);
     for (int i = 0; i < g_nWaits; i++) {
         WaitStat& w = g_waits[i];
         if (w.n)

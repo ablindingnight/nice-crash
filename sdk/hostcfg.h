@@ -10,6 +10,7 @@ struct HostCfg {
     bool vsync;
     bool frame60;         // display.frame_rate: 60 Hz retraces instead of the Wii's 59.94
     int vsyncLock;        // display.vsync_lock: 0 off, 1 on, 2 auto (sdk/vi.cpp)
+    int queuedSwap;       // display.queued_swap: 0 off, 1 on, 2 auto (sdk/vi.cpp)
     bool widescreen;      // display.aspect: 16:9 / native = true, 4:3 = false
     bool showFps;         // graphics.show_fps: the frame rate on the picture
     int master;           // audio.master 0-100

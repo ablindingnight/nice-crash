@@ -25,6 +25,7 @@ bool sdk_vi_display_mode(int* w, int* h, int* hz);  // sdk/vi.cpp: the display t
 int sdk_vi_swap_interval();  // sdk/vi.cpp: -1 if WGL could not set it
 bool sdk_vi_frame60();  // sdk/vi.cpp: the retraces' rate this run
 const char* sdk_vi_lock_note();  // sdk/vi.cpp: the V-sync lock's state, for the report
+bool sdk_vi_swap_queued();   // sdk/vi.cpp: display.queued_swap is in effect
 
 namespace {
 
@@ -132,6 +133,7 @@ void Write() {
             tf == 0 ? "game" : tf == 1 ? "bilinear" : tf == 2 ? "trilinear" : tf == 4 ? "anisotropic 4x" : "anisotropic 16x",
             c.texFilter == 5 ? " (auto)" : "",
             c.uiFilter == 0 ? "game" : c.uiFilter == 1 ? "smooth" : "sharp");
+    fprintf(f, "  Swap:           %s\n", sdk_vi_swap_queued() ? "queued (display.queued_swap)" : "waited for");
     fprintf(f, "\n");
     fprintf(f, "FPS EACH SECOND\n ");
     for (size_t i = 0; i < g_perSecond.size(); i++) fprintf(f, " %d%s", g_perSecond[i], i % 20 == 19 ? "\n " : "");

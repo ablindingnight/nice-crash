@@ -25,6 +25,8 @@ static HostCfg Load() {
     c.frame60 = strcmp(Settings_Get("display.frame_rate"), "60") == 0;
     const char* lock = Settings_Get("display.vsync_lock");
     c.vsyncLock = !strcmp(lock, "off") || !strcmp(lock, "0") ? 0 : !strcmp(lock, "on") || !strcmp(lock, "1") ? 1 : 2;
+    const char* q = Settings_Get("display.queued_swap");
+    c.queuedSwap = !strcmp(q, "on") || !strcmp(q, "1") ? 1 : !strcmp(q, "auto") ? 2 : 0;
     c.widescreen = strcmp(Settings_Get("display.aspect"), "4:3") != 0;
     c.showFps = Settings_GetInt("graphics.show_fps") != 0;
     c.master = Settings_GetInt("audio.master");

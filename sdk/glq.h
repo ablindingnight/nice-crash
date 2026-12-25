@@ -24,6 +24,13 @@ void WaitTotals(unsigned long long* n, unsigned long long* tsc);  // study: wait
 // is called. Queued, not waited for: the GL thread uploads the pixels and keeps or frees the buffer.
 void TexImageOwned(unsigned level, int w, int h, std::vector<unsigned char>& pixels);
 void TexBufTake(std::vector<unsigned char>& out, size_t need);
+// The queued swap (display.queued_swap, sdk/vi.cpp): Swap returns before the driver's wait for the display. The
+// writer turns it on and off (it stays off with the GL thread off) and may wait for the swap it queued (WaitSwap);
+// any thread may wait a while for it to be made (SwapSettled: false if it was not, within ms).
+void SetQueuedSwap(bool on);
+bool SwapQueued();
+void WaitSwap();
+bool SwapSettled(DWORD ms);
 }  // namespace glq
 
 // kind, return type, name, (parameters), (arguments). Kinds: A = queued; S = waits for the GL thread (and gives its

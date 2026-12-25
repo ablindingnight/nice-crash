@@ -463,11 +463,34 @@ static int SwapInterval() {
 // including the slow-display and test overrides. The driver may still impose its own pacing.
 static int s_reportInterval = -1;
 int sdk_vi_swap_interval() { return s_reportInterval; }
+// display.queued_swap = off (the default) | on | auto: with the drawing thread on, the render thread hands the swap to
+// the GL thread and goes on with the next picture, instead of waiting for the display's next refresh itself
+// (sdk/glq.cpp, glq::Swap). auto: while V-sync is on (with it off the swap does not wait for the display), and not
+// under Wine (not measured there; its window calls wait for a lock that its swap holds). on: whenever the drawing
+// thread is on. With the drawing thread off there is no other thread to hand it to, and the swap is as before.
+// Writer thread only (the render thread, or the game's with NICECRASH_RENDERTHREAD=0), as the swaps.
+static void ApplyQueuedSwap() {
+    const int s = host_cfg().queuedSwap;
+    const bool on = glq::Threaded() && (s == 1 || (s == 2 && s_reportInterval == 1 && !g_wine));
+    glq::SetQueuedSwap(on);
+    static int said = -1;
+    if (said == (int)on) return;
+    said = on;
+    fprintf(stderr, "[vi] queued swap: %s\n",
+            on ? "on (the render thread does not wait for the display)"
+            : !s ? "off"
+            : !glq::Threaded() ? "off (the drawing thread is off)"
+            : s_reportInterval != 1 ? "off (V-sync is off)"
+            : "off (auto: not under Wine)");
+}
+bool sdk_vi_swap_queued() { return glq::SwapQueued(); }  // sdk/perf.cpp, on the render thread
+
 static void ApplySwapInterval() {
     typedef BOOL(WINAPI * SwapIntervalFn)(int);
     auto si = (SwapIntervalFn)(void*)wglGetProcAddress("wglSwapIntervalEXT");
     const int interval = si ? SwapInterval() : -1;
     s_reportInterval = si && si(interval) ? interval : -1;
+    ApplyQueuedSwap();
 }
 
 // display.vsync_lock = auto (the default) | on | off: while V-sync is on, each retrace falls a set time before one of
@@ -753,6 +776,9 @@ static RECT MonitorRect() {
 }
 
 static void ApplyWindowMode(bool windowed) {
+    // A swap the GL thread is still making (the queued swap) is let finish first: the window's style and size then
+    // change between two pictures, never while the driver presents one. At most a refresh; 100 ms in case.
+    if (!glq::SwapSettled(100)) fprintf(stderr, "[vi] window mode changed with a swap still being made\n");
     g_windowed = windowed;
     // NICECRASH_HIDEWINDOW=1: never shown (the launcher's movie frame dump renders off screen).
     // NICECRASH_HIDEWINDOW=offscreen: shown (so it renders and screenshots work) but far off the desktop, never
@@ -1180,7 +1206,10 @@ static void RunMenu() {
             xfb_present(addr, false, g_w, g_h);
             shown = sdk_menu_frame(g_w, g_h);
             if (shown && g_shotWanted) SaveScreenshot(g_w, g_h);
-            if (shown) SwapBuffers(g_dc);
+            if (shown) {
+                SwapBuffers(g_dc);
+                glq::WaitSwap();  // the queued swap too: this loop's own pacing (below) counts on the swap's wait
+            }
             xfb_rebind_efb();
         }
         });
