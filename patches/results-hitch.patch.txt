@@ -53,38 +53,20 @@ void RequestMp3PreviewAbort(void) {
     sdk_music_poke();
 }
 >>>
-@@@ res.cpp | PORT-ONLY (results-screen hitch, issue 3): while the game waits for a resource set it spins 10 ms between two looks. On the Wii the disc is busy meanwhile; here every read is done before the call returns, so each look is a step of the loader and the 10 ms are lost. port_res_poll_ms (sdk/os.cpp) is 1 unless NICECRASH_RESPOLLMS says otherwise.
+@@@ crc.cpp | PORT-ONLY (results-screen hitch, issue 3): the checksum of every resource set and resource took one table step a byte, about 1.5 ms a megabyte (30 ms of the frame that goes to the results). The port's version (sdk/os.cpp port_crc_feed) takes eight bytes a step from the same table and gives the same number.
 <<<
-                while (GetAsyncResourceSetStatus(n->async) != 2) {
-                    KeepSystemAlive();
-                    BusyWaitMilliseconds(10);
+extern "C" u32 ComputeCrc32(const void* data, s32 len) {
 ===
-                while (GetAsyncResourceSetStatus(n->async) != 2) {
-                    KeepSystemAlive();
-                    BusyWaitMilliseconds(port_res_poll_ms());
+extern "C" u32 port_crc_feed(u32 crc, const u8* p, s32 len, const u32* table);
+extern "C" u32 ComputeCrc32(const void* data, s32 len) {
 >>>
-@@@ res.cpp | (same): the queue's flush
+@@@ crc.cpp | (same)
 <<<
-            while (GetAsyncResourceSetStatus(n->async) != 2) {
-                KeepSystemAlive();
-                BusyWaitMilliseconds(10);
-            }
-            Process();
-        }
+    for (int i = 0; i < len; i++) {
+        crc = (crc << 8 | *src_byte++) ^ gCrcTable[crc >> 24];
     }
+    return ~crc;
 ===
-            while (GetAsyncResourceSetStatus(n->async) != 2) {
-                KeepSystemAlive();
-                BusyWaitMilliseconds(port_res_poll_ms());
-            }
-            Process();
-        }
-    }
->>>
-@@@ res.cpp | (same): the declaration
-<<<
-extern "C" int GetAsyncResourceSetStatus(AsyncResourceSet* resource_set) { return resource_set->Status(); }
-===
-extern "C" int GetAsyncResourceSetStatus(AsyncResourceSet* resource_set) { return resource_set->Status(); }
-extern "C" int port_res_poll_ms(void);
+    crc = port_crc_feed(crc, src_byte, len, gCrcTable);
+    return ~crc;
 >>>

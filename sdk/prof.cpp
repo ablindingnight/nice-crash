@@ -123,7 +123,7 @@ DWORD WINAPI Sampler(void*) {
             if (ok && t->stackHi) {
                 Addr fp = PROF_FP(c);
                 int n = 0;
-                for (int k = 0; k < 40 && n < 10 && fp >= t->stackLo && fp + 2 * sizeof(Addr) <= t->stackHi; k++) {
+                for (int k = 0; k < 40 && n < 10 && fp >= t->stackLo && fp <= t->stackHi - 2 * sizeof(Addr); k++) {
                     Addr ret = ((const Addr*)fp)[1], next = ((const Addr*)fp)[0];
                     if (ret >= g_textLo && ret < g_textHi) smp.chain[n++] = ret;
                     if (next <= fp) break;
@@ -138,7 +138,7 @@ DWORD WINAPI Sampler(void*) {
             bool outside = ok && !(PROF_IP(c) >= g_exeLo && PROF_IP(c) < g_exeHi);
             if (outside && t->stackHi) {
                 Addr fp = PROF_FP(c);
-                for (int k = 0; k < 24 && fp >= t->stackLo && fp + 2 * sizeof(Addr) <= t->stackHi; k++) {
+                for (int k = 0; k < 24 && fp >= t->stackLo && fp <= t->stackHi - 2 * sizeof(Addr); k++) {
                     Addr ret = ((const Addr*)fp)[1], next = ((const Addr*)fp)[0];
                     if (ret >= g_textLo && ret < g_textHi) { caller = ret; break; }
                     if (next <= fp) break;

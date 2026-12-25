@@ -68,12 +68,52 @@ static void TailAdd(const char* fmt, va_list ap) {
 
 void OSVReport(const char* fmt, va_list ap);
 
-// Milliseconds the game spins between two looks at a resource set it waits for (patches/results-hitch.patch.txt).
-// The game's own value is 10; here a read is finished when the call returns, so 1. NICECRASH_RESPOLLMS=10 (testing)
-// gives the old pace.
-extern "C" int port_res_poll_ms(void) {
-    static const int ms = getenv("NICECRASH_RESPOLLMS") ? atoi(getenv("NICECRASH_RESPOLLMS")) : 1;
-    return ms < 0 ? 0 : ms;
+// The game's checksum (crc.cpp ComputeCrc32, patches/results-hitch.patch.txt) from its own table, eight bytes a step.
+// The game's loop is crc = (crc << 8 | byte) ^ table[crc >> 24]; with F(c) = (c << 8) ^ table[c >> 24] and a table
+// that is linear (T[a ^ b] = T[a] ^ T[b], true of every CRC table and checked below), eight of those steps are
+//   crc = F^8(crc) ^ F^4(word1) ^ word2
+// and F^4, F^8 of a word are four lookups each in tables made from the game's one. A table that is not linear, or
+// NICECRASH_CRC=slow (testing), gives the game's own loop; NICECRASH_CRC=check runs both and stops on a difference.
+extern "C" u32 port_crc_feed(u32 crc, const u8* p, s32 len, const u32* table) {
+    static u32 U[8][256];
+    static const u32* built;
+    static int mode = -1;  // 0 slow, 1 fast, 2 both
+    if (mode < 0) {
+        const char* e = getenv("NICECRASH_CRC");
+        mode = e && !strcmp(e, "slow") ? 0 : e && !strcmp(e, "check") ? 2 : 1;
+    }
+    if (built != table && mode) {
+        bool linear = table[0] == 0;
+        for (int i = 1; i < 256 && linear; i++) {
+            const int low = i & -i;  // one bit of i
+            if (i != low && table[i] != (table[low] ^ table[i ^ low])) linear = false;
+        }
+        if (!linear) mode = 0;
+        else {
+            for (int i = 0; i < 256; i++) U[0][i] = table[i];
+            for (int k = 1; k < 8; k++)
+                for (int i = 0; i < 256; i++) U[k][i] = (U[k - 1][i] << 8) ^ table[U[k - 1][i] >> 24];
+            built = table;
+        }
+    }
+    u32 slow = crc;
+    if (mode != 1)
+        for (s32 i = 0; i < len; i++) slow = (slow << 8 | p[i]) ^ table[slow >> 24];
+    if (mode == 0) return slow;
+    const u8* q = p;
+    s32 n = len;
+    for (; n >= 8; q += 8, n -= 8) {
+        const u32 w1 = (u32)q[0] << 24 | (u32)q[1] << 16 | (u32)q[2] << 8 | q[3];
+        const u32 w2 = (u32)q[4] << 24 | (u32)q[5] << 16 | (u32)q[6] << 8 | q[7];
+        crc = w2 ^ U[3][w1 >> 24] ^ U[2][(w1 >> 16) & 255] ^ U[1][(w1 >> 8) & 255] ^ U[0][w1 & 255] ^ U[7][crc >> 24] ^
+              U[6][(crc >> 16) & 255] ^ U[5][(crc >> 8) & 255] ^ U[4][crc & 255];
+    }
+    for (; n > 0; n--) crc = (crc << 8 | *q++) ^ table[crc >> 24];
+    if (mode == 2 && crc != slow) {
+        fprintf(stderr, "[crc] the fast checksum differs: %08x, the game's loop %08x, %d bytes\n", crc, slow, len);
+        abort();
+    }
+    return crc;
 }
 
 // NICECRASH_LOGTIME=1 (testing): milliseconds since the first call, for the front of a log line.
