@@ -3,14 +3,23 @@
 //   zig c++ -target x86-windows-gnu -std=c++17 -O2 -w -I sdk tools/tests/glq_stress.cpp -lopengl32 -lgdi32 -o glq_stress.exe
 //   (and -target x86_64-windows-gnu: a record's head is 16 bytes there, 8 on the 32-bit game)
 //   glq_stress.exe [megabytes of records, default 1500] [waited-for calls in the wake-up test, default 2000000]
+//                  [pictures in the queued-swap test, default 20000]
 //
 // It checks: every call arrives once, in order, with its arguments and its copied array intact, across some hundreds
 // of trips round the 8 MB ring; a full ring (a slow GL thread) holds the writer back and loses nothing; a call that
 // waits returns its result only after everything queued before it; and how often a wait slept past a result that
-// had long been there (a lost wake-up, which costs up to the wait's 1 ms timeout).
+// had long been there (a lost wake-up, which costs up to the wait's 1 ms timeout). Then the queued swap
+// (display.queued_swap): no swap is made while the window changes (HoldSwaps, then SwapSettled), whether another
+// thread changes it or the writer itself (NICECRASH_RENDERTHREAD=0); nothing waits for ever; every swap is made, in
+// order with the calls around it; and SwapsMade's count and time are never read torn. (-DGLQ_STRESS_WAIT_ONLY: the
+// change only waits for the swap out, without the hold, and that part must fail.)
 // Exit code 0 = all of it held.
 #include <stdint.h>
+#include <windows.h>
+static BOOL WINAPI TestSwap(HDC);  // glq.cpp's ::SwapBuffers, here (part 3)
+#define SwapBuffers TestSwap
 #include "glq.cpp"
+#undef SwapBuffers
 
 bool sdk_draw_thread_setting() { return true; }
 void sdk_prof_thread(const char*) {}
@@ -79,7 +88,74 @@ BOOL WINAPI CountingWait(volatile void* addr, void* cmp, SIZE_T n, DWORD ms) {
     }
     return ok;
 }
+
+// Part 3. The window change: g_changing > 0 from a settled hold (HoldSwaps(true), SwapSettled) until HoldSwaps(false).
+// A swap that runs then is one the hold let through. The swap itself is the driver's wait for the display: a spin of
+// up to 0.4 ms, now and then 2 to 5 ms.
+volatile LONG g_changing, g_swapsInChange, g_swapsCalled, g_stop;
+LONGLONG g_qpcPerUs = 1;
+void SpinUs(unsigned us) {
+    LARGE_INTEGER a, b;
+    QueryPerformanceCounter(&a);
+    do {
+        _mm_pause();
+        QueryPerformanceCounter(&b);
+    } while (b.QuadPart - a.QuadPart < (LONGLONG)us * g_qpcPerUs);
+}
+inline unsigned Next(unsigned& r) {
+    r ^= r << 13, r ^= r >> 17, r ^= r << 5;
+    return r;
+}
+// One window change; false if the swap out was not made within 100 ms (not wrong, but it should not happen here).
+// Built with -DGLQ_STRESS_WAIT_ONLY it only waits for the swap out, without the hold: part 3 must then fail.
+bool ChangeWindow(unsigned us) {
+#ifndef GLQ_STRESS_WAIT_ONLY
+    glq::HoldSwaps(true);
+#endif
+    const bool settled = glq::SwapSettled(100);
+    if (settled) {
+        InterlockedIncrement(&g_changing);
+        SpinUs(us);  // SetWindowLong, SetWindowPos
+        InterlockedDecrement(&g_changing);
+    }
+#ifndef GLQ_STRESS_WAIT_ONLY
+    glq::HoldSwaps(false);
+#endif
+    return settled;
+}
+LONG g_holds, g_unsettled, g_tornReads;
+DWORD WINAPI WindowThread(void*) {  // the game thread, with the render thread writing
+    unsigned r = 99;
+    LONG lastN = 0;
+    LONGLONG lastAt = 0;
+    while (!g_stop) {
+        if (!ChangeWindow(Next(r) % 300)) g_unsettled++;
+        g_holds++;
+        LONGLONG at;
+        const LONG n = glq::SwapsMade(&at);
+        if (n < lastN || (n == lastN && at != lastAt) || (n > lastN && at < lastAt)) g_tornReads++;
+        lastN = n, lastAt = at;
+        SpinUs(Next(r) % 3000);  // the next change (in the game, one an Alt+Enter)
+    }
+    return 0;
+}
+DWORD WINAPI Watchdog(void*) {
+    Sleep(300000);
+    fprintf(stderr, "queued swaps: still not done after 5 minutes (a wait that never ends)\n");
+    fflush(stderr);
+    ExitProcess(2);
+}
 }  // namespace
+
+static BOOL WINAPI TestSwap(HDC) {  // on the GL thread
+    if (g_changing > 0) InterlockedIncrement(&g_swapsInChange);
+    InterlockedIncrement(&g_swapsCalled);
+    static unsigned r = 777;
+    const unsigned x = Next(r);
+    SpinUs(x % 32 ? x % 400 : 2000 + x % 3000);
+    if (g_changing > 0) InterlockedIncrement(&g_swapsInChange);
+    return TRUE;
+}
 
 int main(int argc, char** argv) {
     _putenv("NICECRASH_GLTHREAD=1");
@@ -149,5 +225,48 @@ int main(int argc, char** argv) {
     printf("wake-ups: %u waited-for calls: %ld waits timed out, %ld of them with the result there for 0.5 ms or more (lost wake-ups); "
            "%u took 0.5 ms or more, %u 2 ms or more, %u 10 ms or more, the longest %.2f ms\n",
            waits, (long)g_timeouts, (long)g_lost, over[0], over[1], over[2], worst);
-    return g_bad || g_sum != g_sumWant ? 1 : 0;
+
+    // Part 3: queued swaps against window changes, on another thread and on the writer's own.
+    const unsigned frames = argc > 3 ? (unsigned)atoi(argv[3]) : 20000;
+    g_qpcPerUs = f.QuadPart / 1000000 > 0 ? f.QuadPart / 1000000 : 1;
+    // The 1 ms timer, as the game has it (sdk/vi.cpp): without it a held swap's 1 ms waits last a whole tick (15.6 ms)
+    // and the writer, held again and again, hardly moves.
+    typedef UINT(WINAPI * TimePeriod_t)(UINT);
+    if (auto tb = (TimePeriod_t)(void*)GetProcAddress(LoadLibraryA("winmm.dll"), "timeBeginPeriod")) tb(1);
+    glq::SetQueuedSwap(true);
+    if (!glq::SwapQueued()) {
+        printf("queued swaps: did not turn on\n");
+        return 1;
+    }
+    CreateThread(nullptr, 0, Watchdog, nullptr, 0, nullptr);
+    HANDLE window = CreateThread(nullptr, 0, WindowThread, nullptr, 0, nullptr);
+    LONG ownHolds = 0, ownUnsettled = 0;
+    const LONG bad0 = g_bad;
+    QueryPerformanceCounter(&t0);
+    for (unsigned i = 0; i < frames; i++) {
+        for (unsigned k = Rnd() % 40; k; k--, seq++) QA(&Two, seq, seq * 2654435761u);  // a picture's calls
+        glq::Swap(nullptr);
+        if (i % 97 == 0) glq::WaitSwap();  // as the HOME menu does
+        if (i % 61 == 0) {  // NICECRASH_RENDERTHREAD=0: the writer changes the window itself
+            if (!ChangeWindow(Rnd() % 300)) ownUnsettled++;
+            ownHolds++;
+        }
+    }
+    g_stop = 1;
+    WaitForSingleObject(window, INFINITE);
+    const unsigned got = QS(&Answer, seq);  // everything before it made, the last swap included
+    if (got != (seq ^ 0x5a5a5a5a) || g_next != seq + 1) InterlockedIncrement(&g_bad);
+    seq++;
+    QueryPerformanceCounter(&t1);
+    LONGLONG at;
+    const LONG made = glq::SwapsMade(&at);
+    const bool swapsOk = !g_swapsInChange && !g_tornReads && made == (LONG)frames && g_swapsCalled == (LONG)frames &&
+                         !g_swapsOut && !g_swapHold && g_bad == bad0;
+    printf("queued swaps: %u pictures in %.1f s, %ld made (%ld by SwapsMade); window changes %ld on another thread "
+           "(%ld not settled in 100 ms), %ld on the writer's (%ld); %ld swaps made during a change, %ld torn reads, "
+           "%ld calls out of order: %s\n",
+           frames, (t1.QuadPart - t0.QuadPart) / (double)f.QuadPart, (long)g_swapsCalled, (long)made, (long)g_holds,
+           (long)g_unsettled, (long)ownHolds, (long)ownUnsettled, (long)g_swapsInChange, (long)g_tornReads,
+           (long)(g_bad - bad0), swapsOk ? "PASS" : "FAIL");
+    return g_bad || g_sum != g_sumWant || !swapsOk ? 1 : 0;
 }
