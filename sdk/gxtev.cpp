@@ -480,6 +480,8 @@ std::string BuildFS(int nStages, const bool texOk[8]) {
             for (; at != std::string::npos; at = s.find(elem, at)) s.replace(at, elem.size(), name);
             decls += "uniform sampler2D " + name + ";\n";
         }
+        // The array's declaration is the second line of every program: this function starts each text with it
+        // and has this one way out, so the find below always finds it.
         const std::string decl = "uniform sampler2D tex[8];\n";
         s.replace(s.find(decl), decl.size(), decls);
     }
