@@ -470,8 +470,9 @@ int sdk_vi_swap_interval() { return s_reportInterval; }
 // thread is on. With the drawing thread off there is no other thread to hand it to, and the swap is as before.
 // The GL thread makes the swap where it did (it always made it, the render thread only waited), so the driver gets
 // the same calls in the same order and the picture reaches the display no later; the game's frames follow its
-// retrace clock, not the swap. Measured on Intel's UHD 620 (V-sync on): +1.0 fps alone, +0.4 with the V-sync lock,
-// steadier frames both ways; nothing to gain where the driver does not wait in the swap (NVIDIA: 0.5 ms a frame).
+// retrace clock, not the swap. Measured on Intel's UHD 620 (V-sync on): +1.0 fps alone; with the V-sync lock the
+// same fps (+0.15 over 8 pairs, within the noise) but steadier frames (fewer over 20 ms); nothing to gain where the
+// driver does not wait in the swap (NVIDIA: 0.5 ms a frame).
 // Writer thread only (the render thread, or the game's with NICECRASH_RENDERTHREAD=0), as the swaps.
 static void ApplyQueuedSwap() {
     const int s = host_cfg().queuedSwap;
