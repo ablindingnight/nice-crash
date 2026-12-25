@@ -294,6 +294,20 @@ void rt_call(void (*fn)(void*), void* arg) {
     // callback is game code).
     WaitIdle(false, sdk_cpu_held());
 }
+void rt_post(void (*fn)(void*), void* arg) {
+    if (rt_here()) return fn(arg);
+    Start();
+    Job j;
+    j.fn = fn;
+    j.arg = arg;
+    Push(std::move(j));
+}
+// A course starts loading (patches/home-ahead, WorldBeginCommon): the render thread makes HOME's programs meanwhile
+// (sdk/gxtev.cpp, gxt_home_ahead), while the game's own thread loads the course.
+void gxt_home_ahead();
+extern "C" void port_course_loading(void) {
+    rt_post([](void*) { gxt_home_ahead(); }, nullptr);
+}
 void rt_submit(const u8* p, size_t n) {
     sdk_tl("g.submit", (int)n);
     Start();
