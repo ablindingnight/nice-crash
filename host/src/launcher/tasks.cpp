@@ -294,6 +294,18 @@ static DtkRun Dtk(const std::string& args, const std::string& img) {
 }
 
 // When dtk itself couldn't run, what to tell the player (the disc image is not to blame then), else "".
+// dtk's message on one line (it adds "Caused by:" and the causes on lines of their own).
+static std::string OneLine(const std::string& t, size_t most) {
+    std::string r;
+    for (char ch : t) {
+        if (ch == '\r' || ch == '\n' || ch == '\t') ch = ' ';
+        if (ch == ' ' && (r.empty() || r.back() == ' ')) continue;
+        r += ch;
+    }
+    while (!r.empty() && r.back() == ' ') r.pop_back();
+    return r.size() > most ? r.substr(0, most) : r;
+}
+
 static std::string DtkTrouble(const DtkRun& r) {
     if (r.startError) {
         std::string e = A(WorkerError(r.startError));
@@ -642,6 +654,11 @@ static bool PrepareImage(const std::string& img, std::string& folder, std::strin
             return true;
         }
     }
+    if (size < 0) {  // dtk would only say "Failed: /<the path without its drive> not found"
+        why = "The disc image isn't there any more: it was moved or deleted, or its drive isn't plugged in. Choose it "
+              "again.";
+        return false;
+    }
     CreateDirectoryA(dir.c_str(), nullptr);
     std::string nkId;
     if (IsNKitImage(img, nkId) == 1) {
@@ -679,7 +696,7 @@ static bool PrepareImage(const std::string& img, std::string& folder, std::strin
         const std::string trouble = DtkTrouble(run);  // the reader couldn't run: not the image's fault
         why = !trouble.empty()   ? trouble
               : HasNKitName(img) ? std::string(kNKitConvert)
-                                 : "This file couldn't be read as a Wii disc image. " + run.out.substr(0, 200);
+                                 : "This file couldn't be read as a Wii disc image. " + OneLine(run.out, 200);
         return false;
     }
     char b[7] = {};
@@ -703,7 +720,9 @@ static bool PrepareImage(const std::string& img, std::string& folder, std::strin
         const std::string trouble = DtkTrouble(run);
         why = !trouble.empty()   ? trouble
               : HasNKitName(img) ? std::string(kNKitConvert)
-                                 : "Reading the disc image failed: " + run.out.substr(0, 200);
+                                 // dtk's own words (a file and "incomplete frame") go to the log, with LogRefusal
+                                 : "Reading the disc image stopped partway: the file is damaged or wasn't copied "
+                                   "completely. Copy it again from your dump.";
         RemoveTree(data);
         return false;
     }
@@ -751,7 +770,10 @@ DumpInfo InspectDump(const std::string& path, bool measure) {
         std::string folder, id;
         if (!PrepareImage(d.path, folder, id, d.why)) {
             d.gameId = id;
-            d.found = !id.empty();  // a readable disc of another region or game: "not supported", not "broken"
+            // A readable disc of another region or game: "not supported", not "broken". Excite Truck itself whose
+            // files couldn't be unpacked (a cut-off image, no room) is "can't read", with that reason: before, it
+            // went on to the retail check and was called "not a retail disc".
+            d.found = !id.empty() && !SupportedGameId(id);
             return d;
         }
         DumpInfo e = InspectDump(folder, false);
