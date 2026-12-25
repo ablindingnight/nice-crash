@@ -232,7 +232,7 @@ void MixFrame(s32* acc, int n) {
 // ---- output: ring buffer -> waveOut ----
 // The mix is 32 kHz stereo 16-bit (the Wii's rate). The output is opened at the first of these that works:
 //   the chosen device (audio.device) at 32000, 48000, 44100 Hz, then the system default (WAVE_MAPPER) at the same.
-// audio.output_rate = 48000 | 44100 | 32000 puts that rate first; at 48000/44100 Fill resamples (linear). An output
+// audio.output_rate = 48000 | 44100 | 32000 puts that rate first; at 48000/44100 Fill resamples (cubic). An output
 // that opens but takes no sound for 1.5 s moves on to the next entry (GitHub issue 2: a Wine HDMI sink stayed
 // silent with no error). Every attempt and failure goes to stderr (the launcher's error log), with the device list.
 // Test hooks: NICECRASH_AXFAIL=dev,map,32000,... (opens of the chosen device / the default / at that rate fail as if
