@@ -256,6 +256,15 @@ int g_bufFrames = 1024;  // per buffer at the output rate
 long long g_written;     // frames given to waveOutWrite since the open (NICECRASH_AXLAT)
 u32 g_step = 0x10000;    // ring frames per output frame, 16.16 (1.0 at 32 kHz: no resampling)
 u32 g_frac;              // position between g_rd and g_rd + 1, 16.16
+// The slack keeping below stretches or squeezes the sound by a frame in kSkipEvery. 0.6.0 did that by playing one
+// frame twice, or leaving one out: a step in the wave 250 times a second, about 20 dB under the game's own mix
+// (handoff/tools/port_tests/sound061/stretchcheck.py), likely to be heard as a buzz on held notes for the seconds it
+// lasts. Now it reads the ring a little slower or faster for whole blocks of kSkipEvery frames (127/128 or 129/128 of
+// the speed), between the frames by cubic interpolation: about 33 dB under the mix, 57 dB under it below 4 kHz. A
+// block takes exactly one frame more or less, so at 32 kHz the position is back on a frame after it.
+// NICECRASH_AXHARDTRIM=1 (testing): 0.6.0's way.
+int g_blk;      // frames read in the current block of kSkipEvery
+int g_blkMode;  // this block: 0 as it is, 1 squeezed (a frame less), -1 stretched (a frame more)
 FILE* g_wav;
 u32 g_wavFrames;
 FILE* g_outWav;
@@ -263,7 +272,7 @@ u32 g_outWavFrames;
 
 // Kept between the two clocks: the mix follows the retraces (the performance counter), the sound card plays by its
 // own crystal. If the card is a little slow, sound would slowly fall behind the picture (up to the ring's 2 s); above
-// kHigh queued, one frame in kSkipEvery is dropped (0.8% faster, not audible) until it is back under kLow.
+// kHigh queued, the sound is squeezed by one frame in kSkipEvery (0.8% faster, see g_blk) until it is back under kLow.
 const long long kHigh = kRate / 5, kLow = kRate / 10;  // 200 ms, 100 ms
 const int kSkipEvery = 128;
 // The ring's slack: frames queued beyond what a fill takes. When the game stalls for a few retraces, the device plays
@@ -273,7 +282,8 @@ const int kSkipEvery = 128;
 // above kSlack is dropped the same gradual way. NICECRASH_AXSLACK=<ms> changes the margin (-1: off).
 int kSlack = kRate * 16 / 1000;
 // The other way round, a slack under kLeast (a load, or a card a little faster than the clock) is built up again by
-// playing one frame in kSkipEvery twice, before it runs out. Nothing did that before: each skip had to come first.
+// stretching it by one frame in kSkipEvery (g_blk), before it runs out. Nothing did that before: each skip had to
+// come first.
 int kLeast = kRate * 6 / 1000;
 // A PC that stalls now and then (busy, a slow disc, a driver) needs a thicker cushion than one that doesn't: each time
 // the sound ran out, or nearly did (less than a buffer left while buffers waited for it, see g_waiting), the slack to
@@ -411,9 +421,10 @@ bool Fill(WAVEHDR* h) {  // false: the device no longer takes buffers
     }
     s16 raw[kBufMax * 2];
     int missing = 0;  // frames the game had not made yet (underrun: played as silence)
+    static const bool hardTrim = getenv("NICECRASH_AXHARDTRIM") != nullptr;
     for (int i = 0; i < g_bufFrames; i++) {
-        if ((g_trimming || g_dropLeft > 0) && i % kSkipEvery == kSkipEvery - 1 && g_rd + 1 < g_wr) {  // drop one frame
-            g_rd++;
+        if (hardTrim && (g_trimming || g_dropLeft > 0) && i % kSkipEvery == kSkipEvery - 1 && g_rd + 1 < g_wr) {
+            g_rd++;  // drop one frame
             if (g_dropLeft > 0) g_dropLeft--;
         }
         int l = 0, r = 0;
@@ -421,17 +432,45 @@ bool Fill(WAVEHDR* h) {  // false: the device no longer takes buffers
             long a = (long)(g_rd % kRing);
             l = g_ring[a * 2];
             r = g_ring[a * 2 + 1];
-            if (g_frac && g_rd + 1 < g_wr) {  // between two frames (48/44.1 kHz output)
+            if (g_frac && g_rd + 2 < g_wr && g_rd >= 1 && !hardTrim) {  // between two frames: cubic (Catmull-Rom)
+                const long p = (long)((g_rd - 1) % kRing), b = (long)((g_rd + 1) % kRing),
+                           c = (long)((g_rd + 2) % kRing);
+                const double t = g_frac / 65536.0;
+                for (int ch = 0; ch < 2; ch++) {
+                    const double p0 = g_ring[p * 2 + ch], p1 = g_ring[a * 2 + ch], p2 = g_ring[b * 2 + ch],
+                                 p3 = g_ring[c * 2 + ch];
+                    const double v =
+                        p1 + 0.5 * t * (p2 - p0 + t * (2 * p0 - 5 * p1 + 4 * p2 - p3 + t * (3 * (p1 - p2) + p3 - p0)));
+                    (ch ? r : l) = v > 32767 ? 32767 : v < -32768 ? -32768 : (int)std::lround(v);
+                }
+            } else if (g_frac && g_rd + 1 < g_wr) {  // between two frames (48/44.1 kHz output), linear
                 long b = (long)((g_rd + 1) % kRing);
                 l += (int)((long long)(g_ring[b * 2] - l) * g_frac >> 16);
                 r += (int)((long long)(g_ring[b * 2 + 1] - r) * g_frac >> 16);
             }
-            if (g_addLeft > 0 && i % kSkipEvery == kSkipEvery / 2) {  // play this one again
+            if (hardTrim && g_addLeft > 0 && i % kSkipEvery == kSkipEvery / 2) {  // play this one again
                 g_addLeft--;
             } else {
-                g_frac += g_step;
+                // A squeezed or stretched block reads g_step / kSkipEvery more or less a frame, which adds up to one
+                // frame over the block.
+                const u32 step = g_blkMode > 0   ? g_step + g_step / kSkipEvery
+                                 : g_blkMode < 0 ? g_step - g_step / kSkipEvery
+                                                 : g_step;
+                g_frac += step;
                 g_rd += g_frac >> 16;
                 g_frac &= 0xFFFF;
+                if (++g_blk == kSkipEvery) {  // the block is over: the next one is as it is, squeezed or stretched
+                    g_blk = 0;
+                    g_blkMode = 0;
+                    if (hardTrim) {
+                    } else if ((g_trimming || g_dropLeft > 0) && g_rd + 1 < g_wr) {
+                        g_blkMode = 1;
+                        if (g_dropLeft > 0) g_dropLeft--;
+                    } else if (g_addLeft > 0) {
+                        g_blkMode = -1;
+                        g_addLeft--;
+                    }
+                }
             }
         } else {  // underrun: the game made no sound yet (it stalls while loading)
             missing++;
@@ -962,6 +1001,7 @@ bool OpenDevice() {
         g_written = 0;
         g_step = (u32)(((unsigned long long)kRate << 16) / a.rate);
         g_frac = 0;
+        g_blk = g_blkMode = 0;
         g_stalled = g_stall > 0;
         if (g_stall > 0) g_stall--;
         for (int i = 0; i < kNBuf; i++) {
