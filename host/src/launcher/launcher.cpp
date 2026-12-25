@@ -550,17 +550,20 @@ bool AddPickedFolder(const std::string& picked) {
     return true;
 }
 
-// Files dropped on the window (or by --ui-shot's NICECRASH_UISHOT_DROP). Several at once: the first disc image or folder
-// among them, else the first, so the Game files screen can say why it can't be used.
+// Files dropped on the window (or by --ui-shot's NICECRASH_UISHOT_DROP). Several at once: the first disc image among
+// them, else the first folder (an "Excite Truck System Files" folder dropped with the .iso must not win), else the
+// first, so the Game files screen can say why it can't be used.
 void DropPaths(const std::vector<std::string>& paths) {
-    std::string pick;
+    std::string pick, folder;
     for (const std::string& s : paths) {
-        const DWORD at = GetFileAttributesW(ui::W(s).c_str());
-        if (tasks::IsDiscImage(s) || (at != INVALID_FILE_ATTRIBUTES && (at & FILE_ATTRIBUTE_DIRECTORY))) {
+        if (tasks::IsDiscImage(s)) {
             pick = s;
             break;
         }
+        const DWORD at = GetFileAttributesW(ui::W(s).c_str());
+        if (folder.empty() && at != INVALID_FILE_ATTRIBUTES && (at & FILE_ATTRIBUTE_DIRECTORY)) folder = s;
     }
+    if (pick.empty()) pick = folder;
     if (pick.empty() && !paths.empty()) pick = paths[0];
     if (paths.size() > 1) tasks::LogLine("[launcher] disc: %u files dropped, checking %s", (unsigned)paths.size(), pick.c_str());
     // Only once it is taken: a drop turned away (setup running) leaves the screen as it is.
