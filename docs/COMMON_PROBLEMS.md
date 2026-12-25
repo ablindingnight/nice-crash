@@ -16,6 +16,29 @@ Nice Crash isn't signed by a company, so SmartScreen doesn't know it yet. Click 
 It has to be a retail Excite Truck disc: USA (game ID **REXE01**), Europe (**REXP01**) or Japan (**REXJ01**). Check the ID
 in Dolphin's game list.
 
+**My disc image isn't in the list.**
+The launcher looks for disc images and extracted folders named like the game ("Excite Truck", or its ID: REXE01,
+REXP01, REXJ01) in Downloads, Desktop and Documents, and beside the disc you used last. If yours has another name or is
+somewhere else, press **Disc image…** (or **Folder…** for an extracted disc) under the list, or drop it on the
+launcher's window. A folder that holds your disc image works too.
+
+**What the words beside each disc mean.**
+- **READY**: a retail Excite Truck disc, checked. Choose it and press **CONTINUE**.
+- **NOT CHECKED**: a disc image found by its name but not read yet. Choose it to check it; the first time, its files are
+  unpacked, usually in under a minute.
+- **CAN'T READ**: a file that couldn't be read as a Wii disc image. The reason is under its name; if it names the disc
+  reader, see the two notes about it below.
+- **INCOMPLETE**: a folder that is missing some of the disc's files, for example one that was only partly copied.
+  Extract the disc again, or choose the disc image instead.
+- **NOT SUPPORTED**: another game's disc, or a disc whose `main.dol` doesn't match the retail one. The line under it
+  says which.
+
+A disc that can't be used stays in the list with its reason, but is never chosen for you.
+
+**"Still checking the last one, try again in a moment" or "Setup is still running".**
+The launcher reads one disc at a time. Wait until it has finished the one it is reading, or the setup, then choose or
+drop your disc again.
+
 **"The disc reader (tools\dtk\dtk.exe) needs Microsoft's Visual C++ Redistributable".**
 The program that reads .iso, .rvz and other disc images needs Microsoft's Visual C++ runtime, which most PCs already
 have. Install the x64 version from
@@ -76,12 +99,29 @@ Settings > System > Display > Graphics. If it still runs well under 60 fps, try 
 Settings > Display.
 
 **Races don't hold 60 fps.**
-Try the **Balanced** (720p) or **Low** graphics preset and turn MSAA off. Check that Settings > Graphics >
-**Drawing thread** is on: it smooths busy courses, most of all on built-in graphics (it only works on PCs with 4 or more
-processor threads). To help fix it, open the Nice Crash menu during a
-race (`Esc`, or hold Start), choose System > **Measure performance**, and attach the report it saves in the logs folder.
+Try the **Balanced** (720p) or **Low** graphics preset and turn MSAA off (the **Auto** preset already picks Balanced on
+Intel's built-in graphics). Check that Settings > Graphics > **Drawing thread** is on: it smooths busy courses, most of
+all on built-in graphics (it only works on PCs with 4 or more processor threads). To help fix it, open the Nice Crash
+menu during a race (`Esc`, or hold Start), choose System > **Measure performance**, and attach the report it saves in
+the logs folder.
 
 Intel graphics on Windows: if a course runs well under 60 fps, try turning **V-sync** off in Settings > Display.
+
+**Which graphics settings did Auto pick, and how do I choose others?**
+Settings > **Graphics** > **Preset** says what **Auto**, the default, picked for this PC: **Balanced** on Intel's built-in
+graphics, **Medium** on other graphics. Pick another preset there or in the Nice Crash menu > Graphics, or change any
+of the rows under it (the preset then shows as **Custom**). What you choose stays until you pick Auto again. If you had
+kept the defaults in v0.6.0, where they showed as Medium, they now show as Auto and draw the same as before.
+
+**The first race after updating to 0.6.2 stutters (Intel graphics).**
+On Intel's built-in graphics, 0.6.2 writes the game's graphics programs a little differently (it fixes some trucks
+drawn black, see [Older versions](#older-versions)), so the game makes them again during your first race after the
+update. That race can stutter more than usual; later races are smooth again.
+
+**The Wii HOME menu pauses the first time it opens.**
+The first time you open it on a PC, the game makes the graphics programs it needs, which can take a moment. It remembers
+them and from then on makes them while a course loads, so HOME opens without a pause. After a graphics driver update,
+one course load takes a second or two longer while they are made again.
 
 **The game runs slowly on a TV or a 50 Hz screen.**
 The game turns V-sync off by itself on a display slower than 60 Hz, which would otherwise hold it back. If it still runs
@@ -148,6 +188,11 @@ in your **Pictures\Nice Crash** folder, and "Screenshot saved" shows in the corn
 and *Quit to launcher* under System. `Enter`, or the pad's **Back**, opens the **Wii HOME menu**, the original game's own
 menu. To have Back open the Nice Crash menu instead, turn on **Back = Nice Crash menu** on the Controls page.
 
+**My truck is stuck.**
+Press Reset (the Wii Remote's A): `Space` on the keyboard, or click the right stick (RS; R3 on a PlayStation pad).
+"Press A to Reset" shows your own button. A pad or wheel with no stick clicks, or one whose right stick click already
+had a job, has no Reset button until you give it one: Controls > Buttons > **Reset (Wii Remote A)**.
+
 **My controller does nothing.**
 - Xbox pads, and most pads that work in other Windows games, are picked up by themselves. Plug the pad in before
   starting the game, or wait a second after plugging it in.
@@ -205,6 +250,11 @@ volume mixer. With *Mute in background* on, the game is silent while another win
 Open an issue with the report from the **Logs** page. Every 30 seconds in which sound was lost, the log says how much and
 why. Switching off *Mute in background* and *Pause in background* is worth a try meanwhile.
 
+**Short gaps in the sound when the PC is busy.**
+When the game stops for a moment (another program is busy, a disk is slow), the sound waits for it. On Windows it rides
+through stalls of up to about a tenth of a second; a longer one can still leave a short gap. If gaps come often, see the
+entry above.
+
 **Linux, Batocera or Steam Deck: no sound on "System default", but one HDMI entry works.**
 When Wine can't reach the system's sound server from the game, it lists only the raw outputs. The game
 asks Linux which output is the default and plays there; if your output list shows *(system's default)* beside an
@@ -252,6 +302,17 @@ user folder. The first time, it copies your settings and saves over from this PC
 ## Older versions
 
 Problems that only older versions had. If one of these is yours, the fix is to update.
+
+**v0.6.1 and earlier: some trucks are black or lose their shell on Intel Iris Xe graphics (Windows).**
+The Firefly, Summit, Dominator, Razor, Mongoose, Blaster, Wolverine and the Monster Truck's later paints. Fixed in
+v0.6.2.
+
+**v0.6.1 and earlier: the sound buzzes when the PC is busy.**
+To keep the sound in time, these versions stretched and squeezed it by repeating or dropping tiny pieces of it, which
+could sound like a buzz. From v0.6.2 the sound rides through short stalls and stretches smoothly.
+
+**v0.6.1 and earlier: a pad has no Reset button.**
+Give it one under Controls > Buttons > **Reset (Wii Remote A)**, or update: from v0.6.2 the right stick's click is Reset.
 
 **v0.6.0: an .iso or .rvz that plays in Dolphin gives "This file couldn't be read as a Wii disc image. Failed: ...
 not found".**

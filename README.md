@@ -49,10 +49,15 @@ The keyboard plays like a Wii Remote held sideways. These are the defaults; ever
 | Turbo | Up arrow or `W` | X, RB or right trigger |
 | Lean in the air | `Shift` + Up / Down | left stick forward / back (or the right stick) |
 | Air spin | hold `E` in the air + Left / Right | hold Y in the air + push the stick to a side |
+| Reset (when stuck) | `Space` | click the right stick (RS; R3 on a PlayStation pad) |
 | Pause | `=` | Start (a short press) |
 | **Nice Crash menu** | `Esc` (or `Tab`) | **hold Start** for half a second |
 | **Wii HOME menu** | `Enter` or `Home` | Back |
 | Screenshot | `F12` | |
+
+**Reset** is the Wii Remote's A: it puts your truck back on the course when it's stuck. In menus the right stick's click
+does what `Space` does (Records, on the track picker). If you had already given the right stick's click a job, it keeps
+that job; Settings > Controls > **Reset (Wii Remote A)** sets another button.
 
 ### The two menus
 
@@ -111,6 +116,19 @@ won't play, and has **Open music folder**, which makes the folder for you if it 
 To use another folder, set `music_folder` under `[audio]` in `settings.ini` and start the game again. The launcher's
 **About** page has **Open settings folder**, which opens the folder that holds `settings.ini`.
 If a song is listed but stays silent, see [Common problems](docs/COMMON_PROBLEMS.md#sound).
+
+### Graphics
+
+Settings > **Graphics** > **Preset** sets the main picture settings together. **Auto**, the default, picks one for your
+PC: **Balanced** (the 3D drawn at 720p) on Intel's built-in graphics, and **Medium** (the 3D drawn at your window's size)
+on other graphics. The row says what it picked, for example "Picked for this PC: Balanced". To choose for yourself, pick
+**Low**, **Balanced**, **Medium** or **High** there or in the Nice Crash menu > Graphics, or change any of the rows
+below it (the preset then shows as **Custom**). What you choose stays until you pick **Auto** again.
+
+Settings > **Display** > **V-sync lock** (also in the Nice Crash menu > Display) times each picture to your screen's
+refresh while V-sync is on (at 60, 120 or 240 Hz). It helps some PCs and makes others less smooth, so **Auto**, the
+default, leaves it off for now. Choose **On** to try it, and keep it if the picture is smoother. It takes effect the
+next time the game starts.
 
 | Graphics | Controls |
 | --- | --- |
