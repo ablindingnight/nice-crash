@@ -506,15 +506,27 @@ bool CloseWaitsForDiscJob() {
 
 void ApplyPicked(const tasks::Candidate& c, const std::string& path);
 
-void AddPickedFolder(const std::string& picked) {
-    if (picked.empty() || g_disc.state.load() != 0) return;
+// Returns false when the choice was turned away (it says why).
+bool AddPickedFolder(const std::string& picked) {
+    if (picked.empty()) return false;
+    // Setup reads the unpacked disc while it runs, and reading another image empties that folder first.
+    if (tasks::Snapshot().running) {
+        Toast(L"Setup is still running. Choose or drop your disc again when it's done.");
+        tasks::LogLine("[launcher] disc: %s ignored: setup is running", picked.c_str());
+        return false;
+    }
+    if (g_disc.state.load() != 0) {  // was dropped without a word (2026-12-24)
+        Toast(L"Still checking the last one, try again in a moment.");
+        tasks::LogLine("[launcher] disc: %s ignored: still checking %s", picked.c_str(), g_disc.path.c_str());
+        return false;
+    }
     // A folder holding a disc image but no extracted disc: the image (Windows' folder window shows no files).
     const std::string inFolder = tasks::ImageInFolder(picked);
     const std::string& path = inFolder.empty() ? picked : inFolder;
     const update::Hold hold;
     if (!hold) {
         Toast(L"The new version is being put in place. One moment.");
-        return;
+        return false;
     }
     if (tasks::IsDiscImage(path)) {
         g_disc.move = false;
@@ -532,9 +544,27 @@ void AddPickedFolder(const std::string& picked) {
             g_disc.result = tasks::JudgeDump(path);
             g_disc.state = 2;
         }
-        return;
+        return true;
     }
     ApplyPicked(tasks::JudgeDump(path), path);
+    return true;
+}
+
+// Files dropped on the window (or by --ui-shot's NICECRASH_UISHOT_DROP). Several at once: the first disc image or folder
+// among them, else the first, so the Game files screen can say why it can't be used.
+void DropPaths(const std::vector<std::string>& paths) {
+    std::string pick;
+    for (const std::string& s : paths) {
+        const DWORD at = GetFileAttributesW(ui::W(s).c_str());
+        if (tasks::IsDiscImage(s) || (at != INVALID_FILE_ATTRIBUTES && (at & FILE_ATTRIBUTE_DIRECTORY))) {
+            pick = s;
+            break;
+        }
+    }
+    if (pick.empty() && !paths.empty()) pick = paths[0];
+    if (paths.size() > 1) tasks::LogLine("[launcher] disc: %u files dropped, checking %s", (unsigned)paths.size(), pick.c_str());
+    // Only once it is taken: a drop turned away (setup running) leaves the screen as it is.
+    if (AddPickedFolder(pick) && A.screen != DISC) Go(DISC);
 }
 
 // The UI thread, once a picked disc image is done.
@@ -4543,14 +4573,17 @@ LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_DROPFILES: {
         HDROP d = (HDROP)wp;
-        wchar_t p[MAX_PATH * 2];
-        if (DragQueryFileW(d, 0, p, MAX_PATH * 2)) {
+        std::vector<std::string> paths;
+        const UINT count = DragQueryFileW(d, 0xFFFFFFFF, nullptr, 0);
+        for (UINT i = 0; i < count; i++) {
+            wchar_t p[MAX_PATH * 2];
+            if (!DragQueryFileW(d, i, p, MAX_PATH * 2)) continue;
             int n = WideCharToMultiByte(CP_UTF8, 0, p, -1, nullptr, 0, nullptr, nullptr);
             std::string s(n ? n - 1 : 0, 0);
             WideCharToMultiByte(CP_UTF8, 0, p, -1, &s[0], n, nullptr, nullptr);
-            if (A.screen != DISC) Go(DISC);
-            AddPickedFolder(s);
+            paths.push_back(s);
         }
+        DropPaths(paths);
         DragFinish(d);
         SetForegroundWindow(hw);
         return 0;
@@ -4668,7 +4701,23 @@ int LauncherShot(const std::string& which, const std::string& out, int w, int h)
     }
     const char* pages[] = {"files", "display", "graphics", "audio", "controls", "language", "builds", "logs", "about"};
     if (which == "home") A.screen = HOME;
-    else if (which == "disc") A.screen = DISC;
+    else if (which == "disc") {
+        A.screen = DISC;
+        A.showDumpHelp = getenv("NICECRASH_UISHOT_DUMPHELP") != nullptr;  // the "How do I dump my disc?" side
+        // NICECRASH_UISHOT_PICK=<path>[|<path>...]: as after each was chosen with Disc image... or Folder... (judged
+        // here, not on a thread), for pictures of what a player is told.
+        if (const char* e = getenv("NICECRASH_UISHOT_PICK")) {
+            std::string s = e;
+            for (size_t a = 0; a <= s.size();) {
+                size_t b = s.find('|', a);
+                if (b == std::string::npos) b = s.size();
+                std::string p = s.substr(a, b - a);
+                if (!tasks::ImageInFolder(p).empty()) p = tasks::ImageInFolder(p);  // as AddPickedFolder does
+                if (!p.empty()) ApplyPicked(tasks::JudgeDump(p), p);
+                a = b + 1;
+            }
+        }
+    }
     else if (which == "browse") {
         browse::Open(false, L"Find your Excite Truck disc", ui::W(DiscStartDir()));
         A.screen = BROWSE;
@@ -4739,7 +4788,46 @@ int LauncherShot(const std::string& which, const std::string& out, int w, int h)
     // canvas units: "d640,400 m640,380 u640,300" (down, move, up; "c" for a touch Windows took away, "-" a frame
     // with none). Taps, slider drags and scrolling, without a touch screen.
     const char* touch = getenv("NICECRASH_UISHOT_TOUCH");
+    // NICECRASH_UISHOT_SETUP=<disc>: the first-run screen with setup really running on that disc (for drops on it).
+    if (const char* e = getenv("NICECRASH_UISHOT_SETUP")) {
+        A.demoChecklist = false;
+        tasks::StartChecklist(e, false);
+        A.screen = FIRSTRUN;
+        Sleep(300);
+    }
+    // NICECRASH_UISHOT_DROP=<frame>:<path>[|<path>...][;<frame>:...]: files dropped on the window at that frame, through
+    // the window's own drop code. NICECRASH_UISHOT_FRAMES=<n>: exactly n frames, 30 ms apart (a picture mid-job);
+    // otherwise the picture waits for a disc job, as for the search.
+    std::vector<std::pair<int, std::vector<std::string>>> drops;
+    if (const char* e = getenv("NICECRASH_UISHOT_DROP")) {
+        std::string s = e;
+        for (size_t a = 0; a < s.size();) {
+            size_t b = s.find(';', a);
+            if (b == std::string::npos) b = s.size();
+            const std::string one = s.substr(a, b - a);
+            const size_t colon = one.find(':');
+            if (colon != std::string::npos) {
+                std::vector<std::string> paths;
+                const std::string list = one.substr(colon + 1);
+                for (size_t c = 0; c <= list.size();) {
+                    size_t d = list.find('|', c);
+                    if (d == std::string::npos) d = list.size();
+                    if (d > c) paths.push_back(list.substr(c, d - c));
+                    c = d + 1;
+                }
+                drops.push_back({atoi(one.substr(0, colon).c_str()), paths});
+            }
+            a = b + 1;
+        }
+    }
+    const int fixedFrames = getenv("NICECRASH_UISHOT_FRAMES") ? atoi(getenv("NICECRASH_UISHOT_FRAMES")) : 0;
     for (int i = 0; i < 4000; i++) {  // a few frames, so async work (the disc search) can land
+        bool dropsLeft = false;
+        for (auto& dr : drops) {
+            if (dr.first == i) DropPaths(dr.second);
+            dropsLeft |= dr.first > i;
+        }
+        FinishDiscJob();
         const bool polling = GetTickCount64() < wheelUntil;
         if (polling) PollPad(0.01f), Sleep(5);
         if (touch && *touch && i) {
@@ -4769,11 +4857,17 @@ int LauncherShot(const std::string& which, const std::string& out, int w, int h)
         SettleOrNav(fin);
         Frame(&gr, w, h, fin);
         if (touch) ClearFrameEvents();
-        if (A.screen == DISC && tasks::DiscScanRunning()) Sleep(100);
+        if (fixedFrames) {
+            if (i + 1 >= fixedFrames) break;
+            Sleep(30);
+            continue;
+        }
+        if (dropsLeft) continue;
+        if ((A.screen == DISC && tasks::DiscScanRunning()) || DiscJobRunning()) Sleep(100);
         else if (i > 2 && !polling && !(keys && *keys) && !(touch && *touch) && g_nav.empty() && !A.resetFocus &&
                  !A.pendingFocus && !g_dirty) break;
         if (A.screen != DISC) g_dirty = false;
-        if (i >= 400 && !wheelUntil) break;
+        if (i >= 400 && !wheelUntil && !DiscJobRunning()) break;
     }
     printf("page %d, focus %d of %d\n", A.page, g.focus, g.focusCount);
     if (touch) printf("screen %d, scroll %.0f, facts scroll %.0f\n", (int)A.screen, A.scroll, A.factsScroll);
