@@ -57,7 +57,7 @@ The keyboard plays like a Wii Remote held sideways. These are the defaults; ever
 
 **Reset** is the Wii Remote's A: it puts your truck back on the course when it's stuck. In menus the right stick's click
 does what `Space` does (Records, on the track picker). If you had already given the right stick's click a job, it keeps
-that job; Settings > Controls > **Reset (Wii Remote A)** sets another button.
+that job; Settings > Controls > Buttons > **Reset (Wii Remote A)** sets another button.
 
 ### The two menus
 
