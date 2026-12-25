@@ -98,8 +98,10 @@ static DvdFile* Find(DVDFileInfo* info) {
     return nullptr;
 }
 
+void gxr_disc_read_into(const void* p, size_t n);  // sdk/gxrender.cpp (NICECRASH_COPYRAMCHECK)
 // One read, at its own offset (the handle's position isn't used: a read inside another one would move it).
 static s32 ReadAt(HANDLE h, void* dst, s32 size, s32 offset) {
+    gxr_disc_read_into(dst, (size_t)size);
     static const int slow = getenv("NICECRASH_SLOWDISC") ? atoi(getenv("NICECRASH_SLOWDISC")) : 0;  // testing: ms per read
     if (slow) Sleep(slow);
     OVERLAPPED o{};

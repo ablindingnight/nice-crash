@@ -2221,7 +2221,7 @@ void Summary() {
                         "layout %llu\n",
                 g_frameNo, g_n.spans, g_n.endMark, g_n.endHold, g_n.endOther, g_n.held, g_n.drawnLate, g_n.runs, g_n.ring,
                 g_n.texChanged, g_n.layout);
-    if (g_check)
+    if (CheckOn())
         fprintf(stderr, "[skycheck] frame %d: %llu held spans came out the same as drawn in order, %llu different\n", g_frameNo,
                 g_same, g_diff);
 }
@@ -3211,8 +3211,11 @@ void R8Check(const EfbCopy& c, int real, float u0, float u1, float vTop, float v
     if (bad && diff <= 10)
         fprintf(stderr, "[copyr8] frame %d: format %d copy %dx%d sampled from R8 differs in %zu of %d pixels\n", g_frameNo, real, pw, ph,
                 bad, pw * ph);
-    if ((same + diff) % 600 == 0)
+    static int at;
+    if (g_frameNo / 600 != at) {
+        at = g_frameNo / 600;
         fprintf(stderr, "[copyr8] frame %d: %llu R8 copies sampled the same as RGBA8, %llu different\n", g_frameNo, same, diff);
+    }
 }
 
 // Returns false (nothing changed) when the GPU path is not available; the caller then copies on the CPU.
@@ -3414,6 +3417,7 @@ const bool g_check = NC_ENV("NICECRASH_COPYRAMCHECK") != nullptr;
 struct Range { uintptr_t lo, hi; u32 dst; };
 std::vector<Range> g_ranges;
 CRITICAL_SECTION g_cs;
+volatile bool g_ready;  // g_cs and the handler are set up (the first Guard)
 volatile LONG g_hitsRead, g_hitsWrite, g_hitsDraw;
 __declspec(thread) uintptr_t t_rearm;
 void Protect(uintptr_t lo, uintptr_t hi, bool guard) {
@@ -3435,6 +3439,16 @@ bool OnPage(uintptr_t a) {  // a guarded page, whether or not a is in a copy (pa
             if (a >= (base & ~(uintptr_t)0xFFF) && a < ((base + (r.hi - r.lo) + 0xFFF) & ~(uintptr_t)0xFFF)) return true;
     return false;
 }
+// (g_cs held) the guard of one copy taken away; pages it shares with other copies stay guarded.
+void Drop(u32 dst) {
+    for (size_t i = 0; i < g_ranges.size(); i++)
+        if (g_ranges[i].dst == dst) {
+            Protect(g_ranges[i].lo, g_ranges[i].hi, false);
+            g_ranges.erase(g_ranges.begin() + (ptrdiff_t)i);
+            for (const Range& r : g_ranges) Protect(r.lo, r.hi, true);
+            return;
+        }
+}
 LONG WINAPI OnGuard(EXCEPTION_POINTERS* ep) {
     const DWORD code = ep->ExceptionRecord->ExceptionCode;
     if (code == STATUS_GUARD_PAGE_VIOLATION) {
@@ -3450,9 +3464,15 @@ LONG WINAPI OnGuard(EXCEPTION_POINTERS* ep) {
             else {
                 const LONG n = InterlockedIncrement(write ? &g_hitsWrite : &g_hitsRead);
                 if (n <= 10) {
-                    fprintf(stderr, "[copyramcheck] the game %s the RAM of copy %08x at %p (frame %d, thread %lu)\n",
-                            write ? "wrote" : "read", dst, (void*)a, g_frameNo, GetCurrentThreadId());
-                    if (n == 1) port_stack_here("copyramcheck");
+                    fprintf(stderr, "[copyramcheck] the game %s the RAM of copy %08x at %p (frame %d, thread %lu)%s\n",
+                            write ? "wrote" : "read", dst, (void*)a, g_frameNo, GetCurrentThreadId(),
+                            write ? ": its memory is used for something else now, no longer guarded" : "");
+                    if (n == 1 && !write) port_stack_here("copyramcheck");
+                }
+                if (write) {  // the copy is gone (BindEfbCopy drops it at its next bind): a guard would only get in the way
+                    EnterCriticalSection(&g_cs);
+                    Drop(dst);
+                    LeaveCriticalSection(&g_cs);
                 }
             }
         }
@@ -3475,25 +3495,18 @@ LONG WINAPI OnGuard(EXCEPTION_POINTERS* ep) {
 }
 void Guard(u32 dst, size_t bytes, bool on) {
     if (!g_check) return;
-    static bool init;
-    if (!init) {
+    if (!g_ready) {
         InitializeCriticalSection(&g_cs);
         AddVectoredExceptionHandler(1, OnGuard);
-        init = true;
+        g_ready = true;
     }
     const uintptr_t lo = (uintptr_t)Phys(dst);
     EnterCriticalSection(&g_cs);
-    for (size_t i = 0; i < g_ranges.size(); i++)
-        if (g_ranges[i].dst == dst) {
-            Protect(g_ranges[i].lo, g_ranges[i].hi, false);
-            g_ranges.erase(g_ranges.begin() + (ptrdiff_t)i);
-            break;
-        }
+    Drop(dst);
     if (on) {
         g_ranges.push_back({lo, lo + bytes, dst});
         Protect(lo, lo + bytes, true);
     }
-    for (const Range& r : g_ranges) Protect(r.lo, r.hi, true);  // pages shared with a range just taken away
     LeaveCriticalSection(&g_cs);
     static int at;
     if (g_frameNo / 1200 != at) {
@@ -3503,6 +3516,26 @@ void Guard(u32 dst, size_t bytes, bool on) {
     }
 }
 }  // namespace copyram
+// NICECRASH_COPYRAMCHECK: a disc read is about to fill [p, p + n) (sdk/dvd.cpp). The kernel's own write would fail on
+// a guarded page (the read fails, the game panics), so the copies there lose their guard first: their memory is reused.
+void gxr_disc_read_into(const void* p, size_t n) {
+    using namespace copyram;
+    if (!g_check || !n || !g_ready) return;
+    EnterCriticalSection(&g_cs);
+    const uintptr_t a = (uintptr_t)p;
+    for (size_t i = g_ranges.size(); i-- > 0;) {
+        const Range r = g_ranges[i];
+        bool hit = false;
+        for (uintptr_t base : {r.lo, r.lo + 0x40000000u})
+            if (a < base + (r.hi - r.lo) && a + n > base) hit = true;
+        if (hit) {
+            fprintf(stderr, "[copyramcheck] a disc read fills the RAM of copy %08x: its memory is used for something else now, "
+                            "no longer guarded\n", r.dst);
+            Drop(r.dst);
+        }
+    }
+    LeaveCriticalSection(&g_cs);
+}
 
 void sdk_tl(const char* what, int v);
 static void CopyImpl(u32 bp52);
