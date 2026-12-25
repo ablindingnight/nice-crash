@@ -33,7 +33,7 @@ extern "C" void port_carbody_offsets(int* out) {
     out[7] = offsetof(CarBody, steerAmount);
     out[8] = offsetof(CarBody, boostHeld);
     out[9] = offsetof(CarBody, airTime);
-    out[10] = offsetof(CarBody, airborne);
+    out[10] = offsetof(CarBody, groundedWheels);
     out[11] = offsetof(CarBody, air_spin_direction);
 }
 #endif
