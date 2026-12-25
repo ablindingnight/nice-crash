@@ -121,23 +121,31 @@ inline std::vector<unsigned> Parse(bool pad, const std::string& list) {
     }
     return r;
 }
-// Every action's buttons on that device. Two defaults came later (air spin's in v0.4.8, the pad's Wii A, the
-// race's Reset, in v0.6.1): where one is already a button the player gave to something else, that stays and the
-// newer job has none there.
+// The defaults that came after players had set their own buttons: air spin's (v0.4.8) and the pad's Wii A, the
+// race's Reset (v0.6.1). They must equal lib/settings.cpp's (tools/tests/bindings_late_test.cpp checks).
+inline const char* LateDefault(bool pad, int a) {
+    if (a == SPIN) return pad ? "Y" : "E";
+    if (a == RA) return pad ? "RS" : "";  // the keyboard's Space was always there
+    return "";
+}
+// Every action's buttons on that device. Where one of those later defaults is a button the player gave to
+// something else, that stays and the newer job has none there. Only a button from the job's own later default
+// gives way: a button the player chose for it (Wii A on Y before air spin existed) stays.
 template <class Get>
 std::vector<std::vector<unsigned>> Load(bool pad, Get setting) {
     std::vector<std::vector<unsigned>> all(COUNT);
     for (int a = 0; a < COUNT; a++)
         if (!(pad && Of(a).fixedPad)) all[a] = Parse(pad, setting(SettingKey(pad, a).c_str()));
-    // (Wii A first: a player's own air spin button, e.g. RS, then keeps it.)
     for (int late : {RA, SPIN}) {
+        const std::vector<unsigned> dflt = Parse(pad, LateDefault(pad, late));
         std::vector<unsigned> left;
         for (unsigned c : all[late]) {
-            bool taken = false;
+            bool taken = false, isDefault = false;
             for (int a = 0; a < COUNT; a++)
                 if (a != late)
                     for (unsigned o : all[a]) taken |= o == c;
-            if (!taken) left.push_back(c);
+            for (unsigned d : dflt) isDefault |= d == c;
+            if (!taken || !isDefault) left.push_back(c);
         }
         all[late] = left;
     }
