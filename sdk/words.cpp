@@ -17,8 +17,8 @@
 #include <set>
 #include "sdk.h"
 
-extern "C" void BumpLocaleVersion(void);                     // game/locale.cpp
-extern "C" const char* LookupLocalizedString(const char* key);  // game/locale.cpp
+void BumpLocaleVersion(void);                     // game/locale.cpp
+const char* LookupLocalizedString(const char* key);  // game/locale.cpp
 const char* port_language_code();         // sdk/language.cpp
 
 namespace {

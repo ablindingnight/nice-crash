@@ -1,10 +1,10 @@
-@@@ unk_8020F3B4.cpp | PC music menu. Only explicit changes of the preview use the short transition.
+@@@ trackmusic.cpp | PC music menu. Only explicit changes of the preview use the short transition.
 <<<
 void ApplyTrackMusicSelection(void) {
     ClearMp3TrackRequest();
     RequestMp3Abort();
 ===
-extern "C" void RequestMp3PreviewAbort(void);  // sdmp3.cpp
+void RequestMp3PreviewAbort(void);  // sdmp3.cpp
 
 void ApplyTrackMusicSelection(void) {
     ClearMp3TrackRequest();

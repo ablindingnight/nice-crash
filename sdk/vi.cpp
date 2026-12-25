@@ -819,6 +819,9 @@ static void Pump() {
     CursorIdle();
 }
 
+void RequestMp3Track(s32 i);  // game/sdmp3.cpp: request track i
+void EnableMp3(void);         // game/sdmp3.cpp: enable playback
+
 extern "C" {
 
 void VIInit(void) {
@@ -1343,8 +1346,6 @@ void sdk_vi_poll() {
         if (!at) sscanf(mt, "%u:%u", &at, &track);
         if (!done && g_retrace >= at) {
             done = true;
-            extern void RequestMp3Track(s32 i);  // game/sdmp3.cpp: request track i
-            extern void EnableMp3(void);   // enable playback
             RequestMp3Track((s32)track);
             EnableMp3();
             fprintf(stderr, "[mp3test] retrace %u: requested track %u\n", g_retrace, track);

@@ -66,7 +66,7 @@ bool sdk_vi_has_focus();
 bool sdk_vi_pointer(float* x, float* y);
 bool sdk_vi_mouse_button();
 bool sdk_vi_no_real_input();
-extern "C" u8 IsHomeButtonActive(void);  // game/homebtn.cpp: the HOME menu is up
+u8 IsHomeButtonActive(void);  // game/homebtn.cpp: the HOME menu is up
 
 static WPADConnectCallback g_connectCb[4];
 static bool g_announced[4] = {true, false, false, false};  // remotes the game was told are connected (WPADProbe)

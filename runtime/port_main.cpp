@@ -7,8 +7,8 @@
 extern "C" __declspec(dllexport) unsigned long NvOptimusEnablement = 1;
 extern "C" __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 
-extern "C" int GameMain(void);
-void sdk_cpu_acquire();  // sdk/thread.cpp: the main thread owns the Wii CPU from the start  // kernel.cpp main (extern "C" there), renamed by port_prefix.h
+int GameMain(void);  // kernel.cpp main, renamed by port_prefix.h
+void sdk_cpu_acquire();  // sdk/thread.cpp: the main thread owns the Wii CPU from the start
 
 int main(int argc, char** argv) {
     printf("%s - %s: starting game main\n", PROJECT_NAME, PROJECT_TAGLINE);
