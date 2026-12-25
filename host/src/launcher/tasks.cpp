@@ -762,6 +762,10 @@ DumpInfo InspectDump(const std::string& path, bool measure) {
     DumpInfo d;
     d.path = Full(path);
     if (!LocateDump(d.path, d.files, d.dol, d.why)) {
+        // A folder holding a disc image, not an extracted disc: the image (the launcher's Folder... button and a drop
+        // map it first, to read it on the worker thread; this covers --setup and a folder remembered in settings).
+        const std::string img = ImageInFolder(d.path);
+        if (!img.empty()) return InspectDump(img, measure);
         if (!IsDir(d.path) && !IsFile(d.path)) d.why = "The folder isn't there any more: " + d.path;
         else if (d.why.find("no tocres.res") != std::string::npos)
             d.why = "No game files in this folder. Choose the folder that has sys and files in it.";
@@ -857,6 +861,39 @@ static std::wstring s_scanSummary;
 bool LooksLikeDump(const std::string& dir) {
     return IsFile(dir + "\\sys\\main.dol") || IsFile(dir + "\\DATA\\sys\\main.dol") || IsFile(dir + "\\files\\tocres.res") ||
            IsFile(dir + "\\DATA\\files\\tocres.res");
+}
+
+// A file name like a copy of Excite Truck: both words, or one of its game IDs (REXE01 and so on).
+static bool NamedLikeTheGame(const std::string& name) {
+    std::string l = name;
+    for (char& c : l) c = (char)tolower((unsigned char)c);
+    return (l.find("excite") != std::string::npos && l.find("truck") != std::string::npos) || l.find("rexe") != std::string::npos ||
+           l.find("rexp") != std::string::npos || l.find("rexj") != std::string::npos;
+}
+
+// A folder the player chose that holds a disc image rather than an extracted disc: that image. With several, the USA
+// one named like Excite Truck, else the first named like it; else "". Windows' folder window shows no files, so a
+// player who keeps "Excite Truck (USA).rvz" in a folder easily picks the folder.
+std::string ImageInFolder(const std::string& dir) {
+    if (!IsDir(dir) || LooksLikeDump(dir)) return "";
+    std::vector<std::string> images;
+    std::string named, usa;
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA((dir + "\\*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return "";
+    do {
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        std::string p = dir + "\\" + fd.cFileName;
+        if (!IsDiscImage(p)) continue;
+        images.push_back(p);
+        if (!NamedLikeTheGame(fd.cFileName)) continue;
+        if (named.empty()) named = p;
+        std::string l = fd.cFileName;
+        for (char& c : l) c = (char)tolower((unsigned char)c);
+        if (usa.empty() && (l.find("usa") != std::string::npos || l.find("rexe") != std::string::npos)) usa = p;
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+    return images.size() == 1 ? images[0] : !usa.empty() ? usa : named;
 }
 
 static void FindDumps(const std::string& dir, int depth, std::vector<std::string>& out) {

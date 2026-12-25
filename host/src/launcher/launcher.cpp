@@ -506,8 +506,11 @@ bool CloseWaitsForDiscJob() {
 
 void ApplyPicked(const tasks::Candidate& c, const std::string& path);
 
-void AddPickedFolder(const std::string& path) {
-    if (path.empty() || g_disc.state.load() != 0) return;
+void AddPickedFolder(const std::string& picked) {
+    if (picked.empty() || g_disc.state.load() != 0) return;
+    // A folder holding a disc image but no extracted disc: the image (Windows' folder window shows no files).
+    const std::string inFolder = tasks::ImageInFolder(picked);
+    const std::string& path = inFolder.empty() ? picked : inFolder;
     const update::Hold hold;
     if (!hold) {
         Toast(L"The new version is being put in place. One moment.");
