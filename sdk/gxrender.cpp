@@ -254,6 +254,7 @@ struct EfbCopy {
     int frame = -1;  // display frame the RAM was last found unchanged
     int written = -1;  // last copy into this texture, independent of the last bind
     u32 serial = 0;  // copies made into it
+    bool noRam = false;  // the last copy made no RAM image (CopyRamWanted)
 };
 u32 g_bindTok[4];  // what the last texture bind bound: kind, GL texture, content (checksum or copy serial), sampling
 std::unordered_map<u32, EfbCopy> g_efbCopies;
@@ -454,6 +455,9 @@ void RetireTextures() {
     }
 }
 
+}  // namespace
+namespace copyram { void Overlap(u32 addr, size_t bytes, int fmt, int w, int h); }  // below CopyRamWanted
+namespace {
 // Bind texture map `m` (0-7) from the BP registers. Returns false when there is nothing usable.
 bool BindTexMap(int m) {
     u32 img0 = g_gx.bp[(m < 4 ? 0x88 : 0xA8) + (m & 3)];
@@ -510,6 +514,7 @@ bool BindTexMap(int m) {
         return false;
     }
     if (!PhysOk("texture", addr, bytes)) return false;
+    copyram::Overlap(addr, bytes, fmt, w, h);
     u32 tlutOff = (tlut & 0x3FF) << 9, tlutFmt = (tlut >> 10) & 3;
     unsigned long long key = (unsigned long long)addr << 32 ^ (u32)(fmt << 28 | w << 14 | h) ^
                              (ci ? (unsigned long long)tlutOff << 4 : 0);
@@ -2872,17 +2877,146 @@ void gxr_peek_sync() {  // draw sync 2: the frame's 3D is drawn and not yet clea
 }
 
 // Does the game's CPU read this copy's RAM image? Only three places copy the EFB to a texture (excite-truck
-// src/game): drtex.cpp CopyEfbToRenderTarget (clear on), whose render targets the CPU reads back when it blends the
-// sky textures (cenvmap.cpp BlendTextures); glare.cpp's blur and gx.cpp's shadow alpha buffer (clear off) are only
-// ever sampled by the GPU. Skipping their RAM image saves a readback and a CPU encode per copy every frame (the shadow
-// buffer is 640x448): on an N100-class CPU the race's frame work fell from 21-35 ms to 17-25 ms with no RAM images at
-// all (docs/compat-vs-perf.md). NICECRASH_COPYRAM=all: every copy as before; NICECRASH_NOCOPYRAM=1: none.
-static bool CopyRamWanted(bool clear) {
+// src/game): drtex.cpp CopyEfbToRenderTarget (clear on), into the render targets; glare.cpp's blur and gx.cpp's shadow
+// alpha buffer (clear off) are only ever sampled by the GPU. Skipping their RAM image saves a readback and a CPU encode
+// per copy every frame (the shadow buffer is 640x448): on an N100-class CPU the race's frame work fell from 21-35 ms to
+// 17-25 ms with no RAM images at all (docs/compat-vs-perf.md).
+//
+// Of the copies with a clear (drtex's render targets), the game's CPU reads one kind: the 512x512 RGBA8 light map
+// (game/swlmap.cpp), which ReadGroundTexel (game/gndtex.cpp) samples under each tree and ground model to light it
+// (SetCpuLightTexture panics for a texture of any other width or format). The other CPU readers of texture memory
+// read the disc's textures: BlendTextures (game/drtex.cpp, called from cenvmap.cpp) mixes the imapN.tex sky bands,
+// ReadTexturePixel (lweight.cpp) the ground weight textures. So the 256x256 mirror map copies (every other race
+// frame) make no RAM image: no readback, no encode. The port itself reads a copy's RAM only when a texture that is
+// not the copy overlaps it (BindTexMap); such a copy makes its RAM image again from then on (copyram::Overlap).
+// NICECRASH_COPYRAM=clear: every copy with a clear (0.6.0); =all: every copy; NICECRASH_NOCOPYRAM=1: none.
+// NICECRASH_COPYRAMCHECK=1: the RAM of each copy made without a RAM image is guarded, and every read or write of it
+// by another thread than the one that draws is counted and logged (the game's CPU; copyram::Guard).
+extern "C" void port_stack_here(const char* why);  // runtime/crash.cpp
+namespace copyram {
+std::unordered_map<u32, bool> g_wanted;  // copy addresses whose RAM was read through an overlapping texture
+unsigned g_noRam;                        // copies in g_efbCopies made without a RAM image
+DWORD g_drawThread;
+// A texture at [addr, addr + bytes) is about to be decoded from RAM: does it read a copy that has no RAM image?
+void Overlap(u32 addr, size_t bytes, int fmt, int w, int h);
+void Guard(u32 dst, size_t bytes, bool on);
+}  // namespace copyram
+static bool CopyRamWanted(bool clear, int real, int tw, u32 dst) {
     static const char* mode = NC_ENV("NICECRASH_COPYRAM");
     if (NC_ENV("NICECRASH_NOCOPYRAM")) return false;
     if (mode && !strcmp(mode, "all")) return true;
-    return clear;
+    if (!clear) return false;
+    if (mode && !strcmp(mode, "clear")) return true;
+    return (real == 6 && tw == 512) || copyram::g_wanted.count(dst);
 }
+void copyram::Overlap(u32 addr, size_t bytes, int fmt, int w, int h) {
+    if (!g_noRam) return;
+    for (auto& kv : g_efbCopies) {
+        const EfbCopy& c = kv.second;
+        if (!c.noRam || kv.first == addr || !c.bytes || addr >= kv.first + c.bytes || addr + bytes <= kv.first) continue;
+        g_wanted[kv.first] = true;
+        static int told;
+        if (told++ < 20)
+            fprintf(stderr, "[copyram] texture %08x (%dx%d format %d) reads the RAM of the copy at %08x, which had no RAM image "
+                            "(frame %d): it makes one from now on\n", addr, w, h, fmt, kv.first, g_frameNo);
+    }
+}
+namespace copyram {
+// NICECRASH_COPYRAMCHECK: PAGE_GUARD on both views (cached 0x8..., uncached 0xC...) of a copy's RAM pages. A guard
+// page fault is taken once and the page is guarded again after the one instruction (trap flag), so every access counts.
+const bool g_check = NC_ENV("NICECRASH_COPYRAMCHECK") != nullptr;
+struct Range { uintptr_t lo, hi; u32 dst; };
+std::vector<Range> g_ranges;
+CRITICAL_SECTION g_cs;
+volatile LONG g_hitsRead, g_hitsWrite, g_hitsDraw;
+__declspec(thread) uintptr_t t_rearm;
+void Protect(uintptr_t lo, uintptr_t hi, bool guard) {
+    DWORD old;
+    for (uintptr_t base : {lo, lo + 0x40000000u}) {
+        uintptr_t p0 = base & ~(uintptr_t)0xFFF, p1 = (base + (hi - lo) + 0xFFF) & ~(uintptr_t)0xFFF;
+        VirtualProtect((void*)p0, p1 - p0, guard ? PAGE_READWRITE | PAGE_GUARD : PAGE_READWRITE, &old);
+    }
+}
+bool Inside(uintptr_t a, u32* dst) {
+    for (const Range& r : g_ranges)
+        for (uintptr_t base : {r.lo, r.lo + 0x40000000u})
+            if (a >= base && a < base + (r.hi - r.lo)) return *dst = r.dst, true;
+    return false;
+}
+bool OnPage(uintptr_t a) {  // a guarded page, whether or not a is in a copy (pages are shared with other data)
+    for (const Range& r : g_ranges)
+        for (uintptr_t base : {r.lo, r.lo + 0x40000000u})
+            if (a >= (base & ~(uintptr_t)0xFFF) && a < ((base + (r.hi - r.lo) + 0xFFF) & ~(uintptr_t)0xFFF)) return true;
+    return false;
+}
+LONG WINAPI OnGuard(EXCEPTION_POINTERS* ep) {
+    const DWORD code = ep->ExceptionRecord->ExceptionCode;
+    if (code == STATUS_GUARD_PAGE_VIOLATION) {
+        const uintptr_t a = (uintptr_t)ep->ExceptionRecord->ExceptionInformation[1];
+        const bool write = ep->ExceptionRecord->ExceptionInformation[0] == 1;
+        EnterCriticalSection(&g_cs);
+        u32 dst = 0;
+        const bool in = Inside(a, &dst), page = OnPage(a);
+        LeaveCriticalSection(&g_cs);
+        if (!page) return EXCEPTION_CONTINUE_SEARCH;  // not ours
+        if (in) {
+            if (GetCurrentThreadId() == g_drawThread) InterlockedIncrement(&g_hitsDraw);
+            else {
+                const LONG n = InterlockedIncrement(write ? &g_hitsWrite : &g_hitsRead);
+                if (n <= 10) {
+                    fprintf(stderr, "[copyramcheck] the game %s the RAM of copy %08x at %p (frame %d, thread %lu)\n",
+                            write ? "wrote" : "read", dst, (void*)a, g_frameNo, GetCurrentThreadId());
+                    if (n == 1) port_stack_here("copyramcheck");
+                }
+            }
+        }
+        t_rearm = a & ~(uintptr_t)0xFFF;
+        ep->ContextRecord->EFlags |= 0x100;  // one instruction, then OnGuard again (single step) to guard the page again
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
+    if (code == EXCEPTION_SINGLE_STEP && t_rearm) {
+        const uintptr_t p = t_rearm;
+        t_rearm = 0;
+        EnterCriticalSection(&g_cs);
+        if (OnPage(p)) {
+            DWORD old;
+            VirtualProtect((void*)p, 0x1000, PAGE_READWRITE | PAGE_GUARD, &old);
+        }
+        LeaveCriticalSection(&g_cs);
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+void Guard(u32 dst, size_t bytes, bool on) {
+    if (!g_check) return;
+    static bool init;
+    if (!init) {
+        InitializeCriticalSection(&g_cs);
+        AddVectoredExceptionHandler(1, OnGuard);
+        init = true;
+    }
+    const uintptr_t lo = (uintptr_t)Phys(dst);
+    EnterCriticalSection(&g_cs);
+    for (size_t i = 0; i < g_ranges.size(); i++)
+        if (g_ranges[i].dst == dst) {
+            Protect(g_ranges[i].lo, g_ranges[i].hi, false);
+            g_ranges.erase(g_ranges.begin() + (ptrdiff_t)i);
+            break;
+        }
+    if (on) {
+        g_ranges.push_back({lo, lo + bytes, dst});
+        Protect(lo, lo + bytes, true);
+    }
+    for (const Range& r : g_ranges) Protect(r.lo, r.hi, true);  // pages shared with a range just taken away
+    LeaveCriticalSection(&g_cs);
+    static int at;
+    if (g_frameNo / 1200 != at) {
+        at = g_frameNo / 1200;
+        fprintf(stderr, "[copyramcheck] frame %d: copies without a RAM image read by the game %ld times, written %ld times "
+                        "(the drawing thread's own checks %ld)\n", g_frameNo, g_hitsRead, g_hitsWrite, g_hitsDraw);
+    }
+}
+}  // namespace copyram
 
 void sdk_tl(const char* what, int v);
 static void CopyImpl(u32 bp52);
@@ -2969,13 +3103,14 @@ static void CopyImpl(u32 bp52) {
         static const char* rwNoRam = NC_ENV("NICECRASH_RWNORAM");
         bool ramOff = false;
         for (const char* q = rwNoRam; q && *q; q = strchr(q, ',') ? strchr(q, ',') + 1 : nullptr) ramOff = ramOff || atoi(q) == ew;
+        const bool ram = gtw > 0 && gth > 0 && dst && CopyRamWanted(clear, real, gtw, dst) && !ramOff;
         if (NC_ENV("NICECRASH_COPYLOG")) {
             static int n2;
-            if (n2++ < 60) fprintf(stderr, "[copy] dst %08x real %d src %dx%d clear %d ram %d frame %d\n", dst, real, ew, eh, (int)clear, (int)(CopyRamWanted(clear) && !ramOff), g_frameNo);
+            if (n2++ < 60) fprintf(stderr, "[copy] dst %08x real %d src %dx%d clear %d ram %d frame %d\n", dst, real, ew, eh, (int)clear, (int)ram, g_frameNo);
         }
+        copyram::g_drawThread = GetCurrentThreadId();
         bool gpu = !depth && !NC_ENV("NICECRASH_COPYDUMP") &&
-                   GpuCopy(g_efbCopies[dst], dst, real, inten, px0, py0, pw, ph, ww, wh, gtw, gth,
-                           gtw > 0 && gth > 0 && dst && CopyRamWanted(clear) && !ramOff);
+                   GpuCopy(g_efbCopies[dst], dst, real, inten, px0, py0, pw, ph, ww, wh, gtw, gth, ram);
         if (gpu) {
             if (NC_ENV("NICECRASH_COPYLOG") || g_frameNo == g_logFrame) {
                 static int n;
@@ -3050,8 +3185,8 @@ static void CopyImpl(u32 bp52) {
         glBindTexture(GL_TEXTURE_2D, c.id);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, pw, ph, 0, GL_RGBA, GL_UNSIGNED_BYTE, out.data());
-        // RAM copy at EFB resolution (the game reads some copies with the CPU: drtex blends sky textures).
-        if (tw > 0 && th > 0 && dst && CopyRamWanted(clear)) {
+        // RAM copy at EFB resolution, for the copies the game's CPU reads (CopyRamWanted: the light map).
+        if (ram) {
             std::vector<u8> small((size_t)tw * th * 4);
             for (int y = 0; y < th; y++)
                 for (int x = 0; x < tw; x++) {
@@ -3070,6 +3205,12 @@ static void CopyImpl(u32 bp52) {
                         half ? " half" : "", depth ? " Z" : "", ex, ey, ew, eh, tw, th);
         }
         }  // CPU path
+        if (dst) {
+            EfbCopy& c = g_efbCopies[dst];
+            c.noRam = !ram;
+            if (!ram) copyram::g_noRam = 1;
+            copyram::Guard(dst, c.bytes, !ram);
+        }
     }
     if (!toXfb && reuse::g_check) reuse::Check((g_gx.bp[0x4B] & 0xFFFFFF) << 5);
     if (toXfb) {
