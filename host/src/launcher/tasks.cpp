@@ -985,8 +985,30 @@ static void FindBatoceraImage(const std::string& dir, std::vector<std::string>& 
     FindClose(h);
 }
 
+// Disc images named like Excite Truck (NamedLikeTheGame) in dir, depth folders down: listed, not read (reading one
+// unpacks it, so that waits until the player chooses it).
+static void FindImages(const std::string& dir, int depth, std::vector<std::string>& out) {
+    if (depth < 0 || out.size() >= 8) return;
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA((dir + "\\*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        if (fd.cFileName[0] == '.' || fd.cFileName[0] == '$') continue;
+        const std::string p = dir + "\\" + fd.cFileName;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            if ((fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) || !_stricmp(fd.cFileName, "node_modules") ||
+                !_stricmp(fd.cFileName, "AppData"))
+                continue;
+            FindImages(p, depth - 1, out);
+        } else if (IsDiscImage(p) && NamedLikeTheGame(fd.cFileName) && out.size() < 8) {
+            out.push_back(p);
+        }
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+}
+
 static DWORD WINAPI ScanThread(void*) {
-    std::vector<std::string> roots, found;
+    std::vector<std::string> roots, found, images;
     const char* home = getenv("USERPROFILE");
     if (home) {
         for (const char* sub : {"Downloads", "Desktop", "Documents"}) roots.push_back(std::string(home) + "\\" + sub);
@@ -999,9 +1021,17 @@ static DWORD WINAPI ScanThread(void*) {
     if (!last.empty()) {
         if (Full(last).size() > 3) FindDumps(Full(last), 0, found);
         FindDumps(Full(last + "\\.."), 1, found);
+        // Disc images there too: a player's ROM folder holds the image beside other folders (2026-12-24: the search
+        // showed only an "Excite Truck System Files" folder, INCOMPLETE, with the .iso beside it unlisted).
+        if (IsDiscImage(last) && IsFile(last)) images.push_back(last);  // the one in use, whatever its name
+        if (IsDir(last)) FindImages(Full(last), 0, images);
+        FindImages(Full(last + "\\.."), 1, images);
     }
     for (auto& r : roots)
         if (IsDir(r)) FindDumps(r, 3, found);
+    for (auto& r : roots)
+        if (IsDir(r)) FindImages(r, 3, images);
+    for (size_t i = 0, n = found.size(); i < n; i++) FindImages(Full(found[i] + "\\.."), 0, images);  // beside a dump
     std::string wii = WiiDir();
     if (!wii.empty()) {
         FindDumps(wii, 1, found);
@@ -1025,7 +1055,27 @@ static DWORD WINAPI ScanThread(void*) {
         for (auto& e : cands) dup |= !_stricmp(e.info.path.c_str(), c.info.path.c_str());
         if (!dup) cands.push_back(c);
     }
-    std::stable_sort(cands.begin(), cands.end(), [](const Candidate& a, const Candidate& b) { return a.kind < b.kind; });
+    for (auto& img : images) {
+        const std::string fi = Full(img);
+        bool dup = false;
+        for (auto& e : cands) dup |= !_stricmp(e.info.path.c_str(), fi.c_str());  // read already (Batocera's), or twice
+        if (dup) continue;
+        if (!last.empty() && !_stricmp(Full(last).c_str(), fi.c_str())) {  // the one in use: read before, its copy answers
+            cands.push_back(JudgeDump(fi));
+            continue;
+        }
+        Candidate c;
+        c.kind = 3;
+        c.info.path = fi;
+        c.info.bytes = FileSize64(fi);
+        c.title = L"Disc image, not read yet";
+        c.why = L"Choose it to check it. The first time, its files are unpacked: usually under a minute.";
+        cands.push_back(c);
+    }
+    // Ready first, then the images to check, then the ones that can't be used.
+    auto rank = [](int kind) { return kind == 0 ? 0 : kind == 3 ? 1 : kind == 1 ? 2 : 3; };
+    std::stable_sort(cands.begin(), cands.end(),
+                     [&](const Candidate& a, const Candidate& b) { return rank(a.kind) < rank(b.kind); });
     wchar_t sum[128];
     swprintf(sum, 128, L"Searched Downloads, Desktop, Documents%ls · %d found", wii.empty() ? L"" : L", Wii games",
              (int)cands.size());

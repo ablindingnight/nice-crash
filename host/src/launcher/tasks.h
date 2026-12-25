@@ -61,7 +61,8 @@ State Refresh();
 // Disc search: Downloads, Desktop, Documents, the last-used folder.
 struct Candidate {
     DumpInfo info;
-    int kind = 0;              // 0 ready, 1 not supported (other region/build), 2 incomplete
+    int kind = 0;              // 0 ready, 1 not supported (other region/build), 2 incomplete,
+                               // 3 a disc image the search found, not read yet (choosing it reads it)
     std::wstring title, why;
 };
 Candidate JudgeDump(const std::string& path);  // inspect a folder the player chose

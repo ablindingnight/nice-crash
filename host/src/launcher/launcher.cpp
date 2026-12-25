@@ -1050,6 +1050,11 @@ void DiscScreen() {
             StartChecklist(false);
             return;
         }
+        if (Focused(fi) && g.in.accept && !g.consumed && c.kind == 3) {  // a found image: read it, as choosing it does
+            g.consumed = true;
+            AddPickedFolder(c.info.path);
+            return;
+        }
         FillRound(x, cy, colW, ch, 6, sel ? col::panelHi : Alpha(col::panel, 0.85f));
         StrokeRound(x, cy, colW, ch, 6, sel ? Alpha(col::gold, 0.7f) : col::faint, 1);
         if (sel) {
@@ -1066,8 +1071,8 @@ void DiscScreen() {
         if (!c.info.sha1.empty() && c.kind == 0) path += L"  \u00B7  main.dol " + ui::W(tasks::ShortHash(c.info.sha1));
         float ps = FitSize(path, F_MONO, 12.5f, colW - 200);
         Text(path, F_MONO, ps, x + 50, cy + 36, col::dim);
-        const wchar_t* bl = c.kind == 0 ? L"READY" : c.kind == 1 ? L"NOT SUPPORTED" : L"INCOMPLETE";
-        Color bc = c.kind == 0 ? col::ok : c.kind == 1 ? col::bad : col::warn;
+        const wchar_t* bl = c.kind == 0 ? L"READY" : c.kind == 1 ? L"NOT SUPPORTED" : c.kind == 3 ? L"NOT CHECKED" : L"INCOMPLETE";
+        Color bc = c.kind == 0 ? col::ok : c.kind == 1 ? col::bad : c.kind == 3 ? col::tilt : col::warn;
         Badge(bl, x + colW - 16 - BadgeWidth(bl, c.kind == 0), cy + 20, bc, c.kind == 0);
         if (!c.why.empty()) {
             float s2 = FitSize(c.why, F_BODY, 13, colW - 70);
@@ -1147,6 +1152,7 @@ void DiscScreen() {
     }
     // Footer (at the window's bottom edge: g.viewB).
     float fy = g.viewB - 40 - 62;
+    const bool unread = !cands.empty() && cands[A.candSel].kind == 3;  // a found disc image: Continue reads it
     bool ok = !cands.empty() && cands[A.candSel].kind == 0;
     float pbx = 96 + 1088 - 260;
     {
@@ -1166,10 +1172,14 @@ void DiscScreen() {
             StartChecklist(false);
             return;
         }
+        if (unread) {
+            AddPickedFolder(cands[A.candSel].info.path);
+            return;
+        }
         Toast(cands.empty() ? L"Choose your disc folder first: Browse\u2026 or drop it here."
                             : L"That folder can't be used. Pick one marked Ready.");
     }
-    if (!ok) FillRound(pbx - 14, fy - 2, 290, 66, 8, Alpha(col::skyMid, 0.45f));  // dim when there's nothing to continue with
+    if (!ok && !unread) FillRound(pbx - 14, fy - 2, 290, 66, 8, Alpha(col::skyMid, 0.45f));  // dim when there's nothing to continue with
     float lw;
     if (Link(A.showDumpHelp ? L"What we look for" : L"How do I dump my disc?", x, fy + 18, 15, col::tilt, true, &lw))
         A.showDumpHelp = !A.showDumpHelp;
