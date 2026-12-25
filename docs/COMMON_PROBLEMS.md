@@ -119,9 +119,9 @@ drawn black, see [Older versions](#older-versions)), so the game makes them agai
 update. That race can stutter more than usual; later races are smooth again.
 
 **The Wii HOME menu pauses the first time it opens.**
-The first time you open it on a PC, the game makes the graphics programs it needs, which can take a moment. It remembers
-them and from then on makes them while a course loads, so HOME opens with a much shorter pause. After a graphics driver
-update, one course load takes two or three seconds longer while they are made again.
+The first time you open it on a PC, the game makes the graphics programs it needs, which can take a moment. After that,
+HOME no longer stops to make them: the game prepares them while a course loads, and closing HOME no longer pauses. After
+a graphics driver update, one course load takes two or three seconds longer while they are made again.
 
 **The game runs slowly on a TV or a 50 Hz screen.**
 The game turns V-sync off by itself on a display slower than 60 Hz, which would otherwise hold it back. If it still runs
