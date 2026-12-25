@@ -1123,7 +1123,10 @@ struct PaceHist {
         memset(b, 0, sizeof b);
     }
 };
-static PaceHist g_hPoll, g_hQueue, g_hPresent, g_hGap;  // gap: |interval between swaps - one retrace|
+// gap: |interval between swaps - one retrace|. With the queued swap (display.queued_swap), SwapBuffers returns at once,
+// so "present" no longer has the display's wait in it (NICECRASH_FRAMETIME's "queued swaps" line has it), and the gap
+// is taken between the GL thread's swaps instead, when pictures reach the display (a picture behind).
+static PaceHist g_hPoll, g_hQueue, g_hPresent, g_hGap;
 static unsigned g_paceNoNew, g_paceOwedShown;
 static double PaceMs(LONGLONG a, LONGLONG b) { return (double)(b - a) * 1000.0 / (double)g_freq.QuadPart; }
 extern "C" bool sdk_vi_present_owed() { return rt_on() && g_presentOwed; }
@@ -1165,12 +1168,23 @@ static void PresentPicture() {
             g_shown++;
             if (g_paceLog) {
                 static LONGLONG prevSwap;
+                static LONG prevMade = -1;
+                static bool prevQueued;
                 LARGE_INTEGER t;
                 QueryPerformanceCounter(&t);
                 g_hPresent.add(PaceMs(pace0.QuadPart, t.QuadPart));
                 double retraceMs = (g_frame60 ? 1000.0 : 1001.0) / 60.0;
-                if (prevSwap) g_hGap.add(fabs(PaceMs(prevSwap, t.QuadPart) - retraceMs));
-                prevSwap = t.QuadPart;
+                const bool queued = glq::SwapQueued();
+                if (queued != prevQueued) prevSwap = 0, prevQueued = queued;
+                if (queued) {  // between the GL thread's swaps; skipped when two were made since the last picture
+                    LONGLONG at;
+                    const LONG made = glq::SwapsMade(&at);
+                    if (prevSwap && made == prevMade + 1) g_hGap.add(fabs(PaceMs(prevSwap, at) - retraceMs));
+                    if (made != prevMade) prevMade = made, prevSwap = at;
+                } else {
+                    if (prevSwap) g_hGap.add(fabs(PaceMs(prevSwap, t.QuadPart) - retraceMs));
+                    prevSwap = t.QuadPart;
+                }
             }
         }
         else if (g_paceLog) g_paceNoNew++;

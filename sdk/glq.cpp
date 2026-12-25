@@ -386,9 +386,16 @@ static bool g_queueSwaps;                       // writer only
 static volatile LONG g_swapsOut;                // queued swaps the GL thread has not made yet (or is making)
 static volatile LONG g_swapHold;                // > 0 while the window thread changes the window (HoldSwaps)
 static volatile LONG64 g_swapTsc, g_swapsMade;  // NICECRASH_FRAMETIME: the GL thread's time in them
+static volatile LONG g_swapSeq;                 // SwapsMade: twice the swaps made, odd while the time is written
+static volatile LONG64 g_swapDoneAt;            // SwapsMade: when the last one returned (QPC)
 static void APIENTRY SwapJob(HDC dc) {
     const unsigned long long t0 = __builtin_ia32_rdtsc();
     ::SwapBuffers(dc);
+    LARGE_INTEGER q;
+    QueryPerformanceCounter(&q);
+    InterlockedIncrement(&g_swapSeq);
+    InterlockedExchange64(&g_swapDoneAt, q.QuadPart);
+    InterlockedIncrement(&g_swapSeq);
     InterlockedExchangeAdd64(&g_swapTsc, (LONG64)(__builtin_ia32_rdtsc() - t0));
     InterlockedIncrement64(&g_swapsMade);
     InterlockedDecrement(&g_swapsOut);
@@ -427,6 +434,17 @@ void WaitSwap() {
     if (!g_swapsOut) return;
     g_why = "SwapBuffers (queued, waited for)";
     Finish();
+}
+LONG SwapsMade(LONGLONG* lastAt) {
+    for (;;) {
+        const LONG n = g_swapSeq;
+        if (n & 1) continue;  // the GL thread is writing the time
+        const LONGLONG at = g_swapDoneAt;
+        if (g_swapSeq == n) {
+            *lastAt = at;
+            return n / 2;
+        }
+    }
 }
 void HoldSwaps(bool on) {
     if (on) InterlockedIncrement(&g_swapHold);

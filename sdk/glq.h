@@ -32,6 +32,7 @@ void SetQueuedSwap(bool on);
 bool SwapQueued();
 void WaitSwap();
 void HoldSwaps(bool on);
+LONG SwapsMade(LONGLONG* lastAt);  // queued swaps made so far, and when the last returned (QPC): NICECRASH_PACELOG
 bool SwapSettled(DWORD ms);
 }  // namespace glq
 
