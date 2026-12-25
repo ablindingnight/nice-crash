@@ -33,5 +33,7 @@ struct HostCfg {
 };
 const HostCfg& host_cfg();
 bool host_weak_gpu();    // Intel's built-in graphics (not Arc): the auto settings go lighter (GL thread only)
+void host_note_gpu();    // the GL context is made: keep the renderer's name, in settings.ini too (GL thread only)
+const char* host_gpu_name();  // the renderer's name the rule reads ("" before the GL context; any thread)
 int host_tex_filter();  // texFilter with auto settled by the graphics card (sdk/gxrender.cpp; GL thread only)
 void host_cfg_reload();  // re-read after the in-game menu changed a setting

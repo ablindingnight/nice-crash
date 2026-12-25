@@ -697,6 +697,40 @@ float HomeBanner(float x, float y, float w, const Color& c, const std::wstring& 
     return h + 12;
 }
 
+// The graphics the Auto preset is picked for, by the game's own rule (lib/gpuclass.h): the OpenGL renderer the game
+// drew with at its last start (graphics.detected_gpu, which the game writes), else, before its first start, this PC's
+// primary display adapter. The game always settles Auto itself, with its own renderer: this is only what we say.
+// NICECRASH_FAKE_GPU, as for the game: as if the graphics had this name (testing, pictures).
+std::string AutoGpu() {
+    if (const char* f = getenv("NICECRASH_FAKE_GPU")) return f;
+    std::string seen = Settings_Get("graphics.detected_gpu");
+    if (!seen.empty()) return seen;
+    static std::string primary = [] {
+        DISPLAY_DEVICEW dd{};
+        dd.cb = sizeof dd;
+        for (DWORD i = 0; EnumDisplayDevicesW(nullptr, i, &dd, 0); i++, dd.cb = sizeof dd) {
+            if (!(dd.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE)) continue;
+            int n = WideCharToMultiByte(CP_UTF8, 0, dd.DeviceString, -1, nullptr, 0, nullptr, nullptr);
+            std::string out(n > 1 ? n - 1 : 0, '\0');
+            if (n > 1) WideCharToMultiByte(CP_UTF8, 0, dd.DeviceString, -1, &out[0], n, nullptr, nullptr);
+            return out;
+        }
+        return std::string();
+    }();
+    return primary;
+}
+const wchar_t* PresetName(int p) {
+    static const wchar_t* const k[] = {L"Auto", L"Low", L"Balanced", L"Medium", L"High", L"Custom"};
+    return p >= 0 && p <= preset::CUSTOM ? k[p] : L"Custom";
+}
+// "Picked for this PC: Balanced (Intel UHD Graphics 620)", what Auto comes to here.
+std::wstring AutoPickLine(const wchar_t* lead = L"Picked for this PC: ") {
+    const std::string gpuName = AutoGpu();
+    const std::wstring shortName = ui::W(gpu::ShortName(gpuName.c_str()));
+    return std::wstring(lead) + PresetName(preset::AutoIs(gpuName.c_str())) +
+           (shortName.empty() ? L"" : L" (" + shortName + L")");
+}
+
 void HomeScreen() {
     const State& s = A.st;
     PlayAction act = CurrentAction();
@@ -925,7 +959,8 @@ void HomeScreen() {
                                               : L"Verified  \u00B7  " + ui::W(RegionName(rid)) + L" (" + ui::W(rid) + L")";
     auto asp = ui::W(Settings_Get("display.aspect"));
     int pIdx = preset::Current();
-    const wchar_t* pName = pIdx == 0 ? L"Low" : pIdx == 1 ? L"Balanced" : pIdx == 2 ? L"Medium" : pIdx == 3 ? L"High" : L"Custom";
+    std::wstring pName = PresetName(pIdx);
+    if (pIdx == preset::AUTO) pName += std::wstring(L" (") + PresetName(preset::AutoIs(AutoGpu().c_str())) + L")";
     std::wstring dispSub = asp + L"  \u00B7  " + pName + L"  \u00B7  Volume " + std::to_wstring(Settings_GetInt("audio.master")) + L"%";
     std::wstring upWord = up.state == update::AVAILABLE    ? L"Update out"
                         : up.state == update::UP_TO_DATE   ? L"Up to date"
@@ -1278,6 +1313,7 @@ tasks::Checklist DemoChecklist() {
         s.detail = d[i];
         s.state = i < 2 ? tasks::DONE : i < 4 ? tasks::SKIPPED : i == 4 ? tasks::ACTIVE : tasks::PENDING;
         if (g_demoDone) s.state = i == 2 || i == 3 ? tasks::SKIPPED : tasks::DONE;
+        if (g_demoDone && i == 7) s.detail = L"Press PLAY to start.";  // as tasks.cpp FinishChecklist says it
         s.t0 = n - 18 + i * 2;
         s.t1 = n - 16 + i * 2;
         if (i == 4 && !g_demoDone) s.progress = 0.62f;
@@ -1387,9 +1423,13 @@ void FirstRunScreen() {
         float tx = x + 28 + 50;
         Text(s.title, pend || isSkip ? F_BODY : F_BODY_SEMI, compact ? 16 : 18, tx, sy + (compact ? 6 : 4),
              pend || isSkip ? col::dim : s.state == tasks::FAILED ? col::bad : col::fg);
-        if (!compact && !s.detail.empty()) {
-            float ds = FitSize(s.detail, F_BODY, 14, w - 340);
-            Text(s.detail, F_BODY, ds, tx, sy + 27, s.state == tasks::FAILED ? col::fg : col::dim);
+        // The first run's last row ("Press PLAY to start.") also says what the Auto preset comes to here, while it is Auto.
+        std::wstring detail = s.detail;
+        if (c.finished && !c.failed && c.kind == 0 && i + 1 == c.steps.size() && preset::Current() == preset::AUTO)
+            detail += (detail.empty() ? L"" : L"  ") + AutoPickLine(L"Graphics picked for this PC: ") + L".";
+        if (!compact && !detail.empty()) {
+            float ds = FitSize(detail, F_BODY, 14, w - 340);
+            Text(detail, F_BODY, ds, tx, sy + 27, s.state == tasks::FAILED ? col::fg : col::dim);
             if (s.state == tasks::ACTIVE && s.progress >= 0) Meter(x + w - 96 - 180, sy + 20, 180, 7, s.progress);
             else if (s.state == tasks::ACTIVE && s.progress == -1 && !A.demoChecklist) {
                 // indeterminate: a gold block sliding along the bar
@@ -2003,8 +2043,13 @@ void PageGraphics() {
     {
         float cy;
         int cur = preset::Current(), sel = cur;
-        int idx = Row(L"Preset", L"Sets the five rows below together. Medium is the default.", nullptr, 34, &cy);
-        std::vector<std::wstring> labels = {L"Low", L"Balanced", L"Medium", L"High"};
+        // Auto (the default) says what it comes to on this PC; it is the game that settles it, by the same rule.
+        int idx = Row(L"Preset",
+                      cur == preset::AUTO ? AutoPickLine() + L". Sets the five rows below together."
+                                          : std::wstring(L"Sets the five rows below together. Auto, the default, picks one for this PC."),
+                      nullptr, 34, &cy);
+        std::vector<std::wstring> labels;
+        for (int p = 0; p < preset::COUNT; p++) labels.push_back(PresetName(p));
         if (cur == preset::CUSTOM) labels.push_back(L"Custom");
         if (Seg(labels, &sel, kCtlX, cy, idx)) preset::Apply(sel);
     }

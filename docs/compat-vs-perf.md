@@ -29,7 +29,7 @@ performance lane (not started; the maintainer decides when). Each branch adds it
   though the performance report prints the configured 1280x720.
 - The largest single cost is 16x anisotropic filtering, then the default. `graphics.texture_filter = aniso4` (in-game menu:
   "Anisotropic 4x") is the lighter choice. Since 2026-12-15 the default is `auto`: 4x on Intel's built-in graphics (a
-  renderer name with "Intel" and without "Arc"), 16x elsewhere; `NICECRASH_FAKE_GPU=<name>` tests the choice.
+  renderer name with "Intel" and without "Arc": the one rule in `lib/gpuclass.h`, which the launcher's Auto preset line reads too), 16x elsewhere; `NICECRASH_FAKE_GPU=<name>` tests the choice.
   Scripted race, two runs each: master 47.2 / 47.1 fps, the build with the new choice at 16x 46.1 / 45.7 (same GPU cycles per frame, 22.3 / 21.8 against 22.3 / 21.7 million; the GPU clock was 1-2% lower),
   at 4x 51.2 / 50.7 (19.5 / 20.1 million). Trilinear reached 56.6 in a single run. 4x against 16x on a paused race
   picture: 0.15% of the pixels differ by more than 8 of 255.

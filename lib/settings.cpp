@@ -49,6 +49,9 @@ const Def kDefs[] = {
     {"graphics.upscale_scale", "2", 0, nullptr},         // 2 | 4
     {"graphics.ui_filter", "sharp", kRestart, nullptr},     // menus/HUD/fonts upscaled live: game | smooth | sharp (sdk/uiscale.cpp)
     {"graphics.video_sharpen", "1", 0, nullptr},         // movies: sharpened, smooth upscale live (sdk/movie.cpp)
+    // Not a choice: the OpenGL renderer the game drew with at its last start (sdk/gxrender.cpp host_note_gpu), for the
+    // launcher's line on what the Auto preset comes to (lib/gpuclass.h). Kept when a page or everything is reset.
+    {"graphics.detected_gpu", "", 0, nullptr},
     {"audio.master", "80", 0, nullptr},
     {"audio.music", "100", 0, nullptr},
     {"audio.sfx", "100", 0, nullptr},
@@ -562,6 +565,7 @@ void Settings_ResetSection(const char* section) {
             std::string sec, name;
             Split(d.key, sec, name);
             if (!strcmp(d.key, "launcher.dump_path")) continue;  // never forget the player's disc
+            if (!strcmp(d.key, "graphics.detected_gpu")) continue;  // what the game found, not a choice
             if (EraseLocked(sec, name)) {
                 keys.push_back(d.key);
                 g_pending.push_back({d.key, true, ""});

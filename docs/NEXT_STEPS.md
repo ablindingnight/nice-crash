@@ -12,7 +12,7 @@
 - Button remapping: launcher Settings > Controls (lib/bindings.h; controls.key_* / pad_*, read at game start). Checked with
   scripted KEY_/PAD_ input and --ui-shot; a real pad in the launcher, and clicking through it, are not tested yet. The
   launcher's capture sees XInput pad 1 only. Its "Device" and "Steer with" rows did nothing in the game and are gone.
-- Graphics presets Low / Balanced (720p) / Medium (the defaults; render resolution Auto = 720p on Intel built-in graphics) / High / Custom: launcher Graphics page and in-game menu (lib/presets.h).
+- Graphics presets Auto (the defaults: Balanced on Intel built-in graphics, Medium elsewhere, said as "Picked for this PC") / Low / Balanced (720p) / Medium (the window's size) / High / Custom: launcher Graphics page and in-game menu (lib/presets.h, the rule in lib/gpuclass.h).
   High raced in Mexico with 4x MSAA; the sun's depth test reads real depths with MSAA on.
 - On-screen fps counter: DONE (graphics.show_fps; sdk/menu.cpp sdk_fps_frame). New pictures per second, top left, in the black strip above the picture; not in F12 screenshots. Full screen untested. Over Remote Desktop, read it with V-sync off: with V-sync on RDP caps it at ~30 (a flat 32 on the Ryzen, 2026-12-09).
 - Save backups: DONE (lib/savebackup.h). The game copies a changed save to nand_backups at start (newest 10); the launcher's

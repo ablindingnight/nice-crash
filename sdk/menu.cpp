@@ -417,10 +417,18 @@ void BuildRows() {
         display.rows.push_back(m);
     }
     Tab graphics{"Graphics", {}};
+    // Auto: what it comes to here, for the graphics the game draws with (lib/presets.h AutoIs, lib/gpuclass.h).
+    static std::string autoEffect;
+    {
+        const std::string gpuName = gpu::ShortName(host_gpu_name());
+        autoEffect = preset::AutoIs(host_gpu_name()) == preset::BALANCED ? "Balanced" : "Medium";
+        autoEffect += gpuName.empty() ? ", picked for this PC." : ", picked for this PC (" + gpuName + ").";
+    }
     graphics.rows.push_back({"Preset", kPresetKey, kChoice, "Sets several of the rows below together.",
-                             {{"low", "Low", "The Wii's own resolution and art: for slower PCs."},
+                             {{"auto", "Auto", autoEffect.c_str()},
+                              {"low", "Low", "The Wii's own resolution and art: for slower PCs."},
                               {"balanced", "Balanced", "Medium's look, the 3D drawn at 720p: smooth on built-in graphics."},
-                              {"medium", "Medium", "Drawn at your window's size (720p on Intel's built-in graphics)."},
+                              {"medium", "Medium", "Drawn at your window's size."},
                               {"high", "High", "Medium with 4x anti-aliasing and the sharpest ground."},
                               {"custom", "Custom", "Your own mix of the rows below."}}});
     graphics.rows.push_back({"Render resolution", "graphics.internal_scale", kChoice, "How sharp the 3D picture is drawn.",
@@ -607,7 +615,7 @@ void SetPreset(int p) {
 void Change(Row& r, int dir) {
     if (IsPreset(r)) {
         int c = preset::Current(), n = preset::COUNT;
-        SetPreset(c == preset::CUSTOM ? (dir > 0 ? preset::LOW : preset::HIGH) : (c + dir + n) % n);
+        SetPreset(c == preset::CUSTOM ? (dir > 0 ? 0 : n - 1) : (c + dir + n) % n);
         return;
     }
     switch (r.kind) {
@@ -647,7 +655,7 @@ void ResetRow(Row& r) {
         Settings_Reset("display.window_height");
         Applied("display.window_width");
     } else if (IsPreset(r)) {
-        SetPreset(preset::MEDIUM);
+        SetPreset(preset::AUTO);
     } else if (r.key && r.key[0]) {
         Settings_Reset(r.key);
         Applied(r.key);
@@ -1106,7 +1114,7 @@ void Draw() {
         if (r.kind == kChoice)
             for (auto& c : r.choices)
                 if (def == c.value) def = c.label;
-        if (IsPreset(r)) def = "Medium";
+        if (IsPreset(r)) def = "Auto";
         Text(fSmall, ("Default: " + def).c_str(), px + 22, yy, kDim);
         yy += 24;
         bool restart = Settings_NeedsRestart(r.key);

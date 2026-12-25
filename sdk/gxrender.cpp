@@ -28,6 +28,8 @@
 #include "uiscale.h"
 extern "C" void port_trace(const char* what, unsigned a, unsigned b);  // runtime/trace.cpp (NICECRASH_TRACE)
 #include "hostcfg.h"
+#include "gpuclass.h"
+#include "settings.h"
 
 #ifndef GL_CLAMP_TO_EDGE
 #define GL_CLAMP_TO_EDGE 0x812F
@@ -3265,18 +3267,30 @@ static void CopyImpl(u32 bp52) {
 
 // graphics.texture_filter = auto, the default: 16x anisotropic filtering, but 4x on Intel's built-in graphics, where 16x
 // is the largest single GPU cost of a race (UHD 620 at 1080p: 46 against 51 fps) and 4x looks nearly the same. Arc has
-// the power for 16x. NICECRASH_FAKE_GPU=<name>: choose as if the graphics card had this name (testing).
+// the power for 16x. NICECRASH_FAKE_GPU=<name>: choose as if the graphics card had this name (testing). The rule itself
+// is lib/gpuclass.h's, which the launcher's Auto preset line reads too.
 bool host_weak_gpu() {
     static int weak = -1;  // settled once the GL context answers
     if (weak < 0) {
         const char* ren = getenv("NICECRASH_FAKE_GPU");
         if (!ren) ren = (const char*)glGetString(GL_RENDERER);
         if (!ren) return false;
-        weak = strstr(ren, "Intel") && !strstr(ren, "Arc");
+        weak = gpu::Lighter(ren);
         fprintf(stderr, "[gx] graphics card: %s (%s)\n", ren, weak ? "built-in Intel: the auto settings go lighter" : "the auto settings in full");
     }
     return weak != 0;
 }
+// Once the GL context is made (sdk/vi.cpp, on its thread): the name the rule above reads, kept for the in-game menu
+// and written to settings.ini (graphics.detected_gpu) when it changed, so the launcher names the same graphics.
+static char g_gpuName[160];
+void host_note_gpu() {
+    const char* ren = getenv("NICECRASH_FAKE_GPU");
+    if (!ren) ren = (const char*)glGetString(GL_RENDERER);
+    if (!ren) return;
+    snprintf(g_gpuName, sizeof g_gpuName, "%s", ren);
+    if (settings::Get("graphics.detected_gpu") != g_gpuName) Settings_Set("graphics.detected_gpu", g_gpuName);
+}
+const char* host_gpu_name() { return g_gpuName; }
 int host_tex_filter() {
     const int tf = host_cfg().texFilter;
     if (tf != 5) return tf;

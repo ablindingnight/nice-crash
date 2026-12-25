@@ -699,6 +699,7 @@ static void CreateGameWindow() {
         const char* ven = (const char*)glGetString(GL_VENDOR);
         fprintf(stderr, "[vi] OpenGL %s, %s, %s\n", ver, ren ? ren : "?", ven ? ven : "?");
     }
+    host_note_gpu();  // the name the auto settings' rule reads, for the menu and the launcher's Auto preset line
     // NICECRASH_GLDEBUG=1 (debugging): the driver's messages (errors, warnings) on stderr and in the trace ring, as
     // they happen (synchronous), to find what a driver abort follows.
     if (getenv("NICECRASH_GLDEBUG")) {
