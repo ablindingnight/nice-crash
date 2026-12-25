@@ -88,7 +88,7 @@ const Def kDefs[] = {
     {"controls.pad_brake", "B,LT", kRestart, nullptr},
     {"controls.pad_up", "X,RB,RT", kRestart, nullptr},
     {"controls.pad_spin", "Y", kRestart, nullptr},
-    {"controls.pad_a", "RS", kRestart, nullptr},  // Wii A: Reset when stuck in a race, Records in menus (0.6.1)
+    {"controls.pad_a", "RS", kRestart, nullptr},  // Wii A: Reset when stuck in a race, Records in menus (0.6.2)
     {"controls.pad_b", "none", kRestart, nullptr},
     {"controls.pad_plus", "Start", kRestart, nullptr},
     {"controls.pad_minus", "LB", kRestart, nullptr},

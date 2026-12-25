@@ -122,7 +122,7 @@ inline std::vector<unsigned> Parse(bool pad, const std::string& list) {
     return r;
 }
 // The defaults that came after players had set their own buttons: air spin's (v0.4.8) and the pad's Wii A, the
-// race's Reset (v0.6.1). They must equal lib/settings.cpp's (tools/tests/bindings_late_test.cpp checks).
+// race's Reset (v0.6.2). They must equal lib/settings.cpp's (tools/tests/bindings_late_test.cpp checks).
 inline const char* LateDefault(bool pad, int a) {
     if (a == SPIN) return pad ? "Y" : "E";
     if (a == RA) return pad ? "RS" : "";  // the keyboard's Space was always there

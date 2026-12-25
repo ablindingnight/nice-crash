@@ -77,10 +77,10 @@ slowly, turn V-sync off in Settings > Display.
 twice, which is smooth. At 144 Hz they can look slightly uneven; G-Sync or FreeSync, if your screen has it, fixes that
 (choose **Fullscreen** as the window mode for it, unless your driver also allows it for windows).
 
-**The picture stutters or jumps after updating to 0.6.1.**
-With V-sync on, 0.6.1 times each picture to your screen's refresh (the **V-sync lock**). If the picture stutters or
+**The picture stutters or jumps after updating to 0.6.2.**
+With V-sync on, 0.6.2 times each picture to your screen's refresh (the **V-sync lock**). If the picture stutters or
 jumps since then, open the Nice Crash menu (`Esc`, or hold Start) or the launcher's Settings > Display, set **V-sync
-lock** to **Off**, and start the game again. That's how 0.6.0 ran. You can also write `vsync_lock = off` under
+lock** to **Off**, and start the game again. That's how earlier versions ran. You can also write `vsync_lock = off` under
 `[display]` in settings.ini.
 
 **The screen blinks when I switch to another window.**

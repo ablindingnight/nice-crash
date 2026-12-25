@@ -1902,7 +1902,7 @@ void PageDisplay() {
     const std::string lock = Settings_Get("display.vsync_lock");
     const bool lockOff = lock == "off" || lock == "0", lockOn = lock == "on" || lock == "1";
     SegRow(L"V-sync lock", "display.vsync_lock", {{"auto", L"Auto"}, {"on", L"On"}, {"off", L"Off"}},
-           lockOff ? L"As before 0.6.1: the Frame rate setting below decides."
+           lockOff ? L"As before 0.6.2: the Frame rate setting below decides."
            : lockOn ? L"As Auto, and under Wine (Linux) too."
                     : L"With V-sync on, frames follow the monitor: smoother, and faster on some built-in graphics.");
     const bool locking = Settings_GetInt("display.vsync") != 0 && (lockOn || (!lockOff && !portcfg::UnderWine()));
