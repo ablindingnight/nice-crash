@@ -1,6 +1,6 @@
 """disc_drive_test.py: the launcher reads a disc image on another drive than itself (Windows).
 
-  python -I tools/tests/disc_drive_test.py PACKAGE --image IMAGE [--other DIR] [--data DIR] [--out DIR]
+  python -I tools/tests/disc_drive_test.py PACKAGE --image IMAGE [--nkit IMAGE] [--other DIR] [--data DIR] [--out DIR]
 
 PACKAGE is an unzipped package folder (the one holding NiceCrash.exe and build\\). IMAGE is your own Excite Truck
 disc image (.iso, .rvz and so on): only read, never copied into the repo or the output. Each case runs the setup step
@@ -13,6 +13,9 @@ Cases (each gets its own scratch folder, so each unpacks the disc once: about 0.
   same_drive      the current folder on the image's drive (worked before, must still work)
   data_elsewhere  the game data folder (RECOMPLAUNCHER_DATA) in --data, when given (put it on a third drive)
   share           the image through \\\\localhost\\<drive>$\\..., when that admin share can be read
+  odd_path        the image hard-linked under a folder with spaces and non-English letters in OUT (only when OUT is on
+                  the image's drive; nothing is copied)
+  nkit            --nkit, an NKit image (read by the launcher itself, not dtk), from the other drive
   not_a_disc      a small text file named .iso: must fail, with a "[launcher] disc: ... refused:" line in the log and
                   the reason on the last output line (Quiver shows only the last lines that aren't "progress")
 
@@ -78,6 +81,7 @@ def main():
     ap.add_argument('--image', required=True, help='your own disc image; only read')
     ap.add_argument('--other', help='a folder on another drive than the image (default: that drive\'s root)')
     ap.add_argument('--data', help='a folder for the data_elsewhere case (best on a third drive)')
+    ap.add_argument('--nkit', help='an NKit image (.nkit.iso) for the nkit case; only read')
     ap.add_argument('--out', help='scratch folder (default: a new temporary one)')
     a = ap.parse_args()
     pkg = os.path.abspath(a.package)
@@ -114,6 +118,25 @@ def main():
         ready('share', other or drive, img=share)
     else:
         results.append(('share', 'skipped', 'the admin share %s$ can\'t be read here' % drive[0]))
+
+    odd = os.path.join(out, 'Jeux vid\u00e9o \u2013 Wii \u6e38\u620f \u00fc', os.path.basename(image))
+    linked = False
+    if os.path.splitdrive(out)[0].upper() == drive[:2]:
+        os.makedirs(os.path.dirname(odd), exist_ok=True)
+        try:
+            if not os.path.exists(odd):
+                os.link(image, odd)
+            linked = True
+        except OSError as e:
+            results.append(('odd_path', 'skipped', 'no hard link: %s' % e))
+    else:
+        results.append(('odd_path', 'skipped', 'OUT is not on the image\'s drive (no copy is made)'))
+    if linked:
+        ready('odd_path', other or drive, img=odd)
+    if a.nkit:
+        ready('nkit', other or drive, img=os.path.abspath(a.nkit))
+    else:
+        results.append(('nkit', 'skipped', 'no --nkit given'))
 
     fake = os.path.join(out, 'not a disc.iso')
     with open(fake, 'w') as f:
