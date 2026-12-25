@@ -1,7 +1,7 @@
 # Nice Crash
 
-**An unofficial native PC port of Excite Truck (Wii), built from the
-[matching decompilation](https://github.com/ablindingnight/excite-truck).**
+**An unofficial native source port of Excite Truck (Wii), built from a full
+[matching decompilation](https://github.com/ablindingnight/excite-truck): the game's own code, rebuilt for PC.**
 Bring your own disc: **no game files are included**. Everything is read from your own copy at run time.
 
 ![Nice Crash launcher: ready to race](docs/images/launcher-home.png)
