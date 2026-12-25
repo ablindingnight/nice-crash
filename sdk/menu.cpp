@@ -401,7 +401,7 @@ void BuildRows() {
     display.rows.push_back({"V-sync lock", "display.vsync_lock", kChoice,
                             "With V-sync on, each frame is timed to the monitor's refresh. It helps some PCs and not others.",
                             {{"auto", "Auto", "For now the same as Off: on some PCs we tested it made the picture less even."},
-                             {"on", "On", "On with V-sync at 60, 120 or 240 Hz, under Wine too. Keep it if the picture is smoother."},
+                             {"on", "On", "On with V-sync on, under Wine too. Keep it if the picture is smoother."},
                              {"off", "Off", "As before 0.6.2: the launcher's Frame rate setting decides (the Wii's 59.94 by default)."}}});
     display.rows.push_back({"Button prompts", "display.button_prompts", kChoice, "The buttons the game's prompts show (Press 2 to Start, OK, Back).",
                             {{"auto", "Your buttons", "The key or controller button you use for it, on the keyboard or the controller you used last."},
