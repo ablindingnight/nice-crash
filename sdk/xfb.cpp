@@ -10,6 +10,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <map>
+#include <cstring>
+#include <vector>
 #include "env.h"
 #include "sdk.h"
 #include "xfb.h"
@@ -304,4 +306,62 @@ bool xfb_target_tex(unsigned tex, int w, int h) {
     }
     glViewport(0, 0, w, h);
     return true;
+}
+
+namespace {
+GLuint g_shFbo, g_shColor, g_shDepth;
+int g_shW, g_shH;
+}  // namespace
+
+bool xfb_shadow_start() {
+    if (!Load() || !g_fbo || !p_glBlitFramebuffer || g_samples > 1) return false;
+    if (!g_shFbo || g_shW != g_w || g_shH != g_h) {
+        if (!g_shFbo) {
+            p_glGenFramebuffers(1, &g_shFbo);
+            p_glGenRenderbuffers(1, &g_shColor);
+            p_glGenRenderbuffers(1, &g_shDepth);
+        }
+        p_glBindRenderbuffer(GL_RENDERBUFFER_, g_shColor);
+        p_glRenderbufferStorage(GL_RENDERBUFFER_, GL_RGBA8_, g_w, g_h);
+        p_glBindRenderbuffer(GL_RENDERBUFFER_, g_shDepth);
+        p_glRenderbufferStorage(GL_RENDERBUFFER_, GL_DEPTH24_STENCIL8_, g_w, g_h);
+        p_glBindFramebuffer(GL_FRAMEBUFFER_, g_shFbo);
+        p_glFramebufferRenderbuffer(GL_FRAMEBUFFER_, GL_COLOR_ATTACHMENT0_, GL_RENDERBUFFER_, g_shColor);
+        p_glFramebufferRenderbuffer(GL_FRAMEBUFFER_, GL_DEPTH_STENCIL_ATTACHMENT_, GL_RENDERBUFFER_, g_shDepth);
+        const bool ok = p_glCheckFramebufferStatus(GL_FRAMEBUFFER_) == GL_FRAMEBUFFER_COMPLETE_;
+        p_glBindFramebuffer(GL_FRAMEBUFFER_, g_fbo);
+        if (!ok) return false;
+        g_shW = g_w, g_shH = g_h;
+    }
+    // A blit is cut by the scissor and the write masks: plain state for it (the next draw sets everything up again).
+    glDisable(GL_SCISSOR_TEST);
+    glColorMask(1, 1, 1, 1);
+    glDepthMask(1);
+    glStencilMask(0xFF);
+    gxr_state_dirty();
+    p_glBindFramebuffer(GL_READ_FRAMEBUFFER_, g_fbo);
+    p_glBindFramebuffer(GL_DRAW_FRAMEBUFFER_, g_shFbo);
+    p_glBlitFramebuffer(0, 0, g_w, g_h, 0, 0, g_w, g_h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    p_glBlitFramebuffer(0, 0, g_w, g_h, 0, 0, g_w, g_h, GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT, GL_NEAREST);
+    p_glBindFramebuffer(GL_FRAMEBUFFER_, g_fbo);
+    return true;
+}
+
+void xfb_shadow_bind(bool shadow) { p_glBindFramebuffer(GL_FRAMEBUFFER_, shadow ? g_shFbo : g_fbo); }
+
+long xfb_shadow_compare(int* x, int* y) {
+    std::vector<unsigned char> a((size_t)g_w * g_h * 4), b(a.size());
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    p_glBindFramebuffer(GL_FRAMEBUFFER_, g_fbo);
+    glReadPixels(0, 0, g_w, g_h, GL_RGBA, GL_UNSIGNED_BYTE, a.data());
+    p_glBindFramebuffer(GL_FRAMEBUFFER_, g_shFbo);
+    glReadPixels(0, 0, g_w, g_h, GL_RGBA, GL_UNSIGNED_BYTE, b.data());
+    p_glBindFramebuffer(GL_FRAMEBUFFER_, g_fbo);
+    long n = 0;
+    for (size_t i = 0; i < a.size(); i += 4)
+        if (memcmp(&a[i], &b[i], 4)) {
+            if (!n) *x = (int)(i / 4 % g_w), *y = (int)(i / 4 / g_w);
+            n++;
+        }
+    return n;
 }

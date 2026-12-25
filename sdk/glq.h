@@ -80,7 +80,11 @@ void FrameLog(double frames);    // NICECRASH_FRAMETIME: calls queued, calls wai
     X(A, void, glCopyTexSubImage2D, (GLenum a, GLint b, GLint c, GLint d, GLint e, GLint f, GLsizei g, GLsizei h),     \
       (a, b, c, d, e, f, g, h))                                                                                        \
     X(A, void, glClearDepth, (GLclampd a), (a))                                                                        \
-    X(A, void, glAlphaFunc, (GLenum a, GLclampf b), (a, b))
+    X(A, void, glAlphaFunc, (GLenum a, GLclampf b), (a, b))                                                            \
+    X(A, void, glStencilFunc, (GLenum a, GLint b, GLuint c), (a, b, c))                                                \
+    X(A, void, glStencilOp, (GLenum a, GLenum b, GLenum c), (a, b, c))                                                 \
+    X(A, void, glClearStencil, (GLint a), (a))                                                                         \
+    X(A, void, glStencilMask, (GLuint a), (a))
 
 #define GLQ_DECL(kind, ret, name, params, args) ret APIENTRY glq_##name params;
 GLQ_CORE(GLQ_DECL)
@@ -142,4 +146,8 @@ GLQ_CORE(GLQ_DECL)
 #define glCopyTexSubImage2D glq_glCopyTexSubImage2D
 #define glClearDepth glq_glClearDepth
 #define glAlphaFunc glq_glAlphaFunc
+#define glStencilFunc glq_glStencilFunc
+#define glStencilOp glq_glStencilOp
+#define glClearStencil glq_glClearStencil
+#define glStencilMask glq_glStencilMask
 #endif

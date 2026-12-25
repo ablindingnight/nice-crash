@@ -970,8 +970,22 @@ int gxr_vertex_size(int vat) {
 }
 
 namespace reuse { extern bool g_cap; void Replay(); }
+void gxr_flush_batch();
+namespace sky {  // the sky drawn after the ground (below SetUpState)
+extern bool g_holdCur, g_check, g_inJob;
+bool Active();
+void EndOther();
+void Hold(const u8* v, int stride, size_t nV, int nTex, const unsigned* idx, size_t nI);
+void HoldRing(intptr_t vAt, intptr_t iAt, int stride, size_t nV, int nTex, size_t nI);
+void Shadow(const u8* v, int stride, size_t nV, int nTex, const unsigned* idx, size_t nI);
+void ShadowRing(intptr_t vAt, intptr_t iAt, int stride, int nV, int nTex, int nI);
+}  // namespace sky
 void gxr_tlut_load(u32 bp64, u32 bp65) {
     if (reuse::g_cap) reuse::Replay();  // the held draws take the palettes as they are now
+    if (sky::Active()) {  // the same for the held sky
+        gxr_flush_batch();
+        sky::EndOther();
+    }
     const u8* src = Phys((bp64 & 0xFFFFFF) << 5);
     u32 dst = (bp65 & 0x3FF) << 9, n = (bp65 & 0x7FFC00) >> 5;
     if (dst + n <= sizeof(g_tmem) && PhysOk("palette", (bp64 & 0xFFFFFF) << 5, n)) memcpy(g_tmem + dst, src, n);
@@ -1076,6 +1090,7 @@ static bool g_bGpu;  // the batch is GV vertices for the GPU vertex program (sdk
 static int g_bNTex, g_bStride = 24;
 static bool g_glUnknown = true;  // GL state not (only) what ApplyState left
 static inline int BvStride(int nTex) { return 24 + 8 * (nTex > 0 ? nTex : 0); }
+static bool g_heldMark;  // gputime::BatchMark: the batch is one the sky hold drew late (sky::DrawList)
 
 void gxr_state_dirty() { g_stateDirty = g_glUnknown = true; }
 static bool g_bpWritten;  // since the pass recorder (reuse) last looked
@@ -1393,7 +1408,7 @@ bool BatchMark() {
             fprintf(stderr, "[rwseq] %5zu v %6zu i x %.0f..%.0f y %.0f..%.0f%s | %s\n", g_batchN, g_batchIdx.n, x0, x1, y0, y1,
                     behind ? " w<=0" : "", b);
         } else {
-            fprintf(stderr, "[rwseq] %s batch | %s\n", g_bGpu ? "gpu" : "repeat", b);
+            fprintf(stderr, "[rwseq] %s batch | %s\n", g_bGpu ? "gpu" : g_heldMark ? "held" : "repeat", b);
         }
     }
     if (perBatch && g_runLabel != b) {
@@ -1766,10 +1781,16 @@ void gxr_flush_batch() {
                 reuse::Sig(gxt_ring_indices() + rep::g_prev.iAt, rep::g_prev.nI * 4);
                 return;
             }
+            if (sky::g_holdCur) {  // held, not drawn
+                sky::HoldRing(rep::g_prev.vAt, rep::g_prev.iAt, rep::g_prev.stride, rep::g_prev.nV, rep::g_prev.nTex, rep::g_prev.nI);
+                return;
+            }
             if (gputime::BatchMark()) return;
             SecTimer st(0);
             gxt_redraw_stream(GL_TRIANGLES, rep::g_prev.vAt, rep::g_prev.iAt, rep::g_prev.stride, (int)rep::g_prev.nV,
                               rep::g_prev.nTex, (int)rep::g_prev.nI);
+            sky::ShadowRing(rep::g_prev.vAt, rep::g_prev.iAt, rep::g_prev.stride, (int)rep::g_prev.nV, rep::g_prev.nTex,
+                            (int)rep::g_prev.nI);
             return;
         }
         rep::TakePrefix(rep::g_matched);  // the batch ended part way: draw the matched part as a batch of its own
@@ -1799,7 +1820,12 @@ void gxr_flush_batch() {
     bool streamed = false;
     // NICECRASH_GPUTIME=2: a mark where the batches' label changes (blend, depth mode, alpha compare, TEV stages, part
     // of the frame); the segment that ends at a mark is that run's GPU time when the GPU is the limit.
-    if (gputime::BatchMark()) g_batchIdx.n = 0;
+    if (sky::g_holdCur) {  // held, not drawn (the sky: drawn after the ground)
+        sky::Hold(g_batch.p, BvStride(g_bNTex), g_batchN, g_bNTex, g_batchIdx.p, g_batchIdx.n);
+        g_batchIdx.n = 0;
+    } else if (gputime::BatchMark()) {
+        g_batchIdx.n = 0;
+    }
     if (reuse::g_cap) {  // recorded, not drawn
         if (g_bGpu) reuse::g_bad = true;
         const u32 h[3] = {(u32)g_batchN, (u32)g_batchIdx.n, (u32)(BvStride(g_bNTex) << 8 | g_bNTex)};
@@ -1813,6 +1839,7 @@ void gxr_flush_batch() {
         SecTimer st(0);
         gxt_draw_arrays(GL_TRIANGLES, g_batch.p, BvStride(g_bNTex), (int)g_batchN, g_bNTex, g_batchIdx.p, (int)g_batchIdx.n);
         streamed = gxt_last_stream(&rep::g_cur.vAt, &rep::g_cur.iAt);
+        if (sky::g_check) sky::Shadow(g_batch.p, BvStride(g_bNTex), g_batchN, g_bNTex, g_batchIdx.p, g_batchIdx.n);
     }
     // This batch is the one the next may repeat.
     std::swap(rep::g_prev, rep::g_cur);
@@ -1829,15 +1856,20 @@ void gxr_flush_batch() {
 
 // The end of a FIFO job: as gxr_end_batch, but recorded draws stay held when they can be drawn later just the same
 // (every attribute in the FIFO bytes that were recorded: arrays in the game's memory may be rewritten by then).
+// The sky stays held too (its vertices are copies); the stencil test is left off for whatever runs between jobs.
 void gxr_job_done() {
     reuse::g_inCopy = reuse::g_cap && !reuse::g_indexed;
+    sky::g_inJob = true;
     gxr_end_batch();
+    sky::g_inJob = false;
     reuse::g_inCopy = false;
+    if (sky::Active()) glDisable(GL_STENCIL_TEST);
 }
 // Draws what is batched and releases the GL state (other code draws next: copies, presentation, the HOME menu).
 void gxr_end_batch() {
     if (reuse::g_cap && !reuse::g_inCopy) reuse::Replay();  // other code draws next: the held draws first
     gxr_flush_batch();
+    if (!sky::g_inJob) sky::EndOther();
     if (g_batchValid && g_bTev) gxt_end();
     gxt_arrays_reset();
     g_batchValid = false;
@@ -1926,6 +1958,476 @@ static bool GpuTL() {
         }
     }
     return on;
+}
+
+static bool g_fullState;  // NICECRASH_FULLSTATE: every set-up in full
+struct BoundMap { u32 r[4], tok[4]; bool known, ok; };  // a texture unit as SetUpState last bound it
+static BoundMap g_boundMaps[8];
+static void SetUpState(int curW, int curH, bool sameWindow, bool triKind, bool refPath);
+
+// ---- The sky drawn after the ground has covered most of it ----
+// A race frame's picture starts on the sky: some 30 batches with the depth test off (the dome in pieces, then the
+// clouds over the whole screen: game/graf.cpp DrawSkyAndLightning). Then comes the ground, whose first batch draws all
+// of the ground in view and keeps nothing of what was under it (blend SRC_ALPHA/ZERO reads no destination). So most of
+// the sky's pixels are filled and then filled again (Mexico at 1080p on an Intel UHD 620: the sky is 0.77 ms a frame,
+// handoff/PORT_RENDER_WASTE_2026-12-19.md finding 2). The sky's batches are held back (their registers and their
+// computed vertices) and drawn later, only where nothing has covered them since. The stencil buffer keeps count:
+// - A batch that reads nothing under it (no destination colour or alpha in its blend, no logic op that reads it) and
+//   writes every channel the held batches wrote sets each pixel it writes to 1.
+// - A batch that writes neither colour nor alpha changes nothing. Its depth writes come out as before, because the
+//   held batches have the depth test off and write no depth.
+// - Blended batches with the depth test on, before the first of those full writes (the far hills of the tutorial,
+//   between the sky and the ground): the run is held too. When it ends, its footprint (the same triangles, with no
+//   tests and no colour) gives the pixels still at 0 a value of their own, the held sky is drawn there, then the run
+//   itself, so it blends over the sky as before. Every pixel the run writes lies in its footprint.
+// - Anything else (any other batch, a copy, a palette load, the end of a frame's drawing, a line): the held sky is
+//   drawn where the stencil is still 0, in its own order, and drawing goes on as normal.
+// That is exact: a pixel at 1 gets its colour and alpha from the last full write alone, whatever was under it; the
+// depth tests in between came out as they would have; and a pixel still at 0 was not written since the sky's turn.
+// CPU vertex path only. NICECRASH_NOSKYLAST=1: off. NICECRASH_SKYHILLS=0: no footprints (blended batches before the
+// ground end the hold). NICECRASH_SKYLOG=1: counts every 600 frames. NICECRASH_SKYCHECK=1: a second EFB gets every
+// batch of a held span in the game's own order, and the two are compared pixel by pixel when the span ends.
+namespace sky {
+enum Phase { IDLE, HOLD, HILLS, MARK };
+enum Kind { S, N, I, G };  // depth test off; writes nothing; a full write; any other
+struct Held {
+    u32 bp[256], tevReg[8], tevKonst[8];
+    size_t v, nV, i, nI;  // its vertices (bytes into g_v) and indices (into g_i)
+    int stride, nTex;
+    u32 tok[8][4];  // its texture units as they were bound (BoundMap::tok), for the counts
+    u8 known;
+};
+std::vector<Held> g_sky, g_hills;
+std::vector<u8> g_v;
+std::vector<unsigned> g_i;
+struct { u32 bp[256], tevReg[8], tevKonst[8]; } g_cur;  // the registers of the batch being built, when it is held
+Phase g_phase;
+bool g_holdCur;   // the batch being built is held: into the hills run (g_toHills) or the sky
+bool g_toHills;
+bool g_drawing;   // DrawList: the held batches are being drawn
+bool g_inJob;     // gxr_job_done: the hold goes on into the next job
+bool g_stencil;   // the stencil has been cleared in this span
+bool g_check;     // NICECRASH_SKYCHECK: this span is drawn into the second EFB too
+int g_rounds;     // footprints in this span (values 2, 3, ...)
+int g_skyMask;    // what the held sky writes: colour 1, alpha 2
+const size_t kMaxBytes = 8u << 20, kMaxRun = 256;
+struct {
+    unsigned long long spans, held, drawnLate, runs, endMark, endHold, endOther, texChanged, layout, ring;
+} g_n;
+unsigned long long g_same, g_diff;
+
+bool Off() {
+    static const bool off = NC_ENV("NICECRASH_NOSKYLAST") || NC_ENV("NICECRASH_BLENDAB");
+    return off;
+}
+bool Hills() {
+    static const bool on = !NC_ENV("NICECRASH_SKYHILLS") || *NC_ENV("NICECRASH_SKYHILLS") != '0';
+    return on;
+}
+bool CheckOn() {
+    static const bool on = NC_ENV("NICECRASH_SKYCHECK") != nullptr;
+    return on;
+}
+// The channels a batch with these registers writes, as gxt_blend masks them (alpha only in an RGBA6 EFB).
+int WriteMask(const u32* bp) {
+    const u32 cm = bp[0x41];
+    return (int)((cm >> 3) & 1) | ((((cm >> 4) & 1) && (bp[0x43] & 7) == 1) ? 2 : 0);
+}
+// Its pixels do not depend on what is under them (gxt_blend: subtract reads it; without alpha in the EFB, destination
+// alpha reads as 1; logic ops other than clear, copy, inverted copy and set read it).
+bool ReadsNothingUnder(const u32* bp) {
+    const u32 cm = bp[0x41];
+    const bool hasAlpha = (bp[0x43] & 7) == 1;
+    if (cm & 0x800) return false;
+    if (cm & 1) {
+        int s = (cm >> 8) & 7, d = (cm >> 5) & 7;
+        if (!hasAlpha) {
+            s = s == 6 ? 1 : s == 7 ? 0 : s;
+            d = d == 6 ? 1 : d == 7 ? 0 : d;
+        }
+        return d == 0 && s != 2 && s != 3 && s != 6 && s != 7;  // no destination factor; source: not DST_*
+    }
+    if (cm & 2) {
+        const int op = (cm >> 12) & 15;
+        return op == 0 || op == 3 || op == 12 || op == 15;
+    }
+    return true;
+}
+Kind Classify(const u32* bp) {
+    const int m = WriteMask(bp);
+    if (!m) return N;
+    if (!(bp[0x40] & 1)) return S;
+    return ReadsNothingUnder(bp) && (m & g_skyMask) == g_skyMask ? I : G;
+}
+
+void Stencil(GLenum func, int ref, GLenum pass) {
+    glEnable(GL_STENCIL_TEST);
+    glStencilMask(0xFF);
+    glStencilFunc(func, ref, 0xFF);
+    glStencilOp(GL_KEEP, GL_KEEP, pass);
+}
+void ClearStencil() {
+    if (g_stencil) return;
+    g_stencil = true;
+    xfb_rebind_efb();
+    glDisable(GL_SCISSOR_TEST);
+    glStencilMask(0xFF);
+    glClearStencil(0);
+    glClear(GL_STENCIL_BUFFER_BIT);
+    g_stateDirty = g_glUnknown = true;  // the scissor
+}
+
+// NICECRASH_SKYCHECK: the batch just drawn (or held) also goes into the second EFB, with the stencil test off.
+void Shadow(const u8* v, int stride, size_t nV, int nTex, const unsigned* idx, size_t nI) {
+    if (!g_check || !nI) return;
+    GLboolean st = glIsEnabled(GL_STENCIL_TEST);
+    glDisable(GL_STENCIL_TEST);
+    xfb_shadow_bind(true);
+    gxt_draw_arrays(GL_TRIANGLES, v, stride, (int)nV, nTex, idx, (int)nI);
+    xfb_shadow_bind(false);
+    if (st) glEnable(GL_STENCIL_TEST);
+}
+void ShadowRing(intptr_t vAt, intptr_t iAt, int stride, int nV, int nTex, int nI) {
+    if (!g_check || !nI) return;
+    GLboolean st = glIsEnabled(GL_STENCIL_TEST);
+    glDisable(GL_STENCIL_TEST);
+    xfb_shadow_bind(true);
+    gxt_redraw_stream(GL_TRIANGLES, vAt, iAt, stride, nV, nTex, nI);
+    xfb_shadow_bind(false);
+    if (st) glEnable(GL_STENCIL_TEST);
+}
+
+// gxr_flush_batch: the batch held instead of drawn.
+void Hold(const u8* v, int stride, size_t nV, int nTex, const unsigned* idx, size_t nI) {
+    if (!nI) return;
+    std::vector<Held>& list = g_toHills ? g_hills : g_sky;
+    list.emplace_back();
+    Held& h = list.back();
+    memcpy(h.bp, g_cur.bp, sizeof h.bp);
+    memcpy(h.tevReg, g_cur.tevReg, sizeof h.tevReg);
+    memcpy(h.tevKonst, g_cur.tevKonst, sizeof h.tevKonst);
+    h.v = g_v.size(), h.nV = nV, h.i = g_i.size(), h.nI = nI, h.stride = stride, h.nTex = nTex;
+    g_v.insert(g_v.end(), v, v + nV * stride);
+    g_i.insert(g_i.end(), idx, idx + nI);
+    h.known = 0;
+    for (int m = 0; m < 8; m++)
+        if (g_boundMaps[m].known) {
+            h.known |= (u8)(1 << m);
+            memcpy(h.tok[m], g_boundMaps[m].tok, sizeof h.tok[m]);
+        }
+    g_n.held++;
+    Shadow(v, stride, nV, nTex, idx, nI);
+}
+// The same for a batch that repeats the last one (rep): its vertices and indices are in the streaming ring.
+void HoldRing(intptr_t vAt, intptr_t iAt, int stride, size_t nV, int nTex, size_t nI) {
+    g_n.ring++;
+    std::vector<u8> v(gxt_ring_vertices() + vAt, gxt_ring_vertices() + vAt + nV * stride);
+    std::vector<unsigned> idx((const unsigned*)(gxt_ring_indices() + iAt), (const unsigned*)(gxt_ring_indices() + iAt) + nI);
+    Hold(v.data(), stride, nV, nTex, idx.data(), nI);
+}
+
+// The held batches, each with its own registers and GL state, under the stencil test as it is set (or off).
+void DrawList(std::vector<Held>& list) {
+    if (list.empty()) return;
+    g_drawing = true;
+    static u32 bp[256], tevReg[8], tevKonst[8];
+    memcpy(bp, g_gx.bp, sizeof bp);
+    memcpy(tevReg, g_gx.tevReg, sizeof tevReg);
+    memcpy(tevKonst, g_gx.tevKonst, sizeof tevKonst);
+    int ww, wh;
+    sdk_vi_window_size(&ww, &wh);
+    g_glUnknown = true;  // every texture unit looked up again
+    for (const Held& h : list) {
+        memcpy(g_gx.bp, h.bp, sizeof bp);
+        memcpy(g_gx.tevReg, h.tevReg, sizeof tevReg);
+        memcpy(g_gx.tevKonst, h.tevKonst, sizeof tevKonst);
+        g_stateDirty = true;
+        SetUpState(ww, wh, true, true, false);
+        if (g_bNTex != h.nTex || BvStride(g_bNTex) != h.stride) g_n.layout++;  // never expected
+        for (int m = 0; m < 8; m++)
+            if (((h.known >> m) & 1) && g_boundMaps[m].known && memcmp(h.tok[m], g_boundMaps[m].tok, sizeof h.tok[m])) {
+                g_n.texChanged++;  // the texture was decoded again since it was held: the game wrote it meanwhile
+                break;
+            }
+        g_heldMark = true;
+        const bool skip = gputime::BatchMark();
+        g_heldMark = false;
+        if (!skip) gxt_draw_arrays(GL_TRIANGLES, g_v.data() + h.v, h.stride, (int)h.nV, h.nTex, g_i.data() + h.i, (int)h.nI);
+        g_n.drawnLate++;
+    }
+    memcpy(g_gx.bp, bp, sizeof bp);
+    memcpy(g_gx.tevReg, tevReg, sizeof tevReg);
+    memcpy(g_gx.tevKonst, tevKonst, sizeof tevKonst);
+    g_stateDirty = g_glUnknown = true;
+    rep::g_prev.ok = false;  // the streaming ring has moved on
+    g_drawing = false;
+}
+
+// The held sky where the stencil is still 0 (or everywhere, when no stencil was used): the hold is over.
+void FinishSky() {
+    if (g_stencil) Stencil(GL_EQUAL, 0, GL_KEEP);
+    else glDisable(GL_STENCIL_TEST);
+    DrawList(g_sky);
+    glDisable(GL_STENCIL_TEST);
+    g_sky.clear();
+}
+// The end of a run of held blended batches (the far hills). ending: the hold ends here too (no footprint: the sky
+// is drawn whole first).
+void FlushHills(bool ending) {
+    if (ending) {
+        FinishSky();
+    } else {
+        ClearStencil();
+        const int value = 2 + g_rounds++;
+        // The footprint: plain fixed-function state, no colour, no depth, every triangle (no culling, no scissor);
+        // pixels at 0 become `value` (INVERT through the write mask), others keep theirs.
+        xfb_rebind_efb();
+        if (g_bTev) gxt_end();
+        g_bTev = false;
+        glDisable(GL_TEXTURE_2D);
+        glDisable(GL_BLEND);
+        glDisable(GL_COLOR_LOGIC_OP);
+        glDisable(GL_ALPHA_TEST);
+        glDisable(GL_DEPTH_TEST);
+        glDepthMask(0);
+        glColorMask(0, 0, 0, 0);
+        glDisable(GL_CULL_FACE);
+        glDisable(GL_SCISSOR_TEST);
+        glEnable(GL_STENCIL_TEST);
+        glStencilMask((GLuint)value);
+        glStencilFunc(GL_EQUAL, 0, 0xFF);
+        glStencilOp(GL_KEEP, GL_KEEP, GL_INVERT);
+        for (const Held& h : g_hills) gxt_draw_arrays(GL_TRIANGLES, g_v.data() + h.v, h.stride, (int)h.nV, 0, g_i.data() + h.i, (int)h.nI);
+        glStencilMask(0xFF);
+        g_stateDirty = g_glUnknown = true;
+        Stencil(GL_EQUAL, value, GL_KEEP);
+        DrawList(g_sky);  // the sky under the run
+        glDisable(GL_STENCIL_TEST);
+    }
+    DrawList(g_hills);
+    g_hills.clear();
+    g_n.runs++;
+}
+
+void Summary() {
+    static int at;
+    if (g_frameNo / 600 == at) return;
+    at = g_frameNo / 600;
+    if (NC_ENV("NICECRASH_SKYLOG"))
+        fprintf(stderr, "[skylast] frame %d: %llu spans (ended by a batch after the ground %llu, before it %llu, other %llu), "
+                        "%llu batches held, %llu drawn late, %llu hill runs, %llu held from the ring; texture redone %llu, "
+                        "layout %llu\n",
+                g_frameNo, g_n.spans, g_n.endMark, g_n.endHold, g_n.endOther, g_n.held, g_n.drawnLate, g_n.runs, g_n.ring,
+                g_n.texChanged, g_n.layout);
+    if (g_check)
+        fprintf(stderr, "[skycheck] frame %d: %llu held spans came out the same as drawn in order, %llu different\n", g_frameNo,
+                g_same, g_diff);
+}
+
+// The hold ends: what is held is drawn (the caller has flushed the batch being built).
+enum Why { kMark, kHold, kOther };
+void End(Why why) {
+    if (g_phase == IDLE) return;
+    g_holdCur = false;
+    if (!g_hills.empty()) FlushHills(true);
+    else FinishSky();
+    (why == kMark ? g_n.endMark : why == kHold ? g_n.endHold : g_n.endOther)++;
+    if (g_check) {
+        int x = 0, y = 0;
+        const long bad = xfb_shadow_compare(&x, &y);
+        (bad ? g_diff : g_same)++;
+        if (bad && g_diff <= 10)
+            fprintf(stderr, "[skycheck] frame %d: a held span differs from the batches drawn in order in %ld pixels (first at %d,%d)\n",
+                    g_frameNo, bad, x, y);
+        g_check = false;
+    }
+    Summary();
+    g_v.clear();
+    g_i.clear();
+    g_phase = IDLE;
+    g_rounds = g_skyMask = 0;
+    g_stencil = false;
+    gxr_state_dirty();
+}
+
+void HoldThis(bool hills) {
+    g_holdCur = true;
+    g_toHills = hills;
+    memcpy(g_cur.bp, g_gx.bp, sizeof g_cur.bp);
+    memcpy(g_cur.tevReg, g_gx.tevReg, sizeof g_cur.tevReg);
+    memcpy(g_cur.tevKonst, g_gx.tevKonst, sizeof g_cur.tevKonst);
+    if (!hills) g_skyMask |= WriteMask(g_gx.bp);
+    glDisable(GL_STENCIL_TEST);
+}
+
+// SetUpState, after the last batch was flushed: the batch about to start, by its registers.
+void Begin(bool sameWindow, bool triKind) {
+    g_holdCur = false;
+    if (Off() || !triKind || !sameWindow || GpuTL() || reuse::g_cap || reuse::g_replay || g_v.size() > kMaxBytes) {
+        End(kOther);
+        return;
+    }
+    const Kind k = Classify(g_gx.bp);
+    for (;;) {
+        switch (g_phase) {
+        case IDLE:
+            if (k != S) return;
+            g_phase = HOLD;
+            g_n.spans++;
+            g_check = CheckOn() && xfb_shadow_start();
+            HoldThis(false);
+            return;
+        case HOLD:
+            if (k == S && !g_rounds) {
+                HoldThis(false);
+            } else if (k == N) {
+                glDisable(GL_STENCIL_TEST);
+            } else if (k == I) {
+                ClearStencil();
+                g_phase = MARK;
+                Stencil(GL_ALWAYS, 1, GL_REPLACE);
+            } else if (k == G && Hills() && g_rounds < 8) {
+                g_phase = HILLS;
+                HoldThis(true);
+            } else {
+                End(kHold);  // a blended batch, or the sky again after the hills
+                continue;
+            }
+            return;
+        case HILLS:
+            if (k == G && g_hills.size() < kMaxRun) {
+                HoldThis(true);
+                return;
+            }
+            FlushHills(false);
+            g_phase = HOLD;
+            continue;
+        case MARK:
+            if (k == I) Stencil(GL_ALWAYS, 1, GL_REPLACE);
+            else if (k == N) Stencil(GL_ALWAYS, 1, GL_KEEP);
+            else {
+                End(kMark);
+                continue;
+            }
+            return;
+        }
+    }
+}
+bool Active() { return g_phase != IDLE; }
+void EndOther() { End(kOther); }
+}  // namespace sky
+
+// The GL state of a new batch, from the GX registers: texture maps bound, blend, depth, alpha test, TEV program
+// (gxr_draw, when a register it depends on changed; sky::DrawList, for a batch held back).
+static void SetUpState(int curW, int curH, bool sameWindow, bool triKind, bool refPath) {
+    if (!sameWindow) g_stateDirty = true;
+    if (!(g_stateDirty || !g_batchValid)) return;
+    gxr_flush_batch();  // the last batch: drawn, or held (sky)
+    if (!sky::g_drawing) sky::Begin(sameWindow, triKind);
+    for (;;) {
+        if (!sameWindow) g_stateDirty = true;
+        if (!(g_stateDirty || !g_batchValid)) return;
+        {
+            const bool fullState = g_fullState;
+            BoundMap* bound = g_boundMaps;
+            const u32 order = g_gx.bp[0x28];
+            const int texMap = order & 7;
+            const int nStages = ((g_gx.bp[0x00] >> 10) & 15) + 1, nTexGens = g_gx.bp[0x00] & 15;
+            g_nApply++;
+            gxr_flush_batch();
+            SecTimer stState(3);
+            bool texOk[8] = {};
+            bool tried[8] = {};
+            // Texture maps whose registers are as they were when they were bound stay bound (unit m = map m).
+            static unsigned promptsGen;  // a button prompt changed (sdk/prompts.cpp): its picture is looked up again
+            const bool promptsNew = prompts_generation() != promptsGen;
+            promptsGen = prompts_generation();
+            if (g_glUnknown || fullState || !g_swapped.empty() || promptsNew) memset(bound, 0, sizeof g_boundMaps);
+            if (!g_swapped.empty()) {
+                glDeleteTextures((GLsizei)g_swapped.size(), g_swapped.data());
+                g_swapped.clear();
+            }
+            auto bind = [&](int m) {
+                int k = (m < 4 ? 0x80 : 0xA0) + (m & 3);
+                u32 r[4] = {g_gx.bp[k], g_gx.bp[k + 8], g_gx.bp[k + 0x14], g_gx.bp[k + 0x18]};
+                BoundMap& b = bound[m];
+                if (!b.known || memcmp(b.r, r, sizeof r)) {
+                    SecTimer stBind(1);
+                    gxt_active_texture(m);
+                    memcpy(b.r, r, sizeof r);
+                    b.ok = BindTexMap(m);
+                    memcpy(b.tok, g_bindTok, sizeof b.tok);
+                    b.known = b.ok;
+                }
+                texOk[m] = b.ok;
+            };
+            for (int st = 0; st < nStages; st++) {
+                u32 o = g_gx.bp[0x28 + st / 2] >> ((st & 1) * 12);
+                int m = o & 7;
+                if (!((o >> 6) & 1) || tried[m]) continue;
+                tried[m] = true;
+                bind(m);
+            }
+            for (int i = 0, nInd = (g_gx.bp[0x00] >> 16) & 7; i < nInd && i < 4; i++) {  // indirect stages' maps
+                int m = (g_gx.bp[0x27] >> (6 * i)) & 7;
+                if (tried[m]) continue;
+                tried[m] = true;
+                bind(m);
+            }
+            gxt_active_texture(0);
+            bool full = g_glUnknown || fullState;
+            const bool wasTev = g_bTev;
+            if (full) ApplyState();
+            else full = ApplyChanged();  // a window resize (minimise, full screen) sets everything up
+            gxt_want_gpu(!refPath && triKind && GpuTL());
+            g_bTev = gxt_begin(texOk);
+            g_bGpu = g_bTev && gxt_bound_gpu();
+            // The fixed-function texture and alpha test: off with a TEV program, and still off if the last batch had one.
+            if (!g_bTev && !full) ApplyAlpha();
+            const bool fixedOff = g_bTev && wasTev && !full;
+            if (!g_bTev) gxt_end();
+            if (g_bTev && !fixedOff) glDisable(GL_ALPHA_TEST);
+            g_bTexOn = !g_bTev && ((order >> 6) & 1) && BindTexMap(texMap);
+            if (!g_bTev) memset(bound, 0, sizeof g_boundMaps);  // unit 0 now holds texMap
+            if (fixedOff) {
+            } else if (g_bTev) {
+                glDisable(GL_TEXTURE_2D);
+            } else if (g_bTexOn) {
+                glEnable(GL_TEXTURE_2D);
+                glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+            } else {
+                glDisable(GL_TEXTURE_2D);
+            }
+            g_bNTex = g_bTev ? (nTexGens < 8 ? nTexGens : 8) : g_bTexOn ? 1 : 0;
+            g_stateDirty = g_glUnknown = false;
+            g_batchValid = true;
+            gputime::NoteLabel();
+            reuse::State(curW, curH);
+            if (reuse::g_cap) {
+                if (!g_bTev || !triKind) reuse::g_bad = true;
+                for (int m = 0; m < 8; m++)
+                    if (tried[m]) {
+                        if (!texOk[m]) reuse::g_bad = true;
+                        reuse::Sig(bound[m].tok, sizeof bound[m].tok);
+                    }
+            }
+            ReadDrawRegs(g_drawRegs);
+            if (g_stateCheck) {
+                if (g_checkNow) {
+                    g_checkNow = false;
+                    int cw, ch;
+                    sdk_vi_window_size(&cw, &ch);
+                    if (cw == g_stateBeforeW && ch == g_stateBeforeH) CheckGLState();  // else resized between the passes
+                } else if (!full) {
+                    g_stateBefore = ReadGLState();
+                    g_stateBeforeW = curW, g_stateBeforeH = curH;  // the size this draw started with
+                    g_stateDirty = g_glUnknown = g_checkNow = true;
+                    continue;
+                }
+            }
+            return;
+        }
+    }
 }
 
 void gxr_draw(int prim, int vat, int count, const u8* data) {
@@ -2097,8 +2599,6 @@ void gxr_draw(int prim, int vat, int count, const u8* data) {
     int nStages = ((g_gx.bp[0x00] >> 10) & 15) + 1, nTexGens = g_gx.bp[0x00] & 15;
     g_nDraw++;
     static const bool fullState = NC_ENV("NICECRASH_FULLSTATE") != nullptr;
-    struct Bound { u32 r[4], tok[4]; bool known, ok; };
-    static Bound bound[8];
     int curW, curH;
     sdk_vi_window_size(&curW, &curH);
     const bool sameWindow = curW == g_appliedW && curH == g_appliedH;  // a resize needs the viewport and EFB set up
@@ -2115,102 +2615,8 @@ void gxr_draw(int prim, int vat, int count, const u8* data) {
     if (g_breakLog && g_stateDirty) g_breakOther[g_glUnknown ? 0 : !g_batchValid ? 1 : !sameWindow ? 2 : 3]++;
     // Lines and points take the CPU path (their own arrays): a GPU batch's program is set up again for them.
     if (g_bGpu && !triKind) g_stateDirty = g_glUnknown = true;
-  setUp:
-    if (!sameWindow) g_stateDirty = true;
-    if (g_stateDirty || !g_batchValid) {
-        g_nApply++;
-        gxr_flush_batch();
-        SecTimer stState(3);
-        bool texOk[8] = {};
-        bool tried[8] = {};
-        // Texture maps whose registers are as they were when they were bound stay bound (unit m = map m).
-        static unsigned promptsGen;  // a button prompt changed (sdk/prompts.cpp): its picture is looked up again
-        const bool promptsNew = prompts_generation() != promptsGen;
-        promptsGen = prompts_generation();
-        if (g_glUnknown || fullState || !g_swapped.empty() || promptsNew) memset(bound, 0, sizeof bound);
-        if (!g_swapped.empty()) {
-            glDeleteTextures((GLsizei)g_swapped.size(), g_swapped.data());
-            g_swapped.clear();
-        }
-        auto bind = [&](int m) {
-            int k = (m < 4 ? 0x80 : 0xA0) + (m & 3);
-            u32 r[4] = {g_gx.bp[k], g_gx.bp[k + 8], g_gx.bp[k + 0x14], g_gx.bp[k + 0x18]};
-            Bound& b = bound[m];
-            if (!b.known || memcmp(b.r, r, sizeof r)) {
-                SecTimer stBind(1);
-                gxt_active_texture(m);
-                memcpy(b.r, r, sizeof r);
-                b.ok = BindTexMap(m);
-                memcpy(b.tok, g_bindTok, sizeof b.tok);
-                b.known = b.ok;
-            }
-            texOk[m] = b.ok;
-        };
-        for (int st = 0; st < nStages; st++) {
-            u32 o = g_gx.bp[0x28 + st / 2] >> ((st & 1) * 12);
-            int m = o & 7;
-            if (!((o >> 6) & 1) || tried[m]) continue;
-            tried[m] = true;
-            bind(m);
-        }
-        for (int i = 0, nInd = (g_gx.bp[0x00] >> 16) & 7; i < nInd && i < 4; i++) {  // indirect stages' maps
-            int m = (g_gx.bp[0x27] >> (6 * i)) & 7;
-            if (tried[m]) continue;
-            tried[m] = true;
-            bind(m);
-        }
-        gxt_active_texture(0);
-        bool full = g_glUnknown || fullState;
-        const bool wasTev = g_bTev;
-        if (full) ApplyState();
-        else full = ApplyChanged();  // a window resize (minimise, full screen) sets everything up
-        gxt_want_gpu(!refPath && triKind && GpuTL());
-        g_bTev = gxt_begin(texOk);
-        g_bGpu = g_bTev && gxt_bound_gpu();
-        // The fixed-function texture and alpha test: off with a TEV program, and still off if the last batch had one.
-        if (!g_bTev && !full) ApplyAlpha();
-        const bool fixedOff = g_bTev && wasTev && !full;
-        if (!g_bTev) gxt_end();
-        if (g_bTev && !fixedOff) glDisable(GL_ALPHA_TEST);
-        g_bTexOn = !g_bTev && ((order >> 6) & 1) && BindTexMap(texMap);
-        if (!g_bTev) memset(bound, 0, sizeof bound);  // unit 0 now holds texMap
-        if (fixedOff) {
-        } else if (g_bTev) {
-            glDisable(GL_TEXTURE_2D);
-        } else if (g_bTexOn) {
-            glEnable(GL_TEXTURE_2D);
-            glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-        } else {
-            glDisable(GL_TEXTURE_2D);
-        }
-        g_bNTex = g_bTev ? (nTexGens < 8 ? nTexGens : 8) : g_bTexOn ? 1 : 0;
-        g_stateDirty = g_glUnknown = false;
-        g_batchValid = true;
-        gputime::NoteLabel();
-        reuse::State(curW, curH);
-        if (reuse::g_cap) {
-            if (!g_bTev || !triKind) reuse::g_bad = true;
-            for (int m = 0; m < 8; m++)
-                if (tried[m]) {
-                    if (!texOk[m]) reuse::g_bad = true;
-                    reuse::Sig(bound[m].tok, sizeof bound[m].tok);
-                }
-        }
-        ReadDrawRegs(g_drawRegs);
-        if (g_stateCheck) {
-            if (g_checkNow) {
-                g_checkNow = false;
-                int cw, ch;
-                sdk_vi_window_size(&cw, &ch);
-                if (cw == g_stateBeforeW && ch == g_stateBeforeH) CheckGLState();  // else resized between the passes
-            } else if (!full) {
-                g_stateBefore = ReadGLState();
-                g_stateBeforeW = curW, g_stateBeforeH = curH;  // the size this draw started with
-                g_stateDirty = g_glUnknown = g_checkNow = true;
-                goto setUp;
-            }
-        }
-    }
+    g_fullState = fullState;
+    SetUpState(curW, curH, sameWindow, triKind, refPath);
     bool tev = g_bTev, texOn = g_bTexOn;
 
     if (LogThisFrame()) {
@@ -2469,6 +2875,10 @@ void gxr_draw(int prim, int vat, int count, const u8* data) {
     }
     default: {
         gxr_flush_batch();
+        if (sky::Active()) {  // the held sky first, then the line in its own state again
+            sky::EndOther();
+            SetUpState(curW, curH, sameWindow, triKind, refPath);
+        }
         static const GLenum kLine[3] = {GL_LINES, GL_LINE_STRIP, GL_POINTS};
         gxt_draw_arrays(kLine[kind - 5], bvBytes, stride, count, g_bNTex);
         break;

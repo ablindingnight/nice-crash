@@ -16,3 +16,9 @@ unsigned xfb_efb_color();             // the EFB's colour texture (GL name)
 // Render into texture `tex` (w x h) through a second framebuffer (EFB texture copies on the GPU); false when that
 // is not possible. xfb_bind_efb() returns to the EFB.
 bool xfb_target_tex(unsigned tex, int w, int h);
+// NICECRASH_SKYCHECK (sdk/gxrender.cpp, sky): a second EFB the held span is also drawn into, in the game's own order.
+// start: copies the EFB into it (false without blits, or with multisampling); bind: draw into it (true) or the EFB;
+// compare: the pixels whose colour or alpha differ between the two (and the first one's position).
+bool xfb_shadow_start();
+void xfb_shadow_bind(bool shadow);
+long xfb_shadow_compare(int* x, int* y);
