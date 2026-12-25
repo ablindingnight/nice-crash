@@ -126,9 +126,9 @@ on other graphics. The row says what it picked, for example "Picked for this PC:
 below it (the preset then shows as **Custom**). What you choose stays until you pick **Auto** again.
 
 Settings > **Display** > **V-sync lock** (also in the Nice Crash menu > Display) times each picture to your screen's
-refresh while V-sync is on (at 60, 120 or 240 Hz). It helps some PCs and makes others less smooth, so **Auto**, the
-default, leaves it off for now. Choose **On** to try it, and keep it if the picture is smoother. It takes effect the
-next time the game starts.
+refresh while V-sync is on. It helps some PCs and makes others less smooth, so **Auto**, the default, leaves it off
+for now. Choose **On** to try it, and keep it if the picture is smoother. It takes effect the next time the game
+starts.
 
 | Graphics | Controls |
 | --- | --- |
