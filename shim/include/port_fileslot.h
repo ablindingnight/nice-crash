@@ -13,7 +13,8 @@
 //               bit set as the "already fixed" mark, so a second Fix does nothing. 0 stays null.
 //               The slot must not be copied elsewhere after Fix (the distance is from where it sits).
 //   GameRef<T>  a run-time pointer into game memory (another resource, a game heap block): a GameAddr
-//               (port_gameaddr.h), the decision-log default for pointees in game memory.
+//               (port_gameaddr.h), the decision-log default for pointees in game memory. GameOrExeRef<T>: one that
+//               may also point into the exe (a string of the exe's).
 //   HostRef<T>  any other run-time pointer (functions in the exe, host heap): a small index into a side table, keyed by
 //               the slot's own address so storing again into the same slot reuses its entry.
 //
@@ -112,6 +113,18 @@ struct GameRef {
     GameRef& operator=(T* p) { v = ToGameAddr(p); return *this; }
 };
 
+// A GameRef that may also be given a pointer into the exe (ToGameOrExeAddr, port_gameaddr.h): keyboard.cpp's key labels,
+// the DOL's strings at first and later the game's localized ones, which are the exe's (locale.cpp). Only right while
+// game memory sits at its Wii addresses.
+template <class T>
+struct GameOrExeRef : GameRef<T> {
+    static_assert(PORT_GAMEMEM_BASE == 0, "a pointer into the exe is its own game address only with game memory at base 0");
+    GameOrExeRef& operator=(T* p) {
+        this->v = ToGameOrExeAddr(p);
+        return *this;
+    }
+};
+
 // P is the pointer type itself (a function pointer, say): HostRef<void (*)(int)>.
 template <class P>
 struct HostRef {
@@ -121,7 +134,8 @@ struct HostRef {
     HostRef& operator=(P p) { v = port_hostref_put(this, (const void*)p); return *this; }
 };
 
-static_assert(sizeof(FileRel<char>) == 4 && sizeof(GameRef<char>) == 4 && sizeof(HostRef<void*>) == 4,
+static_assert(sizeof(FileRel<char>) == 4 && sizeof(GameRef<char>) == 4 && sizeof(GameOrExeRef<char>) == 4 &&
+                  sizeof(HostRef<void*>) == 4,
               "file slots are 4 bytes");
 }  // extern "C++"
 #endif  // __cplusplus

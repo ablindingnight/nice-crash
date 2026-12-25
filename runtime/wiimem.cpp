@@ -159,6 +159,14 @@ extern "C" void port_gameaddr_bad(const void* p) {
     abort();
 }
 
+// shim/include/port_gameaddr.h ToGameOrExeAddr: is p inside the exe's own image (its strings, its statics)?
+extern "C" IMAGE_DOS_HEADER __ImageBase;
+extern "C" int port_in_exe(const void* p) {
+    const uintptr_t base = (uintptr_t)&__ImageBase;
+    const IMAGE_NT_HEADERS* nt = (const IMAGE_NT_HEADERS*)(base + __ImageBase.e_lfanew);
+    return (uintptr_t)p >= base && (uintptr_t)p - base < nt->OptionalHeader.SizeOfImage;
+}
+
 // shim/include/port_fileslot.h: a file slot holds something it cannot (test builds), or a HostRef table problem.
 extern "C" void port_fileslot_bad(const char* what, const void* slot, uint32_t value, const void* base, uint32_t size) {
     fprintf(stderr, "[fileslot] %s: slot %p value 0x%08X file %p size 0x%X\n", what, slot, value, base, size);
@@ -169,12 +177,31 @@ extern "C" void port_fileslot_bad(const char* what, const void* slot, uint32_t v
 // HostRef side table: entry i (1-based in the slot, with the top bit as the "ours" mark) remembers the slot that owns it
 // and the pointer. One entry per slot address: storing into the same slot again reuses it, so a file that is loaded
 // again at the same place does not grow the table. A few hundred slots at most (fonts, collision groups).
+// A file loaded somewhere else each time (a SOBL group in a heap block) would add an entry each load: when the table is
+// full, an entry whose slot no longer holds its mark goes to the new slot. That slot was overwritten or its memory was
+// freed and used again, so nothing can read through it any more (port_hostref_get checks the slot), and a copy of the
+// old value elsewhere was never readable (another slot). Only slots in game memory are looked at, always mapped; put
+// writes the mark itself, under the lock, so a new entry is never taken before its slot holds it.
 namespace {
 struct HostRefEntry { const void* slot; const void* p; };
 const uint32_t kHostRefMax = 4096;
 HostRefEntry g_hostRefs[kHostRefMax];
 uint32_t g_hostRefCount;
 SRWLOCK g_hostRefLock = SRWLOCK_INIT;
+
+bool InGameMemory(uintptr_t a) {
+    const uintptr_t at[] = {WII_MEM1_BASE, WII_MEM1_UNCACHED, WII_MEM2_BASE, WII_MEM2_UNCACHED};
+    const uintptr_t size[] = {WII_MEM1_SIZE, WII_MEM1_SIZE, WII_MEM2_SIZE, WII_MEM2_SIZE};
+    for (int k = 0; k < 4; k++)
+        if (a >= at[k] && a <= at[k] + size[k] - 4) return true;
+    return false;
+}
+
+// Entry i's slot no longer holds its mark (see above). Called with the lock held.
+bool HostRefGone(uint32_t i) {
+    const uintptr_t a = (uintptr_t)g_hostRefs[i].slot;
+    return InGameMemory(a) && *(volatile const uint32_t*)a != (0x80000000u | (i + 1));
+}
 }
 
 extern "C" uint32_t port_hostref_put(const void* slot, const void* p) {
@@ -183,13 +210,20 @@ extern "C" uint32_t port_hostref_put(const void* slot, const void* p) {
     while (i < g_hostRefCount && g_hostRefs[i].slot != slot) i++;
     if (i == g_hostRefCount) {
         if (!p) { ReleaseSRWLockExclusive(&g_hostRefLock); return 0; }
-        if (g_hostRefCount == kHostRefMax) port_fileslot_bad("host pointer table full", slot, 0, p, 0);
-        g_hostRefCount++;
+        if (g_hostRefCount == kHostRefMax) {
+            i = 0;
+            while (i < kHostRefMax && !HostRefGone(i)) i++;
+            if (i == kHostRefMax) port_fileslot_bad("host pointer table full", slot, 0, p, 0);
+        } else {
+            g_hostRefCount++;
+        }
     }
     g_hostRefs[i].slot = slot;
     g_hostRefs[i].p = p;
+    const uint32_t v = p ? (0x80000000u | (i + 1)) : 0;
+    *(volatile uint32_t*)slot = v;  // HostRef's operator= stores the same again
     ReleaseSRWLockExclusive(&g_hostRefLock);
-    return p ? (0x80000000u | (i + 1)) : 0;
+    return v;
 }
 
 extern "C" void* port_hostref_get(const void* slot, uint32_t v) {

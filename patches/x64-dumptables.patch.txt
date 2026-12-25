@@ -80,7 +80,7 @@ struct NamePair {
 #include "port_fileslot.h"  // PORT_FILE_SLOTS, GameRef
 >>>
 
-@@@ keyboard.cpp | PORT-ONLY (64-bit): gKeyboardKeys is a DUMP_DATA table read from main.dol at its Wii address; its label field is a 4-byte Wii address there (the game also stores localized strings into it), so a game-address slot
+@@@ keyboard.cpp | PORT-ONLY (64-bit): gKeyboardKeys is a DUMP_DATA table read from main.dol at its Wii address; its label field is a 4-byte Wii address there, and NameChooser::Enter stores localized strings into it, which are the exe's (locale.cpp), so a game-or-exe address slot
 <<<
 struct KeyDef {
     const char* label;
@@ -89,7 +89,7 @@ struct KeyDef {
 #ifndef PORT_FILE_SLOTS
     const char* label;
 #else
-    GameRef<const char> label;  // PORT: a 4-byte Wii address in the DOL's table
+    GameOrExeRef<const char> label;  // PORT: a 4-byte Wii address in the DOL's table, or the exe's localized string
 #endif
 >>>
 
@@ -98,5 +98,5 @@ struct KeyDef {
 #include "game/menustate.h"
 ===
 #include "game/menustate.h"
-#include "port_fileslot.h"  // PORT_FILE_SLOTS, GameRef
+#include "port_fileslot.h"  // PORT_FILE_SLOTS, GameOrExeRef
 >>>

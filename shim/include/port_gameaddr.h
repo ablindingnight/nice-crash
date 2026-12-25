@@ -12,7 +12,7 @@
 // and the Wii store, and the helpers compile to plain casts. Null stays 0 both ways.
 //
 // NICECRASH_GAMEADDR_CHECK (test builds): ToGameAddr stops with a message when a pointer is outside game memory, which
-// a cut-down or wrong pointer would be.
+// a cut-down or wrong pointer would be (ToGameOrExeAddr: outside game memory and the exe).
 #ifndef PORT_GAMEADDR_H
 #define PORT_GAMEADDR_H
 
@@ -29,6 +29,7 @@ typedef uint32_t GameAddr;
 extern "C" {
 #endif
 void port_gameaddr_bad(const void* p);  // runtime/wiimem.cpp: logs the pointer and stops
+int port_in_exe(const void* p);         // runtime/wiimem.cpp: inside the exe's own image
 #ifdef __cplusplus
 }
 #endif
@@ -47,6 +48,20 @@ static inline GameAddr ToGameAddr(const void* p) {
     if (!PortIsGameMemory((uintptr_t)p)) port_gameaddr_bad(p);
 #endif
     return (GameAddr)((uintptr_t)p - PORT_GAMEMEM_BASE);
+}
+
+// For a slot that may also hold a pointer into the exe (a string of the exe's that the game stores where the Wii kept
+// one of the DOL's): the exe is linked at a fixed base below 4 GiB (tools/gametrial/link64.py), so with game memory at
+// its Wii addresses (PORT_GAMEMEM_BASE 0) such a pointer is its own 4-byte game address, as on the 32-bit build. Test
+// builds stop for a pointer that is in neither, or for an exe above 4 GiB.
+static inline GameAddr ToGameOrExeAddr(const void* p) {
+#ifdef NICECRASH_GAMEADDR_CHECK
+    if (p && !PortIsGameMemory((uintptr_t)p)) {
+        if (PORT_GAMEMEM_BASE != 0 || (uint64_t)(uintptr_t)p >> 32 || !port_in_exe(p)) port_gameaddr_bad(p);
+        return (GameAddr)(uintptr_t)p;
+    }
+#endif
+    return ToGameAddr(p);
 }
 
 static inline void* FromGameAddr(GameAddr a) {
