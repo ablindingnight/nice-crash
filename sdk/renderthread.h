@@ -13,6 +13,8 @@ void rt_call(void (*fn)(void*), void* arg);
 template <class F> void rt_run(F&& f) {
     rt_call([](void* p) { (*(typename std::remove_reference<F>::type*)p)(); }, (void*)&f);
 }
+// Run fn on the render thread after everything already handed to it, without waiting for it.
+void rt_post(void (*fn)(void*), void* arg);
 void rt_submit(const u8* p, size_t n);  // GX commands (copied)
 void rt_present();                      // show the picture as soon as possible, between two commands
 void rt_present_again();                // render thread: the same, for a picture that missed its retrace

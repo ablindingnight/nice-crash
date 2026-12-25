@@ -421,7 +421,8 @@ static LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
 // NICECRASH_GLDEBUG: one driver message (stdcall, as GL calls it on 32-bit Windows).
 static void APIENTRY GlDebugMessage(GLenum, GLenum type, GLuint id, GLenum sev, GLsizei, const char* msg, const void*) {
     static int n;
-    if (n++ < 200) fprintf(stderr, "[gl] type %04x id %u sev %04x: %s\n", type, id, sev, msg);
+    u32 sdk_vi_retrace_count();
+    if (n++ < 2000) fprintf(stderr, "[gl] retrace %u type %04x id %u sev %04x: %s\n", sdk_vi_retrace_count(), type, id, sev, msg);
     port_trace("gl-debug", type, id);
 }
 
@@ -709,6 +710,10 @@ static void CreateGameWindow() {
             glEnable(0x92E0);  // GL_DEBUG_OUTPUT
             glEnable(0x8242);  // GL_DEBUG_OUTPUT_SYNCHRONOUS
             cb(GlDebugMessage, nullptr);
+            // NICECRASH_GLDEBUG=2: also the low-severity notes (performance hints such as a shader recompiled at a draw).
+            typedef void(APIENTRY * DebugCtl)(GLenum, GLenum, GLenum, GLsizei, const GLuint*, GLboolean);
+            auto ctl = (DebugCtl)(void*)wglGetProcAddress("glDebugMessageControl");
+            if (ctl && !strcmp(getenv("NICECRASH_GLDEBUG"), "2")) ctl(0x1100, 0x1100, 0x1100, 0, nullptr, 1);  // DONT_CARE
         } else {
             fprintf(stderr, "[gl] no glDebugMessageCallback\n");
         }

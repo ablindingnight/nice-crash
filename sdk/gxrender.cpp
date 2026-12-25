@@ -1952,6 +1952,9 @@ static bool GpuTL() {
     }
     return on;
 }
+// Render thread: whether draws use the GPU vertex path (decided at the first ask; sdk/gxtev.cpp's HOME list asks
+// before the first triangle).
+bool gxr_gpu_tl() { return GpuTL(); }
 
 void gxr_draw(int prim, int vat, int count, const u8* data) {
     if (!count) return;
