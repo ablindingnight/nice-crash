@@ -21,4 +21,8 @@ bool xfb_target_tex(unsigned tex, int w, int h);
 // compare: the pixels whose colour or alpha differ between the two (and the first one's position).
 bool xfb_shadow_start();
 void xfb_shadow_bind(bool shadow);
-long xfb_shadow_compare(int* x, int* y);
+struct ShadowDiff {
+    unsigned char late[4], inOrder[4];  // RGBA at the first differing pixel: the EFB (sky drawn late), the second EFB
+    int stencil, maxDiff, x0, y0, x1, y1;
+};
+long xfb_shadow_compare(int* x, int* y, ShadowDiff* d = nullptr, const char* dump = nullptr);

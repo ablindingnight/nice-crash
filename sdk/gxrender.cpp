@@ -2232,16 +2232,25 @@ enum Why { kMark, kHold, kOther };
 void End(Why why) {
     if (g_phase == IDLE) return;
     g_holdCur = false;
+    const size_t held = g_sky.size() + g_hills.size();
     if (!g_hills.empty()) FlushHills(true);
     else FinishSky();
     (why == kMark ? g_n.endMark : why == kHold ? g_n.endHold : g_n.endOther)++;
     if (g_check) {
         int x = 0, y = 0;
-        const long bad = xfb_shadow_compare(&x, &y);
+        // NICECRASH_SKYCHECK=2: the first 3 differing spans' two pictures too (skycheck_<frame>_late/_inorder.bmp).
+        static const bool dump = NC_ENV("NICECRASH_SKYCHECK")[0] == '2';
+        char stem[64];
+        snprintf(stem, sizeof stem, "skycheck_%d", g_frameNo);
+        ShadowDiff d{};
+        const long bad = xfb_shadow_compare(&x, &y, &d, dump && g_diff < 3 ? stem : nullptr);
         (bad ? g_diff : g_same)++;
-        if (bad && g_diff <= 10)
-            fprintf(stderr, "[skycheck] frame %d: a held span differs from the batches drawn in order in %ld pixels (first at %d,%d)\n",
-                    g_frameNo, bad, x, y);
+        if (bad && g_diff <= 30)
+            fprintf(stderr, "[skycheck] frame %d: a held span differs from the batches drawn in order in %ld pixels (first at %d,%d; "
+                            "box %d,%d-%d,%d; largest channel difference %d; there late %02x%02x%02x%02x, in order %02x%02x%02x%02x, "
+                            "stencil %d; %zu held, %d footprints)\n",
+                    g_frameNo, bad, x, y, d.x0, d.y0, d.x1, d.y1, d.maxDiff, d.late[0], d.late[1], d.late[2], d.late[3],
+                    d.inOrder[0], d.inOrder[1], d.inOrder[2], d.inOrder[3], d.stencil, held, g_rounds);
         g_check = false;
     }
     Summary();
