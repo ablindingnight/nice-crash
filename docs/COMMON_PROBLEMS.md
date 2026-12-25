@@ -16,6 +16,20 @@ Nice Crash isn't signed by a company, so SmartScreen doesn't know it yet. Click 
 It has to be a retail Excite Truck disc: USA (game ID **REXE01**), Europe (**REXP01**) or Japan (**REXJ01**). Check the ID
 in Dolphin's game list.
 
+**"The disc reader (tools\dtk\dtk.exe) needs Microsoft's Visual C++ Redistributable".**
+The program that reads .iso, .rvz and other disc images needs Microsoft's Visual C++ runtime, which most PCs already
+have. Install the x64 version from
+[Microsoft's download page](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist), then choose your disc
+again. Or extract the disc with Dolphin (right-click the game > *Properties* > *Filesystem*, right-click the disc >
+*Extract Entire Disc*) and choose that folder: an extracted disc doesn't need the disc reader.
+
+**"Windows wouldn't start the disc reader" or "The disc reader is missing".**
+An antivirus program may have blocked or quarantined `tools\dtk\dtk.exe` (inside the `build` folder). Allow it or
+restore it, or unzip the whole download again. Choosing an extracted disc folder works without it.
+
+**The launcher's log says why a disc was turned down.** Settings > **Logs** > *Copy report* includes a line
+`[launcher] disc: <file> refused: <reason>` for each one: paste it into a bug report.
+
 **"This NKit image can't be read".**
 Convert it in Dolphin: right-click the game > *Convert File* > ISO or RVZ, then pick the new file.
 
@@ -238,6 +252,17 @@ user folder. The first time, it copies your settings and saves over from this PC
 ## Older versions
 
 Problems that only older versions had. If one of these is yours, the fix is to update.
+
+**v0.6.0: an .iso or .rvz that plays in Dolphin gives "This file couldn't be read as a Wii disc image. Failed: ...
+not found".**
+The disc image is on a different drive than the Nice Crash folder (for example `D:\Excite Truck (USA).rvz` with Nice
+Crash on `C:`), or on a network share. v0.6.0 and earlier could only read a disc image from the drive Nice Crash is on.
+Move the image to that drive, or unzip Nice Crash on the drive that holds the image, then choose it again. An NKit
+image or an extracted disc folder works from anywhere. Fixed in v0.6.1.
+
+**v0.6.0: "This file couldn't be read as a Wii disc image." with nothing after it.**
+The disc reader couldn't start: see the two notes about the disc reader under [Getting started](#getting-started).
+From v0.6.1 the launcher says which it is.
 
 **v0.3: setup stops at "Couldn't start import.exe" or "dtk.exe is missing", or the game says "couldn't read
 main.dol".**
