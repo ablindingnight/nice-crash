@@ -667,8 +667,8 @@ static bool PrepareImage(const std::string& img, std::string& folder, std::strin
     }
     if (DtkExe().empty()) {
         why = HasNKitName(img) ? kNKitConvert
-                               : "The disc-image reader (tools\\dtk\\dtk.exe) is missing. Extract the disc with Dolphin "
-                                 "instead (right-click the game, Extract Entire Disc) and choose that folder.";
+                               : "The disc reader (tools\\dtk\\dtk.exe) is missing: unzip the whole download again, or "
+                                 "check your antivirus's quarantine.";  // one line under the disc's name
         return false;
     }
     std::string probe = dir + "\\probe";
@@ -766,9 +766,15 @@ DumpInfo InspectDump(const std::string& path, bool measure) {
         // map it first, to read it on the worker thread; this covers --setup and a folder remembered in settings).
         const std::string img = ImageInFolder(d.path);
         if (!img.empty()) return InspectDump(img, measure);
-        if (!IsDir(d.path) && !IsFile(d.path)) d.why = "The folder isn't there any more: " + d.path;
+        if (IsFile(d.path)) {  // a file that isn't one of the disc images IsDiscImage knows
+            std::string ext = d.path.substr(std::min(d.path.size(), d.path.find_last_of('.')));
+            for (char& c : ext) c = (char)tolower((unsigned char)c);
+            d.why = ext == ".zip" || ext == ".7z" || ext == ".rar"
+                        ? "This is a compressed file: extract it first, then choose the .iso or .rvz inside."
+                        : "This isn't a Wii disc image. Choose an .iso, .rvz, .wbfs and so on, or a folder with sys and files.";
+        } else if (!IsDir(d.path)) d.why = "The folder isn't there any more: " + d.path;
         else if (d.why.find("no tocres.res") != std::string::npos)
-            d.why = "No game files in this folder. Choose the folder that has sys and files in it.";
+            d.why = "This folder isn't a disc dump. Pick your disc image (.iso, .rvz) or Dolphin's extracted folder.";
         return d;
     }
     // Show the dump by its root: <root>\DATA\files (whole disc), <root>\files, or a files folder picked directly.
@@ -953,7 +959,9 @@ Candidate JudgeDump(const std::string& path) {
                                     : L"This isn't a retail Excite Truck disc (USA, Europe or Japan).";
     } else {
         c.kind = 2;
-        c.title = SupportedGameId(id) ? L"Wii disc, " + W(RegionName(id)) + L" (" + W(id) + L")" : L"Disc folder";
+        c.title = SupportedGameId(id) ? L"Wii disc, " + W(RegionName(id)) + L" (" + W(id) + L")"
+                  : IsDiscImage(path)  ? L"Disc image"
+                                       : L"Disc folder";
         c.why = W(c.info.why);
     }
     if (c.kind != 0) LogRefusal(path, A(c.why));

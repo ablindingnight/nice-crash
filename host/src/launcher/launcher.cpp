@@ -601,7 +601,8 @@ void ApplyPicked(const tasks::Candidate& c, const std::string& path) {
     for (size_t i = 0; i < A.extra.size(); i++)
         if (!_stricmp(A.extra[i].info.path.c_str(), c.info.path.c_str())) A.extra.erase(A.extra.begin() + i);
     A.extra.insert(A.extra.begin(), c);
-    A.candSel = 0;
+    A.candSel = c.kind == 0 ? 0 : -1;  // listed first so its reason shows, but not selected (DiscScreen)
+    if (c.kind != 0) A.discMoved = false;
     if (c.kind != 0)
         Toast(c.kind == 1 ? L"That disc isn't supported. See why under its name."
                           : tasks::IsDiscImage(path) ? L"That disc image couldn't be used. See why under its name."
@@ -1003,7 +1004,19 @@ void DiscScreen() {
         if (!dup) cands.push_back(c);
     }
     A.cands = cands;
-    if (A.candSel >= (int)cands.size()) A.candSel = 0;
+    // Never preselect one that can't be used (2026-12-24: a dropped image that couldn't be read came up selected, with
+    // CONTINUE lit, and read as "your disc is wrong"): the first ready one, or an image still to check, else none.
+    // The player can still move onto any of them to read why.
+    auto usable = [&](int i) { return i >= 0 && i < (int)cands.size() && (cands[i].kind == 0 || cands[i].kind == 3); };
+    int firstUsable = -1;
+    for (int i = 0; i < (int)cands.size() && i < 3 && firstUsable < 0; i++)
+        if (usable(i)) firstUsable = i;
+    const int shownCards = (int)std::min<size_t>(cands.size(), 3);
+    if (A.candSel < 0 || A.candSel >= (int)cands.size() || (!A.discMoved && !usable(A.candSel))) {
+        A.candSel = firstUsable;
+        if (!A.discMoved && g.focus >= 0 && g.focus < shownCards && !usable(g.focus))  // the cards take focus first
+            g.focus = firstUsable >= 0 ? firstUsable : shownCards;
+    }
 
     // Left and Right step through the buttons too: two sit side by side here, and a D-pad player tries them.
     if ((g.in.left || g.in.right) && g.prevFocusCount > 0)
@@ -1014,7 +1027,10 @@ void DiscScreen() {
         A.scanPending = true;
     } else if (A.scanPending) {
         A.scanPending = false;
-        if (!A.discMoved && !cands.empty()) g.focus = A.candSel = 0;
+        if (!A.discMoved && !cands.empty()) {
+            A.candSel = firstUsable;
+            g.focus = firstUsable >= 0 ? firstUsable : shownCards;  // else the first button
+        }
     }
 
     float x = 96, y = 78, colW = 1088 - 330 - 48;
@@ -1041,7 +1057,7 @@ void DiscScreen() {
         int fi = TakeFocus(x, cy, colW, ch);
         if (firstIdx < 0) firstIdx = fi;
         if (Focused(fi) && g.focusVisible) A.candSel = (int)i, sel = true;
-        if (Clicked(x, cy, colW, ch) && !g.consumed) { A.candSel = (int)i; g.consumed = true; }
+        if (Clicked(x, cy, colW, ch) && !g.consumed) { A.candSel = (int)i; A.discMoved = true; g.consumed = true; }
         if (Focused(fi) && g.in.accept && !g.consumed && c.kind == 0) {
             g.consumed = true;
             A.candSel = (int)i;
@@ -1071,7 +1087,11 @@ void DiscScreen() {
         if (!c.info.sha1.empty() && c.kind == 0) path += L"  \u00B7  main.dol " + ui::W(tasks::ShortHash(c.info.sha1));
         float ps = FitSize(path, F_MONO, 12.5f, colW - 200);
         Text(path, F_MONO, ps, x + 50, cy + 36, col::dim);
-        const wchar_t* bl = c.kind == 0 ? L"READY" : c.kind == 1 ? L"NOT SUPPORTED" : c.kind == 3 ? L"NOT CHECKED" : L"INCOMPLETE";
+        const wchar_t* bl = c.kind == 0   ? L"READY"
+                            : c.kind == 1 ? L"NOT SUPPORTED"
+                            : c.kind == 3 ? L"NOT CHECKED"
+                            : tasks::IsDiscImage(c.info.path) ? L"CAN'T READ"  // a file, not a half-copied folder
+                                                              : L"INCOMPLETE";
         Color bc = c.kind == 0 ? col::ok : c.kind == 1 ? col::bad : c.kind == 3 ? col::tilt : col::warn;
         Badge(bl, x + colW - 16 - BadgeWidth(bl, c.kind == 0), cy + 20, bc, c.kind == 0);
         if (!c.why.empty()) {
@@ -1126,7 +1146,7 @@ void DiscScreen() {
         StrokeRound(ax, ay, aw, 330, 8, col::faint, 1);
         if (!A.showDumpHelp) {
             Text(L"WHAT WE LOOK FOR", F_DISPLAY_CAPS, 12, ax + 24, ay + 22, col::dim, LEFT, 0.24f);
-            const wchar_t* items[] = {L"An extracted Wii disc: a folder with sys and files inside.",
+            const wchar_t* items[] = {L"Your Wii disc as a disc image (.iso, .rvz, .wbfs and more), or extracted: a folder with sys and files.",
                                       L"A retail disc: USA, Europe or Japan. We check main.dol against their fingerprints.",
                                       L"Your dump is only read, never changed or copied anywhere else."};
             float iy = ay + 50;
@@ -1144,16 +1164,17 @@ void DiscScreen() {
         } else {
             Text(L"HOW TO DUMP YOUR DISC", F_DISPLAY_CAPS, 12, ax + 24, ay + 22, col::dim, LEFT, 0.24f);
             TextWrap(L"1. Dump the disc with your own Wii (for example with CleanRip on a homebrew Wii).\n"
-                     L"2. Open the dump in Dolphin, right-click the game, Properties, Filesystem, then "
-                     L"right-click the disc and choose Extract Entire Disc.\n"
-                     L"3. Pick the folder you extracted to here. It has sys and files inside.",
+                     L"2. Choose that disc image here with Disc image\u2026 (an .iso, .rvz, .wbfs and more), or drop it on this window.\n"
+                     L"3. Or extract it with Dolphin (right-click the game, Properties, Filesystem, right-click the disc, "
+                     L"Extract Entire Disc) and pick that folder.",
                      F_BODY, 14, ax + 24, ay + 50, aw - 48, col::fg, 1.45f);
         }
     }
     // Footer (at the window's bottom edge: g.viewB).
     float fy = g.viewB - 40 - 62;
-    const bool unread = !cands.empty() && cands[A.candSel].kind == 3;  // a found disc image: Continue reads it
-    bool ok = !cands.empty() && cands[A.candSel].kind == 0;
+    const bool picked = A.candSel >= 0 && A.candSel < (int)cands.size();  // none when nothing listed can be used
+    const bool unread = picked && cands[A.candSel].kind == 3;  // a found disc image: Continue reads it
+    bool ok = picked && cands[A.candSel].kind == 0;
     float pbx = 96 + 1088 - 260;
     {
         float kx = pbx - 42 - 220, kw;
@@ -1176,8 +1197,9 @@ void DiscScreen() {
             AddPickedFolder(cands[A.candSel].info.path);
             return;
         }
-        Toast(cands.empty() ? L"Choose your disc folder first: Browse\u2026 or drop it here."
-                            : L"That folder can't be used. Pick one marked Ready.");
+        Toast(cands.empty() ? L"Choose your disc image or folder first, or drop it here."
+              : picked      ? L"That one can't be used: see why under its name. Pick one marked Ready, or choose your disc."
+                            : L"None of these can be used. Choose your disc image (.iso, .rvz) or Dolphin's extracted folder.");
     }
     if (!ok && !unread) FillRound(pbx - 14, fy - 2, 290, 66, 8, Alpha(col::skyMid, 0.45f));  // dim when there's nothing to continue with
     float lw;
