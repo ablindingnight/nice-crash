@@ -255,6 +255,7 @@ struct EfbCopy {
     int written = -1;  // last copy into this texture, independent of the last bind
     u32 serial = 0;  // copies made into it
     bool noRam = false;  // the last copy made no RAM image (CopyRamWanted)
+    GLenum ifmt = 0;     // the host texture's internal format (CopyTexFormat)
 };
 u32 g_bindTok[4];  // what the last texture bind bound: kind, GL texture, content (checksum or copy serial), sampling
 std::unordered_map<u32, EfbCopy> g_efbCopies;
@@ -2734,6 +2735,74 @@ void CompareStep(int w, int h) {
     gxr_state_dirty();
 }
 
+// The host texture of a one-channel copy (I4, I8, A8, R8, G8, B8: the copy program writes (v, v, v, v)) is an R8
+// texture that a swizzle reads as (v, v, v, v): the same byte per texel as the RGBA8 texture held four times, so the
+// same values wherever it is sampled, in a quarter of the memory. The race's shadow alpha copy is one (gx.cpp
+// DrawShadowAlphaBuffer: A8, 640x448 at window scale, every frame), and the full-screen quad that reads it right after.
+// Texture swizzles need OpenGL 3.3. NICECRASH_COPYRGBA=1: every copy RGBA8 (0.6.0). NICECRASH_COPYR8CHECK=1: each R8
+// copy is also made RGBA8 and both are sampled with bilinear filtering at shifted, stretched coordinates (as the
+// shadow quad samples), and the results are compared.
+#define GL_R8_ 0x8229
+#define GL_TEXTURE_SWIZZLE_R_ 0x8E42
+GLenum CopyTexFormat(int real) {
+    static int ok = -1;
+    if (ok < 0) {
+        int major = 0, minor = 0;
+        if (const char* v = (const char*)glGetString(GL_VERSION)) sscanf(v, "%d.%d", &major, &minor);
+        ok = !NC_ENV("NICECRASH_COPYRGBA") && (major > 3 || (major == 3 && minor >= 3));
+        fprintf(stderr, "[copy] one-channel copies as %s textures\n", ok ? "R8" : "RGBA8");
+    }
+    return ok && (real <= 1 || (real >= 7 && real <= 10)) ? GL_R8_ : GL_RGBA8;
+}
+void SetSwizzle(GLenum ifmt) {  // the bound texture
+    const GLint r = ifmt == GL_R8_ ? GL_RED : -1;
+    const GLint sw[4] = {GL_RED, r < 0 ? GL_GREEN : r, r < 0 ? GL_BLUE : r, r < 0 ? GL_ALPHA : r};
+    for (int i = 0; i < 4; i++) glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_R_ + i, sw[i]);
+}
+// NICECRASH_COPYR8CHECK (the copy program is still bound with this copy's settings).
+void QuadFromEfb(float u0, float u1, float vTop, float vBot);
+void R8Check(const EfbCopy& c, int real, float u0, float u1, float vTop, float vBot, int pw, int ph) {
+    static GLuint ref, a, b;
+    static int rw, rh;
+    if (!ref) glGenTextures(1, &ref), glGenTextures(1, &a), glGenTextures(1, &b);
+    if (rw != pw || rh != ph) {
+        for (GLuint t : {ref, a, b}) {
+            glBindTexture(GL_TEXTURE_2D, t);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, pw, ph, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        }
+        rw = pw, rh = ph;
+    }
+    if (!xfb_target_tex(ref, pw, ph)) return;  // the copy as an RGBA8 texture, as before
+    glBindTexture(GL_TEXTURE_2D, xfb_efb_color());
+    QuadFromEfb(u0, u1, vTop, vBot);
+    gxt_copy_begin(6, false, true);  // now a plain sampler: out = texture
+    std::vector<u8> px[2];
+    for (int k = 0; k < 2; k++) {
+        const GLuint src = k ? c.id : ref;
+        glBindTexture(GL_TEXTURE_2D, src);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        if (!xfb_target_tex(k ? b : a, pw, ph)) return;
+        glBindTexture(GL_TEXTURE_2D, src);
+        // between texels, and stretched as the shadow quad stretches 448 lines over 480
+        QuadFromEfb(0.37f / pw, 1.0f + 0.37f / pw, 1.0f, 1.0f - 448.0f / 480.0f);
+        px[k].resize((size_t)pw * ph * 4);
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glReadPixels(0, 0, pw, ph, GL_RGBA, GL_UNSIGNED_BYTE, px[k].data());
+    }
+    static unsigned long long same, diff;
+    size_t bad = 0;
+    for (size_t i = 0; i < px[0].size(); i += 4) bad += memcmp(&px[0][i], &px[1][i], 4) != 0;
+    (bad ? diff : same)++;
+    if (bad && diff <= 10)
+        fprintf(stderr, "[copyr8] frame %d: format %d copy %dx%d sampled from R8 differs in %zu of %d pixels\n", g_frameNo, real, pw, ph,
+                bad, pw * ph);
+    if ((same + diff) % 600 == 0)
+        fprintf(stderr, "[copyr8] frame %d: %llu R8 copies sampled the same as RGBA8, %llu different\n", g_frameNo, same, diff);
+}
+
 // Returns false (nothing changed) when the GPU path is not available; the caller then copies on the CPU.
 bool GpuCopy(EfbCopy& c, u32 dst, int real, bool inten, int px0, int py0, int pw, int ph, int ww, int wh, int tw,
              int th, bool ram) {
@@ -2741,11 +2810,14 @@ bool GpuCopy(EfbCopy& c, u32 dst, int real, bool inten, int px0, int py0, int pw
     if (cpu || !LoadPbo()) return false;
     bool fresh = !c.id;
     if (fresh) glGenTextures(1, &c.id);
-    if (fresh || c.tw != pw || c.th != ph) {
+    const GLenum ifmt = CopyTexFormat(real);
+    if (fresh || c.tw != pw || c.th != ph || c.ifmt != ifmt) {
         glBindTexture(GL_TEXTURE_2D, c.id);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, pw, ph, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glTexImage2D(GL_TEXTURE_2D, 0, ifmt, pw, ph, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        if (c.ifmt != ifmt && (c.ifmt || ifmt != GL_RGBA8)) SetSwizzle(ifmt);
         c.tw = pw;
         c.th = ph;
+        c.ifmt = ifmt;
     }
     if (!xfb_target_tex(c.id, pw, ph)) return false;
     if (!gxt_copy_begin(real, inten, (g_gx.bp[0x43] & 7) == 1)) {
@@ -2824,6 +2896,8 @@ bool GpuCopy(EfbCopy& c, u32 dst, int real, bool inten, int px0, int py0, int pw
             }
         }
     }
+    static const bool r8check = NC_ENV("NICECRASH_COPYR8CHECK") != nullptr;
+    if (r8check && ifmt == GL_R8_) R8Check(c, real, u0, u1, vTop, vBot, pw, ph);
     gxt_copy_end();
     xfb_bind_efb(ww, wh);
     c.serial++;
@@ -3185,6 +3259,8 @@ static void CopyImpl(u32 bp52) {
         glBindTexture(GL_TEXTURE_2D, c.id);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, pw, ph, 0, GL_RGBA, GL_UNSIGNED_BYTE, out.data());
+        if (c.ifmt && c.ifmt != GL_RGBA8) SetSwizzle(GL_RGBA8);
+        c.ifmt = GL_RGBA8;
         // RAM copy at EFB resolution, for the copies the game's CPU reads (CopyRamWanted: the light map).
         if (ram) {
             std::vector<u8> small((size_t)tw * th * 4);
