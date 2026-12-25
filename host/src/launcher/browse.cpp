@@ -25,6 +25,7 @@ struct State {
     std::wstring title, dir;
     std::vector<Entry> entries;
     int top = 0, want = 0;  // first row shown; the row to focus once listed
+    float touchRows = 0;    // a finger's drag not yet a whole row
     bool reload = false;
     std::wstring next, from;  // the folder to list next; the one just left (focused on the way up)
 } s;
@@ -124,6 +125,12 @@ Result Draw() {
         if (g.focus >= s.top + ROWS) s.top = g.focus - ROWS + 1;
     }
     s.top -= (int)g.in.wheel * 3;
+    // A finger dragged up or down the list moves it a row per row height it travels.
+    s.touchRows += TouchScroll(x, top - 8, w, ROWS * rowH + 16) / rowH;
+    const int rows = (int)s.touchRows;
+    s.top += rows;
+    s.touchRows -= rows;
+    if (!g.in.down) s.touchRows = 0;
     s.top = std::max(0, std::min(s.top, n - ROWS));
     int page = g.in.left || g.in.prevTab ? -ROWS : g.in.right || g.in.nextTab ? ROWS : 0;
     if (page && n && g.focus < n) g.focus = std::max(0, std::min(n - 1, g.focus + page));

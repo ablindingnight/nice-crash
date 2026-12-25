@@ -27,6 +27,14 @@ static std::vector<GraphicsState> s_states;
 static std::vector<std::pair<bool, RectF>> s_clips;
 static float s_pressX = -1, s_pressY = -1;
 static int s_drag = -1;  // focus index of the slider being dragged
+// A finger (Input::touch) is a tap until it moves more than kTouchSlop canvas units. Then it is decided once: mostly
+// sideways from a slider, that slider follows it; mostly up or down, it scrolls the list it started on and clicks
+// nothing when it lifts; else it is a plain drag, as with the mouse.
+enum TouchState { T_NONE, T_TAP, T_SLIDER, T_SCROLL, T_DRAG };
+static const float kTouchSlop = 12;
+static TouchState s_touch = T_NONE;
+static int s_touchSlider = -1;  // the slider the finger came down on
+static float s_touchX0, s_touchY0, s_touchLastY, s_touchDy;
 
 bool Compact() { return g.winW <= 960 || g.winH <= 540; }
 
@@ -327,6 +335,8 @@ void BeginFrame(Graphics* gr, int w, int h, float t, const Input& in) {
     g.oy = (h - 720 * g.scale) / 2;
     g.viewL = -g.ox / g.scale;
     g.viewR = (w - g.ox) / g.scale;
+    g.viewT = -g.oy / g.scale;
+    g.viewB = (h - g.oy) / g.scale;
     g.time = t;
     g.in = in;
     g.mx = (in.mx - g.ox) / g.scale;
@@ -337,6 +347,32 @@ void BeginFrame(Graphics* gr, int w, int h, float t, const Input& in) {
     g.consumed = false;
     if (in.pressed) { s_pressX = g.mx; s_pressY = g.my; }
     if (!in.down && !in.released) s_drag = -1;
+    s_touchDy = 0;
+    if (in.touch && in.pressed) {
+        s_touch = T_TAP;
+        s_touchSlider = -1;
+        s_touchX0 = g.mx;
+        s_touchY0 = s_touchLastY = g.my;
+    } else if (in.touch && s_touch == T_TAP && (in.down || in.released)) {
+        const float dx = g.mx - s_touchX0, dy = g.my - s_touchY0;
+        if (fabsf(dx) > kTouchSlop || fabsf(dy) > kTouchSlop) {
+            if (s_touchSlider >= 0 && fabsf(dx) >= fabsf(dy)) {
+                s_touch = T_SLIDER;
+                s_drag = s_touchSlider;
+            } else if (fabsf(dy) > fabsf(dx)) {
+                s_touch = T_SCROLL;
+                s_pressX = s_pressY = -1;  // lifting it clicks nothing
+            } else {
+                s_touch = T_DRAG;
+            }
+        }
+    }
+    if (s_touch == T_SCROLL) {  // from where the finger came down, so the list follows it exactly
+        s_touchDy = s_touchLastY - g.my;
+        s_touchLastY = g.my;
+    }
+    if (in.touchCancel) s_pressX = s_pressY = -1;
+    if (!in.down && !in.released) s_touch = T_NONE;
     if (in.up || in.dn || in.left || in.right || in.accept) g.focusVisible = true;
     // The wheel too: a page keeps the shown focus in view, which would scroll it straight back.
     if (in.moved || in.pressed || in.wheel != 0) g.focusVisible = false;
@@ -621,7 +657,13 @@ static bool InClip(float mx, float my) {
 }
 
 bool Hover(float x, float y, float w, float h) {
+    if (s_touch == T_SCROLL) return false;  // a finger scrolling a list is over nothing
     return InClip(g.mx, g.my) && g.mx >= x && g.mx < x + w && g.my >= y && g.my < y + h;
+}
+
+float TouchScroll(float x, float y, float w, float h) {
+    if (s_touch != T_SCROLL) return 0;
+    return s_touchX0 >= x && s_touchX0 < x + w && s_touchY0 >= y && s_touchY0 < y + h ? s_touchDy : 0;
 }
 
 int TakeFocus(float x, float y, float w, float h) {
@@ -863,7 +905,13 @@ bool Toggle(bool* on, float x, float y, int idx) {
 bool Slider(int* v, int lo, int hi, int step, float x, float y, float w, int idx, const wchar_t* unit) {
     float tw = w - 56, ty = y + 13;
     int old = *v;
-    if (g.in.pressed && Hover(x - 10, y, tw + 20, 34)) s_drag = idx;
+    // A finger takes it only when it moves sideways (BeginFrame) or lifts without moving (a tap sets that value):
+    // coming down on a slider while scrolling the page must not move it.
+    if (g.in.pressed && Hover(x - 10, y, tw + 20, 34)) {
+        if (g.in.touch) s_touchSlider = idx;
+        else s_drag = idx;
+    }
+    if (g.in.touch && g.in.released && s_touch == T_TAP && s_touchSlider == idx) s_drag = idx;
     // While held, and on the release too: a quick click or a tap can press and let go within one frame.
     if (s_drag == idx && (g.in.down || g.in.released)) {
         float t = std::max(0.f, std::min(1.f, (g.mx - x) / tw));
@@ -1077,15 +1125,16 @@ static void StillLayer(float L, float R, float Wd, float top, float bottom) {
     (void)bottom;
 }
 
-// Bold orange & hazard-yellow rally rumble strip along the bottom edge.
+// Bold orange & hazard-yellow rally rumble strip along the bottom edge (of the window: g.viewB).
 static void Tread(float L, float R, float Wd) {
-    PushClip(L, 708, Wd, 12);
-    FillRect(L, 708, Wd, 12, col::hill);
+    const float b = g.viewB, t = b - 12;
+    PushClip(L, t, Wd, 12);
+    FillRect(L, t, Wd, 12, col::hill);
     SolidBrush bo(col::boost), bg(col::gold);
     int idx = 0;
     for (float x = L - 24; x < R + 24; x += 22.f, idx++) {
         if (idx % 2 == 0) continue;
-        PointF v[4] = {PointF(x + 7.f, 708), PointF(x + 20.f, 708), PointF(x + 13.f, 720), PointF(x, 720)};
+        PointF v[4] = {PointF(x + 7.f, t), PointF(x + 20.f, t), PointF(x + 13.f, b), PointF(x, b)};
         g.g->FillPolygon(idx % 4 == 1 ? &bo : &bg, v, 4);
     }
     Pop();

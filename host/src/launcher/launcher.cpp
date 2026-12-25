@@ -288,15 +288,16 @@ std::wstring Up(std::wstring s) {
 
 // ---------------------------------------------------------------- shared pieces
 
+// Along the window's top edge (g.viewT): a 3:2 window shows more than the 720 rows, and its buttons stay in the corner.
 void TitleBar() {
-    float L = g.viewL, R = g.viewR;
-    Star(L + 28 + 8, 26, 8, col::gold);
-    float w = Text(L"NICE CRASH", F_DISPLAY, 15, L + 52, 18, col::fg, LEFT, 0.14f);
-    Text(L"launcher " LAUNCHER_VERSION LAUNCHER_BUILD_TAG, F_MONO, 12, L + 52 + w + 14, 19, col::dim);
+    float L = g.viewL, R = g.viewR, T = g.viewT;
+    Star(L + 28 + 8, T + 26, 8, col::gold);
+    float w = Text(L"NICE CRASH", F_DISPLAY, 15, L + 52, T + 18, col::fg, LEFT, 0.14f);
+    Text(L"launcher " LAUNCHER_VERSION LAUNCHER_BUILD_TAG, F_MONO, 12, L + 52 + w + 14, T + 19, col::dim);
     const char* icons[3] = {"gear", "min", "close"};
     RECT* rects[3] = {&A.tbGear, &A.tbMin, &A.tbClose};
     for (int i = 0; i < 3; i++) {
-        float bx = R - 22 - 34 * (3 - i), by = 11;
+        float bx = R - 22 - 34 * (3 - i), by = T + 11;
         bool hov = Hover(bx, by, 34, 30);
         if (hov) FillRound(bx, by, 34, 30, 4, i == 2 ? Alpha(col::bad, 0.8f) : Alpha(col::panelHi, 0.9f));
         Icon(icons[i], bx + 10, by + 8, 14, hov ? col::fg : col::dim, 1.6f);
@@ -310,7 +311,7 @@ void TitleBar() {
             else PostMessageA(A.hwnd, WM_CLOSE, 0, 0);
         }
     }
-    A.tbBottom = g.oy + 52 * g.scale;
+    A.tbBottom = g.oy + (T + 52) * g.scale;
 }
 
 void DrawToast() {
@@ -318,7 +319,7 @@ void DrawToast() {
     float a = (float)std::min(1.0, (A.toastUntil - Now()) / 0.4);
     float w = TextWidth(A.toast, F_BODY_SEMI, 15) + 40;
     // Home has its links (Button guide, Logs, About) along the bottom: there the toast sits above them, under the tiles.
-    float x = 640 - w / 2, y = A.screen == HOME ? 590 : 662;
+    float x = 640 - w / 2, y = (A.screen == HOME ? 590 : 662) + g.viewB - 720;  // with the footers (a taller window)
     if (SlidesOn()) {  // rises 16 px into place as it fades in; at the end it fades out over 0.3 s, settling 6 px
         const float in = Slide(A.toastSince, 0.16f);
         const float out = g_uiShot ? 1 : (float)std::max(0.0, std::min(1.0, (A.toastUntil - Now()) / 0.3));
@@ -913,7 +914,7 @@ void HomeScreen() {
     // "Did you know?" under the tiles, as on About, while no banner needs the room (a banner pushes the tiles down),
     // and only if it fits above the links.
     const float ns = ui::Compact() ? 19.f : 15.f;  // a small screen: larger, as small text is there
-    float by = ui::Compact() ? 642 : 648, lx = x, lw;
+    float by = (ui::Compact() ? 642 : 648) + g.viewB - 720, lx = x, lw;  // a taller window: at its bottom edge
     int cardIdx = -1;
     if (A.homeFactIdx < 0) A.homeFactIdx = g_uiShot ? 0 : (int)(GetTickCount64() / 1000 % 3);
     const float cardY = ty + 2 * th + 16 + 22, cardW = 2 * tw + gap, cardSize = ui::Compact() ? 16.f : 14.f;
@@ -1141,8 +1142,8 @@ void DiscScreen() {
                      F_BODY, 14, ax + 24, ay + 50, aw - 48, col::fg, 1.45f);
         }
     }
-    // Footer.
-    float fy = 720 - 40 - 62;
+    // Footer (at the window's bottom edge: g.viewB).
+    float fy = g.viewB - 40 - 62;
     bool ok = !cands.empty() && cands[A.candSel].kind == 0;
     float pbx = 96 + 1088 - 260;
     {
@@ -1348,8 +1349,8 @@ void FirstRunScreen() {
                 OpenGuide();
         }
     }
-    // Details (the live log).
-    float fy = 720 - 40 - 44;
+    // Details (the live log), down to the footer at the window's bottom edge (g.viewB).
+    float fy = g.viewB - 40 - 44;
     if (A.showDetails) {
         float dy = py + ph + 12, dh = fy - 12 - dy;
         FillRound(x, dy, w, dh, 6, col::hill);
@@ -1439,9 +1440,13 @@ struct Opt {
 // The pages are tabs along the top (no side bar), so the rows get the width. Small screens (ui::Compact) leave the
 // side column out and give the rows all of it.
 float kMainX = 64, kMainW = 796, kCtlX = 64 + 220, kAsideX = 64 + 796 + 44, kAsideW = 316;
-const float kTop = 148, kBottom = 720 - 26 - 44 - 16;
+// The rows' band, under the tabs and over the footer. A taller window (3:2, 16:10) has its tabs at the top edge and
+// its footer at the bottom one (g.viewT, g.viewB), and the rows get the height between.
+float kTop = 148, kBottom = 720 - 26 - 44 - 16;
 bool g_compact = false;
 void UpdateSettingsLayout() {
+    kTop = 148 + g.viewT;
+    kBottom = g.viewB - 26 - 44 - 16;
     g_compact = ui::Compact();
     if (g_compact) {
         kMainX = 48;
@@ -2776,15 +2781,16 @@ void FunFactsScreen() {
     const float w = g_compact ? 1168.f : 1096.f;
     const int nFacts = (int)(sizeof(kFunFacts) / sizeof(kFunFacts[0]));
 
-    // Header.
-    Eyebrow(L"ABOUT \u00B7 UNDER THE HOOD", x, 66);
+    // Header, at the window's top edge (g.viewT); the list takes the height down to the footer at its bottom one.
+    const float T = g.viewT;
+    Eyebrow(L"ABOUT \u00B7 UNDER THE HOOD", x, T + 66);
     const float headSz = g_compact ? 38.f : 42.f;
-    const float hw1 = Text(L"FUN DECOMPILATION ", F_DISPLAY, headSz, x, 86, col::fg);
-    Text(L"FACTS", F_DISPLAY, headSz, x + hw1, 86, col::boost);
+    const float hw1 = Text(L"FUN DECOMPILATION ", F_DISPLAY, headSz, x, T + 86, col::fg);
+    Text(L"FACTS", F_DISPLAY, headSz, x + hw1, T + 86, col::boost);
     const float introSz = g_compact ? 16.5f : 14.5f;
-    const float introH = TextWrap(kFunFactsIntro, F_BODY, introSz, x, 138, w - 130, col::dim, 1.38f);
-    const float listTop = std::max(166.f, 138.f + introH + 12.f);
-    const float fy = 720 - 26 - 44;
+    const float introH = TextWrap(kFunFactsIntro, F_BODY, introSz, x, T + 138, w - 130, col::dim, 1.38f);
+    const float listTop = T + std::max(166.f, 138.f + introH + 12.f);
+    const float fy = g.viewB - 26 - 44;
     const float listBottom = fy - 14.f;
     const float viewH = listBottom - listTop;
 
@@ -2793,7 +2799,7 @@ void FunFactsScreen() {
     if (g.focus >= 0 && g.focus < nFacts) swprintf(ctr, 32, L"%02d / %02d", g.focus + 1, nFacts);
     else swprintf(ctr, 32, L"%d FACTS", nFacts);
     const float cwPill = TextWidth(ctr, F_DISPLAY_CAPS, 13, 0.16f) + 28;
-    const float pxPill = x + w - cwPill, pyPill = 94;
+    const float pxPill = x + w - cwPill, pyPill = T + 94;
     PushSkew(pxPill + cwPill / 2, pyPill + 14, -14);
     FillRound(pxPill, pyPill, cwPill, 28, 4, Alpha(col::panelHi, 0.92f));
     StrokeRound(pxPill, pyPill, cwPill, 28, 4, Alpha(col::gold, 0.55f), 1.2f);
@@ -2838,6 +2844,7 @@ void FunFactsScreen() {
         if (ry + rh > A.factsScroll + viewH - 6.f) A.factsScroll = ry + rh - viewH + 6.f;
     }
     if (g.in.wheel != 0) A.factsScroll -= g.in.wheel * 64.f;
+    A.factsScroll += TouchScroll(x, listTop, w, viewH);  // a finger dragged up or down the list
     A.factsScroll = std::max(0.f, std::min(maxScroll, A.factsScroll));
 
     // Scrolling clipped card list.
@@ -2937,7 +2944,7 @@ void SettingsScreen() {
     // The tabs, between the page keys (Q / E, LB / RB). The footer's "Next:" uses the same names.
     const wchar_t* shortLabels[P_COUNT] = {L"Files", L"Display", L"Graphics", L"Audio", L"Controls", L"Language",
                                            L"Builds", L"Logs", L"About"};
-    const float barY = 64, barH = 44;
+    const float barY = 64 + g.viewT, barH = 44;  // under the title bar, at the window's top edge
     FillRect(g.viewL, barY - 8, g.viewR - g.viewL, barH + 18, Alpha(col::hill, 0.80f));
     Line(g.viewL, barY + barH + 10, g.viewR, barY + barH + 10, Alpha(col::boost, 0.55f), 2);
     float bx = 48;
@@ -3023,6 +3030,7 @@ void SettingsScreen() {
     // About's buttons sit in g_rowRects now; only fall back if nothing matched.
     if (g.focusVisible && A.page == P_ABOUT && hasRows && g.focus == rowLast && !g.in.wheel && g_rowRects.empty()) A.scroll = maxScroll;
     if (g.in.wheel != 0) A.scroll -= g.in.wheel * 60;
+    A.scroll += TouchScroll(g.viewL, kTop, g.viewR - g.viewL, kBottom - kTop);  // a finger dragged up or down the page
     A.scroll = std::max(0.f, std::min(maxScroll, A.scroll));
     if (maxScroll > 0) {
         float sbX = kMainX + kMainW + 12, sbH = kBottom - kTop;
@@ -3049,8 +3057,8 @@ void SettingsScreen() {
         b.frame = g_frameNo;
     }
 
-    // Footer.
-    float fy = 720 - 26 - 44, bw;
+    // Footer, at the window's bottom edge.
+    float fy = g.viewB - 26 - 44, bw;
     float doneW = TextWidth(L"DONE", F_DISPLAY, 17, 0.12f) + 52;
     float doneX = 1280 - 56 - doneW;
     int resetIdx = -1, presetIdx = -1;
@@ -3506,8 +3514,8 @@ void GuideScreen() {
                  F_BODY, 13, nx, y, nw, col::dim, 1.45f);
     }
 
-    // Footer.
-    const float fy = 720 - 26 - 44;
+    // Footer, at the window's bottom edge.
+    const float fy = g.viewB - 26 - 44;
     float bw;
     const float doneW = TextWidth(L"DONE", F_DISPLAY, 17, 0.12f) + 52, doneX = 1280 - 56 - doneW;
     float lw;
@@ -3727,6 +3735,18 @@ bool ContinuousFull() {
     return false;
 }
 
+// Clears the one-frame events once a frame has had them. A finger that lifted leaves no pointer behind: nothing stays
+// highlighted under where it was.
+void ClearFrameEvents() {
+    Input keep;
+    keep.mx = g_in.mx;
+    keep.my = g_in.my;
+    keep.down = g_in.down;
+    keep.touch = g_in.touch && g_in.down;
+    if (g_in.touch && !g_in.down) keep.mx = keep.my = -10000;
+    g_in = keep;
+}
+
 // Window-pixel rectangle from canvas units, padded by 2 px.
 RECT CanvasToWindow(float x0, float y0, float x1, float y1) {
     RECT r;
@@ -3784,7 +3804,7 @@ void Render(HWND hw, bool full = true) {
         Input in = g_in;
         if (pass) {  // the mouse's events were handed over in the first pass
             in = Input();
-            in.mx = g_in.mx, in.my = g_in.my, in.down = g_in.down;
+            in.mx = g_in.mx, in.my = g_in.my, in.down = g_in.down, in.touch = g_in.touch;
         }
         // Applied at frame start, so the rest of the old screen's frame can't take the new screen's focus.
         bool settling = SettleOrNav(in);
@@ -3858,12 +3878,7 @@ void Render(HWND hw, bool full = true) {
         if (cue >= 0) UiCue((uisound::Cue)cue);
     }
     g_dirty = acted || A.pendingFocus || A.resetFocus;
-    // Clear the one-frame events.
-    Input keep;
-    keep.mx = g_in.mx;
-    keep.my = g_in.my;
-    keep.down = g_in.down;
-    g_in = keep;
+    ClearFrameEvents();
     inRender = false;
     if (g_afterRender) {
         std::function<void()> fn = std::move(g_afterRender);
@@ -4256,6 +4271,59 @@ void MakeDpiAware() {
         fn((HANDLE)-4);  // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
 }
 
+// The main monitor's scaling now (GetDpiForMonitor, Windows 8.1+). The screen's LOGPIXELSY is the scaling at sign-in:
+// after a change in Settings > Display it keeps the old one until the next sign-in, and the window opened at that size.
+int MainMonitorDpi() {
+    HDC sdc = GetDC(nullptr);
+    int dpi = GetDeviceCaps(sdc, LOGPIXELSY);
+    ReleaseDC(nullptr, sdc);
+    typedef HRESULT(WINAPI * Fn)(HMONITOR, int, UINT*, UINT*);
+    static HMODULE shcore = LoadLibraryA("shcore.dll");
+    static Fn fn = shcore ? (Fn)GetProcAddress(shcore, "GetDpiForMonitor") : nullptr;
+    UINT dx = 0, dy = 0;
+    if (fn && fn(MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY), 0 /* MDT_EFFECTIVE_DPI */, &dx, &dy) == S_OK &&
+        dy >= 48 && dy <= 960)
+        dpi = (int)dy;
+    return dpi;
+}
+
+// Touch. Windows 8 and later send a finger as WM_POINTER messages; left to Windows, a tap became a click, but a drag
+// became scroll-bar messages this window has no use for (nothing scrolled, no slider followed) and a long press a right
+// click (on a button box: None). Taken here, a finger is a mouse button held while it touches, and ui::BeginFrame
+// tells a tap, a slider drag and a scroll apart. One finger at a time. A pen and the rest still go to Windows; Wine
+// never sends these.
+#ifndef WM_POINTERDOWN
+#define WM_POINTERUPDATE 0x0245
+#define WM_POINTERDOWN 0x0246
+#define WM_POINTERUP 0x0247
+#endif
+#ifndef WM_POINTERCAPTURECHANGED
+#define WM_POINTERCAPTURECHANGED 0x024c
+#endif
+enum TouchWhat { TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP, TOUCH_LOST };
+UINT32 g_touchId = 0;  // the finger down now (0: none)
+void TouchEvent(TouchWhat what, float x, float y) {  // window pixels
+    g_dirty = true;
+    if (what == TOUCH_DOWN) {
+        g_cap.on = false;  // as a mouse press: a button box waiting for a key stops waiting
+        g_navLock = false;
+        g_in.pressed = g_in.down = g_in.touch = true;
+    } else if (what == TOUCH_UP || what == TOUCH_LOST) {
+        g_in.released = true;
+        g_in.down = false;
+        g_in.touchCancel |= what == TOUCH_LOST;
+    }
+    g_in.moved = true;
+    g_in.mx = x;
+    g_in.my = y;
+}
+bool IsTouch(WPARAM wp) {
+    typedef BOOL(WINAPI * Fn)(UINT32, DWORD*);  // GetPointerType (Windows 8+), looked up so older systems still start
+    static Fn fn = (Fn)GetProcAddress(GetModuleHandleA("user32.dll"), "GetPointerType");
+    DWORD type = 0;
+    return fn && fn(LOWORD(wp), &type) && type == 2;  // PT_TOUCH
+}
+
 LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
     static const UINT showMsg = RegisterWindowMessageW(NICECRASH_END_MSG);
     if (msg == showMsg) {
@@ -4371,6 +4439,27 @@ LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
         g_in.my = (short)HIWORD(lp);
         ReleaseCapture();
         return 0;
+    case WM_POINTERCAPTURECHANGED:  // the finger being followed was taken away: lifted where it was, clicking nothing
+        if (g_touchId && LOWORD(wp) == g_touchId) {
+            g_touchId = 0;
+            TouchEvent(TOUCH_LOST, g_in.mx, g_in.my);  // lParam is a window, not a place
+            return 0;
+        }
+        break;
+    case WM_POINTERDOWN:
+    case WM_POINTERUPDATE:
+    case WM_POINTERUP: {
+        const UINT32 id = LOWORD(wp);
+        // The finger being followed is ours to the end, even if Windows stops naming its type as it lifts.
+        if (!(g_touchId && id == g_touchId) && !IsTouch(wp)) break;  // a pen: Windows' own handling, as before
+        if (msg == WM_POINTERDOWN && !g_touchId) g_touchId = id;
+        if (id != g_touchId) return 0;  // another finger: nothing (every finger is taken here, none half to Windows)
+        POINT p{(short)LOWORD(lp), (short)HIWORD(lp)};  // screen coordinates
+        ScreenToClient(hw, &p);
+        if (msg == WM_POINTERUP) g_touchId = 0;
+        TouchEvent(msg == WM_POINTERDOWN ? TOUCH_DOWN : msg == WM_POINTERUP ? TOUCH_UP : TOUCH_MOVE, (float)p.x, (float)p.y);
+        return 0;
+    }
     case WM_RBUTTONUP:
         g_in.rclick = true;
         return 0;
@@ -4597,9 +4686,26 @@ int LauncherShot(const std::string& which, const std::string& out, int w, int h)
     const ULONGLONG wheelUntil = getenv("NICECRASH_FAKEWHEEL") || getenv("NICECRASH_UISHOT_POLL") ? GetTickCount64() + 4000 : 0;
     g_uiTest = wheelUntil != 0;
     if (getenv("NICECRASH_UISHOT_POLL")) LoadXInput();
+    // NICECRASH_UISHOT_TOUCH: a finger, one event a frame through TouchEvent (what the WM_POINTER messages call), in
+    // canvas units: "d640,400 m640,380 u640,300" (down, move, up; "c" for a touch Windows took away, "-" a frame
+    // with none). Taps, slider drags and scrolling, without a touch screen.
+    const char* touch = getenv("NICECRASH_UISHOT_TOUCH");
     for (int i = 0; i < 4000; i++) {  // a few frames, so async work (the disc search) can land
         const bool polling = GetTickCount64() < wheelUntil;
         if (polling) PollPad(0.01f), Sleep(5);
+        if (touch && *touch && i) {
+            while (*touch == ' ') touch++;
+            const char kind = *touch ? *touch++ : '-';
+            float cx = 0, cy = 0;
+            int used = 0;
+            if (kind != '-' && sscanf(touch, "%f,%f%n", &cx, &cy, &used) == 2) touch += used;
+            const float sc = std::min(w / 1280.f, h / 720.f);  // as ui::BeginFrame maps the canvas
+            const float px = (w - 1280 * sc) / 2 + cx * sc, py = (h - 720 * sc) / 2 + cy * sc;
+            if (kind == 'd') TouchEvent(TOUCH_DOWN, px, py);
+            else if (kind == 'm') TouchEvent(TOUCH_MOVE, px, py);
+            else if (kind == 'u') TouchEvent(TOUCH_UP, px, py);
+            else if (kind == 'c') TouchEvent(TOUCH_LOST, g_in.mx, g_in.my);
+        }
         Gdiplus::Graphics gr(BB.dc);
         if (keys && *keys && g_nav.empty() && !A.resetFocus && !A.pendingFocus && i) {
             char* end;
@@ -4610,15 +4716,23 @@ int LauncherShot(const std::string& which, const std::string& out, int w, int h)
             g_padLast = asPad;
         }
         // The key reaches the screen as the window's loop hands it over: after the screen's settling frame.
-        Input fin = in;
+        Input fin = touch ? g_in : in;
         SettleOrNav(fin);
         Frame(&gr, w, h, fin);
+        if (touch) ClearFrameEvents();
         if (A.screen == DISC && tasks::DiscScanRunning()) Sleep(100);
-        else if (i > 2 && !polling && !(keys && *keys) && g_nav.empty() && !A.resetFocus && !A.pendingFocus && !g_dirty) break;
+        else if (i > 2 && !polling && !(keys && *keys) && !(touch && *touch) && g_nav.empty() && !A.resetFocus &&
+                 !A.pendingFocus && !g_dirty) break;
         if (A.screen != DISC) g_dirty = false;
         if (i >= 400 && !wheelUntil) break;
     }
     printf("page %d, focus %d of %d\n", A.page, g.focus, g.focusCount);
+    if (touch) printf("screen %d, scroll %.0f, facts scroll %.0f\n", (int)A.screen, A.scroll, A.factsScroll);
+    {
+        HDC sdc = GetDC(nullptr);
+        printf("dpi: main monitor %d, at sign-in %d\n", MainMonitorDpi(), GetDeviceCaps(sdc, LOGPIXELSY));
+        ReleaseDC(nullptr, sdc);
+    }
     bool ok = SaveBmp(out);
     Settings_FlushWithRetry();
     printf("%s %s (fonts: %ls / %ls / %ls)\n", ok ? "saved" : "could not write", out.c_str(), FontName(F_DISPLAY),
@@ -4906,9 +5020,7 @@ int LauncherMain(bool play, unsigned long afterUpdate) {
     // 1280x720 at 100% scaling, grown with the main monitor's DPI and kept inside its work area.
     RECT wa;
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
-    HDC sdc = GetDC(nullptr);
-    int dpi = GetDeviceCaps(sdc, LOGPIXELSY);
-    ReleaseDC(nullptr, sdc);
+    const int dpi = MainMonitorDpi();
     int w = MulDiv(1280, dpi, 96), h = MulDiv(720, dpi, 96);
     int maxW = wa.right - wa.left - 40, maxH = wa.bottom - wa.top - 40;
     if (w > maxW || h > maxH) {

@@ -55,6 +55,8 @@ struct Input {
     bool down = false;
     bool rclick = false;
     float wheel = 0;          // notches, positive = up
+    bool touch = false;       // the press is a finger (until it lifts): a drag may scroll instead (TouchScroll)
+    bool touchCancel = false; // the finger was taken away (Windows took the touch): no click when it lifts
     // Navigation, from keyboard and pad.
     bool up = false, dn = false, left = false, right = false, accept = false, back = false;
     bool start = false, settings = false, prevTab = false, nextTab = false, reset = false;
@@ -66,6 +68,9 @@ struct Ctx {
     float scale = 1, ox = 0, oy = 0;    // canvas -> window
     float textBoost = 1;                // > 1: text under 15 units drawn that much larger (launcher.text_size)
     float viewL = 0, viewR = 1280;      // the canvas x range the window shows (wider windows show more sky)
+    // The canvas y range the window shows: taller windows (3:2, 16:10) show more above and below the 720 rows. The
+    // title bar, footers and the bottom stripe keep to these edges; the rest stays in the middle.
+    float viewT = 0, viewB = 720;
     float time = 0;                     // seconds since start, for animation
     Input in;
     float mx = -1, my = -1;             // mouse in canvas units
@@ -124,6 +129,9 @@ bool Hover(float x, float y, float w, float h);
 int TakeFocus(float x, float y, float w, float h);  // returns the index; mouse movement over it focuses it
 bool Focused(int idx);
 bool Clicked(float x, float y, float w, float h);   // mouse released inside, pressed inside
+// A finger dragged up or down that started in this rectangle: how far the list under it moves this frame, in canvas
+// units (positive: the content moves up, as scrolling down). 0 for the mouse and for taps.
+float TouchScroll(float x, float y, float w, float h);
 void FocusRing(float x, float y, float w, float h, float r = 4);
 
 bool PlayButton(const std::wstring& label, float x, float y, float w, float h, bool icon = true, bool arrowAfter = false);
