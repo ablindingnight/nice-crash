@@ -1,0 +1,154 @@
+@@@ autolyt.cpp | PORT-ONLY (not for the decomp), the European game's layout rules for its languages (docs/LANGUAGES.md): the PAL code reads locale_lyt.val from the language archive and nudges, sizes or removes single widgets of named layouts so longer words fit; the USA code has no reader, so German, Spanish, French, Italian and Japanese labels ran into their neighbours. English keeps the USA layouts
+<<<
+#include "game/uiapi.h"
+
+
+extern "C" {
+
+UILayout* LoadLayoutFile(const char* name) {
+===
+#include "game/uiapi.h"
+#include "game/valtable.h"
+#include <stdlib.h>
+
+const char* port_language_code();  // sdk/language.cpp: "en", "de", "fr", "es", "it" or "ja"
+
+// PORT: does the rule's key ("name=<widget name>" or "text=<text before translation>") pick this widget?
+static int PortLytRuleMatches(const char* key, const UIDesc* elem) {
+    if (!strncmp(key, "name=", 5)) {
+        return !strcasecmp(elem->style, key + 5);
+    }
+    if (!strncmp(key, "text=", 5)) {
+        return !strcmp(elem->name, key + 5);
+    }
+    return 0;
+}
+
+// PORT: applies one rule's action, a comma list of "x+=10", "w-=30", "s*=.85" (x, y, w, h, s) or "delete"; returns
+// whether the widget is to be removed.
+static int PortLytRuleApply(const char* action, UIDesc* elem) {
+    int remove = 0;
+    for (const char* p = action; *p;) {
+        char field = *p;
+        char op = p[1];
+        if (!strncmp(p, "delete", 6)) {
+            remove = 1;
+        } else if (op && p[2] == '=') {
+            float v = (float)atof(p + 3);
+            int* n = field == 'x' ? &elem->x : field == 'y' ? &elem->y : field == 'w' ? &elem->dx :
+                     field == 'h' ? &elem->dy : 0;
+            if (n) {
+                float r = op == '+' ? *n + v : op == '-' ? *n - v : op == '*' ? *n * v : *n;
+                *n = (int)(r < 0 ? r - 0.5f : r + 0.5f);
+            } else if (field == 's') {
+                elem->scale = op == '+' ? elem->scale + v : op == '-' ? elem->scale - v : op == '*' ? elem->scale * v :
+                              elem->scale;
+            }
+        }
+        while (*p && *p != ',') {
+            p++;
+        }
+        if (*p == ',') {
+            p++;
+        }
+    }
+    return remove;
+}
+
+// PORT: the rules for this layout from the language archive's locale_lyt.val (none for English: the USA layouts
+// stay as they are). A layout's node lists its rules as "@rule" children and may inherit another layout's.
+// namenter.lyt is left out: its rules widen the name keyboard for the European keyboard, whose rows have more keys
+// than the USA code's.
+static ValueNode* PortLytRules(const char* name, ValueTable** table) {
+    *table = strcmp(port_language_code(), "en") ? TryLoadValueTable("locale_lyt.val") : 0;
+    if (!*table || !strcasecmp(name, "namenter.lyt") || !(*table)->HasChild(name)) {
+        return 0;
+    }
+    return (*table)->FindChild(name);
+}
+
+// PORT: applies every matching rule, in file order, to a widget whose text is not translated yet.
+static int PortLytApplyRules(ValueNode* rules, UIDesc* elem) {
+    int remove = 0;
+    ValueNode* rule;
+    for (int i = 0; rules && (rule = rules->GetChildAt(i)) != 0; i++) {
+        if (PortLytRuleMatches(rule->GetString("key", ""), elem)) {
+            remove |= PortLytRuleApply(rule->GetString("action", ""), elem);
+        }
+    }
+    return remove;
+}
+
+extern "C" {
+
+UILayout* LoadLayoutFile(const char* name) {
+>>>
+
+@@@ autolyt.cpp | (same): the rules are looked up once per layout
+<<<
+        if (swapped) {
+            UIDesc* elem = f->descs = (UIDesc*)(f + 1);
+            SwapWord(&f->unk0);
+===
+        if (swapped) {
+            UIDesc* elem = f->descs = (UIDesc*)(f + 1);
+            ValueTable* port_table;
+            ValueNode* port_rules = PortLytRules(name, &port_table);
+            int port_removed = 0;
+            SwapWord(&f->unk0);
+>>>
+
+@@@ autolyt.cpp | (same): each widget gets its rules before its text is translated (the rules name the untranslated text); a widget a rule deletes is dropped and the rest move up
+<<<
+                if (elem->type == kWidgetEnd) {
+                    break;
+                }
+                if (elem->name[0] == '|') {
+                    SafeStrCopy(elem->name, GetLocalizedString(elem->name + 1), sizeof(elem->name));
+                }
+                elem++;
+            }
+        }
+===
+                if (port_removed) {
+                    memcpy(elem - port_removed, elem, sizeof(UIDesc));
+                }
+                if (elem->type == kWidgetEnd) {
+                    break;
+                }
+                if (PortLytApplyRules(port_rules, elem - port_removed)) {
+                    port_removed++;
+                    elem++;
+                    continue;
+                }
+                if (elem[-port_removed].name[0] == '|') {
+                    SafeStrCopy(elem[-port_removed].name, GetLocalizedString(elem[-port_removed].name + 1),
+                                sizeof(elem->name));
+                }
+                elem++;
+            }
+            if (port_table) {
+                FreeValueTable(port_table);
+            }
+        }
+>>>
+
+@@@ loading.cpp | PORT-ONLY (not for the decomp), the race briefing's two prompts are drawn centred at fixed places 214 apart; in Spanish "Opciones de sonido" runs into "Aceptar" (the European game's layout rules don't cover this row). When the two would touch, the left one is drawn smaller so a gap stays; English and every row that fits are unchanged
+<<<
+        DrawColoredText(s_options.Get(), gLoadingFont, -107.0f, -190.0f, -1, 0x14, 0.73333335f, 0.0f, 1.0f);
+        DrawColoredText(s_continue.Get(), gLoadingFont, 107.0f, -190.0f, -1, 0x14, 0.73333335f, 0.0f, 1.0f);
+===
+        // PORT: the widths as drawn, without the text's leading 0x01 mark (drawing skips it, SkipTextControlPrefix)
+        const char* port_opt = s_options.Get();
+        const char* port_cont = s_continue.Get();
+        port_opt += (u8)*port_opt == 1;
+        port_cont += (u8)*port_cont == 1;
+        f32 port_scale = 0.73333335f;
+        f32 port_left = port_scale * CalculateTextWidth(gLoadingFont, port_opt, 1.0f);
+        f32 port_room = 214.0f - 12.0f - port_scale * CalculateTextWidth(gLoadingFont, port_cont, 1.0f) / 2.0f;
+        if (port_left / 2.0f > port_room && port_left > 0.0f) {
+            port_scale *= port_room * 2.0f / port_left;
+        }
+        DrawColoredText(s_options.Get(), gLoadingFont, -107.0f, -190.0f, -1, 0x14, port_scale, 0.0f, 1.0f);
+        DrawColoredText(s_continue.Get(), gLoadingFont, 107.0f, -190.0f, -1, 0x14, 0.73333335f, 0.0f, 1.0f);
+>>>
