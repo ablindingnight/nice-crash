@@ -212,10 +212,38 @@ static std::string DtkExe() {
     return "";
 }
 
-// Runs dtk without a window; its output (errors) comes back in *out.
-static int Dtk(const std::string& args, std::string* out = nullptr) {
+// How a dtk run went: its exit code, or the Windows error that kept it from starting, and what it printed.
+struct DtkRun {
+    int code = -1;
+    DWORD startError = 0;  // CreateProcess refused (an antivirus, Smart App Control or the file's permissions)
+    std::string out;       // its output (errors), up to 4 KB
+};
+static std::wstring WorkerError(DWORD code);
+
+// The root of the drive or network share a path is on: "D:\", "\\server\share\" (also from "\\?\D:\..." and
+// "\\?\UNC\server\share\..."); "" when it has neither.
+static std::string ImageRoot(std::string p) {
+    for (char& c : p)
+        if (c == '/') c = '\\';
+    if (!p.compare(0, 8, "\\\\?\\UNC\\")) p = "\\\\" + p.substr(8);
+    else if (!p.compare(0, 4, "\\\\?\\")) p = p.substr(4);
+    if (p.size() >= 3 && isalpha((unsigned char)p[0]) && p[1] == ':' && p[2] == '\\') return p.substr(0, 3);
+    if (!p.compare(0, 2, "\\\\")) {
+        const size_t host = p.find('\\', 2), share = host == std::string::npos ? host : p.find('\\', host + 1);
+        if (host > 2 && share != std::string::npos && share > host + 1) return p.substr(0, share + 1);
+    }
+    return "";
+}
+
+// Runs dtk without a window on the disc image img. dtk (1.8) reads "<image>:<path in the disc>" with the image's drive
+// letter or network share dropped ("D:\Games\x.rvz:sys" is looked for as \Games\x.rvz on the drive of its current
+// folder), so it runs with its current folder at the root of the image's drive or share. Started in the launcher's own
+// folder, an image on any other drive failed with "...x.rvz not found" (2026-12-24).
+static DtkRun Dtk(const std::string& args, const std::string& img) {
+    DtkRun r;
     std::string dtk = DtkExe();
-    if (dtk.empty()) return -1;
+    if (dtk.empty()) return r;
+    const std::wstring cwd = W(ImageRoot(img));
     char tmp[MAX_PATH], log[MAX_PATH];
     GetTempPathA(MAX_PATH, tmp);
     GetTempFileNameA(tmp, "dtk", 0, log);
@@ -228,24 +256,46 @@ static int Dtk(const std::string& args, std::string* out = nullptr) {
     PROCESS_INFORMATION pi{};
     std::wstring cmd = W("\"" + dtk + "\" " + args);
     DWORD code = (DWORD)-1;
-    if (StartProcess(nullptr, &cmd[0], CREATE_NO_WINDOW, nullptr, nullptr, si, &pi)) {
+    BOOL started = StartProcess(nullptr, &cmd[0], CREATE_NO_WINDOW, nullptr, cwd.empty() ? nullptr : cwd.c_str(), si, &pi);
+    if (!started && !cwd.empty())  // the drive's root refused as a current folder: as before, then
+        started = StartProcess(nullptr, &cmd[0], CREATE_NO_WINDOW, nullptr, nullptr, si, &pi);
+    if (started) {
         WaitForSingleObject(pi.hProcess, INFINITE);
         GetExitCodeProcess(pi.hProcess, &code);
         CloseHandle(pi.hProcess);
         CloseHandle(pi.hThread);
+    } else {
+        r.startError = GetLastError();
     }
     CloseHandle(h);
-    if (out) {
-        out->clear();
-        if (FILE* f = fopen(log, "rb")) {
-            char b[1024];
-            size_t n;
-            while ((n = fread(b, 1, sizeof b, f)) > 0 && out->size() < 4096) out->append(b, n);
-            fclose(f);
-        }
+    if (FILE* f = fopen(log, "rb")) {
+        char b[1024];
+        size_t n;
+        while ((n = fread(b, 1, sizeof b, f)) > 0 && r.out.size() < 4096) r.out.append(b, n);
+        fclose(f);
     }
     DeleteFileA(log);
-    return (int)code;
+    r.code = (int)code;
+    return r;
+}
+
+// When dtk itself couldn't run, what to tell the player (the disc image is not to blame then), else "".
+static std::string DtkTrouble(const DtkRun& r) {
+    if (r.startError) {
+        std::string e = A(WorkerError(r.startError));
+        while (!e.empty() && (e.back() == '.' || e.back() == ' ')) e.pop_back();
+        // Short enough for one line under the disc's name (Game files screen).
+        return "Windows wouldn't start the disc reader, tools\\dtk\\dtk.exe (" + e + "). An antivirus may be blocking it.";
+    }
+    if ((unsigned)r.code == 0xC0000135u)  // STATUS_DLL_NOT_FOUND: VCRUNTIME140.dll, its one DLL Windows doesn't include
+        return "The disc reader (tools\\dtk\\dtk.exe) needs Microsoft's Visual C++ Redistributable (x64). Install it, then try again.";
+    if ((unsigned)r.code >= 0xC0000000u && r.out.empty()) {  // stopped by Windows before it printed anything
+        char b[200];
+        snprintf(b, sizeof b, "The disc reader (tools\\dtk\\dtk.exe) stopped before reading the disc (error 0x%08X). "
+                 "An antivirus may be stopping it.", (unsigned)r.code);
+        return b;
+    }
+    return "";
 }
 
 static long long FileSize64(const std::string& p) {
@@ -610,10 +660,12 @@ static bool PrepareImage(const std::string& img, std::string& folder, std::strin
     std::string probe = dir + "\\probe";
     RemoveTree(probe);
     CreateDirectoryA(probe.c_str(), nullptr);
-    std::string out;
-    if (Dtk("vfs cp --no-decompress -q \"" + img + ":sys/boot.bin\" \"" + probe + "\\boot.bin\"", &out) != 0) {
-        why = HasNKitName(img) ? std::string(kNKitConvert)
-                               : "This file couldn't be read as a Wii disc image. " + out.substr(0, 200);
+    DtkRun run = Dtk("vfs cp --no-decompress -q \"" + img + ":sys/boot.bin\" \"" + probe + "\\boot.bin\"", img);
+    if (run.code != 0) {
+        const std::string trouble = DtkTrouble(run);  // the reader couldn't run: not the image's fault
+        why = !trouble.empty()   ? trouble
+              : HasNKitName(img) ? std::string(kNKitConvert)
+                                 : "This file couldn't be read as a Wii disc image. " + run.out.substr(0, 200);
         return false;
     }
     char b[7] = {};
@@ -631,9 +683,13 @@ static bool PrepareImage(const std::string& img, std::string& folder, std::strin
     DeleteFileA(stampFile.c_str());  // as above: no old stamp while DATA is refilled
     RemoveTree(data);
     CreateDirectoryA(data.c_str(), nullptr);  // dtk creates sys and files itself
-    if (Dtk("vfs cp --no-decompress -q \"" + img + ":sys\" \"" + data + "\\sys\"", &out) != 0 ||
-        Dtk("vfs cp --no-decompress -q \"" + img + ":files\" \"" + data + "\\files\"", &out) != 0) {
-        why = HasNKitName(img) ? std::string(kNKitConvert) : "Reading the disc image failed: " + out.substr(0, 200);
+    run = Dtk("vfs cp --no-decompress -q \"" + img + ":sys\" \"" + data + "\\sys\"", img);
+    if (run.code == 0) run = Dtk("vfs cp --no-decompress -q \"" + img + ":files\" \"" + data + "\\files\"", img);
+    if (run.code != 0) {
+        const std::string trouble = DtkTrouble(run);
+        why = !trouble.empty()   ? trouble
+              : HasNKitName(img) ? std::string(kNKitConvert)
+                                 : "Reading the disc image failed: " + run.out.substr(0, 200);
         RemoveTree(data);
         return false;
     }
