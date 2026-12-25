@@ -88,6 +88,7 @@ struct Prog {
     GLuint id;
     bool gpu;  // the GPU transform-and-lighting vertex program (UberVS)
     GLint reg, kon, aref, tex, tdim, imtx, ishift;
+    GLint tmap[8];  // the named samplers (BuildFS); -1 for a map the program does not sample
     // The uniform values last given to this program (programs keep them).
     bool sent = false;
     float vReg[16], vKon[16], vAref[4], vDims[16], vMtx[18], vShift[3], vFog[8];
@@ -458,6 +459,30 @@ std::string BuildFS(int nStages, const bool texOk[8]) {
         s += "  outc.rgb = mix(outc.rgb, fog[1].rgb, fz);\n";
     }
     s += "  gl_FragColor = outc;\n}\n";
+    // The samplers on Intel graphics: one named uniform per map the program samples (tmap5, tmap6, tmap7), in place of
+    // the array of eight the text above is written with. With the array all eight units belong to the program, sampled
+    // or not. Intel's Iris Xe driver (Windows, 32.0.101.7095) then read black from map 7 in the one program that samples
+    // maps 5 to 7 and none below, the truck paint without a decal map: the Firefly's shell got alpha 0 and was not
+    // drawn. Other makers' drivers keep the array, and so the programs they have saved.
+    // NICECRASH_TEXARRAY=1: the array everywhere, =0: the names everywhere (testing).
+    static const bool named = [] {
+        const char* e = NC_ENV("NICECRASH_TEXARRAY");
+        if (e && (*e == '0' || *e == '1')) return *e == '0';
+        const char* ren = (const char*)glGetString(GL_RENDERER);
+        return ren && strstr(ren, "Intel");
+    }();
+    if (named) {
+        std::string decls;
+        for (int m = 0; m < 8; m++) {
+            const std::string elem = "tex[" + std::to_string(m) + "]", name = "tmap" + std::to_string(m);
+            size_t at = s.find(elem);
+            if (at == std::string::npos) continue;
+            for (; at != std::string::npos; at = s.find(elem, at)) s.replace(at, elem.size(), name);
+            decls += "uniform sampler2D " + name + ";\n";
+        }
+        const std::string decl = "uniform sampler2D tex[8];\n";
+        s.replace(s.find(decl), decl.size(), decls);
+    }
     return s;
 }
 
@@ -968,6 +993,10 @@ bool gxt_begin(const bool texOk[8]) {
                 pr.kon = p_glGetUniformLocation(pr.id, "kon");
                 pr.aref = p_glGetUniformLocation(pr.id, "aref");
                 pr.tex = p_glGetUniformLocation(pr.id, "tex");
+                for (int m = 0; m < 8; m++) {
+                    const char name[6] = {'t', 'm', 'a', 'p', (char)('0' + m), 0};
+                    pr.tmap[m] = p_glGetUniformLocation(pr.id, name);
+                }
                 pr.tdim = p_glGetUniformLocation(pr.id, "tdim");
                 pr.imtx = p_glGetUniformLocation(pr.id, "imtx");
                 pr.ishift = p_glGetUniformLocation(pr.id, "ishift");
@@ -1028,8 +1057,12 @@ bool gxt_begin(const bool texOk[8]) {
     float ar[4] = {(float)(acmp & 0xFF), (float)((acmp >> 8) & 0xFF), ((acmp >> 16) & 7) >= 4 ? 1.0f : 0.0f,
                    ((acmp >> 19) & 7) >= 4 ? 1.0f : 0.0f};
     if (changed(g_cur->vAref, ar, sizeof ar)) p_glUniform4fv(g_cur->aref, 1, ar);
-    static const GLint units[8] = {0, 1, 2, 3, 4, 5, 6, 7};
-    if (first) p_glUniform1iv(g_cur->tex, 8, units);
+    if (first) {  // unit m = map m
+        static const GLint units[8] = {0, 1, 2, 3, 4, 5, 6, 7};
+        if (g_cur->tex >= 0) p_glUniform1iv(g_cur->tex, 8, units);
+        for (int m = 0; m < 8; m++)
+            if (g_cur->tmap[m] >= 0) p_glUniform1i(g_cur->tmap[m], m);
+    }
     // Texture sizes (BP image registers) and the indirect matrices (BP 0x06-0x0E: raw s11 elements, scale exponent).
     float dims[16], mtx[18], shift[3];
     for (int m = 0; m < 8; m++) {
