@@ -1,11 +1,11 @@
 @@@ betarace.cpp | PORT-ONLY: the throw award is synchronous. Keep the sequence in its owning car until Award returns.
 <<<
-        AwardBetaCar(id, 3, *(f32*)&star);
+        AwardBetaCar(id, kAwardStarSequence, *(f32*)&star);
 ===
 #if defined(_WIN64) || defined(__LP64__)
-        AwardBetaCar(id, 3, 0.0f);
+        AwardBetaCar(id, kAwardStarSequence, 0.0f);
 #else
-        AwardBetaCar(id, 3, *(f32*)&star);
+        AwardBetaCar(id, kAwardStarSequence, *(f32*)&star);
 #endif
 >>>
 
