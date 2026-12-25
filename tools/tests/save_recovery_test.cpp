@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <vector>
 
 void sdk_claim_save();
 void sdk_log(const char*, ...) {}
@@ -254,9 +255,8 @@ bool StaleReplaced() {
     return restored && started == 1 && Backed("played") && Backed("lost") && (int)List().size() == KEEP;
 }
 
-// A foo.bar the game's check passes (savebackup::Damaged): the header at 0x2040, `n` bytes of data from 0x20D0.
-std::string GameSave(char fill, unsigned n = 64) {
-    std::string b(0x20D0 + n, fill);
+// The game's checksum (game/crc.cpp) of a foo.bar's data, as Damaged reads it.
+unsigned SaveCrc(const std::string& b, unsigned n) {
     const unsigned char* p = (const unsigned char*)b.data() + 0x20D0;
     unsigned crc = ~((unsigned)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]);
     for (unsigned i = 4; i < n; i++) {
@@ -264,9 +264,82 @@ std::string GameSave(char fill, unsigned n = 64) {
         for (int k = 0; k < 8; k++) top = top & 0x80000000u ? top << 1 ^ 0x04C11DB7u : top << 1;
         crc = (crc << 8 | p[i]) ^ top;
     }
-    const unsigned h[5] = {0x4D435348, 4, 0x20D0, n, ~crc};
+    return ~crc;
+}
+void SetHeader(std::string& b, unsigned at, unsigned v) { memcpy(&b[at], &v, 4); }
+void Resum(std::string& b) { SetHeader(b, 0x2050, SaveCrc(b, *(const unsigned*)(b.data() + 0x204C))); }
+
+// A foo.bar the game's check passes (savebackup::Damaged), as the game writes it: 0x54000 bytes, the header at 0x2040,
+// its seven chunks listed from 0x2058, the data from 0x20D0.
+std::string GameSave(char fill) {
+    std::string b(0x54000, fill);
+    const unsigned h[6] = {0x4D435348, 4, 0x20D0, 0x54000 - 0x20D0, 0, 7};
     memcpy(&b[0x2040], h, sizeof h);
+    const unsigned chunks[7][3] = {{0x4F505473, 6, 28008}, {0x49646E74, 2, 9788}, {0x53746174, 7, 255952},
+                                   {0x41434856, 3, 8320},  {0x50435252, 1, 32},   {0x546D7573, 0, 25600},
+                                   {0x52657030, 0, 12}};
+    memcpy(&b[0x2058], chunks, sizeof chunks);
+    Resum(b);
     return b;
+}
+
+// Damaged refuses what the game refuses (game/mcsys.cpp): another version, a size other than the game's, a chunk
+// the game doesn't know or knows in another format, an empty chunk table; it passes what the game takes, a longer
+// file too (the game reads its own size). And Heal then puts the good backup back over a save of another version.
+bool GameCheck() {
+    struct Case { const char* what; std::string b; bool damaged; };
+    std::vector<Case> cases;
+    const std::string good = GameSave('g');
+    cases.push_back({"good", good, false});
+    std::string b = good;
+    SetHeader(b, 0x2044, 3);
+    cases.push_back({"version_3", b, true});
+    b = good;  // a data size the game doesn't use, its checksum right for that size
+    SetHeader(b, 0x204C, 0x54000 - 0x20D0 - 0x2000);
+    Resum(b);
+    cases.push_back({"data_size_smaller", b, true});
+    cases.push_back({"short_by_one", good.substr(0, good.size() - 1), true});
+    b = good + std::string(0x2000, 'x');
+    cases.push_back({"longer", b, false});
+    b = good;  // the 0.6.0 check's own format: 64 bytes of data after the header, a right checksum
+    b.resize(0x20D0 + 64);
+    SetHeader(b, 0x204C, 64);
+    Resum(b);
+    cases.push_back({"small_old_format", b, true});
+    b = good;
+    SetHeader(b, 0x2058 + 12 * 2 + 4, 6);  // 'Stat' version 6
+    cases.push_back({"chunk_version", b, true});
+    b = good;
+    SetHeader(b, 0x2058 + 12 * 6, 0x52657031);  // 'Rep1'
+    cases.push_back({"chunk_unknown", b, true});
+    b = good;
+    SetHeader(b, 0x2054, 0);
+    cases.push_back({"no_chunks", b, true});
+    b = good;
+    SetHeader(b, 0x2054, 11);
+    cases.push_back({"eleven_chunks", b, true});
+    b = good;
+    b[0x20D0 + 1000] ^= 1;
+    cases.push_back({"checksum", b, true});
+    bool ok = true;
+    for (const Case& c : cases) {
+        const bool d = Damaged(Files{{"foo.bar", c.b}});
+        std::printf("%s damaged=%d\n", c.what, d);
+        ok = ok && d == c.damaged;
+    }
+    // Heal: the save says version 3, so the good backup goes back in its place.
+    const auto backup = Dir() + "\\2000-01-01_00-00-00";
+    Make(backup);
+    REQUIRE(Put(backup + "\\foo.bar", good));
+    b = good;
+    SetHeader(b, 0x2044, 3);
+    REQUIRE(Put(SaveDir() + "\\foo.bar", b));
+    std::string from;
+    const int healed = Heal(&from);
+    Files live;
+    const bool back = Load(SaveDir(), live) && live.count("foo.bar") && live["foo.bar"] == good;
+    std::printf("heal=%d from=%s live_good=%d\n", healed, from.c_str(), back);
+    return ok && healed == 1 && from == "2000-01-01_00-00-00" && back;
 }
 
 // The save is damaged on every start (a failing disk): each start backs up another damaged copy. The one good
@@ -423,7 +496,7 @@ int main(int argc, char** argv) {
     bool transaction = test == "damaged" || test == "running" || test == "blocked_recovery" ||
                        test == "occupied" || test == "rollback" || test == "failed_rollback" || test == "launch";
     bool locked = test == "locked_file" || test == "locked_directory";
-    if (!interrupted && !transaction && !locked && test != "flushed" && test != "busy_message" && test != "flush_refused" && test != "stale_replaced" && test != "trim_good" && test != "claimed_backup" && test.rfind("updater_recovers", 0) != 0 && test != "failed_retry" && test != "older_active" &&
+    if (!interrupted && !transaction && !locked && test != "flushed" && test != "busy_message" && test != "game_check" && test != "flush_refused" && test != "stale_replaced" && test != "trim_good" && test != "claimed_backup" && test.rfind("updater_recovers", 0) != 0 && test != "failed_retry" && test != "older_active" &&
         test != "retry_old" && test != "full_success" && test != "spare_failure" && test != "full_failure") return 2;
 
     // A second invocation must never reuse anything, even when run by hand.
@@ -435,7 +508,7 @@ int main(int argc, char** argv) {
     Make(Dir() + "\\" + selected);
     REQUIRE(Put(SaveDir() + "\\progress", "active"));
     REQUIRE(Put(Dir() + "\\" + selected + "\\progress", "selected"));
-    bool ok = test == "flushed" ? Flushed() : test == "busy_message" ? BusyMessage() : test == "flush_refused" ? FlushRefused() : test == "stale_replaced" ? StaleReplaced() : test == "trim_good" ? TrimGood() : test == "claimed_backup" ? ClaimedBackup() :
+    bool ok = test == "flushed" ? Flushed() : test == "busy_message" ? BusyMessage() : test == "game_check" ? GameCheck() : test == "flush_refused" ? FlushRefused() : test == "stale_replaced" ? StaleReplaced() : test == "trim_good" ? TrimGood() : test == "claimed_backup" ? ClaimedBackup() :
               test == "updater_recovers" || test == "updater_recovers_banner" ? UpdaterRecovers(test == "updater_recovers_banner") : interrupted ? Interrupted(test) : transaction ? Transaction(test) :
               locked ? LockedTrim(test == "locked_directory") : Retention(test);
     std::puts(ok ? "PASS" : "FAIL");

@@ -155,17 +155,41 @@ inline void RemoveFolder(const std::string& dir) {
     RemoveDirectoryA(dir.c_str());
 }
 
-// The game checks its save as below (game/mcsys.cpp) and takes one that fails for none at all, without a word. Only a save
-// that is there can be damaged: no file is a new player.
+// The game checks its save as below (game/mcsys.cpp, MemCardSystemLoad) and takes one that fails for none at all,
+// without a word. Only a save that is there can be damaged: no file is a new player.
+// The game reads SIZE bytes: the 0x20D0-byte header, then its seven chunks, rounded up to 8 KiB (GetMemCardFileSize).
+// The header must say version 4 and exactly that much data, its checksum must hold, and every chunk it lists must be
+// one of the game's, in the game's version and size (FindMemCardChunk). The chunks are those the game adds
+// (AddMemCardChunk: options.cpp, ident.cpp, stats.cpp, achieve.cpp, pathcareer.cpp, unk_8020F3B4.cpp, rep.cpp), the same
+// in the 32-bit and the 64-bit game. A change to one of them changes the game's own check too: change them here with it.
 inline bool Damaged(const Files& f) {
     auto it = f.find("foo.bar");
     if (it == f.end()) return false;
     const std::string& b = it->second;
-    enum { HEAD = 0x20D0 };
-    unsigned h[5];  // at 0x2040: magic, version, header size, data size, checksum
-    if (b.size() <= HEAD) return true;
+    enum : unsigned { HEAD = 0x20D0, SIZE = 0x54000, TABLE = 0x2058, MAXCHUNKS = 10 };
+    struct Chunk { unsigned cookie, version, size; };
+    static const Chunk chunks[] = {
+        {0x4F505473, 6, 28008},   // 'OPTs' options
+        {0x49646E74, 2, 9788},    // 'Idnt' players' names
+        {0x53746174, 7, 255952},  // 'Stat' stats and records
+        {0x41434856, 3, 8320},    // 'ACHV' achievements
+        {0x50435252, 1, 32},      // 'PCRR' career progress
+        {0x546D7573, 0, 25600},   // 'Tmus' track music
+        {0x52657030, 0, 12},      // 'Rep0'
+    };
+    if (b.size() < SIZE) return true;  // more is not read
+    unsigned h[6];  // at 0x2040: magic, version, header size, data size, checksum, chunk count
     memcpy(h, b.data() + 0x2040, sizeof h);
-    if (h[0] != 0x4D435348 || h[2] != HEAD || h[3] < 4 || h[3] > b.size() - HEAD) return true;
+    if (h[0] != 0x4D435348 || h[1] != 4 || h[2] != HEAD || h[3] != SIZE - HEAD) return true;
+    if (h[5] < 1 || h[5] > MAXCHUNKS) return true;  // none: the game loads nothing; more: not the game's table
+    unsigned listed = 0;
+    for (unsigned i = 0; i < h[5]; i++) {
+        unsigned c[3];  // cookie, version, size
+        memcpy(c, b.data() + TABLE + 12 * i, sizeof c);
+        bool known = false;
+        for (const Chunk& k : chunks) known = known || (c[0] == k.cookie && c[1] == k.version && c[2] == k.size);
+        if (!known || (listed += c[2]) > h[3]) return true;
+    }
     const unsigned char* p = (const unsigned char*)b.data() + HEAD;
     unsigned crc = ~((unsigned)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]);
     for (unsigned i = 4; i < h[3]; i++) {  // game/crc.cpp
