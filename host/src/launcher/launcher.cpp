@@ -2815,7 +2815,10 @@ void DrawFactGlyph(int glyph, float cx, float cy, const Color& c) {
 // the tab bar and the footer).
 float FactCard(int line, float x, float cy, float w, float fSize, bool mouseOk, int* idxOut) {
     const std::wstring fact = kDidYouKnow[line % 3];
-    const float padX = 18.f, padY = 9.f, headH = 19.f;
+    // The heading is the Fun facts titles' bold: its row grows with it under the larger text setting, which draws
+    // text under 15 bigger, and the star stays at its middle.
+    const float headSz = 14.5f, headDrawn = headSz * g.textBoost;
+    const float padX = 18.f, padY = 9.f, headH = std::max(19.f, headDrawn * 1.25f);
     const float factH = TextWrap(fact, F_BODY, fSize, x + padX, 0, w - padX * 2, col::fg, 1.32f, false);
     const float cardH = padY + headH + 2 + factH + padY;
     if (!idxOut) return cardH;
@@ -2826,8 +2829,8 @@ float FactCard(int line, float x, float cy, float w, float fSize, bool mouseOk, 
     StrokeRound(x, cy, w, cardH, 6, hov ? col::gold : Alpha(col::gold, 0.42f), hov ? 1.8f : 1.2f);
     FillRect(x, cy + 8, 4, cardH - 16, col::boost);
     if (foc) StrokeRound(x - 3, cy - 3, w + 6, cardH + 6, 8, col::tilt, 2.5f);
-    Star(x + padX + 7, cy + padY + 8, 7, col::gold);
-    Text(L"DID YOU KNOW?", F_DISPLAY_CAPS, 12, x + padX + 20, cy + padY + 1, col::gold, LEFT, 0.22f);
+    Star(x + padX + 7, cy + padY + 1 + headDrawn * 0.5f, 7, col::gold);
+    Text(L"DID YOU KNOW?", F_BODY_BOLD, headSz, x + padX + 20, cy + padY + 1, col::gold, LEFT, 0.08f);
     const Color mc = hov ? Mix(col::tilt, col::fg, 0.35f) : col::tilt;
     Text(L"More fun facts", F_BODY_SEMI, 13.5f, x + w - padX - 12, cy + padY, mc, RIGHT);
     Icon("chev", x + w - padX - 8, cy + padY + 4, 9, mc, 2.4f);
@@ -2945,8 +2948,10 @@ void FunFactsScreen() {
     }
 
     // Measure cards first so auto-scroll and scrollbar are exact on the first frame.
-    const float titleSz = g_compact ? 22.f : 20.f;
     const float bodySz = g_compact ? 16.5f : 14.5f;
+    // The titles are the body font in bold, 4.5 larger than the text under them as drawn (the larger text setting
+    // enlarges text under 15): plain letters read more easily than the display font's condensed bold italic.
+    const float titleSz = (bodySz < 15.f ? bodySz * g.textBoost : bodySz) + 4.5f;
     const float tagSz = g_compact ? 13.f : 12.f;
     const float iconBox = 38.f, padL = 20.f, padR = 20.f, padV = 14.f, gap = 12.f;
     const float textX = x + padL + iconBox + 16.f;
@@ -3006,7 +3011,7 @@ void FunFactsScreen() {
 
         // Title, body, and "Found in" chip.
         float ty = cy + padV;
-        Text(kFunFacts[i].title, F_DISPLAY, titleSz, textX, ty, col::fg, LEFT, 0.04f);
+        Text(kFunFacts[i].title, F_BODY_BOLD, titleSz, textX, ty, col::fg, LEFT, 0.01f);
         ty += titleSz * 1.18f + 5.f;
         ty += TextWrap(kFunFacts[i].body, F_BODY, bodySz, textX, ty, textW, col::fg, 1.44f) + 10.f;
         const float tagW = TextWidth(kFunFacts[i].foundIn, F_MONO, tagSz) + 20.f;

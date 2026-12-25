@@ -246,7 +246,7 @@ static float Draw(const std::wstring& s, Font f, float size, float x, float y, c
     Gdiplus::Font* font = GetFont(f, size);
     SolidBrush br(c);
     y += TopPad(f, size);
-    // Light letters in the heavy display fonts (headings, the Fun facts titles, tile names, "DID YOU KNOW?") blend
+    // Light letters in the heavy display fonts (headings, tile names, the eyebrow labels) blend
     // plainly. Gamma-correct blending, right for the shapes, lifts the soft edge of light text on a dark card: a pale
     // halo that fills the small holes of the bold italic and reads as a glow, most of all at 150% and up. Plain
     // blending leaves the edge where the letter's coverage puts it. Dark letters (PLAY, the gold chips) keep the
