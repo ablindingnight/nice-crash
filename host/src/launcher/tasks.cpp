@@ -218,6 +218,9 @@ struct DtkRun {
 };
 static std::wstring WorkerError(DWORD code);
 
+// The last dtk run that failed on this thread, for the refusal line (LogRefusal); cleared before each disc check.
+static thread_local std::string t_dtkNote;
+
 // The root of the drive or network share a path is on: "D:\", "\\server\share\" (also from "\\?\D:\..." and
 // "\\?\UNC\server\share\..."); "" when it has neither.
 static std::string ImageRoot(std::string p) {
@@ -274,6 +277,17 @@ static DtkRun Dtk(const std::string& args, const std::string& img) {
     }
     DeleteFileA(log);
     r.code = (int)code;
+    if (r.startError || r.code) {  // for the refusal line (LogRefusal)
+        char b[160];
+        if (r.startError)
+            snprintf(b, sizeof b, "dtk didn't start: Windows error %lu", r.startError);
+        else
+            snprintf(b, sizeof b, "dtk exit 0x%08X", (unsigned)code);
+        std::string o = r.out.substr(0, 300);
+        for (char& c : o)
+            if (c == '\r' || c == '\n') c = ' ';
+        t_dtkNote = b + (o.empty() ? std::string() : ", output: " + o);
+    }
     return r;
 }
 
@@ -853,8 +867,29 @@ static void FindDumps(const std::string& dir, int depth, std::vector<std::string
     FindClose(h);
 }
 
+// One log line for every disc or folder the launcher turns down: what the player was shown, the file's size and the
+// disc reader's exit code and output. Without it a player's Copy report couldn't say why (2026-12-24). The same line
+// twice in a row (the search runs again) is written once.
+static void LogRefusal(const std::string& path, const std::string& why) {
+    static SRWLOCK lock = SRWLOCK_INIT;
+    static std::string last;
+    const long long size = FileSize64(path);
+    char sz[64];
+    if (IsDir(path)) snprintf(sz, sizeof sz, "a folder");
+    else if (size < 0) snprintf(sz, sizeof sz, "not found");
+    else snprintf(sz, sizeof sz, "%lld bytes", size);
+    const std::string line = "[launcher] disc: " + path + " refused: " + why + " (" + sz +
+                             (t_dtkNote.empty() ? "" : "; " + t_dtkNote) + ")";
+    AcquireSRWLockExclusive(&lock);
+    const bool again = line == last;
+    last = line;
+    ReleaseSRWLockExclusive(&lock);
+    if (!again) LogLine("%s", line.c_str());
+}
+
 Candidate JudgeDump(const std::string& path) {
     Candidate c;
+    t_dtkNote.clear();
     c.info = InspectDump(path, true);
     std::string id = c.info.gameId;
     if (c.info.verified) {
@@ -873,6 +908,7 @@ Candidate JudgeDump(const std::string& path) {
         c.title = SupportedGameId(id) ? L"Wii disc, " + W(RegionName(id)) + L" (" + W(id) + L")" : L"Disc folder";
         c.why = W(c.info.why);
     }
+    if (c.kind != 0) LogRefusal(path, A(c.why));
     return c;
 }
 
@@ -1192,9 +1228,13 @@ static DWORD WINAPI CheckThread(void* p) {
     // 1. Find the dump.
     SetStep(FIND, ACTIVE);
     AddLog("[launcher] looking at " + args.dump);
+    t_dtkNote.clear();
     DumpInfo d = InspectDump(args.dump, true);
-    if (!d.found && d.sha1.empty() && d.files.empty()) { Fail(FIND, W(d.why)); goto out; }
-    if (!d.found) { Fail(FIND, W(d.why)); goto out; }
+    if (!d.found) {
+        LogRefusal(args.dump, d.why);
+        Fail(FIND, W(d.why));
+        goto out;
+    }
     SetStep(FIND, DONE, W(d.path) + (IsDiscImage(d.path) ? L" (disc image, " : L" (extracted folder, ") +
                             FormatBytes(d.bytes) + L")");
     if (Cancelled(VERIFY)) goto out;
@@ -1203,6 +1243,7 @@ static DWORD WINAPI CheckThread(void* p) {
     SetStep(VERIFY, ACTIVE);
     AddLog("[launcher] main.dol sha1 " + d.sha1);
     if (!d.verified) {
+        LogRefusal(args.dump, "main.dol doesn't match a retail disc (sha1 " + d.sha1 + ", id " + d.gameId + ")");
         Fail(VERIFY, L"This disc doesn't match a retail Excite Truck disc, so Nice Crash can't run it.");
         goto out;
     }
