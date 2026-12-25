@@ -1292,8 +1292,29 @@ void RunEnd() {
 char g_label[112];
 u32 g_logBp[8], g_logReg[8], g_logKon[8], g_logImg[2][3];
 bool LabelsOn() {
-    static const bool on = (g_on && getenv("NICECRASH_GPUTIME")[0] >= '2') || getenv("NICECRASH_RWSKIP") || getenv("NICECRASH_RWLOG") || getenv("NICECRASH_RWVTX");
+    static const bool on = (g_on && getenv("NICECRASH_GPUTIME")[0] >= '2') || getenv("NICECRASH_RWSKIP") || getenv("NICECRASH_RWLOG") ||
+                           getenv("NICECRASH_RWVTX") || getenv("NICECRASH_RWSEQ");
     return on;
+}
+// NICECRASH_RWSEQ=<retrace>[,<frames>]: every batch of the display frames after that retrace, in order: its label,
+// vertices, indices and where its vertices land (EFB pixels; "w<=0" when one is behind the eye).
+int g_seqLeft = -1;  // frames still to print; -1 = not started
+void SeqFrame() {
+    static const char* e = getenv("NICECRASH_RWSEQ");
+    if (!e) return;
+    if (g_seqLeft > 0) {
+        if (!--g_seqLeft) g_seqLeft = 0;
+        if (g_seqLeft) fprintf(stderr, "[rwseq] ---- frame %d\n", g_frameNo);
+        return;
+    }
+    if (g_seqLeft < 0 && sdk_vi_retrace_count() >= (unsigned)atoi(e)) {
+        const char* c = strchr(e, ',');
+        g_seqLeft = c ? atoi(c + 1) + 1 : 2;
+        fprintf(stderr, "[rwseq] ---- frame %d (retrace %u)\n", g_frameNo, sdk_vi_retrace_count());
+    }
+}
+void SeqNote(const char* what) {
+    if (g_seqLeft > 0) fprintf(stderr, "[rwseq] %s\n", what);
 }
 void NoteLabel() {
     if (!LabelsOn()) return;
@@ -1350,6 +1371,23 @@ bool BatchMark() {
             }
             sum.clear();
             f0 = g_frameNo;
+        }
+    }
+    if (g_seqLeft > 0) {
+        if (g_batchN && !g_bGpu) {
+            const int stride = BvStride(g_bNTex);
+            float x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f;
+            bool behind = false;
+            for (size_t k = 0; k < g_batchN; k++) {
+                const BV* v = (const BV*)(g_batch.p + k * stride);
+                if (!(v->pos[3] > 0)) { behind = true; continue; }
+                x0 = fminf(x0, v->pos[0] / v->pos[3]); x1 = fmaxf(x1, v->pos[0] / v->pos[3]);
+                y0 = fminf(y0, v->pos[1] / v->pos[3]); y1 = fmaxf(y1, v->pos[1] / v->pos[3]);
+            }
+            fprintf(stderr, "[rwseq] %5zu v %6zu i x %.0f..%.0f y %.0f..%.0f%s | %s\n", g_batchN, g_batchIdx.n, x0, x1, y0, y1,
+                    behind ? " w<=0" : "", b);
+        } else {
+            fprintf(stderr, "[rwseq] %s batch | %s\n", g_bGpu ? "gpu" : "repeat", b);
         }
     }
     if (perBatch && g_runLabel != b) {
@@ -2858,11 +2896,25 @@ void gxr_copy(u32 bp52) {
         snprintf(b, sizeof b, "%s %dx%d%s", (bp52 >> 14) & 1 ? "display copy" : "copy", (int)(sz & 0x3FF) + 1,
                  (int)((sz >> 10) & 0x3FF) + 1, (bp52 >> 11) & 1 ? " clear" : "");
         what = b;
+        reuse::g_inCopy = true;  // held draws stay held: the copy decides (CopyImpl)
         gxr_end_batch();
+        reuse::g_inCopy = false;
         gputime::RunEnd();
         gputime::MarkAt("draws before " + what);
     }
+    if (gputime::g_seqLeft > 0) {
+        reuse::g_inCopy = true;
+        gxr_end_batch();
+        reuse::g_inCopy = false;
+        u32 sz = g_gx.bp[0x4A], tl = g_gx.bp[0x49];
+        char b[96];
+        snprintf(b, sizeof b, "%s %dx%d at %d,%d%s to %08x", (bp52 >> 14) & 1 ? "DISPLAY COPY" : "COPY", (int)(sz & 0x3FF) + 1,
+                 (int)((sz >> 10) & 0x3FF) + 1, (int)(tl & 0x3FF), (int)((tl >> 10) & 0x3FF), (bp52 >> 11) & 1 ? " clear" : "",
+                 (g_gx.bp[0x4B] & 0xFFFFFF) << 5);
+        gputime::SeqNote(b);
+    }
     CopyImpl(bp52);
+    if ((bp52 >> 14) & 1) gputime::SeqFrame();
     if (gputime::g_on) {
         gputime::MarkAt(what);
         if ((bp52 >> 14) & 1) gputime::FrameDone();
