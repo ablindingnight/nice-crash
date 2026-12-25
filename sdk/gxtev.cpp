@@ -462,8 +462,10 @@ std::string BuildFS(int nStages, const bool texOk[8]) {
     // The samplers on Intel graphics: one named uniform per map the program samples (tmap5, tmap6, tmap7), in place of
     // the array of eight the text above is written with. With the array all eight units belong to the program, sampled
     // or not. Intel's Iris Xe driver (Windows, 32.0.101.7095) then read black from map 7 in the one program that samples
-    // maps 5 to 7 and none below, the truck paint without a decal map: the Firefly's shell got alpha 0 and was not
-    // drawn. Other makers' drivers keep the array, and so the programs they have saved.
+    // maps 5 to 7 and none below, the truck paint without a decal map. Map 7's red is that paint's alpha: the
+    // Firefly's shell (alpha compare on) was not drawn, and seven other trucks' bodies (Summit, Razor, Mongoose,
+    // Dominator, Blaster, Wolverine, Monster Truck) were drawn black. Other makers' drivers keep the array, and so
+    // the programs they have saved.
     // NICECRASH_TEXARRAY=1: the array everywhere, =0: the names everywhere (testing).
     static const bool named = [] {
         const char* e = NC_ENV("NICECRASH_TEXARRAY");
