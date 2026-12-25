@@ -384,6 +384,7 @@ void Kick() {
 // GL thread is never more than one picture behind, and each swap is waited for one picture later instead of at once.
 static bool g_queueSwaps;                       // writer only
 static volatile LONG g_swapsOut;                // queued swaps the GL thread has not made yet (or is making)
+static volatile LONG g_swapHold;                // > 0 while the window thread changes the window (HoldSwaps)
 static volatile LONG64 g_swapTsc, g_swapsMade;  // NICECRASH_FRAMETIME: the GL thread's time in them
 static void APIENTRY SwapJob(HDC dc) {
     const unsigned long long t0 = __builtin_ia32_rdtsc();
@@ -400,7 +401,19 @@ BOOL Swap(HDC dc) {
             g_why = "SwapBuffers (queued: the picture before it)";
             Finish();
         }
-        InterlockedIncrement(&g_swapsOut);
+        // While the window changes (HoldSwaps), the swap waits for that to be done. The count goes up before the hold
+        // is read here, and the window thread sets the hold before it reads the count (SwapSettled): one of the two
+        // always sees the other, so no swap starts during the change.
+        for (;;) {
+            InterlockedIncrement(&g_swapsOut);
+            if (!g_swapHold) break;
+            InterlockedDecrement(&g_swapsOut);
+            LONG seen;
+            while ((seen = g_swapHold) != 0) {
+                if (p_wait) p_wait(&g_swapHold, &seen, sizeof seen, 1);
+                else Sleep(1);
+            }
+        }
         QA(&SwapJob, dc);
         Publish();  // the GL thread may start on it now
         return TRUE;
@@ -414,6 +427,10 @@ void WaitSwap() {
     if (!g_swapsOut) return;
     g_why = "SwapBuffers (queued, waited for)";
     Finish();
+}
+void HoldSwaps(bool on) {
+    if (on) InterlockedIncrement(&g_swapHold);
+    else InterlockedDecrement(&g_swapHold);
 }
 bool SwapSettled(DWORD ms) {
     const DWORD t0 = GetTickCount();

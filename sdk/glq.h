@@ -26,10 +26,12 @@ void TexImageOwned(unsigned level, int w, int h, std::vector<unsigned char>& pix
 void TexBufTake(std::vector<unsigned char>& out, size_t need);
 // The queued swap (display.queued_swap, sdk/vi.cpp): Swap returns before the driver's wait for the display. The
 // writer turns it on and off (it stays off with the GL thread off) and may wait for the swap it queued (WaitSwap);
-// any thread may wait a while for it to be made (SwapSettled: false if it was not, within ms).
+// any thread may wait a while for it to be made (SwapSettled: false if it was not, within ms). The window thread holds
+// queued swaps back while it changes the window (HoldSwaps(true) before SwapSettled, HoldSwaps(false) after).
 void SetQueuedSwap(bool on);
 bool SwapQueued();
 void WaitSwap();
+void HoldSwaps(bool on);
 bool SwapSettled(DWORD ms);
 }  // namespace glq
 

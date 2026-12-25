@@ -776,8 +776,14 @@ static RECT MonitorRect() {
 }
 
 static void ApplyWindowMode(bool windowed) {
-    // A swap the GL thread is still making (the queued swap) is let finish first: the window's style and size then
-    // change between two pictures, never while the driver presents one. At most a refresh; 100 ms in case.
+    // With the queued swap, no swap is made while the window's style and size change: queued swaps are held back until
+    // the change is done, and one the GL thread is making is let finish first (at most a refresh; 100 ms in case).
+    // (With the swap waited for, a swap on the GL thread can still meet the change, as in 0.6.0.) Nothing the window
+    // calls below deliver to this thread waits for the render thread, so the hold cannot deadlock.
+    struct Hold {
+        Hold() { glq::HoldSwaps(true); }
+        ~Hold() { glq::HoldSwaps(false); }
+    } hold;
     if (!glq::SwapSettled(100)) fprintf(stderr, "[vi] window mode changed with a swap still being made\n");
     g_windowed = windowed;
     // NICECRASH_HIDEWINDOW=1: never shown (the launcher's movie frame dump renders off screen).
