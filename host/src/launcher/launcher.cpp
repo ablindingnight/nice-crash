@@ -4772,6 +4772,12 @@ LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_UPDATED:
         DestroyWindow(hw);
         return 0;
+    case WM_SYSCOMMAND:
+        // Alt pressed and let go on its own, or F10 (no key with it: lp 0), puts the window in menu mode until the next
+        // key or click, and the loop in LauncherMain with it: nothing was drawn and the pad went unread. There is no
+        // menu bar to go to. Alt+Space (lp ' ') still opens the window menu, as a right-click on the title bar does.
+        if ((wp & 0xFFF0) == SC_KEYMENU && lp == 0) return 0;
+        break;
     case WM_CLOSE:
         if (CloseWaitsForDiscJob()) return 0;
         // Changes the disk refused so far: one more try now. Still refused: say so once; the next close leaves without
