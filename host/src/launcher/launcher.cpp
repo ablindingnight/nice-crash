@@ -2106,6 +2106,13 @@ void PageFiles() {
     }
 }
 
+// The launcher's own theme: the same row on Display and on Builds, one setting (launcher.theme), so each shows what
+// the other chose.
+void ThemeRow() {
+    SegRow(L"Launcher theme", "launcher.theme", {{"dark", L"Dark"}, {"light", L"Light"}, {"auto", L"Auto"}},
+           L"Applies straight away. Auto follows Windows' light or dark setting.");
+}
+
 void PageDisplay() {
     LoadModes();
     if (g_compact) {  // no side column: the preview goes above the rows
@@ -2174,6 +2181,7 @@ void PageDisplay() {
     }
     SegRow(L"Home animation", "display.background_animation", {{"auto", L"Auto"}, {"on", L"On"}, {"off", L"Off"}},
            L"The truck run and the turning stars on Home. Auto follows Windows' animation setting.");
+    ThemeRow();
     SegRow(L"Button prompts", "display.button_prompts", {{"auto", L"Your buttons"}, {"wii", L"Wii buttons"}},
            Settings_Get("display.button_prompts") == std::string("wii")
                ? L"The game's prompts show the Wii Remote's buttons, as in the original (\"Press 2 to Start\")."
@@ -2749,8 +2757,7 @@ void PageBuilds() {
            L"Minimise brings the launcher back when the game exits.");
     SegRow(L"Launcher text", "launcher.text_size", {{"auto", L"Auto"}, {"normal", L"Normal"}, {"large", L"Large"}},
            L"Large makes the small text in this launcher easier to read. Auto: large when the window is small.");
-    SegRow(L"Launcher theme", "launcher.theme", {{"dark", L"Dark"}, {"light", L"Light"}, {"auto", L"Auto"}},
-           L"Applies straight away. Auto follows Windows' light or dark setting.");
+    ThemeRow();
     SubHead(L"Advanced");
     // Shown while the 64-bit game is there or chosen. Chosen but gone (an antivirus, a part-copied folder): the row
     // stays and says so, with 64-bit marked missing, and it stays for this session after 32-bit is picked.
