@@ -40,7 +40,7 @@ static_assert(sizeof(HighScore) == 20, "HighScore keeps the save chunk's layout"
 <<<
 struct HighScoreList {
     const char* name;                      // offset 0x0
-    s32 key;                               // offset 0x4
+    s32 difficulty;                        // offset 0x4
     HighScore entries[NUM_HIGH_SCORES];    // offset 0x8
     s32 count;                             // offset 0x6C
     u8 used;                               // offset 0x70
@@ -48,7 +48,7 @@ struct HighScoreList {
 ===
 struct HighScoreList {
     GameAddr name;                         // offset 0x0: a const char* (PORT: 4 bytes on every PC build)
-    s32 key;                               // offset 0x4
+    s32 difficulty;                        // offset 0x4
     HighScore entries[NUM_HIGH_SCORES];    // offset 0x8
     s32 count;                             // offset 0x6C
     u8 used;                               // offset 0x70
@@ -70,9 +70,10 @@ static_assert(sizeof(HighScoreList) == 116, "HighScoreList keeps the save chunk'
 >>>
 @@@ stats.cpp | PORT-ONLY (64-bit): name slots are game addresses
 <<<
-        } else if (list->key == key && list->name != NULL && strcasecmp(name, list->name) == 0) {
+        } else if (list->difficulty == difficulty && list->name != NULL && strcasecmp(name, list->name) == 0) {
 ===
-        } else if (list->key == key && list->name != 0 && strcasecmp(name, (const char*)FromGameAddr(list->name)) == 0) {
+        } else if (list->difficulty == difficulty && list->name != 0 &&
+                   strcasecmp(name, (const char*)FromGameAddr(list->name)) == 0) {
 >>>
 @@@ stats.cpp | PORT-ONLY (64-bit): name slots are game addresses
 <<<

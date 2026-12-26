@@ -225,34 +225,34 @@ MeshShape::MeshShape(StaticCollObject* obj, u32 swap) : CollShape(obj, swap) {
 <<<
 struct GTextFont {
     int tex;
-    unsigned char height, ascent, b6;
+    unsigned char height, ascent, descent;
     GTextFont* outline;
     unsigned short count;
     Glyph* glyphs;
     unsigned int unk14;
-    TTHeader* texName;
+    TTHeader* texHeader;
 };
 ===
 #include "port_fileslot.h"
 #ifndef PORT_FILE_SLOTS
 struct GTextFont {
     int tex;
-    unsigned char height, ascent, b6;
+    unsigned char height, ascent, descent;
     GTextFont* outline;
     unsigned short count;
     Glyph* glyphs;
     unsigned int unk14;
-    TTHeader* texName;
+    TTHeader* texHeader;
 };
 #else
 struct GTextFont {
     int tex;
-    unsigned char height, ascent, b6;
+    unsigned char height, ascent, descent;
     GameRef<GTextFont> outline;
     unsigned short count;
     FileRel<Glyph> glyphs;
     unsigned int unk14;
-    FileRel<TTHeader> texName;
+    FileRel<TTHeader> texHeader;
 };
 #endif
 >>>
@@ -262,9 +262,9 @@ struct GTextFont {
         SwapHalf(&f->count);
         SwapWord(&f->unk14);
         SwapWord(&f->glyphs);
-        SwapWord(&f->texName);
+        SwapWord(&f->texHeader);
         f->glyphs = (Glyph*)((u8*)f->glyphs + (u32)f);
-        f->texName = (TTHeader*)((u8*)f->texName + (u32)f);
+        f->texHeader = (TTHeader*)((u8*)f->texHeader + (u32)f);
         for (int i = 0; i < f->count; i++) {
             SwapUV(&f->glyphs[i]);
             SwapWord(&f->glyphs[i].pre);
@@ -277,9 +277,9 @@ struct GTextFont {
         SwapHalf(&f->count);
         SwapWord(&f->unk14);
         SwapWord(&f->glyphs);
-        SwapWord(&f->texName);
+        SwapWord(&f->texHeader);
         f->glyphs = (Glyph*)((u8*)f->glyphs + (u32)f);
-        f->texName = (TTHeader*)((u8*)f->texName + (u32)f);
+        f->texHeader = (TTHeader*)((u8*)f->texHeader + (u32)f);
         for (int i = 0; i < f->count; i++) {
             SwapUV(&f->glyphs[i]);
             SwapWord(&f->glyphs[i].pre);
@@ -291,9 +291,9 @@ struct GTextFont {
         SwapHalf(&f->count);
         SwapWord(&f->unk14);
         SwapWord(&f->glyphs);
-        SwapWord(&f->texName);
+        SwapWord(&f->texHeader);
         f->glyphs.Fix(f, (u32)size);
-        f->texName.Fix(f, (u32)size);
+        f->texHeader.Fix(f, (u32)size);
         for (int i = 0; i < f->count; i++) {
             SwapUV(&f->glyphs[i]);
             SwapWord(&f->glyphs[i].pre);

@@ -1,10 +1,10 @@
 @@@ sdmp3.cpp | PORT-ONLY (results-screen hitch, issue 3): the two functions of sdk/thread.cpp the blocks below call.
 <<<
-// The complete ID3v2.2 frame reader.
+// Walks the ID3v2.2 frames from position and copies the TT2, TP1 and TAL text (0x1F characters each) into gMp3TagInfo;
 ===
 extern "C" void sdk_music_idle(void);
 extern "C" void sdk_music_poke(void);
-// The complete ID3v2.2 frame reader.
+// Walks the ID3v2.2 frames from position and copies the TT2, TP1 and TAL text (0x1F characters each) into gMp3TagInfo;
 >>>
 @@@ sdmp3.cpp | PORT-ONLY (results-screen hitch, issue 3): an idle MP3 thread is woken by the game's requests instead of looking every 50 ms, so the game's wait for "track aborted" at the end of a race is over at once (sdk/thread.cpp sdk_music_idle).
 <<<

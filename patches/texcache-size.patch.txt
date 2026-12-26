@@ -22,7 +22,7 @@ extern "C" f32 port_mip0_scale(void);        // sdk/os.cpp (same): how many time
 
 @@@ texture.cpp | (same): the on-screen size measure. The game measures a texture against its 640-wide view; at k times the lines a texel covers 1/k as many pixels, so the full level is wanted as soon as it would show
 <<<
-void SetTextureSizeScale(int w, f32 fov) { gTextureSizeScale = 2.0f * fov / w; }
+void SetTextureSizeScale(int w, f32 tanHalfFov) { gTextureSizeScale = 2.0f * tanHalfFov / w; }
 ===
-void SetTextureSizeScale(int w, f32 fov) { gTextureSizeScale = 2.0f * fov / (w * port_mip0_scale()); }
+void SetTextureSizeScale(int w, f32 tanHalfFov) { gTextureSizeScale = 2.0f * tanHalfFov / (w * port_mip0_scale()); }
 >>>
