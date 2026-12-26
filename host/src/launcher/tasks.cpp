@@ -826,6 +826,12 @@ DumpInfo InspectDump(const std::string& path, bool measure) {
     return d;
 }
 
+static std::string DateText(int y, int mo, int d, int h, int mi) {
+    char b[64];
+    static const char* mon[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    snprintf(b, sizeof b, "%d %s %d, %02d:%02d", d, mon[(mo + 11) % 12], y, h, mi);
+    return b;
+}
 static std::string FileDate(const std::string& p) {
     WIN32_FILE_ATTRIBUTE_DATA a;
     if (!GetFileAttributesExA(p.c_str(), GetFileExInfoStandard, &a)) return "";
@@ -833,10 +839,7 @@ static std::string FileDate(const std::string& p) {
     SYSTEMTIME st;
     FileTimeToLocalFileTime(&a.ftLastWriteTime, &lt);
     FileTimeToSystemTime(&lt, &st);
-    char b[64];
-    static const char* mon[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
-    snprintf(b, sizeof b, "%d %s %d, %02d:%02d", st.wDay, mon[(st.wMonth + 11) % 12], st.wYear, st.wHour, st.wMinute);
-    return b;
+    return DateText(st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute);
 }
 
 State Refresh() {
@@ -863,8 +866,14 @@ State Refresh() {
         }
     } else if (FILE* f = fopen((ExeDir() + "build_info.txt").c_str(), "r")) {  // make_package.py --prebuilt
         char b[256];
-        while (fgets(b, sizeof b, f))
+        int y, mo, d, h, mi;
+        while (fgets(b, sizeof b, f)) {
             if (!strncmp(b, "decomp=", 7)) s.decompRef = std::string(b + 7).substr(0, 7);
+            // When the package was made (its maker's clock), not the game file's time: an update that copies the
+            // files over gives them the time of the copy.
+            else if (s.built && sscanf(b, "built=%d-%d-%d %d:%d", &y, &mo, &d, &h, &mi) == 5 && mo >= 1 && mo <= 12)
+                s.builtWhen = DateText(y, mo, d, h, mi);
+        }
         fclose(f);
     }
     s.prebuilt = s.built && root.empty();
