@@ -7,9 +7,12 @@
 #include <windows.h>
 #include <GL/gl.h>
 #include "glq.h"  // after gl.h: the calls go through the GL thread's wrappers
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
+#include <cstring>
+#include <vector>
 #include "env.h"
 #include "sdk.h"
 #include "xfb.h"
@@ -304,4 +307,101 @@ bool xfb_target_tex(unsigned tex, int w, int h) {
     }
     glViewport(0, 0, w, h);
     return true;
+}
+
+namespace {
+GLuint g_shFbo, g_shColor, g_shDepth;
+int g_shW, g_shH;
+}  // namespace
+
+bool xfb_shadow_start() {
+    if (!Load() || !g_fbo || !p_glBlitFramebuffer || g_samples > 1) return false;
+    if (!g_shFbo || g_shW != g_w || g_shH != g_h) {
+        if (!g_shFbo) {
+            p_glGenFramebuffers(1, &g_shFbo);
+            p_glGenRenderbuffers(1, &g_shColor);
+            p_glGenRenderbuffers(1, &g_shDepth);
+        }
+        p_glBindRenderbuffer(GL_RENDERBUFFER_, g_shColor);
+        p_glRenderbufferStorage(GL_RENDERBUFFER_, GL_RGBA8_, g_w, g_h);
+        p_glBindRenderbuffer(GL_RENDERBUFFER_, g_shDepth);
+        p_glRenderbufferStorage(GL_RENDERBUFFER_, GL_DEPTH24_STENCIL8_, g_w, g_h);
+        p_glBindFramebuffer(GL_FRAMEBUFFER_, g_shFbo);
+        p_glFramebufferRenderbuffer(GL_FRAMEBUFFER_, GL_COLOR_ATTACHMENT0_, GL_RENDERBUFFER_, g_shColor);
+        p_glFramebufferRenderbuffer(GL_FRAMEBUFFER_, GL_DEPTH_STENCIL_ATTACHMENT_, GL_RENDERBUFFER_, g_shDepth);
+        const bool ok = p_glCheckFramebufferStatus(GL_FRAMEBUFFER_) == GL_FRAMEBUFFER_COMPLETE_;
+        p_glBindFramebuffer(GL_FRAMEBUFFER_, g_fbo);
+        if (!ok) return false;
+        g_shW = g_w, g_shH = g_h;
+    }
+    // A blit is cut by the scissor and the write masks: plain state for it (the next draw sets everything up again).
+    glDisable(GL_SCISSOR_TEST);
+    glColorMask(1, 1, 1, 1);
+    glDepthMask(1);
+    glStencilMask(0xFF);
+    gxr_state_dirty();
+    p_glBindFramebuffer(GL_READ_FRAMEBUFFER_, g_fbo);
+    p_glBindFramebuffer(GL_DRAW_FRAMEBUFFER_, g_shFbo);
+    p_glBlitFramebuffer(0, 0, g_w, g_h, 0, 0, g_w, g_h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    p_glBlitFramebuffer(0, 0, g_w, g_h, 0, 0, g_w, g_h, GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT, GL_NEAREST);
+    p_glBindFramebuffer(GL_FRAMEBUFFER_, g_fbo);
+    return true;
+}
+
+void xfb_shadow_bind(bool shadow) { p_glBindFramebuffer(GL_FRAMEBUFFER_, shadow ? g_shFbo : g_fbo); }
+
+// d (may be null): the first differing pixel's values in both, its stencil in the EFB, the largest channel difference,
+// the box of the differing pixels; dump (a path stem): both pictures as <stem>_late.bmp and <stem>_inorder.bmp.
+long xfb_shadow_compare(int* x, int* y, ShadowDiff* d, const char* dump) {
+    std::vector<unsigned char> a((size_t)g_w * g_h * 4), b(a.size());
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    p_glBindFramebuffer(GL_FRAMEBUFFER_, g_fbo);
+    glReadPixels(0, 0, g_w, g_h, GL_RGBA, GL_UNSIGNED_BYTE, a.data());
+    p_glBindFramebuffer(GL_FRAMEBUFFER_, g_shFbo);
+    glReadPixels(0, 0, g_w, g_h, GL_RGBA, GL_UNSIGNED_BYTE, b.data());
+    p_glBindFramebuffer(GL_FRAMEBUFFER_, g_fbo);
+    long n = 0;
+    int x0 = g_w, y0 = g_h, x1 = -1, y1 = -1, big = 0;
+    for (size_t i = 0; i < a.size(); i += 4)
+        if (memcmp(&a[i], &b[i], 4)) {
+            const int px = (int)(i / 4 % g_w), py = (int)(i / 4 / g_w);
+            if (!n) *x = px, *y = py;
+            if (px < x0) x0 = px;
+            if (px > x1) x1 = px;
+            if (py < y0) y0 = py;
+            if (py > y1) y1 = py;
+            for (int c = 0; c < 4; c++) big = std::max(big, std::abs((int)a[i + c] - (int)b[i + c]));
+            n++;
+        }
+    if (d && n) {
+        const size_t i = ((size_t)*y * g_w + *x) * 4;
+        memcpy(d->late, &a[i], 4);
+        memcpy(d->inOrder, &b[i], 4);
+        unsigned char st = 0;
+        glReadPixels(*x, *y, 1, 1, GL_STENCIL_INDEX, GL_UNSIGNED_BYTE, &st);
+        d->stencil = st;
+        d->maxDiff = big;
+        d->x0 = x0, d->y0 = y0, d->x1 = x1, d->y1 = y1;
+    }
+    if (dump && n) {
+        for (int k = 0; k < 2; k++) {
+            char path[300];
+            snprintf(path, sizeof path, "%s_%s.bmp", dump, k ? "inorder" : "late");
+            const std::vector<unsigned char>& px = k ? b : a;
+            if (FILE* f = fopen(path, "wb")) {
+                BITMAPFILEHEADER fh{};
+                BITMAPINFOHEADER ih{};
+                ih.biSize = sizeof ih, ih.biWidth = g_w, ih.biHeight = g_h, ih.biPlanes = 1, ih.biBitCount = 32;
+                fh.bfType = 0x4D42, fh.bfOffBits = sizeof fh + sizeof ih, fh.bfSize = fh.bfOffBits + g_w * g_h * 4;
+                fwrite(&fh, sizeof fh, 1, f);
+                fwrite(&ih, sizeof ih, 1, f);
+                for (size_t j = 0; j < px.size(); j += 4) {
+                    unsigned char q[4] = {px[j + 2], px[j + 1], px[j], 255};
+                    fwrite(q, 4, 1, f);
+                }
+                fclose(f);
+            }
+        }
+    }
+    return n;
 }
