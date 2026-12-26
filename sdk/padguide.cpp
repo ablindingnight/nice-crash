@@ -130,20 +130,23 @@ void PadPicture(const PadGuideLook& l, Canvas& c) {
                                 (!b.empty() && TextWidth(b, (int)(size * kSecond)) > colW - 10)))
                 size -= 0.5f;
         }
+    // Sort both columns and share the bottom tail so a click line on one side keeps both columns balanced.
+    auto byY = [](const Item& a, const Item& b) { return a.ay < b.ay; };
+    std::sort(left.begin(), left.end(), byY);
+    std::sort(right.begin(), right.end(), byY);
+    float sharedTail = 0;
+    for (const auto* v : {&left, &right})
+        if (!v->empty() && v->back().text.find(L'\n') != std::wstring::npos) sharedTail = size * 1.5f;
     auto column = [&](std::vector<Item>& v, bool isLeft) {
-        std::sort(v.begin(), v.end(), [](const Item& a, const Item& b) { return a.ay < b.ay; });
         const float top = oy + padpic::kTop * k, bot = oy + padpic::kBottom * k + size;
         // In steps between labels: a two-line label's gap below it is kTwoLines steps, and the last one's second
         // line stays above the column's bottom (Start's text is under it). One-line labels only: as before.
-        float units = 0, tail = 0;
-        for (size_t i = 0; i < v.size(); i++) {
-            const bool two = v[i].text.find(L'\n') != std::wstring::npos;
-            if (i + 1 < v.size()) units += two ? kTwoLines : 1.0f;
-            else if (two) tail = size * 1.5f;
-        }
-        const float span = bot - top - tail;
+        float units = 0;
+        for (size_t i = 0; i + 1 < v.size(); i++)
+            units += v[i].text.find(L'\n') != std::wstring::npos ? kTwoLines : 1.0f;
+        const float span = bot - top - sharedTail;
         const float step = units > 0 ? fminf(lineGap * 1.25f, span / units) : 0;
-        float y = units > 0 ? top + (span - step * units) / 2 : (top + bot - tail) / 2;
+        float y = units > 0 ? top + (span - step * units) / 2 : (top + bot - sharedTail) / 2;
         for (const Item& it : v) {
             const float tx = isLeft ? colW : W - colW;
             const float ex = isLeft ? tx + 4 : tx - 4;
