@@ -463,11 +463,39 @@ static int SwapInterval() {
 // including the slow-display and test overrides. The driver may still impose its own pacing.
 static int s_reportInterval = -1;
 int sdk_vi_swap_interval() { return s_reportInterval; }
+// display.queued_swap = auto (the default) | on | off: with the drawing thread on, the render thread hands the swap to
+// the GL thread and goes on with the next picture, instead of waiting for the display's next refresh itself
+// (sdk/glq.cpp, glq::Swap). auto: while V-sync is on (with it off the swap does not wait for the display), and not
+// under Wine (not measured there; its window calls wait for a lock that its swap holds). on: whenever the drawing
+// thread is on. With the drawing thread off there is no other thread to hand it to, and the swap is as before.
+// The GL thread makes the swap where it did (it always made it, the render thread only waited), so the driver gets
+// the same calls in the same order and the picture reaches the display no later; the game's frames follow its
+// retrace clock, not the swap. Measured on Intel's UHD 620 (V-sync on): +1.0 fps alone; with the V-sync lock the
+// same fps (+0.15 over 8 pairs, within the noise) but steadier frames (fewer over 20 ms); nothing to gain where the
+// driver does not wait in the swap (NVIDIA: 0.5 ms a frame).
+// Writer thread only (the render thread, or the game's with NICECRASH_RENDERTHREAD=0), as the swaps.
+static void ApplyQueuedSwap() {
+    const int s = host_cfg().queuedSwap;
+    const bool on = glq::Threaded() && (s == 1 || (s == 2 && s_reportInterval == 1 && !g_wine));
+    glq::SetQueuedSwap(on);
+    static int said = -1;
+    if (said == (int)on) return;
+    said = on;
+    fprintf(stderr, "[vi] queued swap: %s\n",
+            on ? "on (the render thread does not wait for the display)"
+            : !s ? "off"
+            : !glq::Threaded() ? "off (the drawing thread is off)"
+            : s_reportInterval != 1 ? "off (V-sync is off)"
+            : "off (auto: not under Wine)");
+}
+bool sdk_vi_swap_queued() { return glq::SwapQueued(); }  // sdk/perf.cpp, on the render thread
+
 static void ApplySwapInterval() {
     typedef BOOL(WINAPI * SwapIntervalFn)(int);
     auto si = (SwapIntervalFn)(void*)wglGetProcAddress("wglSwapIntervalEXT");
     const int interval = si ? SwapInterval() : -1;
     s_reportInterval = si && si(interval) ? interval : -1;
+    ApplyQueuedSwap();
 }
 
 // display.vsync_lock = auto (the default) | on | off: while V-sync is on, each retrace falls a set time before one of
@@ -753,6 +781,15 @@ static RECT MonitorRect() {
 }
 
 static void ApplyWindowMode(bool windowed) {
+    // With the queued swap, no swap is made while the window's style and size change: queued swaps are held back until
+    // the change is done, and one the GL thread is making is let finish first (at most a refresh; 100 ms in case).
+    // (With the swap waited for, a swap on the GL thread can still meet the change, as in 0.6.0.) Nothing the window
+    // calls below deliver to this thread waits for the render thread, so the hold cannot deadlock.
+    struct Hold {
+        Hold() { glq::HoldSwaps(true); }
+        ~Hold() { glq::HoldSwaps(false); }
+    } hold;
+    if (!glq::SwapSettled(100)) fprintf(stderr, "[vi] window mode changed with a swap still being made\n");
     g_windowed = windowed;
     // NICECRASH_HIDEWINDOW=1: never shown (the launcher's movie frame dump renders off screen).
     // NICECRASH_HIDEWINDOW=offscreen: shown (so it renders and screenshots work) but far off the desktop, never
@@ -1096,7 +1133,10 @@ struct PaceHist {
         memset(b, 0, sizeof b);
     }
 };
-static PaceHist g_hPoll, g_hQueue, g_hPresent, g_hGap;  // gap: |interval between swaps - one retrace|
+// gap: |interval between swaps - one retrace|. With the queued swap (display.queued_swap), SwapBuffers returns at once,
+// so "present" no longer has the display's wait in it (NICECRASH_FRAMETIME's "queued swaps" line has it), and the gap
+// is taken between the GL thread's swaps instead, when pictures reach the display (a picture behind).
+static PaceHist g_hPoll, g_hQueue, g_hPresent, g_hGap;
 static unsigned g_paceNoNew, g_paceOwedShown;
 static double PaceMs(LONGLONG a, LONGLONG b) { return (double)(b - a) * 1000.0 / (double)g_freq.QuadPart; }
 extern "C" bool sdk_vi_present_owed() { return rt_on() && g_presentOwed; }
@@ -1138,12 +1178,23 @@ static void PresentPicture() {
             g_shown++;
             if (g_paceLog) {
                 static LONGLONG prevSwap;
+                static LONG prevMade = -1;
+                static bool prevQueued;
                 LARGE_INTEGER t;
                 QueryPerformanceCounter(&t);
                 g_hPresent.add(PaceMs(pace0.QuadPart, t.QuadPart));
                 double retraceMs = (g_frame60 ? 1000.0 : 1001.0) / 60.0;
-                if (prevSwap) g_hGap.add(fabs(PaceMs(prevSwap, t.QuadPart) - retraceMs));
-                prevSwap = t.QuadPart;
+                const bool queued = glq::SwapQueued();
+                if (queued != prevQueued) prevSwap = 0, prevQueued = queued;
+                if (queued) {  // between the GL thread's swaps; skipped when two were made since the last picture
+                    LONGLONG at;
+                    const LONG made = glq::SwapsMade(&at);
+                    if (prevSwap && made == prevMade + 1) g_hGap.add(fabs(PaceMs(prevSwap, at) - retraceMs));
+                    if (made != prevMade) prevMade = made, prevSwap = at;
+                } else {
+                    if (prevSwap) g_hGap.add(fabs(PaceMs(prevSwap, t.QuadPart) - retraceMs));
+                    prevSwap = t.QuadPart;
+                }
             }
         }
         else if (g_paceLog) g_paceNoNew++;
@@ -1185,7 +1236,10 @@ static void RunMenu() {
             xfb_present(addr, false, g_w, g_h);
             shown = sdk_menu_frame(g_w, g_h);
             if (shown && g_shotWanted) SaveScreenshot(g_w, g_h);
-            if (shown) SwapBuffers(g_dc);
+            if (shown) {
+                SwapBuffers(g_dc);
+                glq::WaitSwap();  // the queued swap too: this loop's own pacing (below) counts on the swap's wait
+            }
             xfb_rebind_efb();
         }
         });
