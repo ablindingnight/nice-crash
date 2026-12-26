@@ -388,7 +388,24 @@ static volatile LONG g_swapHold;                // > 0 while the window thread c
 static volatile LONG64 g_swapTsc, g_swapsMade;  // NICECRASH_FRAMETIME: the GL thread's time in them
 static volatile LONG g_swapSeq;                 // SwapsMade: twice the swaps made, odd while the time is written
 static volatile LONG64 g_swapDoneAt;            // SwapsMade: when the last one returned (QPC)
+// NICECRASH_SLOWSWAP=<ms>[,<every>] (testing): every <every>th queued swap (default each) first sleeps <ms> on the GL
+// thread, as a driver that holds a swap that long: a window change then meets a swap still being made (sdk/vi.cpp).
+static void SlowSwap() {
+    static unsigned ms, every, n;
+    static bool read;
+    if (!read) {
+        read = true;
+        if (const char* e = getenv("NICECRASH_SLOWSWAP")) {
+            ms = (unsigned)atoi(e);
+            const char* c = strchr(e, ',');
+            every = c ? (unsigned)atoi(c + 1) : 1;
+            if (!every) every = 1;
+        }
+    }
+    if (ms && ++n % every == 0) Sleep(ms);
+}
 static void APIENTRY SwapJob(HDC dc) {
+    SlowSwap();
     const unsigned long long t0 = __builtin_ia32_rdtsc();
     ::SwapBuffers(dc);
     LARGE_INTEGER q;
@@ -399,6 +416,7 @@ static void APIENTRY SwapJob(HDC dc) {
     InterlockedExchangeAdd64(&g_swapTsc, (LONG64)(__builtin_ia32_rdtsc() - t0));
     InterlockedIncrement64(&g_swapsMade);
     InterlockedDecrement(&g_swapsOut);
+    if (p_wakeAll) p_wakeAll((void*)&g_swapsOut);  // SwapSettled, at once rather than at its 1 ms timeout
 }
 
 BOOL Swap(HDC dc) {
@@ -448,7 +466,7 @@ LONG SwapsMade(LONGLONG* lastAt) {
 }
 void HoldSwaps(bool on) {
     if (on) InterlockedIncrement(&g_swapHold);
-    else InterlockedDecrement(&g_swapHold);
+    else if (!InterlockedDecrement(&g_swapHold) && p_wakeAll) p_wakeAll((void*)&g_swapHold);  // a held Swap goes on
 }
 bool SwapSettled(DWORD ms) {
     const DWORD t0 = GetTickCount();
