@@ -38,7 +38,7 @@ extern "C" void* port_mip0_heap(int32_t* bytes) {
     if (const char* v = getenv("NICECRASH_MIP0HEAP"))
         if (*v) {
             const long kb = atol(v);
-            if (kb > 0 && kb * 1024 < (long)room) size = (uint32_t)kb * 1024 & ~0x7Fu;
+            if (kb > 0 && kb < (long)(room / 1024)) size = (uint32_t)kb * 1024 & ~0x7Fu;  // (no kb * 1024: long is 32 bits)
         }
     *bytes = (int32_t)size;
     fprintf(stderr, "[texcache] full-size model textures: %u KB at %08x\n", size / 1024, lo);
