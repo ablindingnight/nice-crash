@@ -3,7 +3,7 @@
 //   zig c++ -target x86-windows-gnu -std=c++17 -O2 -w -I sdk tools/tests/glq_stress.cpp -lopengl32 -lgdi32 -o glq_stress.exe
 //   (and -target x86_64-windows-gnu: a record's head is 16 bytes there, 8 on the 32-bit game)
 //   glq_stress.exe [megabytes of records, default 1500] [waited-for calls in the wake-up test, default 2000000]
-//                  [pictures in the queued-swap test, default 20000]
+//                  [pictures in the queued-swap test, default 20000] [slow swaps: NICECRASH_SLOWSWAP, default 130,400]
 //
 // It checks: every call arrives once, in order, with its arguments and its copied array intact, across some hundreds
 // of trips round the 8 MB ring; a full ring (a slow GL thread) holds the writer back and loses nothing; a call that
@@ -11,8 +11,10 @@
 // had long been there (a lost wake-up, which costs up to the wait's 1 ms timeout). Then the queued swap
 // (display.queued_swap): no swap is made while the window changes (HoldSwaps, then SwapSettled), whether another
 // thread changes it or the writer itself (NICECRASH_RENDERTHREAD=0); nothing waits for ever; every swap is made, in
-// order with the calls around it; and SwapsMade's count and time are never read torn. (-DGLQ_STRESS_WAIT_ONLY: the
-// change only waits for the swap out, without the hold, and that part must fail.)
+// order with the calls around it; and SwapsMade's count and time are never read torn. Some swaps take 130 ms (the
+// driver holding one, NICECRASH_SLOWSWAP): a change that meets one waits and is tried again later, as sdk/vi.cpp does,
+// and is never made with a swap running nor left for the 2 s fallback. (-DGLQ_STRESS_WAIT_ONLY: the change only waits
+// for the swap out, without the hold, and that part must fail.)
 // Exit code 0 = all of it held.
 #include <stdint.h>
 #include <windows.h>
@@ -106,30 +108,41 @@ inline unsigned Next(unsigned& r) {
     r ^= r << 13, r ^= r >> 17, r ^= r << 5;
     return r;
 }
-// One window change; false if the swap out was not made within 100 ms (not wrong, but it should not happen here).
+// One try at a window change, as sdk/vi.cpp's TryWindowMode: hold, wait up to 100 ms for the swap out. False: still
+// being made, the hold let go, the change not made (the caller tries again at its next retrace). After 2 s of tries it
+// goes ahead as 0.6.2 did (late; must not happen here).
 // Built with -DGLQ_STRESS_WAIT_ONLY it only waits for the swap out, without the hold: part 3 must then fail.
-bool ChangeWindow(unsigned us) {
+volatile LONG g_late;
+bool TryChange(unsigned us, DWORD since) {
 #ifndef GLQ_STRESS_WAIT_ONLY
     glq::HoldSwaps(true);
 #endif
     const bool settled = glq::SwapSettled(100);
-    if (settled) {
-        InterlockedIncrement(&g_changing);
-        SpinUs(us);  // SetWindowLong, SetWindowPos
-        InterlockedDecrement(&g_changing);
-    }
+    const bool late = !settled && GetTickCount() - since >= 2000;
+    if (late) InterlockedIncrement(&g_late);
+    if (settled) InterlockedIncrement(&g_changing);
+    if (settled || late) SpinUs(us);  // SetWindowLong, SetWindowPos
+    if (settled) InterlockedDecrement(&g_changing);
 #ifndef GLQ_STRESS_WAIT_ONLY
     glq::HoldSwaps(false);
 #endif
-    return settled;
+    return settled || late;
 }
-LONG g_holds, g_unsettled, g_tornReads;
+LONG g_holds, g_unsettled, g_tornReads, g_maxTries;
+// A whole change from the window thread: tried again at each retrace (a spin of 1-16 ms) until made.
+void ChangeWindow(unsigned us, unsigned& r) {
+    const DWORD since = GetTickCount();
+    LONG tries = 1;
+    for (; !TryChange(us, since); tries++) SpinUs(1000 + Next(r) % 15000);
+    if (tries > 1) g_unsettled++;
+    if (tries > g_maxTries) g_maxTries = tries;
+}
 DWORD WINAPI WindowThread(void*) {  // the game thread, with the render thread writing
     unsigned r = 99;
     LONG lastN = 0;
     LONGLONG lastAt = 0;
     while (!g_stop) {
-        if (!ChangeWindow(Next(r) % 300)) g_unsettled++;
+        ChangeWindow(Next(r) % 300, r);
         g_holds++;
         LONGLONG at;
         const LONG n = glq::SwapsMade(&at);
@@ -228,6 +241,11 @@ int main(int argc, char** argv) {
 
     // Part 3: queued swaps against window changes, on another thread and on the writer's own.
     const unsigned frames = argc > 3 ? (unsigned)atoi(argv[3]) : 20000;
+    {
+        static char slow[64];
+        snprintf(slow, sizeof slow, "NICECRASH_SLOWSWAP=%s", argc > 4 ? argv[4] : "130,400");
+        _putenv(slow);  // read at the first queued swap (glq.cpp SlowSwap)
+    }
     g_qpcPerUs = f.QuadPart / 1000000 > 0 ? f.QuadPart / 1000000 : 1;
     // The 1 ms timer, as the game has it (sdk/vi.cpp): without it a held swap's 1 ms waits last a whole tick (15.6 ms)
     // and the writer, held again and again, hardly moves.
@@ -241,17 +259,22 @@ int main(int argc, char** argv) {
     CreateThread(nullptr, 0, Watchdog, nullptr, 0, nullptr);
     HANDLE window = CreateThread(nullptr, 0, WindowThread, nullptr, 0, nullptr);
     LONG ownHolds = 0, ownUnsettled = 0;
+    DWORD ownSince = 0;
+    bool ownWaits = false;
     const LONG bad0 = g_bad;
     QueryPerformanceCounter(&t0);
     for (unsigned i = 0; i < frames; i++) {
         for (unsigned k = Rnd() % 40; k; k--, seq++) QA(&Two, seq, seq * 2654435761u);  // a picture's calls
         glq::Swap(nullptr);
         if (i % 97 == 0) glq::WaitSwap();  // as the HOME menu does
-        if (i % 61 == 0) {  // NICECRASH_RENDERTHREAD=0: the writer changes the window itself
-            if (!ChangeWindow(Rnd() % 300)) ownUnsettled++;
-            ownHolds++;
+        if (i % 61 == 0 || ownWaits) {  // NICECRASH_RENDERTHREAD=0: the writer changes the window itself
+            if (!ownWaits) ownSince = GetTickCount(), ownHolds++;  // a new one; else its try at the next retrace
+            const bool made = TryChange(Rnd() % 300, ownSince);
+            if (!made && !ownWaits) ownUnsettled++;
+            ownWaits = !made;
         }
     }
+    while (ownWaits) ownWaits = !TryChange(Rnd() % 300, ownSince);  // the writer's last one, at its next retrace
     g_stop = 1;
     WaitForSingleObject(window, INFINITE);
     const unsigned got = QS(&Answer, seq);  // everything before it made, the last swap included
@@ -261,12 +284,12 @@ int main(int argc, char** argv) {
     LONGLONG at;
     const LONG made = glq::SwapsMade(&at);
     const bool swapsOk = !g_swapsInChange && !g_tornReads && made == (LONG)frames && g_swapsCalled == (LONG)frames &&
-                         !g_swapsOut && !g_swapHold && g_bad == bad0;
+                         !g_swapsOut && !g_swapHold && g_bad == bad0 && !g_late && !ownWaits;
     printf("queued swaps: %u pictures in %.1f s, %ld made (%ld by SwapsMade); window changes %ld on another thread "
-           "(%ld not settled in 100 ms), %ld on the writer's (%ld); %ld swaps made during a change, %ld torn reads, "
-           "%ld calls out of order: %s\n",
+           "(%ld waited for a swap, at most %ld tries), %ld on the writer's (%ld waited); %ld made late (2 s), "
+           "%ld swaps made during a change, %ld torn reads, %ld calls out of order: %s\n",
            frames, (t1.QuadPart - t0.QuadPart) / (double)f.QuadPart, (long)g_swapsCalled, (long)made, (long)g_holds,
-           (long)g_unsettled, (long)ownHolds, (long)ownUnsettled, (long)g_swapsInChange, (long)g_tornReads,
-           (long)(g_bad - bad0), swapsOk ? "PASS" : "FAIL");
+           (long)g_unsettled, (long)g_maxTries, (long)ownHolds, (long)ownUnsettled, (long)g_late,
+           (long)g_swapsInChange, (long)g_tornReads, (long)(g_bad - bad0), swapsOk ? "PASS" : "FAIL");
     return g_bad || g_sum != g_sumWant || !swapsOk ? 1 : 0;
 }
