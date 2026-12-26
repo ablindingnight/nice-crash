@@ -1,11 +1,6 @@
 @@@ autolyt.cpp | PORT-ONLY (not for the decomp), the European game's layout rules for its languages (docs/LANGUAGES.md): the PAL code reads locale_lyt.val from the language archive and nudges, sizes or removes single widgets of named layouts so longer words fit; the USA code has no reader, so German, Spanish, French, Italian and Japanese labels ran into their neighbours. English keeps the USA layouts
 <<<
 #include "game/uiapi.h"
-
-
-extern "C" {
-
-UILayout* LoadLayoutFile(const char* name) {
 ===
 #include "game/uiapi.h"
 #include "game/valtable.h"
@@ -78,10 +73,6 @@ static int PortLytApplyRules(ValueNode* rules, UIDesc* elem) {
     }
     return remove;
 }
-
-extern "C" {
-
-UILayout* LoadLayoutFile(const char* name) {
 >>>
 
 @@@ autolyt.cpp | (same): the rules are looked up once per layout
@@ -135,20 +126,20 @@ UILayout* LoadLayoutFile(const char* name) {
 
 @@@ loading.cpp | PORT-ONLY (not for the decomp), the race briefing's two prompts are drawn centred at fixed places 214 apart; in Spanish "Opciones de sonido" runs into "Aceptar" (the European game's layout rules don't cover this row). When the two would touch, the left one is drawn smaller so a gap stays; English and every row that fits are unchanged
 <<<
-        DrawColoredText(s_options.Get(), gLoadingFont, -107.0f, -190.0f, -1, 0x14, 0.73333335f, 0.0f, 1.0f);
-        DrawColoredText(s_continue.Get(), gLoadingFont, 107.0f, -190.0f, -1, 0x14, 0.73333335f, 0.0f, 1.0f);
+        DrawColoredText(s_options.Get(), gLoadingFont, -107.0f, -190.0f, -1, 0x14, 11.0f / 15.0f, 0.0f, 1.0f);
+        DrawColoredText(s_continue.Get(), gLoadingFont, 107.0f, -190.0f, -1, 0x14, 11.0f / 15.0f, 0.0f, 1.0f);
 ===
         // PORT: the widths as drawn, without the text's leading 0x01 mark (drawing skips it, SkipTextControlPrefix)
         const char* port_opt = s_options.Get();
         const char* port_cont = s_continue.Get();
         port_opt += (u8)*port_opt == 1;
         port_cont += (u8)*port_cont == 1;
-        f32 port_scale = 0.73333335f;
+        f32 port_scale = 11.0f / 15.0f;
         f32 port_left = port_scale * CalculateTextWidth(gLoadingFont, port_opt, 1.0f);
         f32 port_room = 214.0f - 12.0f - port_scale * CalculateTextWidth(gLoadingFont, port_cont, 1.0f) / 2.0f;
         if (port_left / 2.0f > port_room && port_left > 0.0f) {
             port_scale *= port_room * 2.0f / port_left;
         }
         DrawColoredText(s_options.Get(), gLoadingFont, -107.0f, -190.0f, -1, 0x14, port_scale, 0.0f, 1.0f);
-        DrawColoredText(s_continue.Get(), gLoadingFont, 107.0f, -190.0f, -1, 0x14, 0.73333335f, 0.0f, 1.0f);
+        DrawColoredText(s_continue.Get(), gLoadingFont, 107.0f, -190.0f, -1, 0x14, 11.0f / 15.0f, 0.0f, 1.0f);
 >>>
