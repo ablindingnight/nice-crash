@@ -165,9 +165,6 @@ void Start() {
         fflush(stderr);
         ExitProcess(96);
     }
-#ifdef GLQ_TEST_HOOKS  // tools/tests/glq_stress.cpp --mode-edges
-    if (::edges::enabled) ::edges::Install();
-#endif
     HANDLE h = CreateThread(nullptr, 4 << 20, Thread, nullptr, 0, nullptr);
     if (!h) {
         fprintf(stderr, "[glq] CreateThread failed for GL worker (error %lu)\n", GetLastError());
@@ -387,29 +384,11 @@ void Kick() {
 // GL thread is never more than one picture behind, and each swap is waited for one picture later instead of at once.
 static bool g_queueSwaps;                       // writer only
 static volatile LONG g_swapsOut;                // queued swaps the GL thread has not made yet (or is making)
-static volatile DWORD g_swapOutAt;              // when the swap out was queued (SwapOutFor)
 static volatile LONG g_swapHold;                // > 0 while the window thread changes the window (HoldSwaps)
 static volatile LONG64 g_swapTsc, g_swapsMade;  // NICECRASH_FRAMETIME: the GL thread's time in them
 static volatile LONG g_swapSeq;                 // SwapsMade: twice the swaps made, odd while the time is written
 static volatile LONG64 g_swapDoneAt;            // SwapsMade: when the last one returned (QPC)
-// NICECRASH_SLOWSWAP=<ms>[,<every>] (testing): every <every>th queued swap (default each) first sleeps <ms> on the GL
-// thread, as a driver that holds a swap that long: a window change then meets a swap still being made (sdk/winmode.inc).
-static void SlowSwap() {
-    static unsigned ms, every, n;
-    static bool read;
-    if (!read) {
-        read = true;
-        if (const char* e = getenv("NICECRASH_SLOWSWAP")) {
-            ms = (unsigned)atoi(e);
-            const char* c = strchr(e, ',');
-            every = c ? (unsigned)atoi(c + 1) : 1;
-            if (!every) every = 1;
-        }
-    }
-    if (ms && ++n % every == 0) Sleep(ms);
-}
 static void APIENTRY SwapJob(HDC dc) {
-    SlowSwap();
     const unsigned long long t0 = __builtin_ia32_rdtsc();
     ::SwapBuffers(dc);
     LARGE_INTEGER q;
@@ -420,7 +399,6 @@ static void APIENTRY SwapJob(HDC dc) {
     InterlockedExchangeAdd64(&g_swapTsc, (LONG64)(__builtin_ia32_rdtsc() - t0));
     InterlockedIncrement64(&g_swapsMade);
     InterlockedDecrement(&g_swapsOut);
-    if (p_wakeAll) p_wakeAll((void*)&g_swapsOut);  // SwapSettled, at once rather than at its 1 ms timeout
 }
 
 BOOL Swap(HDC dc) {
@@ -434,14 +412,9 @@ BOOL Swap(HDC dc) {
         // is read here, and the window thread sets the hold before it reads the count (SwapSettled): one of the two
         // always sees the other, so no swap starts during the change.
         for (;;) {
-            g_swapOutAt = GetTickCount();  // before the count: whoever sees the count up reads this one
             InterlockedIncrement(&g_swapsOut);
-#ifdef GLQ_TEST_HOOKS
-            if (::edges::enabled) ::edges::AfterReservation();
-#endif
             if (!g_swapHold) break;
-            // Backed out: a SwapSettled may be waiting on this count already, and no SwapJob will wake it.
-            if (!InterlockedDecrement(&g_swapsOut) && p_wakeAll) p_wakeAll((void*)&g_swapsOut);
+            InterlockedDecrement(&g_swapsOut);
             LONG seen;
             while ((seen = g_swapHold) != 0) {
                 if (p_wait) p_wait(&g_swapHold, &seen, sizeof seen, 1);
@@ -475,9 +448,8 @@ LONG SwapsMade(LONGLONG* lastAt) {
 }
 void HoldSwaps(bool on) {
     if (on) InterlockedIncrement(&g_swapHold);
-    else if (!InterlockedDecrement(&g_swapHold) && p_wakeAll) p_wakeAll((void*)&g_swapHold);  // a held Swap goes on
+    else InterlockedDecrement(&g_swapHold);
 }
-DWORD SwapOutFor() { return g_swapsOut ? GetTickCount() - g_swapOutAt : 0; }
 bool SwapSettled(DWORD ms) {
     const DWORD t0 = GetTickCount();
     for (;;) {

@@ -66,9 +66,8 @@ bool sdk_vi_frame60() { return g_frame60; }
 static DWORD g_windowThread;  // the thread that made the window: only it can pump its messages
 void sdk_input_motors_hold(bool hold);  // sdk/input.cpp: rumble off while the game is held
 
+static void ApplyWindowMode(bool windowed);
 static bool g_windowed;
-static void ApplyWindowModeNow(bool windowed);
-#include "winmode.inc"  // ApplyWindowMode: a change waits for a swap still being made (queued swaps)
 // Borderless: rows of the window above the monitor's top edge. A window that covers the monitor exactly is taken for an
 // exclusive full-screen one by graphics drivers (NVIDIA), and the screen then blinks at every Alt+Tab; one row more and
 // it stays an ordinary window. Above the top, because OpenGL counts rows from the bottom: the picture needs no shift.
@@ -347,10 +346,8 @@ static LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
             // Held down, the key repeats this message: one toggle per press (a held Alt+Enter went back and forth 24
             // times in 1.5 s under Wine, ending in either mode).
             if (!(lp & (1 << 30))) {
-                const bool to = !WindowedAsked();  // from a change still waiting, if there is one
-                ApplyWindowMode(to);
-                fprintf(stderr, "[vi] Alt+Enter: %s%s\n", to ? "windowed" : "borderless full screen",
-                        g_modePending ? " (waits for a swap still being made)" : "");
+                ApplyWindowMode(!g_windowed);
+                fprintf(stderr, "[vi] Alt+Enter: %s\n", g_windowed ? "windowed" : "borderless full screen");
             }
             return 0;
         }
@@ -395,12 +392,11 @@ static LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
                 (unsigned)wp, g_retrace);
         if (!g_wine) fflush(stderr);
         if (g_wine) {
-            if (!WindowedAsked() && !getenv("NICECRASH_HIDEWINDOW")) {
+            if (!g_windowed && !getenv("NICECRASH_HIDEWINDOW")) {
                 ApplyWindowMode(false);
                 RECT r{};
                 GetClientRect(hw, &r);
-                if (g_modePending) fprintf(stderr, "[vi] borderless window: waits for a swap still being made\n");
-                else fprintf(stderr, "[vi] borderless window now %ldx%ld\n", r.right - r.left, r.bottom - r.top);
+                fprintf(stderr, "[vi] borderless window now %ldx%ld\n", r.right - r.left, r.bottom - r.top);
             }
             if (g_kiosk) RaiseWindow("display changed");  // a Batocera run only: never take the focus on a desktop
             InvalidateRect(hw, nullptr, FALSE);
@@ -791,10 +787,16 @@ static RECT MonitorRect() {
     return k.r;
 }
 
-// The change itself; when it is made: sdk/winmode.inc. With the queued swap, no swap is made meanwhile (with the swap
-// waited for, a swap on the GL thread can still meet it, as in 0.6.0). Nothing the window calls below deliver to this
-// thread waits for the render thread, so the hold cannot deadlock.
-static void ApplyWindowModeNow(bool windowed) {
+static void ApplyWindowMode(bool windowed) {
+    // With the queued swap, no swap is made while the window's style and size change: queued swaps are held back until
+    // the change is done, and one the GL thread is making is let finish first (at most a refresh; 100 ms in case).
+    // (With the swap waited for, a swap on the GL thread can still meet the change, as in 0.6.0.) Nothing the window
+    // calls below deliver to this thread waits for the render thread, so the hold cannot deadlock.
+    struct Hold {
+        Hold() { glq::HoldSwaps(true); }
+        ~Hold() { glq::HoldSwaps(false); }
+    } hold;
+    if (!glq::SwapSettled(100)) fprintf(stderr, "[vi] window mode changed with a swap still being made\n");
     g_windowed = windowed;
     // NICECRASH_HIDEWINDOW=1: never shown (the launcher's movie frame dump renders off screen).
     // NICECRASH_HIDEWINDOW=offscreen: shown (so it renders and screenshots work) but far off the desktop, never
@@ -849,7 +851,6 @@ extern "C" bool sdk_vi_quiet() {
     return quiet;
 }
 static void Pump() {
-    RetryWindowMode();
     g_pumpAt = GetTickCount();
     MSG m;
     sdk_tl("p.peek", 0);
