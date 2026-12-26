@@ -143,7 +143,7 @@ void Key(const std::wstring& label, float x, float y, float* wOut = nullptr);
 // A key chip as wide as the wider of two labels, showing `now`, cross-faded from `was` while blend < 1
 // (the keyboard and pad hints: switching never moves what sits beside the chip).
 void KeyMorph(const std::wstring& now, const std::wstring& was, float blend, float x, float y, float* wOut = nullptr);
-void Eyebrow(const std::wstring& label, float x, float y, const Color& c = col::gold);
+void Eyebrow(const std::wstring& label, float x, float y, const Color& c = col::goldTxt);
 void Meter(float x, float y, float w, float h, float frac);
 
 // Settings controls (value widgets). They draw at (x, y) with the given width/height and return true on change.

@@ -1044,7 +1044,7 @@ bool Picker(const std::vector<std::wstring>& labels, int* sel, float x, float y,
     }
     FillRound(x, y, w, h, 4, Alpha(col::hill, 0.6f));
     StrokeRound(x, y, w, h, 4, Hover(x, y, w, h) ? Alpha(col::gold, 0.6f) : col::faint, 1);
-    SolidBrush gb(n > 1 ? col::gold : col::faint);
+    SolidBrush gb(n > 1 ? col::goldTxt : col::faint);
     PointF l[3] = {PointF(x + 17, y + 13), PointF(x + 11, y + 18), PointF(x + 17, y + 23)};
     PointF r[3] = {PointF(x + w - 17, y + 13), PointF(x + w - 11, y + 18), PointF(x + w - 17, y + 23)};
     g.g->FillPolygon(&gb, l, 3);

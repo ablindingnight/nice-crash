@@ -1293,7 +1293,7 @@ void DiscScreen() {
                                       L"Your dump is only read, never changed. A disc image is unpacked once."};
             float iy = ay + 50;
             for (auto it : items) {
-                Star(ax + 31, iy + 9, 7, col::gold);
+                Star(ax + 31, iy + 9, 7, col::goldTxt);
                 iy += TextWrap(it, F_BODY, 14, ax + 48, iy, aw - 72, col::fg, 1.45f) + 10;
             }
             float ty = iy + 4;
@@ -3028,7 +3028,7 @@ void PageAbout() {
     // The gaps around the section labels are 0.6.0's; compact has no room for them under the "Did you know?" card.
     const float gap = g_compact ? 6 : 10, headGap = g_compact ? 15 : 18;
     float y = g_rowY;
-    Star(kMainX + 14, y + 22, 14, col::gold);
+    Star(kMainX + 14, y + 22, 14, col::goldTxt);
     Text(L"Nice Crash", F_DISPLAY, 40, kMainX + 40, y, col::fg);
     Text(L"version " NICECRASH_VERSION L" \u00B7 launcher " LAUNCHER_VERSION, F_MONO, 12.5f, kMainX + 40, y + 43, col::dim);
     y += 62;
@@ -3165,7 +3165,7 @@ void FunFactsScreen() {
     PushClip(x - 16, listTop - 2, w + 28, viewH + 4);
     const bool inList = g.my >= listTop && g.my < listBottom;
     int firstIdx = g.focusCount;
-    const Color accents[3] = {col::boost, col::gold, col::tilt};
+    const Color accents[3] = {col::boost, col::goldTxt, col::tilt};
     for (int i = 0; i < nFacts; i++) {
         const float cy = listTop + cardY[i] - A.factsScroll;
         const float ch = cardH[i];
