@@ -156,7 +156,7 @@ Result Draw() {
         if (sel) FillRound(x + 8, y, w - 24, rowH - 4, 5, col::panelHi);
         if (sel && g.focusVisible) StrokeRound(x + 8, y, w - 24, rowH - 4, 5, col::tilt, 2);
         bool pick = e.kind == IMAGE || e.kind == DISC_FOLDER;
-        Icon(e.kind == IMAGE ? "disc" : "folder", x + 24, y + 9, 18, pick ? col::gold : col::tilt, 1.7f);
+        Icon(e.kind == IMAGE ? "disc" : "folder", x + 24, y + 9, 18, pick ? col::goldTxt : col::tilt, 1.7f);
         std::wstring name = e.name;
         Text(Ellipsize(name, F_BODY_SEMI, 17, w - 240), F_BODY_SEMI, 17, x + 56, y + 8,
              e.kind == UP ? col::dim : col::fg);
