@@ -1216,7 +1216,7 @@ void DiscScreen() {
             Text(L"WHAT WE LOOK FOR", F_DISPLAY_CAPS, 12, ax + 24, ay + 22, col::dim, LEFT, 0.24f);
             const wchar_t* items[] = {L"Your Wii disc as a disc image (.iso, .rvz, .wbfs and more), or extracted: a folder with sys and files.",
                                       L"A retail disc: USA, Europe or Japan. We check main.dol against their fingerprints.",
-                                      L"Your dump is only read, never changed or copied anywhere else."};
+                                      L"Your dump is only read, never changed. A disc image is unpacked once."};
             float iy = ay + 50;
             for (auto it : items) {
                 Star(ax + 31, iy + 9, 7, col::gold);
@@ -1950,8 +1950,8 @@ void PageFiles() {
     if (!g_compact) {
         float ay = kTop;
         AsideTitle(L"Your disc", ay);
-        TextWrap(L"Nice Crash plays from your own Wii disc dump. It's only read, never changed or copied anywhere else. "
-                 L"The game's files stay where you extracted them.",
+        TextWrap(L"Nice Crash plays from your own Wii disc dump. It's only read, never changed. A disc image is unpacked "
+                 L"once into the game data folder; extracted files stay where you put them.",
                  F_BODY, 13, kAsideX, ay + 26, kAsideW, col::dim, 1.5f);
     }
 }
