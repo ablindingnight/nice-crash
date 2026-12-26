@@ -331,6 +331,17 @@ void ToggleTheme() {
     g_dirty = true;
 }
 
+const wchar_t* g_titleTip = nullptr;  // the title-bar button under the mouse: its name, and where the label goes
+float g_titleTipX = 0, g_titleTipY = 0;
+void DrawTitleTip() {
+    if (!g_titleTip) return;
+    const float w = TextWidth(g_titleTip, F_BODY_SEMI, 13) + 20;
+    const float x = std::max(g.viewL + 8, std::min(g_titleTipX - w / 2, g.viewR - 8 - w)), y = g_titleTipY;
+    FillRound(x, y, w, 26, 5, Alpha(col::panelHi, 0.97f));
+    StrokeRound(x, y, w, 26, 5, Alpha(col::dim, 0.45f), 1);
+    Text(g_titleTip, F_BODY_SEMI, 13, x + w / 2, y + 5, col::fg, CENTER);
+}
+
 // Along the window's top edge (g.viewT): a 3:2 window shows more than the 720 rows, and its buttons stay in the corner.
 void TitleBar() {
     float L = g.viewL, R = g.viewR, T = g.viewT;
@@ -338,20 +349,31 @@ void TitleBar() {
     float w = Text(L"NICE CRASH", F_DISPLAY, 15, L + 52, T + 18, col::fg, LEFT, 0.14f);
     Text(L"launcher " LAUNCHER_VERSION LAUNCHER_BUILD_TAG, F_MONO, 12, L + 52 + w + 14, T + 19, col::dim);
     const bool light = IsLightTheme();
-    const char* icons[4] = {light ? "moon" : "sun", "gear", "min", "close"};
-    RECT* rects[4] = {&A.tbTheme, &A.tbGear, &A.tbMin, &A.tbClose};
+    // Left to right: Settings, theme, minimize, close. The theme button shows the theme in use (a sun in Dark, a moon in
+    // Light). Settings has no job on the Settings pages themselves, so it is not drawn there. Each shows its name under
+    // it while the mouse is over it (DrawTitleTip, after the screen, so the label is on top).
+    const char* icons[4] = {"gear", light ? "moon" : "sun", "min", "close"};
+    const wchar_t* tips[4] = {L"Settings", light ? L"Theme: Light. Click for Dark" : L"Theme: Dark. Click for Light",
+                              L"Minimize", L"Close"};
+    RECT* rects[4] = {&A.tbGear, &A.tbTheme, &A.tbMin, &A.tbClose};
+    g_titleTip = nullptr;
     for (int i = 0; i < 4; i++) {
+        if (i == 0 && A.screen == SETTINGS) {
+            *rects[i] = RECT{};  // the title bar there drags the window, like the rest of it
+            continue;
+        }
         float bx = R - 22 - 34 * (4 - i), by = T + 11;
         bool hov = Hover(bx, by, 34, 30);
         if (hov) FillRound(bx, by, 34, 30, 4, i == 3 ? Alpha(col::bad, light ? 0.85f : 0.8f) : Alpha(col::panelHi, 0.9f));
-        Icon(icons[i], bx + 10, by + 8, 14, hov ? (i == 3 ? Color(0xFF, 0xFF, 0xF9, 0xF2) : col::fg) : col::dim, 1.6f);
+        Icon(icons[i], bx + 10, by + 8, 14, hov ? (i == 3 ? Color(0xFF, 0xFF, 0xF9, 0xF2) : col::fg) : col::dim, i == 0 ? 1.3f : 1.6f);
+        if (hov) g_titleTip = tips[i], g_titleTipX = bx + 17, g_titleTipY = by + 36;
         rects[i]->left = (LONG)(g.ox + bx * g.scale);
         rects[i]->top = (LONG)(g.oy + by * g.scale);
         rects[i]->right = (LONG)(g.ox + (bx + 34) * g.scale);
         rects[i]->bottom = (LONG)(g.oy + (by + 30) * g.scale);
         if (Clicked(bx, by, 34, 30)) {
-            if (i == 0) ToggleTheme();
-            else if (i == 1) GoPage(A.page);
+            if (i == 0) GoPage(A.page);
+            else if (i == 1) ToggleTheme();
             else if (i == 2) ShowWindow(A.hwnd, SW_MINIMIZE);
             else PostMessageA(A.hwnd, WM_CLOSE, 0, 0);
         }
@@ -3888,6 +3910,7 @@ void Frame(Gdiplus::Graphics* gr, int w, int h, const Input& in) {
     DrawDiscJob();
     TellDamagedSettings();
     DrawToast();
+    DrawTitleTip();
     if (A.wantFocus >= 0) { g.focus = A.wantFocus; A.wantFocus = -1; }
     EndFrame();
 }
@@ -5083,6 +5106,11 @@ int LauncherShot(const std::string& which, const std::string& out, int w, int h)
         }
         // The key reaches the screen as the window's loop hands it over: after the screen's settling frame.
         Input fin = touch ? g_in : in;
+        // NICECRASH_UISHOT_HOVER=x,y (window pixels): the mouse rests there without a click.
+        if (const char* hv = getenv("NICECRASH_UISHOT_HOVER"); hv && !touch) {
+            float hx = 0, hy = 0;
+            if (sscanf(hv, "%f,%f", &hx, &hy) == 2) fin.mx = in.mx = hx, fin.my = in.my = hy;
+        }
         SettleOrNav(fin);
         Frame(&gr, w, h, fin);
         if (touch) ClearFrameEvents();

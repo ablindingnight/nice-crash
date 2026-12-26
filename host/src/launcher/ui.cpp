@@ -676,8 +676,9 @@ GraphicsPath* SvgPath(const char* d) {
 // The launcher's 16-unit stroke icons (mockups/launcher_home.html).
 struct IconDef { const char* name; const char* path; float circle[3]; float circle2[3]; float rect[5]; };
 static const IconDef kIcons[] = {
-    {"gear", "M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4",
-     {8, 8, 2.3f}, {}, {}},
+    // A cog: eight flat teeth round a ring, with the hub as a circle (the old one, a dot with eight rays, read as a sun).
+    {"gear", "M6.78 3.46 L7.07 1.37 L8.93 1.37 L9.22 3.46 L10.35 3.93 L12.03 2.65 L13.35 3.97 L12.07 5.65 L12.54 6.78 L14.63 7.07 L14.63 8.93 L12.54 9.22 L12.07 10.35 L13.35 12.03 L12.03 13.35 L10.35 12.07 L9.22 12.54 L8.93 14.63 L7.07 14.63 L6.78 12.54 L5.65 12.07 L3.97 13.35 L2.65 12.03 L3.93 10.35 L3.46 9.22 L1.37 8.93 L1.37 7.07 L3.46 6.78 L3.93 5.65 L2.65 3.97 L3.97 2.65 L5.65 3.93 Z",
+     {8, 8, 2.1f}, {}, {}},
     {"pad", "M4.5 8h2M5.5 7v2", {}, {}, {1.5f, 5, 13, 6, 3}},
     {"logs", "M3 2.5h10v11H3zM5.5 5.5h5M5.5 8h5M5.5 10.5h3", {}, {}, {}},
     {"about", "M8 7v4M8 4.8v.1", {8, 8, 6.2f}, {}, {}},
