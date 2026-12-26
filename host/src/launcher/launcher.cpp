@@ -2211,7 +2211,7 @@ void PageGraphics() {
     SegRow(L"Upscale", "graphics.upscale_scale", {{"2", L"2×"}, {"4", L"4×"}},
            L"Applies the next time you enhance. 4× takes longer and uses more disk space.");
     ToggleRow(L"Use enhanced files", "graphics.enhanced_assets",
-              L"Use the enhanced intro video and your texture packs when they are there. Takes effect the next time the "
+              L"Use the enhanced intro video and your texture packs when present. Takes effect the next time the "
               L"game starts.");
     EndRows();
     if (!g_compact) {
