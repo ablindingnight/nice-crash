@@ -38,6 +38,7 @@ int IndexAt(const char* table, int pos, int size) { return *(const int*)(table +
 // Before the game sorts its track table: the order the host's qsort gives it, with the game's own compare. Called for
 // a set that is not sorted with n = 0: forgets the map of a table that is no longer loaded.
 void port_eve_order_begin(void* table, int n, int size, int (*cmp)(const void*, const void*)) {
+    if (g_haveMap && n == 0) fprintf(stderr, "[versus-order] a set that is not sorted is loaded: the map of the last table is dropped\n");
     g_haveMap = false;
     g_retail = false;
     g_oldAt.clear();
