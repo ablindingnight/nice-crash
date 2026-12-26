@@ -3304,8 +3304,10 @@ void SettingsScreen() {
     // Rows (scrolling).
     g_rowRects.clear();
     if (ui::Theme()) {
-        FillRound(kMainX - 24, kTop - 2, kMainW + 32, kBottom - kTop + 4, 8, Alpha(col::panel, 0.78f));
-        StrokeRound(kMainX - 24, kTop - 2, kMainW + 32, kBottom - kTop + 4, 8, Alpha(col::fg, 0.08f), 1.f);
+        // 30 to the left of the rows: the focused row's slanted bar (RowHighlight, from kMainX - 16) then clears the
+        // panel's rounded top-left corner.
+        FillRound(kMainX - 30, kTop - 2, kMainW + 38, kBottom - kTop + 4, 8, Alpha(col::panel, 0.78f));
+        StrokeRound(kMainX - 30, kTop - 2, kMainW + 38, kBottom - kTop + 4, 8, Alpha(col::fg, 0.08f), 1.f);
     }
     PushClip(kMainX - 32, kTop - 2, kMainW + 40, kBottom - kTop + 4);
     g_rowsClipped = true;
