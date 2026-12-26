@@ -608,7 +608,7 @@ static bool RoomToUnpack(const std::string& dir, const std::string& data, std::s
     if (have >= need) return true;
     char b[320];
     snprintf(b, sizeof b, "Not enough free space: unpacking the disc needs about 0.7 GB on %.3s, and %.1f GB is free. "
-             "Free some space, or choose another data folder in Settings > Game files.", dir.c_str(),
+             "Free some space, or choose another data folder in Settings > Files.", dir.c_str(),
              (double)FreeBytes(dir) / (1 << 30));
     why = b;
     return false;

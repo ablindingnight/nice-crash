@@ -139,7 +139,7 @@ starts.
 The download holds a 32-bit and a 64-bit game. Settings > **Builds** > **Game version** picks which one PLAY starts.
 **32-bit** is the default and the tested one; **64-bit** is new. Both are the same game and use the same save.
 Before the 64-bit game starts for the first time, the launcher backs up your save (you'll find it under
-**Save backups** on the Game files page). If the 64-bit game doesn't start, the home screen says so and offers
+**Save backups** in Settings > **Files**). If the 64-bit game doesn't start, the home screen says so and offers
 **Use 32-bit**. You can switch back any time.
 
 ### If something goes wrong

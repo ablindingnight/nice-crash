@@ -95,11 +95,11 @@ void HealSave() {
         m = "Your save file is damaged, and there is no good backup of it. The game will start a new one.";
     } else {
         m = "Your save file is damaged, and a backup couldn't be put back. Close the game, then try Restore in the "
-            "launcher, under Game files.";
+            "launcher, under Settings > Files.";
     }
     fprintf(stderr, "[nand] %s\n", m.c_str());
     if (getenv("NICECRASH_HIDEWINDOW") || kiosk::Active()) return;
-    if (r != -2) m += "\n\nThe damaged file is kept with your save backups (launcher, Game files).";
+    if (r != -2) m += "\n\nThe damaged file is kept with your save backups (launcher, Settings > Files).";
     MessageBoxA(nullptr, m.c_str(), PROJECT_NAME, MB_OK | MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND);
 }
 

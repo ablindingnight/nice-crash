@@ -58,7 +58,7 @@ Convert it in Dolphin: right-click the game > *Convert File* > ISO or RVZ, then 
 
 **"Not enough free space".**
 Unpacking your disc needs about 0.7 GB on the drive that holds the game data folder. Free some space, or move the game
-data folder to another drive (Settings > **Game files** > *Game data folder*).
+data folder to another drive (Settings > **Files** > *Game data folder*).
 
 **Linux, Steam Deck or Batocera through Quiver Launcher or RecompLauncher.**
 The release carries `recomplauncher.json`, the setup file these launchers read: they ask for your disc image, set it up
@@ -298,7 +298,7 @@ Custom soundtrack names are shown in the game's own font, which has plain letter
 
 **Where are my saves? Can I get an old one back?**
 Saves live in `%LOCALAPPDATA%\NiceCrash\nand`, outside the download folder, so a new version keeps them. The game
-keeps your last 10 saves: the launcher's **Game files** page (under *Save backups*) can restore one. A save is written in
+keeps your last 10 saves: *Save backups* in the launcher's Settings > **Files** can restore one. A save is written in
 full before it replaces the old one, so a crash or power cut while saving can't damage it.
 
 **Moving to a new version.**
@@ -355,13 +355,13 @@ From v0.4.5 there is no `.cmd`: the top of the release holds `NiceCrash.exe`.
 **Before v0.5.0: the screen blinks when switching windows.** Choose *Windowed* as the window mode.
 
 **v0.4.4 and earlier: Enhance my game, "Menus and HUD" fails at *Upscale* with "enhance.exe failed (exit code 5)".**
-A folder for the new textures is missing. Open your game data folder (Settings > **Game files** > *Game data folder*
+A folder for the new textures is missing. Open your game data folder (Settings > **Files** > *Game data folder*
 shows where it is), make a folder named `textures` there if there is none, a folder named `REXE01` inside it, then
 press *Try again*. Fixed in v0.4.5.
 
 **Before v0.4.5: Enhance my game fails and your Windows user name or game data folder has non-English letters (Пример, Łukasz, 名前).**
 The AI upscaler can't write into such a folder. Move the game data folder to a plain one, like `C:\Games\NiceCrash data`
-(Settings > **Game files** > *Game data folder*), then try again. Fixed in v0.4.5.
+(Settings > **Files** > *Game data folder*), then try again. Fixed in v0.4.5.
 
 **Before v0.4.5, Batocera: Enhance my game fails with "found no graphics driver it can use (Vulkan)" or exit code 4 or 5.**
 Open `autorun.cmd` in the game's folder and add `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d` to the end of the `ENV=`
