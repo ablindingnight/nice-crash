@@ -1584,7 +1584,7 @@ void FirstRunScreen() {
             Line(dx - 5, dy, dx + 5, dy, col::dim, 2.2f);
         } else if (s.state == tasks::FAILED) {
             Circle(dx, dy, r, col::bad);
-            Icon("cross", dx - r * 0.5f, dy - r * 0.5f, r, col::fg, 2.6f);
+            Icon("cross", dx - r * 0.5f, dy - r * 0.5f, r, Color(0xFF, 0xFF, 0xF9, 0xF2), 2.6f);  // white on the red disc in both themes
         } else if (s.state == tasks::ACTIVE) {
             Ring(dx, dy, r - 1, col::faint, 2);
             Arc(dx, dy, r - 1, fmodf((float)Now() * 300, 360), 90, col::boost, 2.8f);
