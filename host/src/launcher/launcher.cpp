@@ -892,7 +892,7 @@ void HomeScreen() {
                          noRoom64 ? L"Windows didn't give it the memory it needs. The 32-bit game should work here." : A.start64Error,
                          TextWidth(L"Use 32-bit", F_BODY_SEMI, 13.5f) + 24, noRoom64 && lastRun.logged ? 2 : 1,
                          [&](float rx, float ly, float step) {
-            if (Link(L"Use 32-bit", rx, ly, 13.5f, col::gold, true, nullptr, RIGHT)) {
+            if (Link(L"Use 32-bit", rx, ly, 13.5f, col::goldTxt, true, nullptr, RIGHT)) {
                 Settings_Set("launcher.game_bits", "32");
                 A.start64Error.clear();
                 A.lastFailed = false;
@@ -948,7 +948,7 @@ void HomeScreen() {
                                       : L"The 64-bit game is missing, so PLAY starts the 32-bit game.",
                          L"Reinstall or update to get it back.", TextWidth(L"Use 32-bit", F_BODY_SEMI, 13.5f) + 24, 1,
                          [&](float rx, float ly, float) {
-            if (Link(L"Use 32-bit", rx, ly, 13.5f, col::gold, true, nullptr, RIGHT)) {
+            if (Link(L"Use 32-bit", rx, ly, 13.5f, col::goldTxt, true, nullptr, RIGHT)) {
                 Settings_Set("launcher.game_bits", "32");
                 A.ran32For64 = false;
                 Toast(L"PLAY starts the 32-bit game. You can change it in Builds.");
@@ -962,7 +962,7 @@ void HomeScreen() {
         const float by = py;
         py += HomeBanner(x, py, bannerW, col::gold, t, Ellipsize(d, F_BODY, 13, bannerW - 140),
                          TextWidth(L"Details", F_BODY_SEMI, 14) + 24, 1, [](float rx, float ly, float) {
-            if (Link(L"Details", rx, ly, 14, col::gold, true, nullptr, RIGHT)) Go(FIRSTRUN);
+            if (Link(L"Details", rx, ly, 14, col::goldTxt, true, nullptr, RIGHT)) Go(FIRSTRUN);
         });
         if (ec.paused)
             Badge(L"Paused while you play", x + 16 + TextWidth(t, F_BODY_SEMI, 14.5f) + 10, by + 12, col::warn, false);
@@ -982,11 +982,11 @@ void HomeScreen() {
                          TextWidth(L"Update now", F_BODY_SEMI, 14) + 24, can && !stopped ? 2 : 1,
                          [&](float rx, float ly, float step) {
             if (!can) {
-                if (Link(L"Get it", rx, ly, 14, col::gold, true, nullptr, RIGHT)) OpenReleasePage(up);
+                if (Link(L"Get it", rx, ly, 14, col::goldTxt, true, nullptr, RIGHT)) OpenReleasePage(up);
             } else if (stopped) {
-                if (Link(L"Try again", rx, ly, 14, col::gold, true, nullptr, RIGHT)) update::Install(up);
+                if (Link(L"Try again", rx, ly, 14, col::goldTxt, true, nullptr, RIGHT)) update::Install(up);
             } else {
-                if (Link(L"Update now", rx, ly, 14, col::gold, true, nullptr, RIGHT)) update::Install(up);
+                if (Link(L"Update now", rx, ly, 14, col::goldTxt, true, nullptr, RIGHT)) update::Install(up);
                 if (Link(L"What's new", rx, ly + step, 14, col::tilt, true, nullptr, RIGHT)) OpenReleasePage(up);
             }
         });
@@ -1530,7 +1530,7 @@ void FirstRunScreen() {
         float ex = x;
         for (const wchar_t* n : names) ex += TextWidth(n, F_DISPLAY_CAPS, 12, 0.18f) + 26 + 12;
         Eyebrow(c.failed ? (c.cancelled ? L"Cancelled" : L"Something went wrong") : eb, ex + 10, y - 2,
-                c.failed ? col::bad : c.finished ? col::ok : col::gold);
+                c.failed ? col::bad : c.finished ? col::ok : col::goldTxt);
     }
     const bool ready = c.finished && !c.failed && c.kind == 0;  // a first run (or rebuild) that passed every step
     if (ready) {
@@ -1621,11 +1621,11 @@ void FirstRunScreen() {
             swprintf(b, 16, L"%d:%02d", (int)secs / 60, (int)secs % 60);
             tm = b;
         }
-        Text(tm, F_MONO, 13, x + w - 28, sy + (compact ? 8 : 9), s.state == tasks::ACTIVE ? col::gold : col::dim, RIGHT);
+        Text(tm, F_MONO, 13, x + w - 28, sy + (compact ? 8 : 9), s.state == tasks::ACTIVE ? col::goldTxt : col::dim, RIGHT);
         if (c.finished && !c.failed && i + 1 == c.steps.size() && c.kind != 1) {
             const float lx = x + w - 96;
             Icon("pad", lx - TextWidth(L"See what each controller button does", F_BODY_SEMI, 15) - 9 - 30, sy + (compact ? 7 : 8), 18,
-                 col::gold, 1.8f);
+                 col::goldTxt, 1.8f);
             if (Link(L"See what each controller button does", lx, sy + (compact ? 4 : 6), 15, col::tilt, true, nullptr, RIGHT))
                 OpenGuide();
         }
@@ -2559,7 +2559,7 @@ void BindRow(int a) {
             StrokeRound(x, cy, w, h, 4, waiting ? col::boost : hov ? Alpha(col::gold, 0.6f) : col::faint, waiting ? 2.f : 1.f);
         }
         float size = FitSize(s, F_BODY_SEMI, 14, w - 56);
-        Text(s, F_BODY_SEMI, size, x + w / 2, cy + h / 2 - size * 0.6f, waiting ? col::gold : lock || empty ? col::dim : col::fg, CENTER);
+        Text(s, F_BODY_SEMI, size, x + w / 2, cy + h / 2 - size * 0.6f, waiting ? col::goldTxt : lock || empty ? col::dim : col::fg, CENTER);
         // The little x at the right end of a box that has buttons sets it to None; so does a right click, or X on a pad.
         const float xx = x + w - 28;
         bool onX = false;
@@ -2751,7 +2751,7 @@ void PageBuilds() {
                              : ip.phase == update::HANDED_OVER || up.state == update::OFF || up.state == update::CHECKING ? nullptr
                              : avail                      ? (can ? (stopped ? L"Try again" : L"Update") : L"Get it")
                                                           : L"Check now";
-        Text(t, F_BODY_SEMI, 15, kCtlX, cy + 11, avail ? col::gold : col::fg);
+        Text(t, F_BODY_SEMI, 15, kCtlX, cy + 11, avail ? col::goldTxt : col::fg);
         if (ip.Busy() && ip.part >= 0) Meter(kCtlX, cy + 36, 200, 6, ip.part);
         if (act) {
             const float bw = TextWidth(Up(act), F_DISPLAY, 17, 0.12f) + 52;
