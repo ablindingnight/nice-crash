@@ -1600,7 +1600,7 @@ void FirstRunScreen() {
         }
         bool pend = s.state == tasks::PENDING;
         float tx = x + 28 + 50;
-        const bool big = !compact && g.textBoost > 1;  // the detail line is 18.2 then: the title stays the larger
+        const bool big = !compact && g.textBoost >= 1.25f;  // the detail line is 18.2 then: the title stays the larger
         Text(s.title, pend || isSkip ? F_BODY : F_BODY_SEMI, compact ? 16 : big ? 20 : 18, tx, sy + (compact ? 6 : big ? 2 : 4),
              pend || isSkip ? col::dim : s.state == tasks::FAILED ? col::bad : col::fg);
         // The first run's last row ("Press PLAY to start.") also says what the Auto preset comes to here, while it is Auto.
@@ -1778,7 +1778,7 @@ int Row(const std::wstring& label, const std::wstring& help, const char* key, fl
     float ctlW = kMainW - (kCtlX - kMainX);
     // The help line grows with the launcher's larger text (g.textBoost: 13 becomes 16.9), so the row's name grows too:
     // a name must not be smaller than its own help.
-    float lf = g_compact || g.textBoost > 1 ? 18.f : 15.5f, hf = 13.f;
+    float lf = g_compact || g.textBoost >= 1.25f ? 18.f : g.textBoost > 1 ? 17.f : 15.5f, hf = 13.f;
     float helpH = help.empty() ? 0 : TextWrap(help, F_BODY, hf, kCtlX, 0, ctlW, col::dim, 1.38f, false) + 6;
     const char* ov = key ? Settings_OverriddenBy(key) : nullptr;
     float labelExtra = (key && Settings_NeedsRestart(key) ? 24 : 0) + (ov ? 18 : 0);
@@ -2788,7 +2788,8 @@ void PageBuilds() {
     SegRow(L"When the game starts", "launcher.close_on_play", {{"1", L"Close the launcher"}, {"0", L"Minimise it"}},
            L"Minimise brings the launcher back when the game exits.");
     SegRow(L"Launcher text", "launcher.text_size", {{"auto", L"Auto"}, {"normal", L"Normal"}, {"large", L"Large"}},
-           L"Large makes the small text in this launcher easier to read. Auto: large when the window is small.");
+           L"Large makes the small text in this launcher easier to read. Auto: large when the window is small, a little "
+           L"larger on a small screen.");
     ThemeRow();
     SubHead(L"Advanced");
     // Shown while the 64-bit game is there or chosen. Chosen but gone (an antivirus, a part-copied folder): the row
@@ -3903,6 +3904,15 @@ void BrowseScreen() {
 // ---------------------------------------------------------------- frame and window
 
 long long g_tStart, g_tBack, g_tScreen;
+// The height in pixels of the screen the launcher's window is on (in picture mode: the picture's own height).
+static int ScreenLines(int shotH) {
+    if (g_uiShot || !A.hwnd) return shotH;
+    MONITORINFO mi{};
+    mi.cbSize = sizeof mi;
+    if (!GetMonitorInfoW(MonitorFromWindow(A.hwnd, MONITOR_DEFAULTTONEAREST), &mi)) return 100000;
+    return mi.rcMonitor.bottom - mi.rcMonitor.top;
+}
+
 void Frame(Gdiplus::Graphics* gr, int w, int h, const Input& in) {
     LARGE_INTEGER qs; QueryPerformanceCounter(&qs); g_tStart = qs.QuadPart;
     g_frameNo++;
@@ -3914,7 +3924,10 @@ void Frame(Gdiplus::Graphics* gr, int w, int h, const Input& in) {
     // (a 1024x576 window; an 800x480 screen is 62%), where 13-unit help lines fall under 10 pixels.
     {
         const std::string ts = Settings_Get("launcher.text_size");
-        g.textBoost = ts == "large" || (ts != "normal" && g.scale < 0.8f) ? 1.3f : 1.f;
+        // Auto on a small screen that the canvas still fills (a Steam Deck's 1280x800, a 1366x768 laptop): the
+        // middle size, 1.15. There the launcher's 11 to 13 pixel text is small for the screen's size.
+        const bool smallScreen = ScreenLines(h) <= 864;
+        g.textBoost = ts == "large" || (ts != "normal" && g.scale < 0.8f) ? 1.3f : ts != "normal" && smallScreen ? 1.15f : 1.f;
     }
     gr->ResetTransform();
     {
