@@ -358,6 +358,13 @@ static LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SYSCHAR:  // no beep for Alt+Enter
         if (wp == VK_RETURN) return 0;
         break;
+    case WM_SYSCOMMAND:
+        // Alt pressed and let go on its own, or F10 (no key with it: lp 0), puts a window with a title bar in menu mode
+        // until the next key or click, and this thread with it: the game stood still (WM_ENTERMENULOOP below), on the
+        // title movie when it came with a focus change. There is no menu bar to go to. Alt+Space (lp ' ') still opens
+        // the window menu, as a click on the title bar does (SC_MOUSEMENU).
+        if ((wp & 0xFFF0) == SC_KEYMENU && lp == 0) return 0;
+        break;
     case WM_SIZE:
         g_w = LOWORD(lp) ? LOWORD(lp) : 1;
         g_h = HIWORD(lp) > g_overTop ? HIWORD(lp) - g_overTop : 1;
