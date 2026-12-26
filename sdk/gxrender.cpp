@@ -3465,7 +3465,12 @@ void gxr_peek_sync() {  // draw sync 2: the frame's 3D is drawn and not yet clea
 // ReadTexturePixel (lweight.cpp) the ground weight textures. So the 256x256 mirror map copies (every other race
 // frame) make no RAM image: no readback, no encode. The port itself reads a copy's RAM only when a texture that is
 // not the copy overlaps it (BindTexMap); such a copy makes its RAM image again from then on (copyram::Overlap).
-// NICECRASH_COPYRAM=clear: every copy with a clear (0.6.0); =all: every copy; NICECRASH_NOCOPYRAM=1: none.
+// Off by default in 0.6.3: every copy with a clear makes its RAM image, as in 0.6.2. Without the mirror maps' images the
+// frame's draw done no longer waits on their fences, so the threads run further ahead and the pacing comes out less
+// even on Intel laptops (Fiji S4, 32-bit: UHD 620 60 against 79% even, Iris Xe 93 against 99, at the same or higher
+// fps). The fix keeps the saving with one deliberate wait a frame (0.6.4).
+// NICECRASH_COPYRAM=lightmap: only the light map (and copies read through an overlap) makes one, the saving above;
+// =clear or unset: every copy with a clear (0.6.0 to 0.6.2); =all: every copy; NICECRASH_NOCOPYRAM=1: none.
 // NICECRASH_COPYRAMCHECK=1: the RAM of each copy made without a RAM image is guarded, and every read or write of it
 // by another thread than the one that draws is counted and logged (the game's CPU; copyram::Guard).
 extern "C" void port_stack_here(const char* why);  // runtime/crash.cpp
@@ -3482,7 +3487,7 @@ static bool CopyRamWanted(bool clear, int real, int tw, u32 dst) {
     if (NC_ENV("NICECRASH_NOCOPYRAM")) return false;
     if (mode && !strcmp(mode, "all")) return true;
     if (!clear) return false;
-    if (mode && !strcmp(mode, "clear")) return true;
+    if (!mode || strcmp(mode, "lightmap")) return true;  // the default: as 0.6.2 (see above)
     return (real == 6 && tw == 512) || copyram::g_wanted.count(dst);
 }
 void copyram::Overlap(u32 addr, size_t bytes, int fmt, int w, int h) {
