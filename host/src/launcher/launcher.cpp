@@ -1299,7 +1299,7 @@ tasks::Checklist DemoChecklist() {
     c.sub = L"We check your disc dump and read its files. This takes a few seconds.";
     c.running = true;
     double n = GetTickCount64() / 1000.0;
-    const wchar_t* t[] = {L"Find your disc dump", L"Check it's the retail USA disc", L"Unpack the build tools",
+    const wchar_t* t[] = {L"Find your disc dump", L"Check it's a retail disc", L"Unpack the build tools",
                           L"Get the Nice Crash source", L"Index the game files", L"Build Nice Crash",
                           L"Prepare the shaders", L"Ready to play"};
     const wchar_t* d[] = {L"D:\\Games\\Wii\\Excite Truck (USA).rvz (disc image, 557 MB)",
@@ -1319,11 +1319,9 @@ tasks::Checklist DemoChecklist() {
         if (i == 4 && !g_demoDone) s.progress = 0.62f;
         c.steps.push_back(s);
     }
-    if (g_demoDone) {
+    if (g_demoDone) {  // as the real one ends (tasks.cpp FinishChecklist): its title stays; "All set" above it
         c.running = false;
         c.finished = true;
-        c.title = L"Ready to race";
-        c.sub = L"Everything is set up. Press PLAY.";
     }
     c.log = {"[import] disc files: D:\\Games\\Wii\\dump\\DATA\\files", "[import] sha1: e51685814152f377e5c76a50067d8132e25f672b",
              "[import] verified: yes (Wii (USA), REXE01)"};
@@ -2114,7 +2112,8 @@ void PageGraphics() {
     SegRow(L"Upscale", "graphics.upscale_scale", {{"2", L"2×"}, {"4", L"4×"}},
            L"Applies the next time you enhance. 4× takes longer and uses more disk space.");
     ToggleRow(L"Use enhanced files", "graphics.enhanced_assets",
-              L"Play the enhanced intro instead of the original. Takes effect the next time the game starts.");
+              L"Use the enhanced intro video and your texture packs when they are there. Takes effect the next time the "
+              L"game starts.");
     EndRows();
     if (!g_compact) {
         AsideTitle(L"Graphics", kTop);
@@ -2433,9 +2432,9 @@ void PageControls() {
            Settings_Get("controls.steer_source") == std::string("motion")
                ? L"Press L3 + R3 (both sticks in) to set how you hold the pad as level. PS4 pad or Switch 2 Pro (USB): tilt it like a steering wheel; its front down or up leans the truck. Other pads have no tilt sensor and keep steering with the stick."
                : L"Tilt the pad needs a PS4 pad, or a Switch 2 Pro on USB.");
+    // controls.tilt_sensitivity scales every steering source (sdk/input.cpp), not only Tilt the pad.
     SliderRow(L"Tilt sensitivity", "controls.tilt_sensitivity", 0, 200, 10, L"%",
-              Settings_Get("controls.steer_source") == std::string("motion") ? L"" : L"Only used when Steer with is set to Tilt the pad.",
-              Settings_Get("controls.steer_source") != std::string("motion"));
+              L"How far the truck turns for the same stick, key or tilt. 100% is the original.");
     SliderRow(L"Dead zone", "controls.deadzone", 0, 40, 2, L"%");
     SegRow(L"Steering curve", "controls.steer_curve", {{"linear", L"Linear"}, {"smooth", L"Smooth"}, {"sharp", L"Sharp"}});
     ToggleRow(L"Invert steering", "controls.invert_steer");
