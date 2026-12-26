@@ -53,6 +53,14 @@ static inline void port_swap_dspadpcm(void* h) {
 #include <stdlib.h>
 #undef environ
 
+// The game's qsort is the Wii library's heap sort, not the host's: tied elements end up in the order the Wii gave them
+// (sdk/mslsort.cpp; the Canada road's layers blend by it).
+#ifdef __cplusplus
+extern "C"
+#endif
+void port_msl_qsort(void*, size_t, size_t, int (*)(const void*, const void*));
+#define qsort port_msl_qsort
+
 // More PowerPC intrinsics (Bink): high word of 32x32 multiplies, reciprocal (square root) estimates.
 static inline unsigned int __mulhwu(unsigned int a, unsigned int b) { return (unsigned int)(((unsigned long long)a * b) >> 32); }
 static inline int __mulhw(int a, int b) { return (int)(((long long)a * b) >> 32); }
