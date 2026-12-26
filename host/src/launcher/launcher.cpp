@@ -1319,13 +1319,98 @@ tasks::Checklist DemoChecklist() {
         if (i == 4 && !g_demoDone) s.progress = 0.62f;
         c.steps.push_back(s);
     }
-    if (g_demoDone) {  // as the real one ends (tasks.cpp FinishChecklist): its title stays; "All set" above it
+    if (g_demoDone) {  // as the real one ends (tasks.cpp FinishChecklist); the screen then says "Ready to race."
         c.running = false;
         c.finished = true;
     }
     c.log = {"[import] disc files: D:\\Games\\Wii\\dump\\DATA\\files", "[import] sha1: e51685814152f377e5c76a50067d8132e25f672b",
              "[import] verified: yes (Wii (USA), REXE01)"};
     return c;
+}
+
+// A first run whose every step passed (review-07's F2): the checklist folds into one summary line (Show details opens
+// it again) and PLAY takes the stage, in focus, with the shortcut ticks and the button guide under it.
+void ReadyStage(const tasks::Checklist& c, float x, float py, float w) {
+    // Left and Right step through the widgets too: PLAY, the two ticks and the guide link sit side by side.
+    if ((g.in.left || g.in.right) && g.prevFocusCount > 0)
+        g.focus = (g.focus + (g.in.right ? 1 : g.prevFocusCount - 1)) % g.prevFocusCount;
+    // The summary: which disc, how long its files took to index, and the graphics the game will use.
+    const std::string rid = A.st.dump.gameId.empty() ? std::string("REXE01") : A.st.dump.gameId;
+    const std::wstring region = ui::W(RegionName(rid));
+    std::wstring sum = L"Retail " + (region.empty() ? std::wstring() : region + L" ") + L"disc (" + ui::W(rid) + L")";
+    if (c.steps.size() == 8 && c.steps[4].state == tasks::DONE) {  // tasks.cpp's order: find, verify, tools, source, index
+        const int secs = std::max(0, (int)(c.steps[4].t1 - c.steps[4].t0));
+        wchar_t b[32];
+        swprintf(b, 32, L"Indexed in %d:%02d", secs / 60, secs % 60);
+        sum += std::wstring(L"  \u00B7  ") + b;
+    }
+    const int pIdx = preset::Current();
+    std::wstring pName = PresetName(pIdx);
+    if (pIdx == preset::AUTO) pName += std::wstring(L" (") + PresetName(preset::AutoIs(AutoGpu().c_str())) + L")";
+    sum += L"  \u00B7  Graphics: " + pName;
+    const float sh = 56;
+    FillRound(x, py, w, sh, 6, Alpha(col::panel, 0.92f));
+    StrokeRound(x, py, w, sh, 6, Alpha(col::ok, 0.75f), 1.4f);
+    Circle(x + 32, py + sh / 2, 14, col::ok);
+    Icon("tick", x + 32 - 7.7f, py + sh / 2 - 7.7f, 15.4f, col::onGold, 3);
+    const float linkW = TextWidth(L"Show details", F_BODY_SEMI, 15) + 6 + 15 * 0.6f;
+    Text(sum, F_BODY_SEMI, FitSize(sum, F_BODY_SEMI, 17, w - 60 - linkW - 56), x + 60, py + 17, col::fg);
+    // Show details swaps in the checklist; the highlight goes to its Hide details, after the one guide link above it.
+    if (Link(L"Show details", x + w - 28, py + 17, 15, col::tilt, true, nullptr, RIGHT)) A.showDetails = true, A.wantFocus = 1;
+
+    // PLAY's card.
+    const float cy = py + sh + 18, ch = 176;
+    FillRound(x, cy, w, ch, 6, Alpha(col::panel, 0.92f));
+    StrokeRound(x, cy, w, ch, 6, col::faint, 1);
+    FillRect(x, cy, 5, ch, col::ok);
+    const int pi = g.focusCount;
+    bool play = PlayButton(L"PLAY", x + 40, cy + 26, 380, 66, true, false);
+    DefaultFocus(pi);
+    {
+        float kw;
+        PadKey(L"ENTER", L"START", x + 40 + 380 + 32, cy + 26 + 22, &kw);
+        Text(L"to play", F_BODY_SEMI, 13, x + 40 + 380 + 32 + kw + 8, cy + 26 + 24, col::dim);
+    }
+    Line(x + 40, cy + 116, x + w - 40, cy + 116, col::faint, 1);
+    const float ry = cy + 134;
+    if (A.offerShortcuts) {  // made on PLAY or Home, as on the checklist (design 9)
+        int i1 = g.focusCount;
+        TakeFocus(x + 40, ry - 3, 190, 30);
+        Checkbox(&A.scDesktop, L"Desktop shortcut", x + 40, ry, i1);
+        int i2 = g.focusCount;
+        TakeFocus(x + 40 + 240, ry - 3, 210, 30);
+        Checkbox(&A.scStart, L"Start menu entry", x + 40 + 240, ry, i2);
+    }
+    {
+        const wchar_t* guide = L"See what each controller button does";
+        const float lx = x + w - 40;
+        Icon("pad", lx - TextWidth(guide, F_BODY_SEMI, 15) - 6 - 15 * 0.6f - 26, ry + 3, 18, col::gold, 1.8f);
+        if (Link(guide, lx, ry + 1, 15, col::tilt, true, nullptr, RIGHT)) OpenGuide();
+    }
+
+    // Footer: what happens to the dump (as the disc screen says it), then Home.
+    const float fy = g.viewB - 40 - 44;
+    Icon("shield", x, fy + 13, 16, col::ok, 1.8f);
+    Text(L"Your dump is only read, never changed. A disc image is unpacked once.", F_BODY, 14, x + 24, fy + 12, col::dim);
+    const float bw = TextWidth(L"HOME", F_DISPLAY, 17, 0.12f) + 52, bx = x + w - bw;
+    bool home = Button2(L"Home", bx, fy);
+    {
+        const float hw = TextWidth(L"Home", F_BODY_SEMI, 13);
+        const float kw = std::max(24.f, std::max(TextWidth(L"ESC", F_DISPLAY_CAPS, 12, 0.06f), TextWidth(L"B", F_DISPLAY_CAPS, 12, 0.06f)) + 12);
+        PadKey(L"ESC", L"B", bx - 24 - hw - 8 - kw, fy + 11, nullptr);
+        Text(L"Home", F_BODY_SEMI, 13, bx - 24 - hw, fy + 13, col::dim);
+    }
+    if (play || (g.in.start && !g.consumed)) {
+        g.consumed = true;
+        MakeShortcuts();
+        A.st = tasks::Refresh();
+        Go(HOME);
+        Play();
+    } else if (home || (g.in.back && !g.consumed)) {
+        g.consumed = true;
+        MakeShortcuts();
+        Go(HOME);
+    }
 }
 
 void FirstRunScreen() {
@@ -1340,6 +1425,7 @@ void FirstRunScreen() {
         A.scStart = !tasks::ShortcutExists(1);
         A.offerShortcuts = !c.failed && !rebuild && !portcfg::UnderWine() && (A.scDesktop || A.scStart);
         A.pendingFocus = true;  // the footer changed (Cancel -> PLAY / Try again): focus its default
+        if (!c.failed && c.kind == 0) A.showDetails = false;  // all passed: the checklist folds (ReadyStage)
 
     }
     float x = 96, y = 78, w = 1088;
@@ -1368,10 +1454,19 @@ void FirstRunScreen() {
         const wchar_t* names[3] = {L"01 DISC", L"02 SETUP", L"03 RACE"};
         float ex = x;
         for (const wchar_t* n : names) ex += TextWidth(n, F_DISPLAY_CAPS, 12, 0.18f) + 26 + 12;
-        Eyebrow(c.failed ? (c.cancelled ? L"Cancelled" : L"Something went wrong") : eb, ex + 10, y - 2, c.failed ? col::bad : col::gold);
+        Eyebrow(c.failed ? (c.cancelled ? L"Cancelled" : L"Something went wrong") : eb, ex + 10, y - 2,
+                c.failed ? col::bad : c.finished ? col::ok : col::gold);
     }
-    Text(c.title, F_DISPLAY, 46, x, y + 30, col::fg);
-    Text(c.sub, F_BODY, 17, x, y + 30 + 52, col::dim);
+    const bool ready = c.finished && !c.failed && c.kind == 0;  // a first run (or rebuild) that passed every step
+    if (ready) {
+        const float all = TextWidth(L"Ready to race.", F_DISPLAY, 46), last = TextWidth(L"race.", F_DISPLAY, 46);
+        Text(L"Ready to", F_DISPLAY, 46, x, y + 30, col::fg);
+        Text(L"race.", F_DISPLAY, 46, x + all - last, y + 30, col::boost);
+        Text(L"Everything checks out: your disc is verified and ready.", F_BODY, 17, x, y + 30 + 52, col::dim);
+    } else {
+        Text(c.title, F_DISPLAY, 46, x, y + 30, col::fg);
+        Text(c.sub, F_BODY, 17, x, y + 30 + 52, col::dim);
+    }
     // Progress in boost cells.
     float by = y + 30 + 52 + 34;
     float frac = vis.empty() ? 0 : (float)done / vis.size();
@@ -1387,8 +1482,12 @@ void FirstRunScreen() {
         FillRound(cx, by, cw, 14, 2, i < lit ? (c.failed ? col::bad : Mix(col::boost, col::gold, t)) : col::faint);
         Pop();
     }
-    // Checklist panel.
     float py = by + 28;
+    if (ready && !A.showDetails) {
+        ReadyStage(c, x, py, w);
+        return;
+    }
+    // Checklist panel.
     bool compact = A.showDetails;
     float stepH = compact ? 34 : g.textBoost > 1 ? 54 : 50;  // larger text: room for the bigger detail line
     float ph = vis.size() * stepH + 16;
@@ -1471,9 +1570,10 @@ void FirstRunScreen() {
     }
     // Footer.
     float lw;
-    int first = g.focusCount;
-    if (Link(A.showDetails ? L"Hide details" : L"Show details", x, fy + 10, 15, col::tilt, true, &lw))
+    if (Link(A.showDetails ? L"Hide details" : L"Show details", x, fy + 10, 15, col::tilt, true, &lw)) {
         A.showDetails = !A.showDetails;
+        if (ready) A.wantFocus = 0;  // back to ReadyStage: its Show details, the first there
+    }
     float sx = x + lw + 28;
     if (A.offerShortcuts && c.finished && !c.failed) {
         // Last step of a first run (design 9): shortcuts to the launcher, both ticked; made on PLAY or Home.
@@ -1534,7 +1634,6 @@ void FirstRunScreen() {
             Go(HOME);
         }
     }
-    (void)first;
 }
 
 // ---------------------------------------------------------------- settings
