@@ -26,7 +26,7 @@ void LogTextureEvent(const char* name, const char* what) {}
 void LogTextureEvent(const char* name, const char* what) {
     if (!Mip0LogOn() || !name) return;
     const char* base = (const char*)gTextureList;
-    int i = (int)((name - base) / (int)sizeof(TexListEntry));
+    const long long i = (name - base) / (long long)sizeof(TexListEntry);  // the whole distance, then the bounds
     if (name >= base && i >= 0 && i < 512 && name == gTextureList[i].name) {
         printf("[mip0] r%lu %s %s %dK size %g uses %d\n", VIGetRetraceCount(), what, name, (int)(gTextureList[i].mip0Bytes / 1024),
                gTextureList[i].size, (int)gTextureList[i].uses);
