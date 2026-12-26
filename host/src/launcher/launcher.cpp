@@ -3310,11 +3310,22 @@ void SettingsScreen() {
 
     // Rows (scrolling).
     g_rowRects.clear();
+    static float s_pageH[P_COUNT] = {};
+    static int s_pageW = 0, s_pageWinH = 0;
+    static float s_pageBoost = 0;
+    if (s_pageW != g.winW || s_pageWinH != g.winH || s_pageBoost != g.textBoost) {
+        for (float& h : s_pageH) h = 0;
+        s_pageW = g.winW;
+        s_pageWinH = g.winH;
+        s_pageBoost = g.textBoost;
+    }
     if (ui::Theme()) {
         // 30 to the left of the rows: the focused row's slanted bar (RowHighlight, from kMainX - 16) then clears the
-        // panel's rounded top-left corner.
-        FillRound(kMainX - 30, kTop - 2, kMainW + 38, kBottom - kTop + 4, 8, Alpha(col::panel, 0.78f));
-        StrokeRound(kMainX - 30, kTop - 2, kMainW + 38, kBottom - kTop + 4, 8, Alpha(col::fg, 0.08f), 1.f);
+        // panel's rounded top-left corner. Short tabs hug their content so more of the horizon shows underneath.
+        const float maxH = kBottom - kTop + 4;
+        const float panelH = s_pageH[A.page] > 0 ? std::min(maxH, std::max(80.f, s_pageH[A.page] + 18.f)) : maxH;
+        FillRound(kMainX - 30, kTop - 2, kMainW + 38, panelH, 8, Alpha(col::panel, 0.78f));
+        StrokeRound(kMainX - 30, kTop - 2, kMainW + 38, panelH, 8, Alpha(col::fg, 0.08f), 1.f);
     }
     PushClip(kMainX - 32, kTop - 2, kMainW + 40, kBottom - kTop + 4);
     g_rowsClipped = true;
@@ -3344,6 +3355,10 @@ void SettingsScreen() {
     A.focusBinds = false;
     if (hasRows && !A.flowEnd) DefaultFocus(firstIdx);
     float contentH = g_rowY + A.scroll - kTop;
+    if (contentH > 0 && fabsf(s_pageH[A.page] - contentH) > 1.f) {
+        s_pageH[A.page] = contentH;
+        g_dirty = true;
+    }
     float maxScroll = std::max(0.f, contentH - (kBottom - kTop));
     // Keep the focused row visible; the wheel scrolls (it never changes a value).
     if (g.focusVisible)
