@@ -72,32 +72,33 @@ const Def kDefs[] = {
     {"controls.nintendo_layout", "0", 0, nullptr},
     {"controls.hide_doubles", "0", 0, nullptr},  // with an Xbox-type pad connected, ignore other pads (DS4Windows, Steam)  // Switch 2 Pro: buttons by their letters, not position
     {"controls.keyboard_versus", "0", 0, nullptr},  // Versus: 0 beside the first pad | 1, 2: the keyboard is that player, the pad the other
-    // Button mappings (lib/bindings.h).
+    // Button mappings (lib/bindings.h). No restart: a running game reads them again within half a second of a change
+    // (sdk/input.cpp).
     {"controls.wheel_lock", "30", 0, nullptr},       // a steering wheel: full steering at this percent of its turn
     {"controls.wheel_pedals", "auto", 0, nullptr},   // auto | swap (accelerator and brake) | one (both on one axis)
     {"controls.back_menu", "0", 0, nullptr},  // 1: the pad's Back opens the Nice Crash menu (like holding Start), not the Wii HOME menu
-    {"controls.key_gas", "2,Num2,Slash", kRestart, nullptr},
-    {"controls.key_brake", "1,Num1,Period", kRestart, nullptr},
-    {"controls.key_up", "Up,W", kRestart, nullptr},
-    {"controls.key_down", "Down,S", kRestart, nullptr},
-    {"controls.key_left", "Left,A", kRestart, nullptr},
-    {"controls.key_right", "Right,D", kRestart, nullptr},
-    {"controls.key_lean", "Shift", kRestart, nullptr},
-    {"controls.key_spin", "E", kRestart, nullptr},
-    {"controls.key_a", "Space", kRestart, nullptr},
-    {"controls.key_b", "B", kRestart, nullptr},
-    {"controls.key_plus", "Equals,NumPlus", kRestart, nullptr},
-    {"controls.key_minus", "Minus,NumMinus", kRestart, nullptr},
-    {"controls.key_home", "Enter,Home", kRestart, nullptr},
-    {"controls.pad_gas", "A", kRestart, nullptr},
-    {"controls.pad_brake", "B,LT", kRestart, nullptr},
-    {"controls.pad_up", "X,RB,RT", kRestart, nullptr},
-    {"controls.pad_spin", "Y", kRestart, nullptr},
-    {"controls.pad_a", "RS", kRestart, nullptr},  // Wii A: Reset when stuck in a race, Records in menus (0.6.2)
-    {"controls.pad_b", "none", kRestart, nullptr},
-    {"controls.pad_plus", "Start", kRestart, nullptr},
-    {"controls.pad_minus", "LB", kRestart, nullptr},
-    {"controls.pad_home", "Back", kRestart, nullptr},
+    {"controls.key_gas", "2,Num2,Slash", 0, nullptr},
+    {"controls.key_brake", "1,Num1,Period", 0, nullptr},
+    {"controls.key_up", "Up,W", 0, nullptr},
+    {"controls.key_down", "Down,S", 0, nullptr},
+    {"controls.key_left", "Left,A", 0, nullptr},
+    {"controls.key_right", "Right,D", 0, nullptr},
+    {"controls.key_lean", "Shift", 0, nullptr},
+    {"controls.key_spin", "E", 0, nullptr},
+    {"controls.key_a", "Space", 0, nullptr},
+    {"controls.key_b", "B", 0, nullptr},
+    {"controls.key_plus", "Equals,NumPlus", 0, nullptr},
+    {"controls.key_minus", "Minus,NumMinus", 0, nullptr},
+    {"controls.key_home", "Enter,Home", 0, nullptr},
+    {"controls.pad_gas", "A", 0, nullptr},
+    {"controls.pad_brake", "B,LT", 0, nullptr},
+    {"controls.pad_up", "X,RB,RT", 0, nullptr},
+    {"controls.pad_spin", "Y", 0, nullptr},
+    {"controls.pad_a", "RS", 0, nullptr},  // Wii A: Reset when stuck in a race, Records in menus (0.6.2)
+    {"controls.pad_b", "none", 0, nullptr},
+    {"controls.pad_plus", "Start", 0, nullptr},
+    {"controls.pad_minus", "LB", 0, nullptr},
+    {"controls.pad_home", "Back", 0, nullptr},
     {"game.skip_intro", "0", kRestart, nullptr},
     {"game.language", "auto", kRestart, nullptr},  // auto (Windows' language, else English) | a lib/language.h code
     {"game.pause_unfocused", "1", 0, nullptr},

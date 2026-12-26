@@ -48,6 +48,19 @@ std::wstring JobsOn(unsigned code, const std::vector<std::vector<unsigned>>& pad
     return w;
 }
 
+// A stick's own job, and under it what its click does when the click has a job (Reset on the right stick by
+// default), as the launcher's guide shows it.
+std::wstring StickText(const wchar_t* moves, const std::wstring& click) {
+    return click.empty() ? std::wstring(moves) : std::wstring(moves) + L"\nClick: " + click;
+}
+
+// A label's first line, and its second (after a newline) or "".
+void SplitLines(const std::wstring& s, std::wstring& a, std::wstring& b) {
+    const size_t nl = s.find(L'\n');
+    a = s.substr(0, nl);
+    b = nl == std::wstring::npos ? L"" : s.substr(nl + 1);
+}
+
 void Straight(Canvas& c, std::vector<u8>& rgba) {
     rgba.resize((size_t)c.w * c.h * 4);
     for (size_t i = 0; i < (size_t)c.w * c.h; i++) {
@@ -95,34 +108,54 @@ void PadPicture(const PadGuideLook& l, Canvas& c) {
         else (x < 0 ? left : right).push_back(it);
     };
     for (unsigned p : {(unsigned)bind::PAD_LT, 0x100u}) add(p, JobsOn(p, pad));
-    add(padpic::LSTICK, L"Steer, lean");
+    add(padpic::LSTICK, StickText(L"Steer, lean", JobsOn(0x40, pad)));
     add(padpic::DPAD, L"Menus, turbo");
     for (unsigned p : {(unsigned)bind::PAD_RT, 0x200u, 0x8000u, 0x2000u, 0x1000u, 0x4000u}) add(p, JobsOn(p, pad));
-    add(padpic::RSTICK, L"Lean in the air");
+    add(padpic::RSTICK, StickText(L"Lean in the air", JobsOn(0x80, pad)));
     {
         std::wstring s = JobsOn(bind::PAD_START, pad);
         add(bind::PAD_START, L"Hold: this menu" + (s.empty() ? L"" : L"\nTap: " + s));
         add(0x20, l.backMenu ? std::wstring(L"This menu") : JobsOn(0x20, pad));
     }
     const float colW = (W - pw * k) / 2 - W * 0.01f, lineGap = H * 0.09f;
-    // One text size for every label: as large as the longest fits its column.
+    // One text size for every label: as large as the longest fits its column. A second line (a stick's click) is
+    // smaller and dimmer, under the first.
+    const float kSecond = 0.85f, kTwoLines = 1.8f;
     float size = W * 0.047f;
     for (const auto* v : {&left, &right})
-        for (const Item& it : *v)
-            while (size > 7 && TextWidth(it.text, (int)size) > colW - 10) size -= 0.5f;
+        for (const Item& it : *v) {
+            std::wstring a, b;
+            SplitLines(it.text, a, b);
+            while (size > 7 && (TextWidth(a, (int)size) > colW - 10 ||
+                                (!b.empty() && TextWidth(b, (int)(size * kSecond)) > colW - 10)))
+                size -= 0.5f;
+        }
     auto column = [&](std::vector<Item>& v, bool isLeft) {
         std::sort(v.begin(), v.end(), [](const Item& a, const Item& b) { return a.ay < b.ay; });
         const float top = oy + padpic::kTop * k, bot = oy + padpic::kBottom * k + size;
-        const float step = v.size() > 1 ? fminf(lineGap * 1.25f, (bot - top) / (v.size() - 1)) : 0;
-        float y = v.size() > 1 ? top + ((bot - top) - step * (v.size() - 1)) / 2 : (top + bot) / 2;
+        // In steps between labels: a two-line label's gap below it is kTwoLines steps, and the last one's second
+        // line stays above the column's bottom (Start's text is under it). One-line labels only: as before.
+        float units = 0, tail = 0;
+        for (size_t i = 0; i < v.size(); i++) {
+            const bool two = v[i].text.find(L'\n') != std::wstring::npos;
+            if (i + 1 < v.size()) units += two ? kTwoLines : 1.0f;
+            else if (two) tail = size * 1.5f;
+        }
+        const float span = bot - top - tail;
+        const float step = units > 0 ? fminf(lineGap * 1.25f, span / units) : 0;
+        float y = units > 0 ? top + (span - step * units) / 2 : (top + bot - tail) / 2;
         for (const Item& it : v) {
             const float tx = isLeft ? colW : W - colW;
             const float ex = isLeft ? tx + 4 : tx - 4;
             const float x0 = fminf(ex, it.ax) - 4, x1 = fmaxf(ex, it.ax) + 4, y0 = fminf(y, it.ay) - 4, y1 = fmaxf(y, it.ay) + 4;
             c.FillIn(x0, y0, x1, y1, [&](float px, float py) { return Segment(px, py, ex, y, it.ax, it.ay) - 0.6f; }, kLine, 0.55f);
             c.FillIn(it.ax - 4, it.ay - 4, it.ax + 4, it.ay + 4, [&](float px, float py) { return Circle(px, py, it.ax, it.ay, 2.2f); }, kLine);
-            Label(c, it.text, isLeft ? tx - 6 : tx + 6, y, colW - 10, size, isLeft ? 2 : 0, it.text == L"—" ? kDimText : kText);
-            y += step;
+            std::wstring a, b;
+            SplitLines(it.text, a, b);
+            Label(c, a, isLeft ? tx - 6 : tx + 6, y, colW - 10, size, isLeft ? 2 : 0, a == L"—" ? kDimText : kText);
+            if (!b.empty())
+                Label(c, b, isLeft ? tx - 6 : tx + 6, y + size * 1.1f, colW - 10, size * kSecond, isLeft ? 2 : 0, kDimText);
+            y += step * (b.empty() ? 1.0f : kTwoLines);
         }
     };
     column(left, true);

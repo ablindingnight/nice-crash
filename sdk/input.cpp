@@ -270,9 +270,10 @@ extern "C" int port_random_pick_key(void) {
 // ---- Pads: XInput and DirectInput (both part of Windows, loaded at run time; nothing to install) ----
 // Pad slots 0-3 are the connected XInput pads first, then DirectInput game controllers that are not XInput
 // devices (those show up in both APIs). Slot n drives remote n+1, held sideways as Excite Truck wants it:
-//   A or right trigger = 2 (accelerate / OK), B or left trigger = 1 (brake / back),
+//   A = 2 (accelerate / OK; the right trigger too with "Right trigger = gas"), B or left trigger = 1 (brake / back),
 //   left stick = tilt (left/right steers, forward/back leans the truck in the air),
-//   D-pad = the remote's D-pad (menus), X or RB = turbo (the D-pad's "up"), Start = +, LB = -, Back = HOME.
+//   D-pad = the remote's D-pad (menus), X, RB or right trigger = turbo (the D-pad's "up"), Start = +, LB = -,
+//   Back = HOME, right stick click = A (Reset). These are the defaults (lib/settings.cpp controls.pad_*).
 // A DirectInput pad is read as an XInput one (buttons by position, see dipad in lib/dijoy.h). The game's rumble
 // (WPADControlMotor) runs XInput pads' motors.
 struct XState {
