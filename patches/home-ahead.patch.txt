@@ -3,7 +3,6 @@
             gHomeMenuShowing = 1;
 ===
             gHomeMenuShowing = 1;
-            extern void port_hbm_showing(int on);
             port_hbm_showing(1);
 >>>
 @@@ homebtn.cpp | (same): and when it stops
@@ -13,7 +12,6 @@
 ===
             HBMDeleteSound();
             gHomeMenuShowing = 0;
-            extern void port_hbm_showing(int on);
             port_hbm_showing(0);
 >>>
 @@@ world.cpp | (same): a course starts loading, so the render thread can make HOME's kept programs while the game loads
@@ -22,7 +20,20 @@
     WaitForResourceSet("race.res");
 ===
     t0 = GetMilliseconds();
-    extern void port_course_loading(void);
     port_course_loading();
     WaitForResourceSet("race.res");
+>>>
+@@@ homebtn.cpp | (same): port_hbm_showing is a C function (sdk/gxtev.cpp), declared at file scope with its C linkage (homebtn.cpp is C++ in the decomp)
+<<<
+#include "game/sysconfig.h"
+===
+#include "game/sysconfig.h"
+extern "C" void port_hbm_showing(int on);  // sdk/gxtev.cpp
+>>>
+@@@ world.cpp | (same): port_course_loading is a C function (sdk/renderthread.cpp), declared at file scope with its C linkage
+<<<
+#include "game/version.h"
+===
+#include "game/version.h"
+extern "C" void port_course_loading(void);  // sdk/renderthread.cpp
 >>>

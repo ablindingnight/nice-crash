@@ -2,8 +2,8 @@
 <<<
 int CarChooseMenuCallback(int* item) { return PollFrontEndSelectionMenu(item); }
 ===
+extern "C" int port_random_pick_key(void);  // sdk/input.cpp: R just went down (the keyboard's remote + 1), else 0
 int CarChooseMenuCallback(int* item) {
-    extern int port_random_pick_key(void);  // sdk/input.cpp: R just went down (the keyboard's remote + 1), else 0
     if (int c = port_random_pick_key()) QueueKey(0x72 | (c - 1) << 12);
     return PollFrontEndSelectionMenu(item);
 }

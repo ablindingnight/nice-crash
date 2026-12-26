@@ -25,7 +25,7 @@ static TagInfo gMp3TagAtOpen;  // PC: the tags as the open left them (the file n
 >>>
 @@@ sdmp3.cpp | (same): the late ID3v1 read. It used to come before the ID3v2 tag (parsed from the first block), which then overwrote it, so it now fills only the fields the ID3v2 tag left as the open set them: ID3v2 still wins
 <<<
-/* Helper name unproven */ // complete ID3v2.2 frame reader.
+// The complete ID3v2.2 frame reader.
 ===
 static void ReadLateMp3Id3v1(Mp3Reader* r) {
     gMp3Id3Pending = false;
@@ -39,7 +39,7 @@ static void ReadLateMp3Id3v1(Mp3Reader* r) {
                gMp3TagInfo.album);
 }
 
-/* Helper name unproven */ // complete ID3v2.2 frame reader.
+// The complete ID3v2.2 frame reader.
 >>>
 @@@ sdmp3.cpp | (same): read after the first block is decoded and counted as buffered, so the main thread can start the song meanwhile (UpdateMp3 needs no lock for that); the next loop turn seeks back to its place as every turn does
 <<<

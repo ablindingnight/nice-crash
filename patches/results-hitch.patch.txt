@@ -1,15 +1,15 @@
 @@@ sdmp3.cpp | PORT-ONLY (results-screen hitch, issue 3): the two functions of sdk/thread.cpp the blocks below call.
 <<<
-static inline void AdvanceMp3Frame(int& pos, int& off, s32 used, s32 pcm) {
+// The complete ID3v2.2 frame reader.
 ===
 extern "C" void sdk_music_idle(void);
 extern "C" void sdk_music_poke(void);
-static inline void AdvanceMp3Frame(int& pos, int& off, s32 used, s32 pcm) {
+// The complete ID3v2.2 frame reader.
 >>>
 @@@ sdmp3.cpp | PORT-ONLY (results-screen hitch, issue 3): an idle MP3 thread is woken by the game's requests instead of looking every 50 ms, so the game's wait for "track aborted" at the end of a race is over at once (sdk/thread.cpp sdk_music_idle).
 <<<
         } else {
-            OSSleepTicks((s64)(OSMillisecondsToTicks(50)));
+            OSSleepTicks((s64)(OS_MSEC_TO_TICKS(50)));
         }
         OSLockMutex(&gMp3Mutex);
 ===
@@ -55,10 +55,10 @@ void RequestMp3PreviewAbort(void) {
 >>>
 @@@ crc.cpp | PORT-ONLY (results-screen hitch, issue 3): the checksum of every resource set and resource took one table step a byte, about 1.5 ms a megabyte (30 ms of the frame that goes to the results). The port's version (sdk/os.cpp port_crc_feed) takes eight bytes a step from the same table and gives the same number.
 <<<
-extern "C" u32 ComputeCrc32(const void* data, s32 len) {
+u32 ComputeCrc32(const void* data, s32 len) {
 ===
 extern "C" u32 port_crc_feed(u32 crc, const u8* p, s32 len, const u32* table);
-extern "C" u32 ComputeCrc32(const void* data, s32 len) {
+u32 ComputeCrc32(const void* data, s32 len) {
 >>>
 @@@ crc.cpp | (same)
 <<<
