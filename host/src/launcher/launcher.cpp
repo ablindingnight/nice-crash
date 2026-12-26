@@ -1362,7 +1362,9 @@ void ReadyStage(const tasks::Checklist& c, float x, float py, float w) {
     const float cy = py + sh + 18, ch = 176;
     FillRound(x, cy, w, ch, 6, Alpha(col::panel, 0.92f));
     StrokeRound(x, cy, w, ch, 6, col::faint, 1);
-    FillRect(x, cy, 5, ch, col::ok);
+    PushClip(x, cy, 5, ch);  // the green stripe down its left edge, with the card's own rounded corners
+    FillRound(x, cy, 12, ch, 6, col::ok);
+    Pop();
     const int pi = g.focusCount;
     bool play = PlayButton(L"PLAY", x + 40, cy + 26, 380, 66, true, false);
     DefaultFocus(pi);
@@ -1617,10 +1619,11 @@ void FirstRunScreen() {
         bw2 = TextWidth(L"BACK", F_DISPLAY, 17, 0.12f) + 52;
         if (Button2(L"Back", bx - bw - 20 - bw2, fy) || (g.in.back && !g.consumed)) { g.consumed = true; Go(HOME); }
     } else {
-        // Ready to play.
+        // Ready to play. START plays from anywhere, as on the folded screen (ReadyStage).
         float pw = 260;
         int pi = g.focusCount;
-        if (PlayButton(L"PLAY", bx - pw, fy - 18, pw, 62, true, false)) {
+        if (PlayButton(L"PLAY", bx - pw, fy - 18, pw, 62, true, false) || (g.in.start && !g.consumed)) {
+            g.consumed = true;
             MakeShortcuts();
             A.st = tasks::Refresh();
             Go(HOME);
@@ -2211,7 +2214,7 @@ void PageGraphics() {
     SegRow(L"Upscale", "graphics.upscale_scale", {{"2", L"2×"}, {"4", L"4×"}},
            L"Applies the next time you enhance. 4× takes longer and uses more disk space.");
     ToggleRow(L"Use enhanced files", "graphics.enhanced_assets",
-              L"Use the enhanced intro video and your texture packs when they are there. Takes effect the next time the "
+              L"Use the enhanced intro video and your texture packs when present. Takes effect the next time the "
               L"game starts.");
     EndRows();
     if (!g_compact) {
