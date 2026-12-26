@@ -165,6 +165,9 @@ void Start() {
         fflush(stderr);
         ExitProcess(96);
     }
+#ifdef GLQ_TEST_HOOKS  // tools/tests/glq_stress.cpp --mode-edges
+    if (::edges::enabled) ::edges::Install();
+#endif
     HANDLE h = CreateThread(nullptr, 4 << 20, Thread, nullptr, 0, nullptr);
     if (!h) {
         fprintf(stderr, "[glq] CreateThread failed for GL worker (error %lu)\n", GetLastError());
@@ -389,7 +392,7 @@ static volatile LONG64 g_swapTsc, g_swapsMade;  // NICECRASH_FRAMETIME: the GL t
 static volatile LONG g_swapSeq;                 // SwapsMade: twice the swaps made, odd while the time is written
 static volatile LONG64 g_swapDoneAt;            // SwapsMade: when the last one returned (QPC)
 // NICECRASH_SLOWSWAP=<ms>[,<every>] (testing): every <every>th queued swap (default each) first sleeps <ms> on the GL
-// thread, as a driver that holds a swap that long: a window change then meets a swap still being made (sdk/vi.cpp).
+// thread, as a driver that holds a swap that long: a window change then meets a swap still being made (sdk/winmode.inc).
 static void SlowSwap() {
     static unsigned ms, every, n;
     static bool read;
@@ -431,8 +434,12 @@ BOOL Swap(HDC dc) {
         // always sees the other, so no swap starts during the change.
         for (;;) {
             InterlockedIncrement(&g_swapsOut);
+#ifdef GLQ_TEST_HOOKS
+            if (::edges::enabled) ::edges::AfterReservation();
+#endif
             if (!g_swapHold) break;
-            InterlockedDecrement(&g_swapsOut);
+            // Backed out: a SwapSettled may be waiting on this count already, and no SwapJob will wake it.
+            if (!InterlockedDecrement(&g_swapsOut) && p_wakeAll) p_wakeAll((void*)&g_swapsOut);
             LONG seen;
             while ((seen = g_swapHold) != 0) {
                 if (p_wait) p_wait(&g_swapHold, &seen, sizeof seen, 1);

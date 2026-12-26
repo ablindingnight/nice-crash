@@ -28,7 +28,7 @@ void TexBufTake(std::vector<unsigned char>& out, size_t need);
 // writer turns it on and off (it stays off with the GL thread off) and may wait for the swap it queued (WaitSwap);
 // any thread may wait a while for it to be made (SwapSettled: false if it was not, within ms). The window thread holds
 // queued swaps back while it changes the window (HoldSwaps(true) before SwapSettled, HoldSwaps(false) after); a swap
-// not made in time, it lets go and tries again later (sdk/vi.cpp TryWindowMode).
+// not made in time, it lets go and tries again later (sdk/winmode.inc).
 void SetQueuedSwap(bool on);
 bool SwapQueued();
 void WaitSwap();
