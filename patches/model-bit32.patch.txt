@@ -1,0 +1,22 @@
+@@@ model.cpp | A model element whose bit is 32 or more is never drawn: the Wii's `slw` gives 0 for a shift of 32 to 63, so the mask test `1 << bit` is 0. On x86 the shift count is taken modulo 32, so bit 32 tested bit 0 and drew the element. Ten shadow1.mod models (Blaster, Raven, Razor, Serpent, Summit and their _e versions) have a bit 32 element; its piece of the shadow is now left out as on the Wii (2026-12-25)
+<<<
+        if (gModelElementMask & (1 << elem->bit)) {
+            c = clip;
+===
+        if (gModelElementMask & ((u32)elem->bit < 32u ? 1u << elem->bit : 0u)) {
+            c = clip;
+>>>
+@@@ model.cpp | same, the shadow volume's mask test
+<<<
+            if (mask & (1 << info->elems[e].bit)) {
+===
+            if (mask & ((u32)info->elems[e].bit < 32u ? 1u << info->elems[e].bit : 0u)) {
+>>>
+@@@ model.cpp | same, the scrolling model's mask test
+<<<
+            if (gModelElementMask & (1 << elem->bit)) {
+                u8 cl = clip;
+===
+            if (gModelElementMask & ((u32)elem->bit < 32u ? 1u << elem->bit : 0u)) {
+                u8 cl = clip;
+>>>
