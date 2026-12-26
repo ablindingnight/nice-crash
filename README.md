@@ -35,7 +35,7 @@ Bring your own disc: **no game files are included**. Everything is read from you
 
 ![First run: getting Nice Crash ready](docs/images/launcher-first-run.png)
 
-5. When it says **Ready to race**, press **PLAY**.
+5. When it says **Ready to play**, press **PLAY**.
 
 ### Controls
 
@@ -43,14 +43,14 @@ The keyboard plays like a Wii Remote held sideways. These are the defaults; ever
 
 | | Keyboard | Controller (Xbox names) |
 | --- | --- | --- |
-| Accelerate, OK | `2` (or Numpad `2`) | A |
-| Brake, back | `1` (or Numpad `1`) | B or left trigger |
+| Accelerate, OK | `2` (or Numpad `2`, or `/`) | A |
+| Brake, back | `1` (or Numpad `1`, or `.`) | B or left trigger |
 | Steer | Left / Right arrows, or `A` / `D` | left stick |
 | Turbo | Up arrow or `W` | X, RB or right trigger |
 | Lean in the air | `Shift` + Up / Down | left stick forward / back (or the right stick) |
 | Air spin | hold `E` in the air + Left / Right | hold Y in the air + push the stick to a side |
 | Reset (when stuck) | `Space` | click the right stick (RS; R3 on a PlayStation pad) |
-| Pause | `=` | Start (a short press) |
+| Pause | `=` (or Numpad `+`) | Start (a short press) |
 | **Nice Crash menu** | `Esc` (or `Tab`) | **hold Start** for half a second |
 | **Wii HOME menu** | `Enter` or `Home` | Back |
 | Screenshot | `F12` | |

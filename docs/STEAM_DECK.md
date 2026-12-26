@@ -43,7 +43,9 @@ Desktop).
 ## Playing in Game Mode
 
 - **Controls:** Steam presents the Deck's controls to the game as an Xbox pad, which Nice Crash reads directly: the
-  stick steers, **A** or the right trigger accelerates, **B** or the left trigger brakes. Steam's default layout for non-Steam games ("Gamepad") works.
+  stick steers, **A** accelerates, **B** or the left trigger brakes, and **X**, the right bumper or the right trigger
+  is the turbo (**Right trigger = gas** on the launcher's Controls page puts accelerating on the right trigger).
+  Steam's default layout for non-Steam games ("Gamepad") works.
 - **In-game menu:** hold **Menu** (the right menu button, ☰) for the Nice Crash menu.
 - **Quitting:** **Quit game** in the game's menu, or hold **View** (the left menu button, ⧉) and then hold **Menu** as well
   for a second and a half. Steam's own *Exit game* works too.

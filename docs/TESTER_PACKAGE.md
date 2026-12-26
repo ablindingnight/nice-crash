@@ -102,7 +102,8 @@ Revisit an installer when there's code signing or an update host.
 | CPU time | The one-time build: about 7 minutes here at below-normal priority on a busy desktop; longer on a laptop. |
 | Vulkan (optional) | Only for "Enhance my game" with the AI upscaler (Real-ESRGAN). Without Vulkan the launcher falls back to Windows' scaler. |
 | Media Foundation (optional) | Plays enhanced videos. Present on normal Windows; Windows "N" editions need the Media Feature Pack. |
-| Nothing else | No Visual C++ runtime: the launcher, importer and game link only Windows system DLLs (zig/MinGW, static). The bundled Python carries its own `vcruntime140.dll`; Real-ESRGAN's `vcomp140.dll` ships beside it. No Python, zig, git or dtk install: all bundled. No network. |
+| Visual C++ runtime (x64) | Only for the disc reader (dtk), which reads disc images: it needs `VCRUNTIME140.dll`, which most PCs have. Without it the launcher says to install Microsoft's Visual C++ Redistributable (x64). An extracted disc folder doesn't need dtk. |
+| Nothing else | The launcher, importer and game need no Visual C++ runtime: they link only Windows system DLLs (zig/MinGW, static). The bundled Python carries its own `vcruntime140.dll`; Real-ESRGAN's `vcomp140.dll` ships beside it. No Python, zig, git or dtk install: all bundled. No network. |
 
 Disc image formats: dtk (nod) reads `.iso`, `.rvz`, `.wia`, `.wbfs`, `.gcz`, `.ciso` (and `.nfs`), so an `.rvz` from
 Dolphin works the same as an `.iso`. Tested here with an `.iso`; `.rvz` goes through the same `dtk vfs cp` path.

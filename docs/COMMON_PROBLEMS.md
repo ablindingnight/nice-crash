@@ -269,8 +269,8 @@ entry above.
 
 **Linux, Batocera or Steam Deck: no sound on "System default", but one HDMI entry works.**
 When Wine can't reach the system's sound server from the game, it lists only the raw outputs. The game
-asks Linux which output is the default and plays there; if your output list shows *(system's default)* beside an
-entry, that's the one it found. Choosing your TV's HDMI entry in Settings > Audio still works too.
+asks Linux which output is the default and plays there; if the launcher's output list (Settings > Audio) shows
+*(system's default)* beside an entry, that's the one it found. Choosing your TV's HDMI entry there still works too.
 
 **Sound stopped when I switched off my headset.**
 The game picks the sound back up within a few seconds, on the headset when it is back or on Windows'

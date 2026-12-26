@@ -16,8 +16,9 @@ WHAT YOU NEED
   - About 1 GB of free disk space for the unpacked game files (more for "Enhance my game").
   - A game controller (Xbox-style, PlayStation 4, or Switch 2 Pro over USB) or the keyboard. PS4 and Switch 2 Pro
     pads can steer by tilting, like the Wii Remote (Esc > Controls > Steer with).
-    Keyboard, Wii Remote held sideways: 2 = accelerate, 1 = brake, Left/Right (or A/D) steer, Up = turbo,
-    Shift+Up/Down lean, Space = A, Enter = HOME menu.
+    Keyboard, Wii Remote held sideways: 2 = accelerate, 1 = brake, Left/Right (or A/D) steer, Up (or W) = turbo,
+    Shift+Up/Down lean, hold E in the air + Left/Right = air spin, Space = Reset (Wii Remote A),
+    Esc = Nice Crash menu, Enter = HOME menu.
 
 FIRST RUN (about a minute)
   1. Unzip this folder somewhere with a short path, for example C:\Games\NiceCrash. Don't run it from inside the zip.

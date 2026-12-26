@@ -11,8 +11,11 @@ WHAT YOU NEED
   - Windows 10 or 11, 64-bit, with any graphics card or laptop graphics from the last ten years (OpenGL 3.0),
     with its driver installed.
   - About 2 GB of free disk space for the game files and the build (more for "Enhance my game").
-  - A game controller (Xbox-style) or the keyboard. Keyboard, Wii Remote held sideways: 2 = accelerate,
-    1 = brake, Left/Right (or A/D) steer, Up = turbo, Shift+Up/Down lean, Space = A, Enter = HOME menu.
+  - A game controller (Xbox-style, PlayStation 4, or Switch 2 Pro over USB) or the keyboard. PS4 and Switch 2 Pro
+    pads can steer by tilting, like the Wii Remote (Esc > Controls > Steer with).
+    Keyboard, Wii Remote held sideways: 2 = accelerate, 1 = brake, Left/Right (or A/D) steer, Up (or W) = turbo,
+    Shift+Up/Down lean, hold E in the air + Left/Right = air spin, Space = Reset (Wii Remote A),
+    Esc = Nice Crash menu, Enter = HOME menu.
 
 FIRST RUN (about 5 to 15 minutes, once)
   1. Unzip this folder somewhere with a short path, for example C:\Games\NiceCrash. Don't run it from inside the zip.
