@@ -66,13 +66,9 @@ bool sdk_vi_frame60() { return g_frame60; }
 static DWORD g_windowThread;  // the thread that made the window: only it can pump its messages
 void sdk_input_motors_hold(bool hold);  // sdk/input.cpp: rumble off while the game is held
 
-static void ApplyWindowMode(bool windowed);
 static bool g_windowed;
-// A window change that waits for a swap still being made (ApplyWindowMode): the mode asked for, since when, tries.
-static bool g_modePending, g_modePendingTo;
-static DWORD g_modePendingSince;
-static int g_modeTries;
-static bool WindowedAsked() { return g_modePending ? g_modePendingTo : g_windowed; }
+static void ApplyWindowModeNow(bool windowed);
+#include "winmode.inc"  // ApplyWindowMode: a change waits for a swap still being made (queued swaps)
 // Borderless: rows of the window above the monitor's top edge. A window that covers the monitor exactly is taken for an
 // exclusive full-screen one by graphics drivers (NVIDIA), and the screen then blinks at every Alt+Tab; one row more and
 // it stays an ordinary window. Above the top, because OpenGL counts rows from the bottom: the picture needs no shift.
@@ -788,45 +784,9 @@ static RECT MonitorRect() {
     return k.r;
 }
 
-// With the queued swap, no swap is made while the window's style and size change: queued swaps are held back until
-// the change is done, and one the GL thread is making is let finish first (at most a refresh; 100 ms in case).
-// (With the swap waited for, a swap on the GL thread can still meet the change, as in 0.6.0.) Nothing the window
-// calls below deliver to this thread waits for the render thread, so the hold cannot deadlock.
-// A swap still being made after 100 ms (a driver holding it): the change waits. The hold is let go, so the game goes on,
-// and the window thread tries again at each of its retraces (Pump), with the same hold and wait. After 2 s of that it
-// goes ahead with the swap still being made, as every change did in 0.6.2. False: not changed (yet).
-static void ApplyWindowModeNow(bool windowed);
-static bool TryWindowMode(bool windowed) {
-    struct Hold {
-        Hold() { glq::HoldSwaps(true); }
-        ~Hold() { glq::HoldSwaps(false); }
-    } hold;
-    if (!glq::SwapSettled(100)) {
-        if (GetTickCount() - g_modePendingSince < 2000) return false;
-        fprintf(stderr, "[vi] window mode changed with a swap still being made (%d tries in %lu ms)\n", g_modeTries,
-                GetTickCount() - g_modePendingSince);
-    }
-    ApplyWindowModeNow(windowed);
-    return true;
-}
-static void ApplyWindowMode(bool windowed) {
-    const bool waited = g_modePending;
-    g_modePending = false;
-    if (!waited) g_modePendingSince = GetTickCount(), g_modeTries = 0;  // a new change; a later one keeps the clock
-    g_modeTries++;
-    if (TryWindowMode(windowed)) return;
-    g_modePending = true;
-    g_modePendingTo = windowed;
-    if (!waited) fprintf(stderr, "[vi] window change waits for a swap still being made\n");
-}
-// Pump: a change that waits is tried again.
-static void RetryWindowMode() {
-    if (!g_modePending) return;
-    const bool to = g_modePendingTo;
-    ApplyWindowMode(to);
-    if (!g_modePending)
-        fprintf(stderr, "[vi] window change made after %lu ms, %d tries\n", GetTickCount() - g_modePendingSince, g_modeTries);
-}
+// The change itself; when it is made: sdk/winmode.inc. With the queued swap, no swap is made meanwhile (with the swap
+// waited for, a swap on the GL thread can still meet it, as in 0.6.0). Nothing the window calls below deliver to this
+// thread waits for the render thread, so the hold cannot deadlock.
 static void ApplyWindowModeNow(bool windowed) {
     g_windowed = windowed;
     // NICECRASH_HIDEWINDOW=1: never shown (the launcher's movie frame dump renders off screen).
