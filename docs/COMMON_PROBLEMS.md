@@ -113,7 +113,13 @@ graphics, **Medium** on other graphics. Pick another preset there or in the Nice
 of the rows under it (the preset then shows as **Custom**). What you choose stays until you pick Auto again. If you had
 kept the defaults in v0.6.0, where they showed as Medium, they now show as Auto and draw the same as before.
 
-**The first race after updating to 0.6.2 stutters (Intel graphics).**
+**Trucks look sharper since 0.6.3. Can I have the Wii's look back?**
+From 0.6.3 the game keeps more room for the full-size textures of the trucks and other models (12 MB, where the Wii
+kept 1.5 MB), so decals and lettering no longer turn softer now and then. To go back to the Wii's 1.5 MB, write
+`texture_cache = game` under `[graphics]` in settings.ini (the launcher's **About** page > **Open settings folder**)
+with the game closed. `texture_cache = auto` is the default.
+
+**The first race after updating from 0.6.1 or older stutters (Intel graphics).**
 On Intel's built-in graphics, 0.6.2 writes the game's graphics programs a little differently (it fixes some trucks
 drawn black, see [Older versions](#older-versions)), so the game makes them again during your first race after the
 update. That race can stutter more than usual; later races are smooth again.
@@ -136,6 +142,12 @@ The V-sync lock times each picture to your screen's refresh. It helps on some PC
 on others. If the picture stutters with it on, set **V-sync lock** back to **Auto** in the Nice Crash menu (`Esc`,
 or hold Start) or the launcher's Settings > Display, and start the game again. You can also write
 `vsync_lock = auto` under `[display]` in settings.ini.
+
+**The picture is less even since 0.6.3, with V-sync on.**
+From 0.6.3, with V-sync on, the game no longer waits for each picture to reach the screen before it starts on the
+next. It helps on some laptops. If the picture is less even since then, write `queued_swap = off` under `[display]`
+in settings.ini (the launcher's **About** page > **Open settings folder**) with the game closed.
+`queued_swap = auto` is the default.
 
 **The screen blinks when I switch to another window.**
 The graphics driver had taken over the whole screen. The **Borderless** window mode (the usual one) avoids that;
