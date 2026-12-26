@@ -104,7 +104,7 @@ struct App {
     bool runsLoaded = false, lastFailed = false;  // cached run history for Home (reloaded on Go(HOME) and game exit)
     tasks::Run lastRun;
     // titlebar buttons in window pixels, for hit-testing
-    RECT tbGear{}, tbMin{}, tbClose{};
+    RECT tbTheme{}, tbGear{}, tbMin{}, tbClose{};
     float tbBottom = 52;
     ULONGLONG t0 = 0;
 } A;
@@ -300,26 +300,59 @@ std::wstring Up(std::wstring s) {
 
 // ---------------------------------------------------------------- shared pieces
 
+bool g_winLight = false, g_winLightInit = false;
+void RefreshWinTheme() {
+    DWORD val = 0, sz = sizeof val;
+    LONG rc = RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                           L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &val, &sz);
+    g_winLight = (rc == ERROR_SUCCESS && val == 1);
+    g_winLightInit = true;
+}
+bool IsLightTheme() {
+    // Test only: NICECRASH_THEME=light|dark picks the theme for a --ui-shot picture, whatever settings.ini says. A
+    // normal start does not read it.
+    if (const char* env = g_uiShot ? getenv("NICECRASH_THEME") : nullptr) {
+        if (!strcmp(env, "light")) return true;
+        if (!strcmp(env, "dark")) return false;
+    }
+    const char* s = Settings_Get("launcher.theme");
+    if (!strcmp(s, "light")) return true;
+    if (!strcmp(s, "auto")) {
+        if (!g_winLightInit) RefreshWinTheme();
+        return g_winLight;
+    }
+    return false;
+}
+extern bool g_dirty;
+void ToggleTheme() {
+    const bool toLight = !IsLightTheme();
+    Settings_Set("launcher.theme", toLight ? "light" : "dark");
+    ui::SetTheme(toLight ? 1 : 0);
+    g_dirty = true;
+}
+
 // Along the window's top edge (g.viewT): a 3:2 window shows more than the 720 rows, and its buttons stay in the corner.
 void TitleBar() {
     float L = g.viewL, R = g.viewR, T = g.viewT;
-    Star(L + 28 + 8, T + 26, 8, col::gold);
+    Star(L + 28 + 8, T + 26, 8, ui::Theme() ? col::goldTxt : col::gold);
     float w = Text(L"NICE CRASH", F_DISPLAY, 15, L + 52, T + 18, col::fg, LEFT, 0.14f);
     Text(L"launcher " LAUNCHER_VERSION LAUNCHER_BUILD_TAG, F_MONO, 12, L + 52 + w + 14, T + 19, col::dim);
-    const char* icons[3] = {"gear", "min", "close"};
-    RECT* rects[3] = {&A.tbGear, &A.tbMin, &A.tbClose};
-    for (int i = 0; i < 3; i++) {
-        float bx = R - 22 - 34 * (3 - i), by = T + 11;
+    const bool light = IsLightTheme();
+    const char* icons[4] = {light ? "moon" : "sun", "gear", "min", "close"};
+    RECT* rects[4] = {&A.tbTheme, &A.tbGear, &A.tbMin, &A.tbClose};
+    for (int i = 0; i < 4; i++) {
+        float bx = R - 22 - 34 * (4 - i), by = T + 11;
         bool hov = Hover(bx, by, 34, 30);
-        if (hov) FillRound(bx, by, 34, 30, 4, i == 2 ? Alpha(col::bad, 0.8f) : Alpha(col::panelHi, 0.9f));
-        Icon(icons[i], bx + 10, by + 8, 14, hov ? col::fg : col::dim, 1.6f);
+        if (hov) FillRound(bx, by, 34, 30, 4, i == 3 ? Alpha(col::bad, light ? 0.85f : 0.8f) : Alpha(col::panelHi, 0.9f));
+        Icon(icons[i], bx + 10, by + 8, 14, hov ? (i == 3 ? Color(0xFF, 0xFF, 0xF9, 0xF2) : col::fg) : col::dim, 1.6f);
         rects[i]->left = (LONG)(g.ox + bx * g.scale);
         rects[i]->top = (LONG)(g.oy + by * g.scale);
         rects[i]->right = (LONG)(g.ox + (bx + 34) * g.scale);
         rects[i]->bottom = (LONG)(g.oy + (by + 30) * g.scale);
         if (Clicked(bx, by, 34, 30)) {
-            if (i == 0) GoPage(A.page);
-            else if (i == 1) ShowWindow(A.hwnd, SW_MINIMIZE);
+            if (i == 0) ToggleTheme();
+            else if (i == 1) GoPage(A.page);
+            else if (i == 2) ShowWindow(A.hwnd, SW_MINIMIZE);
             else PostMessageA(A.hwnd, WM_CLOSE, 0, 0);
         }
     }
@@ -795,7 +828,7 @@ void HomeScreen() {
                        : act == ACT_SELECT_DISC ? L"CHECK YOUR DISC"
                                                 : L"ALMOST READY";
     Color badgeCol = longPath ? col::warn : gameGone || fail64 || crashed ? col::bad : act == ACT_PLAY ? col::ok : col::boost;
-    Color badgeTxt = longPath ? col::warn : gameGone || fail64 || crashed ? col::bad : act == ACT_PLAY ? col::ok : col::gold;
+    Color badgeTxt = longPath ? col::warn : gameGone || fail64 || crashed ? col::bad : act == ACT_PLAY ? col::ok : col::goldTxt;
     float bw = TextWidth(badge, F_DISPLAY_CAPS, 11.5f, 0.18f) + 24;
     PushSkew(x + 90, y + 12, -16);
     FillRound(x, y, bw, 24, 3, Alpha(badgeCol, act == ACT_PLAY ? 0.18f : 0.22f));
@@ -990,7 +1023,7 @@ void HomeScreen() {
                                        : L"Not built yet  \u00B7  About two minutes";
 
     int tile0 = g.focusCount;
-    if (ArcadeTile(x, ty, tw, th, "gear", L"Settings", dispSub, col::gold)) GoPage(P_DISPLAY);
+    if (ArcadeTile(x, ty, tw, th, "gear", L"Settings", dispSub, col::goldTxt)) GoPage(P_DISPLAY);
     if (ArcadeTile(x + tw + gap, ty, tw, th, "pad", L"Change buttons", L"Keyboard, pad and wheel", col::tilt)) GoButtons();
     if (ArcadeTile(x, ty + th + 16, tw, th, "disc", L"Game files", discSub, s.dump.verified ? col::ok : col::warn)) {
         if (!s.haveDump || !s.dump.found || !s.dump.verified) Go(DISC);
@@ -1042,6 +1075,9 @@ void HomeScreen() {
     if (NavLink(L"Logs", "logs", lx, by, &lw, ns)) GoPage(P_LOGS);
     lx += lw + 28;
     if (NavLink(L"About", "about", lx, by, &lw, ns)) GoPage(P_ABOUT);
+    lx += lw + 28;
+    const bool lightNow = IsLightTheme();
+    if (NavLink(lightNow ? L"Dark" : L"Light", lightNow ? "moon" : "sun", lx, by, &lw, ns)) ToggleTheme();
 
     // Up / Down in the grid go along its columns: PLAY, a top tile, the tile below it, the "Did you know?" card when
     // it shows, then the links. (ui.cpp has already stepped the focus by one in reading order: from where it was, it
@@ -1055,7 +1091,7 @@ void HomeScreen() {
             g.focus = g.in.dn ? (t < 2 ? tile0 + t + 2 : cardIdx >= 0 ? cardIdx : nav0) : (t >= 2 ? tile0 + t - 2 : playIdx);
         } else if (cardIdx >= 0 && was == cardIdx) {
             g.focus = g.in.dn ? nav0 : tile0 + lastBottom;
-        } else if (was >= nav0 && was < nav0 + 3) {
+        } else if (was >= nav0 && was < nav0 + 4) {
             // Down from the links wraps to the top, as from the last one
             g.focus = g.in.up ? (cardIdx >= 0 ? cardIdx : tile0 + lastBottom) : 0;
         }
@@ -1065,8 +1101,8 @@ void HomeScreen() {
         if (g.focus >= tile0 && g.focus < tile0 + 4) {
             g.focus = tile0 + ((g.focus - tile0) ^ 1);
             g.consumed = true;
-        } else if (g.focus >= nav0 && g.focus < nav0 + 3) {
-            g.focus = nav0 + (g.focus - nav0 + (g.in.right ? 1 : 2)) % 3;
+        } else if (g.focus >= nav0 && g.focus < nav0 + 4) {
+            g.focus = nav0 + (g.focus - nav0 + (g.in.right ? 1 : 3)) % 4;
             g.consumed = true;
         }
     }
@@ -1739,7 +1775,7 @@ int Row(const std::wstring& label, const std::wstring& help, const char* key, fl
         float s = FitSize(L"set by " + ui::W(ov), F_MONO, 11, kCtlX - kMainX - 16);
         Text(L"set by " + ui::W(ov), F_MONO, s, kMainX, ty, col::tilt);
     }
-    if (!help.empty()) TextWrap(help, F_BODY, hf, kCtlX, y + kPad + ctlH + 6, ctlW, dimmed ? Alpha(col::dim, 0.55f) : col::dim, 1.38f);
+    if (!help.empty()) TextWrap(help, F_BODY, hf, kCtlX, y + kPad + ctlH + 6, ctlW, dimmed ? Alpha(col::dim, ui::Theme() ? 0.8f : 0.55f) : col::dim, 1.38f);
     Line(kMainX, y + h, kMainX + kMainW, y + h, Alpha(col::boost, 0.20f), 1);
     *ctlY = y + kPad;
     g_rowY += h;
@@ -2713,6 +2749,8 @@ void PageBuilds() {
            L"Minimise brings the launcher back when the game exits.");
     SegRow(L"Launcher text", "launcher.text_size", {{"auto", L"Auto"}, {"normal", L"Normal"}, {"large", L"Large"}},
            L"Large makes the small text in this launcher easier to read. Auto: large when the window is small.");
+    SegRow(L"Launcher theme", "launcher.theme", {{"dark", L"Dark"}, {"light", L"Light"}, {"auto", L"Auto"}},
+           L"Applies straight away. Auto follows Windows' light or dark setting.");
     SubHead(L"Advanced");
     // Shown while the 64-bit game is there or chosen. Chosen but gone (an antivirus, a part-copied folder): the row
     // stays and says so, with 64-bit marked missing, and it stays for this session after 32-bit is picked.
@@ -2944,8 +2982,8 @@ float FactCard(int line, float x, float cy, float w, float fSize, bool mouseOk, 
     StrokeRound(x, cy, w, cardH, 6, hov ? col::gold : Alpha(col::gold, 0.42f), hov ? 1.8f : 1.2f);
     FillRect(x, cy + 8, 4, cardH - 16, col::boost);
     if (foc) StrokeRound(x - 3, cy - 3, w + 6, cardH + 6, 8, col::tilt, 2.5f);
-    Star(x + padX + 7, cy + padY + 1 + headDrawn * 0.5f, 7, col::gold);
-    Text(L"DID YOU KNOW?", F_BODY_BOLD, headSz, x + padX + 20, cy + padY + 1, col::gold, LEFT, 0.08f);
+    Star(x + padX + 7, cy + padY + 1 + headDrawn * 0.5f, 7, col::goldTxt);
+    Text(L"DID YOU KNOW?", F_BODY_BOLD, headSz, x + padX + 20, cy + padY + 1, col::goldTxt, LEFT, 0.08f);
     const Color mc = hov ? Mix(col::tilt, col::fg, 0.35f) : col::tilt;
     Text(L"More fun facts", F_BODY_SEMI, 13.5f, x + w - padX - 12, cy + padY, mc, RIGHT);
     Icon("chev", x + w - padX - 8, cy + padY + 4, 9, mc, 2.4f);
@@ -3046,9 +3084,9 @@ void FunFactsScreen() {
     const float pxPill = x + w - cwPill, pyPill = T + 94;
     PushSkew(pxPill + cwPill / 2, pyPill + 14, -14);
     FillRound(pxPill, pyPill, cwPill, 28, 4, Alpha(col::panelHi, 0.92f));
-    StrokeRound(pxPill, pyPill, cwPill, 28, 4, Alpha(col::gold, 0.55f), 1.2f);
+    StrokeRound(pxPill, pyPill, cwPill, 28, 4, Alpha(col::goldTxt, 0.55f), 1.2f);
     Pop();
-    Text(ctr, F_DISPLAY_CAPS, 13, pxPill + cwPill / 2, pyPill + 6, col::gold, CENTER, 0.16f);
+    Text(ctr, F_DISPLAY_CAPS, 13, pxPill + cwPill / 2, pyPill + 6, col::goldTxt, CENTER, 0.16f);
 
     // Pre-handle fast paging (LB/RB, Q/E, Left/Right jump 3 cards).
     if ((g.in.prevTab || g.in.left) && !g.consumed && g.focus < nFacts) {
@@ -3236,6 +3274,10 @@ void SettingsScreen() {
 
     // Rows (scrolling).
     g_rowRects.clear();
+    if (ui::Theme()) {
+        FillRound(kMainX - 24, kTop - 2, kMainW + 32, kBottom - kTop + 4, 8, Alpha(col::panel, 0.78f));
+        StrokeRound(kMainX - 24, kTop - 2, kMainW + 32, kBottom - kTop + 4, 8, Alpha(col::fg, 0.08f), 1.f);
+    }
     PushClip(kMainX - 32, kTop - 2, kMainW + 40, kBottom - kTop + 4);
     g_rowsClipped = true;
     g_rowY = kTop - A.scroll;
@@ -3801,6 +3843,7 @@ long long g_tStart, g_tBack, g_tScreen;
 void Frame(Gdiplus::Graphics* gr, int w, int h, const Input& in) {
     LARGE_INTEGER qs; QueryPerformanceCounter(&qs); g_tStart = qs.QuadPart;
     g_frameNo++;
+    ui::SetTheme(IsLightTheme() ? 1 : 0);
     TrackPadGlyphs();
     Input none;  // while a disc image is unpacked, the screen underneath takes no input
     BeginFrame(gr, w, h, (float)Now(), DiscJobRunning() ? none : in);
@@ -4583,7 +4626,11 @@ LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {  // anything that can change what's on screen asks for a full repaint
     case WM_MOUSEMOVE: case WM_MOUSELEAVE: case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_LBUTTONDBLCLK:
     case WM_RBUTTONUP: case WM_MOUSEWHEEL: case WM_KEYDOWN: case WM_SIZE: case WM_DPICHANGED: case WM_DROPFILES:
-    case WM_ACTIVATE: case WM_SHOWWINDOW: case WM_SETTINGCHANGE: case WM_APP + 1:
+    case WM_ACTIVATE: case WM_SHOWWINDOW: case WM_APP + 1:
+        g_dirty = true;
+        break;
+    case WM_SETTINGCHANGE:
+        RefreshWinTheme();
         g_dirty = true;
         break;
     }
@@ -4618,7 +4665,7 @@ LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
             if (t) return HTTOP;
             if (bo) return HTBOTTOM;
         }
-        for (RECT* r : {&A.tbGear, &A.tbMin, &A.tbClose})
+        for (RECT* r : {&A.tbTheme, &A.tbGear, &A.tbMin, &A.tbClose})
             if (PtInRect(r, p)) return HTCLIENT;
         if (p.y < A.tbBottom) return HTCAPTION;
         return HTCLIENT;
