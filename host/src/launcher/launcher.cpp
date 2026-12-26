@@ -1100,6 +1100,13 @@ void HomeScreen() {
     lx += lw + 28;
     const bool lightNow = IsLightTheme();
     if (NavLink(lightNow ? L"Dark" : L"Light", lightNow ? "moon" : "sun", lx, by, &lw, ns)) ToggleTheme();
+    if (Hover(lx, by - 4, lw, 28)) {  // the same label as the title bar's theme button, to the link's right
+        const bool autoNow = !strcmp(Settings_Get("launcher.theme"), "auto");
+        g_titleTip = autoNow    ? (lightNow ? L"Auto: follows Windows. Click for Dark" : L"Auto: follows Windows. Click for Light")
+                     : lightNow ? L"Theme: Light. Click for Dark"
+                                : L"Theme: Dark. Click for Light";
+        g_titleTipX = lx + lw + 14 + (TextWidth(g_titleTip, F_BODY_SEMI, 13) + 20) / 2, g_titleTipY = by - 3;
+    }
 
     // Up / Down in the grid go along its columns: PLAY, a top tile, the tile below it, the "Did you know?" card when
     // it shows, then the links. (ui.cpp has already stepped the focus by one in reading order: from where it was, it
