@@ -6,8 +6,9 @@
 // thread is making is let finish first (SwapSettled; at most a refresh). A swap still being made after 100 ms (a
 // driver holding it): the change waits. The hold is let go, so the game goes on, and the window thread tries again at
 // each of its retraces (Pump), from the second try waiting 250 ms (a swap admitted between two tries). A change
-// asked for 2 s ago waits up to 2 s more with the hold kept: no newer swap can start then, so a swap still being
-// made after that has been in the driver over 2 s, and the change goes ahead with it (as every change did in 0.6.2).
+// asked for 2 s ago waits up to 2 s more with the hold kept: no newer swap can be queued then, so a swap still out
+// after that has been out over 2 s (queued behind other GL work, or in the driver), and the change goes ahead with
+// it, as every change did in 0.6.2. That is logged with the swap's time out, so a real case shows in a player's log.
 // A request for the other mode starts its own clock. (With the swap waited for, there is no swap here to wait for.)
 #ifndef WINMODE_TICKS
 #define WINMODE_TICKS() GetTickCount()
@@ -26,8 +27,10 @@ static bool TryWindowMode(bool windowed) {
     const DWORD age = WINMODE_TICKS() - g_modePendingSince;
     if (!glq::SwapSettled(age >= 2000 ? 2000 : g_modeTries > 1 ? 250 : 100)) {
         if (age < 2000) return false;
-        fprintf(stderr, "[vi] window mode changed with a swap in the driver for over 2 s (%d tries in %lu ms)\n",
-                g_modeTries, (unsigned long)(WINMODE_TICKS() - g_modePendingSince));
+        fprintf(stderr, "[vi] window change made anyway: a queued swap still out after a 2 s wait (out %lu ms; "
+                "change asked for %lu ms ago, %d tries)\n", (unsigned long)glq::SwapOutFor(),
+                (unsigned long)(WINMODE_TICKS() - g_modePendingSince), g_modeTries);
+        fflush(stderr);
     }
     ApplyWindowModeNow(windowed);
     return true;

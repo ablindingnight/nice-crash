@@ -18,8 +18,8 @@
 //
 //   glq_stress.exe --mode-edges: the window change's own rules (sdk/winmode.inc, as the game has them) on the real
 //   queue, with a gate as the driver and a test clock: a swap that backs out under the hold wakes the window, a
-//   second Alt+Enter gets its own clock, a newer swap at the 2 s deadline is waited for, and only a swap stuck in the
-//   driver for over 2 s is met.
+//   second Alt+Enter gets its own clock, a newer swap at the 2 s deadline is waited for, and only a swap still out
+//   after the 2 s wait is met (and logged with its time out).
 // Exit code 0 = all of it held.
 #include <stdint.h>
 #include <windows.h>
@@ -255,10 +255,11 @@ static void ApplyWindowModeNow(bool windowed);
 #include "winmode.inc"
 
 static int changes, overlaps;
+static DWORD outFor;  // SwapOutFor at the change that met a swap
 static void ApplyWindowModeNow(bool windowed) {
     Check(g_swapHold == 1, "unguarded apply");
     ++changes;
-    if (active) ++overlaps;
+    if (active) ++overlaps, outFor = glq::SwapOutFor();
     g_windowed = windowed;
 }
 static void Begin() {
@@ -354,11 +355,12 @@ static int Run() {
     tick = 11000;
     RetryWindowMode();
     Check(!g_modePending && g_windowed && active && overlaps == 1 && changes == 4 && !g_swapHold, "stuck: goes ahead");
+    Check(outFor >= 2000, "stuck: the swap's time out");
     Drain();
     RetryWindowMode();
     Check(changes == 4 && g_swapsMade == 6 && outWakes == rollbackWakes + 6, "final counts");
     Check(rollbackWakes == 1, "no wake for a swap backed out under the hold");
-    puts("mode edges PASS (a change met a swap only when it was stuck in the driver over 2 s)");
+    puts("mode edges PASS (a change met a swap only when one was still out after the 2 s wait)");
     return 0;
 }
 }  // namespace edges
