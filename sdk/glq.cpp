@@ -387,6 +387,7 @@ void Kick() {
 // GL thread is never more than one picture behind, and each swap is waited for one picture later instead of at once.
 static bool g_queueSwaps;                       // writer only
 static volatile LONG g_swapsOut;                // queued swaps the GL thread has not made yet (or is making)
+static volatile DWORD g_swapOutAt;              // when the swap out was queued (SwapOutFor)
 static volatile LONG g_swapHold;                // > 0 while the window thread changes the window (HoldSwaps)
 static volatile LONG64 g_swapTsc, g_swapsMade;  // NICECRASH_FRAMETIME: the GL thread's time in them
 static volatile LONG g_swapSeq;                 // SwapsMade: twice the swaps made, odd while the time is written
@@ -433,6 +434,7 @@ BOOL Swap(HDC dc) {
         // is read here, and the window thread sets the hold before it reads the count (SwapSettled): one of the two
         // always sees the other, so no swap starts during the change.
         for (;;) {
+            g_swapOutAt = GetTickCount();  // before the count: whoever sees the count up reads this one
             InterlockedIncrement(&g_swapsOut);
 #ifdef GLQ_TEST_HOOKS
             if (::edges::enabled) ::edges::AfterReservation();
@@ -475,6 +477,7 @@ void HoldSwaps(bool on) {
     if (on) InterlockedIncrement(&g_swapHold);
     else if (!InterlockedDecrement(&g_swapHold) && p_wakeAll) p_wakeAll((void*)&g_swapHold);  // a held Swap goes on
 }
+DWORD SwapOutFor() { return g_swapsOut ? GetTickCount() - g_swapOutAt : 0; }
 bool SwapSettled(DWORD ms) {
     const DWORD t0 = GetTickCount();
     for (;;) {

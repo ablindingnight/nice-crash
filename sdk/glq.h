@@ -35,6 +35,7 @@ void WaitSwap();
 void HoldSwaps(bool on);
 LONG SwapsMade(LONGLONG* lastAt);  // queued swaps made so far, and when the last returned (QPC): NICECRASH_PACELOG
 bool SwapSettled(DWORD ms);
+DWORD SwapOutFor();  // how long the queued swap still out has been (queued, then in the driver), in ms; 0: none
 }  // namespace glq
 
 // kind, return type, name, (parameters), (arguments). Kinds: A = queued; S = waits for the GL thread (and gives its
