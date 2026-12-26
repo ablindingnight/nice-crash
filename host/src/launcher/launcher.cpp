@@ -2432,8 +2432,8 @@ void PageControls() {
            Settings_Get("controls.steer_source") == std::string("motion")
                ? L"Press L3 + R3 (both sticks in) to set how you hold the pad as level. PS4 pad or Switch 2 Pro (USB): tilt it like a steering wheel; its front down or up leans the truck. Other pads have no tilt sensor and keep steering with the stick."
                : L"Tilt the pad needs a PS4 pad, or a Switch 2 Pro on USB.");
-    // controls.tilt_sensitivity scales every steering source (sdk/input.cpp), not only Tilt the pad.
-    SliderRow(L"Tilt sensitivity", "controls.tilt_sensitivity", 0, 200, 10, L"%",
+    // controls.tilt_sensitivity (the old name, kept in settings.ini) scales every steering source (sdk/input.cpp).
+    SliderRow(L"Steering sensitivity", "controls.tilt_sensitivity", 0, 200, 10, L"%",
               L"How far the truck turns for the same stick, key or tilt. 100% is the original.");
     SliderRow(L"Dead zone", "controls.deadzone", 0, 40, 2, L"%");
     SegRow(L"Steering curve", "controls.steer_curve", {{"linear", L"Linear"}, {"smooth", L"Smooth"}, {"sharp", L"Sharp"}});
