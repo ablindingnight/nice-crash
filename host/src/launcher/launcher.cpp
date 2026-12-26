@@ -1818,7 +1818,7 @@ void PageFiles() {
         }
     }
     {
-        int idx = Row(L"Game data folder", L"The extracted disc, enhanced files and texture packs.", nullptr, 36, &cy);
+        int idx = Row(L"Game data folder", L"The unpacked disc, enhanced files and texture packs.", nullptr, 36, &cy);
         std::wstring p = Ellipsize(ui::W(Settings_DataDir()), F_MONO, 12.5f, 240);
         Text(p, F_MONO, 12.5f, kCtlX, cy + 10, col::fg);
         float bw = TextWidth(L"CHANGE…", F_DISPLAY, 17, 0.12f) + 52;
