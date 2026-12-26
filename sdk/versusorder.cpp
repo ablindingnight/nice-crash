@@ -10,14 +10,17 @@
 //     and note which entry sat at each place, that is the old order; and after the game's own sort
 //     (port_eve_order_end), where each entry went. The two give old place -> new place, by the entry itself (the
 //     table's own "index" field, its position before sorting), not by its key, since the keys tie.
-//   - The save says by itself which order it is in. Of the 13 career tracks the Versus-playable ones are the entries
-//     at even places of the host's order (0, 2 .. 12) and, because the Wii's order is that one moved down by one
-//     (the first entry goes to the end), at the places 1, 3 .. 11 and 12 of the Wii's. So a saved index that is even
-//     and not 12 can only have come from the older order and is converted; an odd one is the Wii's (a Wii save, or
-//     one already converted) and is left alone. 12 is both (the Wii's Canada; the old order's twelfth entry is not
-//     a course the menu offers) and is left alone. Converting never produces an even index but 12, so doing it twice
-//     changes nothing: no settings.ini key and no marker in the save, and a game that ends before it saves simply
-//     converts again next time.
+//   - The save says by itself which order it is in. Of the 13 career tracks seven can be a Versus course (so far
+//     as the data was read: the other six are the second track of each country pair): Canada, Fiji, Mexico and Scotland (seen in the menu, with everything unlocked) and presumably
+//     China and Finland (their events are in the data; the menu showed them in no test) and the developers' test
+//     course Hugh_test. They are the entries at the even places 0, 2 .. 12 of the host's order and, the Wii's order
+//     being that one moved down by one (the first entry goes to the end), at the places 1, 3 .. 11 and 12 of the Wii's.
+//     So a saved index that is even and not 12 can only have come from the older order and is converted; an odd one is
+//     the Wii's (a Wii save, or one already converted) and is left alone. 12 is both: the Wii's Canada, and the old
+//     order's Hugh_test, which no test showed the menu offering; it is left alone, so a 0.6.3 save that held it (if it
+//     could be picked at all) opens on Canada, as it would without this carry-over. Converting never produces an even
+//     index but 12, so doing it twice changes nothing: no settings.ini key and no marker in the save, and a game that
+//     ends before it saves simply converts again next time. A new save holds no course (-1) and is never converted.
 //   - Only the retail table (13 tracks, the Wii's order being the host's moved down by one) is converted; any other
 //     table (a mod's) is left alone.
 #include <cstdio>
