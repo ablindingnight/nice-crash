@@ -3734,6 +3734,13 @@ void GuideScreen() {
             Text(L"Nintendo button layout is on: letters as printed on a Switch 2 Pro", F_BODY, 12, 1280 - 84, sy + 44, col::dim, RIGHT);
     }
 
+    // Light: the lowest labels and the two menu lines sit where the backdrop's ridge and trees are, so the whole
+    // picture gets a soft sheet behind it (drawn first). Dark's ridge is dark already.
+    if (ui::Theme()) {
+        FillRound(48, cy - 186, 1280 - 96, 436, 10, Alpha(col::panel, 0.72f));
+        StrokeRound(48, cy - 186, 1280 - 96, 436, 10, Alpha(col::fg, 0.08f), 1.f);
+    }
+
     // The list: a glyph, what it does, and a thin line to the button.
     struct Item { unsigned code; GuideEntry e; float ax, ay; };  // (ax, ay): where its line meets the pad
     std::vector<Item> left, right, bottom;
