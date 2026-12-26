@@ -105,6 +105,9 @@ const Def kDefs[] = {
     {"game.ignore_focus", "0", 0, nullptr},  // 1: act as focused always (Wine with no window manager; sdk/vi.cpp)
     {"game.screenshot_key", "F12", 0, nullptr},
     {"game.menu_on_tab", "1", 0, nullptr},
+    // Not a choice: "wii" once the game's Versus course (saved as a place in the track table) is in the Wii's table order
+    // (sdk/versusorder.cpp); absent on a PC that last ran Nice Crash 0.6.3 or earlier. Kept when a page or everything is reset.
+    {"game.versus_order", "", 0, nullptr},
     {"launcher.dump_path", "", 0, nullptr},
     // Where the bulky game data lives (the extracted disc, enhanced files, texture packs and dumps); settings, logs
     // and saves stay in %LOCALAPPDATA%\NiceCrash. Environment variables are expanded.
@@ -569,6 +572,7 @@ void Settings_ResetSection(const char* section) {
             Split(d.key, sec, name);
             if (!strcmp(d.key, "launcher.dump_path")) continue;  // never forget the player's disc
             if (!strcmp(d.key, "graphics.detected_gpu")) continue;  // what the game found, not a choice
+            if (!strcmp(d.key, "game.versus_order")) continue;  // a record of what was done, not a choice
             if (EraseLocked(sec, name)) {
                 keys.push_back(d.key);
                 g_pending.push_back({d.key, true, ""});

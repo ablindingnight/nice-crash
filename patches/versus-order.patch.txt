@@ -1,0 +1,97 @@
+@@@ eve.cpp | PORT-ONLY (versus order): the track table's order as the host's qsort left it (0.6.3 and earlier) and as the Wii's sort leaves it, noted while it is sorted (2026-12-26)
+<<<
+void SortEves(void) {
+    int i;
+
+    if (gEveMode == kEveChallenge) {
+        qsort(gTrackTable, gTrackCount, sizeof(Track), CompareDisplayOrder);
+        qsort(gMakeYourOwnTracks, gMakeYourOwnTrackCount, sizeof(MyoTrack), CompareDisplayOrder);
+    } else if (gEveMode == kEveCareer) {
+        qsort(gTrackTable, gTrackCount, sizeof(Track), CompareSortKeys);
+        qsort(gMakeYourOwnTracks, gMakeYourOwnTrackCount, sizeof(MyoTrack), CompareSortKeys);
+    }
+    for (i = 0; i < gEventCount; i++) {
+===
+void SortEves(void) {
+    int i;
+    // PORT-ONLY (versus order, sdk/versusorder.cpp): note the track table's order as the host's qsort (what 0.6.3 and
+    // earlier saved their "last Versus course" against) and as the sort below leaves it, to carry such a save over once.
+    extern void port_eve_order_begin(void* table, int n, int size, int (*cmp)(const void*, const void*));
+    extern void port_eve_order_end(void* table, int n, int size);
+    if (gEveMode == kEveChallenge) {
+        port_eve_order_begin(gTrackTable, gTrackCount, sizeof(Track), CompareDisplayOrder);
+    } else if (gEveMode == kEveCareer) {
+        port_eve_order_begin(gTrackTable, gTrackCount, sizeof(Track), CompareSortKeys);
+    }
+
+    if (gEveMode == kEveChallenge) {
+        qsort(gTrackTable, gTrackCount, sizeof(Track), CompareDisplayOrder);
+        qsort(gMakeYourOwnTracks, gMakeYourOwnTrackCount, sizeof(MyoTrack), CompareDisplayOrder);
+    } else if (gEveMode == kEveCareer) {
+        qsort(gTrackTable, gTrackCount, sizeof(Track), CompareSortKeys);
+        qsort(gMakeYourOwnTracks, gMakeYourOwnTrackCount, sizeof(MyoTrack), CompareSortKeys);
+    }
+    if (gEveMode == kEveChallenge || gEveMode == kEveCareer) {
+        port_eve_order_end(gTrackTable, gTrackCount, sizeof(Track));  // before the renumbering below
+    }
+    for (i = 0; i < gEventCount; i++) {
+>>>
+@@@ multievt.cpp | PORT-ONLY (versus order): carry a pre-0.6.4 save's last Versus course over to the Wii-sorted track table, once (2026-12-26)
+<<<
+    SyncOptionInt(0, gLastMpEventCountKey, eve);
+    SyncOptionInt(0, gLastMpEveKey, track);
+    EvPairsRef pairs;
+===
+    SyncOptionInt(0, gLastMpEventCountKey, eve);
+    SyncOptionInt(0, gLastMpEveKey, track);
+    {  // PORT-ONLY (versus order, sdk/versusorder.cpp): a save written by Nice Crash 0.6.3 or earlier named the course by its place in
+       // the host-sorted track table; the table is now sorted as on the Wii, so the index is carried over once.
+        extern int port_versus_order(int* track, int marked);
+        s32 marked = 0;
+        SyncOptionInt(0, "port_mp_order", &marked);
+        int r = port_versus_order((int*)track, marked);
+        if (r & 1) SetOptionInt(0, gLastMpEveKey, *track);
+        if (r & 2) SetOptionInt(0, "port_mp_order", 1);
+    }
+    EvPairsRef pairs;
+>>>
+@@@ multievt.cpp | PORT-ONLY (versus order): the same, where the Versus course is chosen (2026-12-26)
+<<<
+    SyncOptionInt(0, gLastMpEveKey, track);
+    SyncOptionInt(0, gLastMpEventCountKey, eve);
+    FixedSimpleArray<PathEvent, 0x80> list;
+===
+    SyncOptionInt(0, gLastMpEveKey, track);
+    SyncOptionInt(0, gLastMpEventCountKey, eve);
+    {  // PORT-ONLY (versus order, sdk/versusorder.cpp): a save written by Nice Crash 0.6.3 or earlier named the course by its place in
+       // the host-sorted track table; the table is now sorted as on the Wii, so the index is carried over once.
+        extern int port_versus_order(int* track, int marked);
+        s32 marked = 0;
+        SyncOptionInt(0, "port_mp_order", &marked);
+        int r = port_versus_order((int*)track, marked);
+        if (r & 1) SetOptionInt(0, gLastMpEveKey, *track);
+        if (r & 2) SetOptionInt(0, "port_mp_order", 1);
+    }
+    FixedSimpleArray<PathEvent, 0x80> list;
+>>>
+@@@ options.cpp | PORT-ONLY (versus order): tells the carry-over when a save holding its stamp is written (2026-12-26)
+<<<
+    if (event == 3) {
+        SortOptionItems();
+    }
+===
+    if (event == 3) {
+        // PORT-ONLY (versus order, sdk/versusorder.cpp): a save that holds the carried-over Versus course's stamp is
+        // about to be written.
+        extern void port_versus_order_saving(int marked);
+        int marked = 0;
+        for (int i = 0; i < gOptionsFilePtr->count; i++) {
+            OptItem* it = &gOptionsFilePtr->items[i];
+            if (it->section == 0 && !strcasecmp(it->name, "port_mp_order") && it->value.i == 1) {
+                marked = 1;
+            }
+        }
+        port_versus_order_saving(marked);
+        SortOptionItems();
+    }
+>>>

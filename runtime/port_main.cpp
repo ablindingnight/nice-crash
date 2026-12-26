@@ -9,11 +9,13 @@ extern "C" __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 
 int GameMain(void);  // kernel.cpp main, renamed by port_prefix.h
 void sdk_cpu_acquire();  // sdk/thread.cpp: the main thread owns the Wii CPU from the start
+void port_versus_order_init();  // sdk/versusorder.cpp: decided before this run adds to the evidence of an older one
 
 int main(int argc, char** argv) {
     printf("%s - %s: starting game main\n", PROJECT_NAME, PROJECT_TAGLINE);
     fflush(stdout);
     sdk_cpu_acquire();
+    port_versus_order_init();
     int r = GameMain();
     printf("GameMain returned %d\n", r);
     return r;
