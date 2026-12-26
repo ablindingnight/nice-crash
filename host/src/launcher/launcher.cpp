@@ -743,7 +743,7 @@ bool ArcadeTile(float x, float y, float w, float h, const char* icon, const std:
     FillRect(x, y + 10, 5, h - 20, accent);
     if (foc && !SlidesOn()) StrokeRound(x - 4, y - 4, w + 8, h + 8, 9, col::tilt, 2.5f);  // else HomeScreen slides it
     Pop();
-    Icon(icon, x + 22, y + 18, 22, accent, 2.f);
+    Icon(icon, x + 22, y + 18, 22, accent, strcmp(icon, "gear") ? 2.f : 1.5f);  // the cog's teeth close up under a thick line
     Text(Up(title), F_DISPLAY, 20, x + 54, y + 14, col::fg, LEFT, 0.08f);
     Text(sub, F_BODY_SEMI, FitSize(sub, F_BODY_SEMI, 13, w - 38), x + 22, y + 48, col::dim);  // smaller rather than cut
     bool act = !g.consumed && (Clicked(x, y, w, h) || (Focused(f) && g.in.accept));
