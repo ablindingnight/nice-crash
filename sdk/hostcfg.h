@@ -28,6 +28,7 @@ struct HostCfg {
     int internalLines;    // graphics.internal_scale: 0 = the window's size, -1 = auto, else lines (1-4 = 480 x n, 1.5 = 720)
     int texFilter;        // graphics.texture_filter: 0 game, 1 bilinear, 2 trilinear, 3 anisotropic 16x, 4 anisotropic 4x, 5 auto
     int uiFilter;         // graphics.ui_filter: 0 game, 1 smooth, 2 sharp (2D art upscaled live, sdk/uiscale.cpp)
+    int texCache;         // graphics.texture_cache: 0 game (the Wii's 1.5 MB), 1 auto (sdk/os.cpp port_mip0_heap)
     bool videoSharpen;    // graphics.video_sharpen: movies sharpened and upscaled bicubic, live
     bool menuOnTab;       // game.menu_on_tab: Tab opens the Nice Crash menu too (Esc always does)
 };

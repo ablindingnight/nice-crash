@@ -1,0 +1,28 @@
+@@@ texture.cpp | PORT-ONLY (not for the decomp): graphics.texture_cache. The model textures' full-size levels (mip0) stream into a 1.5 MB heap sized for the Wii's 480 lines; drawn at 1080 or 4K the truck and the course objects stay at half size where the picture has the pixels for the full one (handoff/PORT_FIJI_POPIN.md, Results 9 and 11). The declarations (file scope, C linkage)
+<<<
+#include "game/gndtex.h"
+===
+#include "game/gndtex.h"
+extern "C" void* port_mip0_heap(s32* bytes);  // sdk/os.cpp (patches/texcache-size): a bigger heap, or 0 for the game's own
+extern "C" f32 port_mip0_scale(void);        // sdk/os.cpp (same): how many times the Wii's lines the 3D is drawn at
+>>>
+
+@@@ texture.cpp | (same): the heap. The game still takes its own 1.5 MB block, so its MEM2 arena is laid out as before; the cache uses the bigger heap instead
+<<<
+    mip.heap = new ("mip0-allocator") SimpleHeap(mip.mem, 0x177000, 0x80);
+===
+    s32 portBytes = 0;
+    void* portHeap = port_mip0_heap(&portBytes);
+    if (portHeap) {
+        mip.heap = new ("mip0-allocator") SimpleHeap(portHeap, portBytes, 0x80);
+    } else {
+        mip.heap = new ("mip0-allocator") SimpleHeap(mip.mem, 0x177000, 0x80);
+    }
+>>>
+
+@@@ texture.cpp | (same): the on-screen size measure. The game measures a texture against its 640-wide view; at k times the lines a texel covers 1/k as many pixels, so the full level is wanted as soon as it would show
+<<<
+void SetTextureSizeScale(int w, f32 fov) { gTextureSizeScale = 2.0f * fov / w; }
+===
+void SetTextureSizeScale(int w, f32 fov) { gTextureSizeScale = 2.0f * fov / (w * port_mip0_scale()); }
+>>>

@@ -38,6 +38,7 @@ const Def kDefs[] = {
     {"graphics.internal_scale", "auto", 0, nullptr},  // auto: 1.5 (720 lines) on Intel's built-in graphics, else window
     {"graphics.msaa", "0", kRestart, nullptr},  // 0 | 2 | 4 | 8; the driver crash at the Tutorial loading is fixed (2026-11-17, sdk/xfb.cpp xfb_resolve)
     {"graphics.texture_filter", "auto", 0, nullptr},  // auto: aniso4 on Intel's built-in graphics, else aniso16
+    {"graphics.texture_cache", "auto", kRestart, nullptr},  // the model textures' full-size levels: auto (12 MB, wanted at the 3D's size) | game (the Wii's 1.5 MB; patches/texcache-size, sdk/os.cpp)
     {"graphics.bloom", "1", 0, nullptr},
     {"graphics.show_fps", "0", 0, nullptr},
     {"graphics.draw_thread", "1", kRestart, "NICECRASH_GLTHREAD"},  // GL calls on a thread of their own (sdk/glq.cpp); on by default

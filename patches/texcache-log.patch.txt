@@ -1,0 +1,78 @@
+@@@ texture.cpp | PORT-ONLY (testing, not for the decomp): NICECRASH_MIP0LOG=1 logs the model texture cache to stdout: every load and discard by name, and a summary when its counts change (handoff/PORT_FIJI_POPIN.md). The declarations
+<<<
+#include "game/gndtex.h"
+===
+#include "game/gndtex.h"
+extern "C" {
+char* getenv(const char*);
+int printf(const char* fmt, ...);
+int fflush(struct _iobuf* f);
+unsigned long VIGetRetraceCount(void);
+}
+static int Mip0LogOn(void) {
+    static int on = -1;
+    if (on < 0) {
+        const char* v = getenv("NICECRASH_MIP0LOG");
+        on = v && *v && *v != '0';
+    }
+    return on;
+}
+>>>
+
+@@@ texture.cpp | (same): the event log
+<<<
+void LogTextureEvent(const char* name, const char* what) {}
+===
+void LogTextureEvent(const char* name, const char* what) {
+    if (!Mip0LogOn() || !name) return;
+    const char* base = (const char*)gTextureList;
+    int i = (int)((name - base) / (int)sizeof(TexListEntry));
+    if (name >= base && i >= 0 && i < 512 && name == gTextureList[i].name) {
+        printf("[mip0] r%lu %s %s %dK size %g uses %d\n", VIGetRetraceCount(), what, name, (int)(gTextureList[i].mip0Bytes / 1024),
+               gTextureList[i].size, (int)gTextureList[i].uses);
+    } else {
+        printf("[mip0] r%lu %s %s\n", VIGetRetraceCount(), what, name);
+    }
+    fflush(0);
+}
+>>>
+
+@@@ texture.cpp | (same): the summary: resident, loading, wanted but not loaded, and all streamed textures' full levels (KB)
+<<<
+    ProcessTextureDiscards(cache, cache->frame);
+    cache->frame++;
+===
+    ProcessTextureDiscards(cache, cache->frame);
+    if (Mip0LogOn()) {
+        static int last[6] = {-1, -1, -1, -1, -1, -1};
+        int res = 0, resKB = 0, loading = 0, want = 0, streamed = 0, allKB = 0;
+        for (int i = 0; i < 512; i++) {
+            TexListEntry* e = &gTextureList[i];
+            if (e->refs <= 0 || !e->mip0Bytes) continue;
+            streamed++;
+            allKB += (int)(e->mip0Bytes / 1024);
+            MipSlot* s = &cache->slots[i];
+            if (s->state == 2) {
+                res++;
+                resKB += (int)(e->mip0Bytes / 1024);
+            } else if (s->state == 1) {
+                loading++;
+            } else if (e->uses > 0) {
+                f32 dim = (f32)(GetTextureMaxDimension(i) * 2);
+                if (dim * e->size - 1.0f < 0.75f) want++;
+            }
+        }
+        int now[6] = {res, resKB, loading, want, streamed, allKB};
+        int changed = 0;
+        for (int j = 0; j < 6; j++) {
+            if (now[j] != last[j]) changed = 1;
+            last[j] = now[j];
+        }
+        if (changed || (cache->frame % 600) == 0) {
+            printf("[mip0] r%lu sum resident %d (%dK) loading %d wanted-missing %d streamed %d (%dK)\n", VIGetRetraceCount(),
+                   res, resKB, loading, want, streamed, allKB);
+            fflush(0);
+        }
+    }
+    cache->frame++;
+>>>

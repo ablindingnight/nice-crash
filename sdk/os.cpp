@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include "../runtime/wiimem.h"
+#include "hostcfg.h"
 #include "sdk.h"
 
 // Arena bounds as the game sees them. MEM1's first 16 KB hold the OS globals (as on the Wii); the DOL and its
@@ -17,6 +18,48 @@ static void* s_mem1Lo = (void*)(uintptr_t)0x80570000u;  // above the DOL image (
 static void* s_mem1Hi = (void*)(uintptr_t)(WII_MEM1_BASE + WII_MEM1_SIZE);
 static void* s_mem2Lo = (void*)(uintptr_t)(WII_MEM2_BASE + 0x800);
 static void* s_mem2Hi = (void*)(uintptr_t)(WII_MEM2_BASE + 0x033E0000);
+
+// patches/texcache-size: the model textures' full-size levels (game/texture.cpp TexCache). The game streams them into
+// 1.5 MB inside its MEM2 arena, sized for the Wii's 480 lines: at 1080 or 4K the truck and the course objects stay at
+// half size where the picture has the pixels for the full one. With graphics.texture_cache = auto the cache gets the
+// 12 MB above the arena instead: on a Wii IOS keeps them, and nothing of the port uses them. The game still takes its
+// own 1.5 MB block, so its arena is laid out as before. Tests: NICECRASH_MIP0HEAP=<KB> (1 to 12288) sizes the heap,
+// NICECRASH_MIP0SCALE=<k> fixes the measure.
+static int g_mip0Mode = -1;  // 0 the game's, 1 the bigger heap: decided once, when the game makes its cache
+extern "C" void* port_mip0_heap(int32_t* bytes) {
+    const uint32_t lo = WII_MEM2_BASE + 0x033E0000u, room = 0x00C00000u;  // the arena's top on a retail Wii; 12 MB
+    static_assert(0x033E0000u + 0x00C00000u <= WII_MEM2_SIZE, "the heap must fit in MEM2");
+    g_mip0Mode = host_cfg().texCache != 0;
+    if (!g_mip0Mode) {
+        fprintf(stderr, "[texcache] full-size model textures: the game's 1500 KB\n");
+        return nullptr;
+    }
+    uint32_t size = room;
+    if (const char* v = getenv("NICECRASH_MIP0HEAP"))
+        if (*v) {
+            const long kb = atol(v);
+            if (kb > 0 && kb * 1024 < (long)room) size = (uint32_t)kb * 1024 & ~0x7Fu;
+        }
+    *bytes = (int32_t)size;
+    fprintf(stderr, "[texcache] full-size model textures: %u KB at %08x\n", size / 1024, lo);
+    return (void*)(uintptr_t)lo;
+}
+extern "C" int sdk_vi_lines3d();  // sdk/vi.cpp: the 3D's height in pixels as last drawn
+// The measure: the game weighs a texture's size on screen against its own view of 448 lines (game/texture.cpp
+// SetTextureSizeScale). Drawn at k times those lines a texel covers 1/k as many pixels, so the full level is wanted
+// as soon as the picture would show it. 1 with the game's own heap: its measure and its 1.5 MB belong together.
+extern "C" float port_mip0_scale(void) {
+    static float fixed = -1.0f;
+    if (fixed < 0.0f) {
+        const char* v = getenv("NICECRASH_MIP0SCALE");
+        fixed = v && *v ? (float)atof(v) : 0.0f;
+        if (!(fixed > 0.0f)) fixed = 0.0f;
+    }
+    if (fixed > 0.0f) return fixed;
+    if (g_mip0Mode != 1) return 1.0f;
+    const float k = sdk_vi_lines3d() / 448.0f;
+    return k < 1.0f ? 1.0f : k > 8.0f ? 8.0f : k;
+}
 
 void sdk_prof_thread(const char* name);  // sdk/prof.cpp: NICECRASH_PROFILE
 void sdk_thread_meter(const char* name);  // sdk/prof.cpp: NICECRASH_THREADLOG

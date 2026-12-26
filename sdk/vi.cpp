@@ -1043,6 +1043,8 @@ void sdk_vi_present_now() {
     RaceFrameLog();
     SwapBuffers(g_dc);
 }
+static std::atomic<int> g_lines3d{0};  // the last answer's height, for any thread (sdk_vi_lines3d)
+int sdk_vi_lines3d() { return g_lines3d.load(std::memory_order_relaxed); }
 // The EFB's size in pixels: the window's (graphics.internal_scale = window), or n lines at the window's shape.
 // auto (the default): the window's, but 720 lines on Intel's built-in graphics, where a race at 1080p is held back by
 // the GPU (UHD 620 race: 49 fps at 1080, 54 at 720; with a 2048px texture pack 45 against 52) and 720 still looks sharp.
@@ -1059,7 +1061,7 @@ void sdk_vi_window_size(int* w, int* h) {
     kLines = lines, kW = g_w, kH = g_h;
     struct Keep {
         int *w, *h;
-        ~Keep() { outW = *w, outH = *h; }
+        ~Keep() { outW = *w, outH = *h, g_lines3d.store(*h, std::memory_order_relaxed); }
     } keep{w, h};
     if (!lines) {
         *w = g_w;
