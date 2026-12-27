@@ -2824,7 +2824,8 @@ void PageBuilds() {
     SegRow(L"When the game starts", "launcher.close_on_play", {{"1", L"Close the launcher"}, {"0", L"Minimise it"}},
            L"Minimise brings the launcher back when the game exits.");
     SegRow(L"Launcher text", "launcher.text_size", {{"auto", L"Auto"}, {"normal", L"Normal"}, {"large", L"Large"}},
-           L"Large makes the small text in this launcher easier to read. Auto: follows Windows text size, or grows on a small screen.");
+           L"Large makes the small text in this launcher easier to read. Auto: follows Windows' text size, and is large "
+           L"when the window is small.");
     ThemeRow();
     SubHead(L"Advanced");
     // Shown while the 64-bit game is there or chosen. Chosen but gone (an antivirus, a part-copied folder): the row
@@ -3953,15 +3954,6 @@ void BrowseScreen() {
 // ---------------------------------------------------------------- frame and window
 
 long long g_tStart, g_tBack, g_tScreen;
-// The height in pixels of the screen the launcher's window is on (in picture mode: the picture's own height).
-static int ScreenLines(int shotH) {
-    if (g_uiShot || !A.hwnd) return shotH;
-    MONITORINFO mi{};
-    mi.cbSize = sizeof mi;
-    if (!GetMonitorInfoW(MonitorFromWindow(A.hwnd, MONITOR_DEFAULTTONEAREST), &mi)) return 100000;
-    return mi.rcMonitor.bottom - mi.rcMonitor.top;
-}
-
 void Frame(Gdiplus::Graphics* gr, int w, int h, const Input& in) {
     LARGE_INTEGER qs; QueryPerformanceCounter(&qs); g_tStart = qs.QuadPart;
     g_frameNo++;
@@ -3976,11 +3968,10 @@ void Frame(Gdiplus::Graphics* gr, int w, int h, const Input& in) {
         if (!g_winLightInit) RefreshWinTheme();
         const int winTs = (g_uiShot && getenv("NICECRASH_UISHOT_TEXTSCALE")) ? atoi(getenv("NICECRASH_UISHOT_TEXTSCALE"))
                                                                              : g_winTextScale;
-        // Auto on a small screen that the canvas still fills (a Steam Deck's 1280x800, a 1366x768 laptop): the
-        // middle size, 1.15. Also honors Windows Settings > Accessibility > Text size (TextScaleFactor).
-        const bool smallScreen = ScreenLines(h) <= 864;
+        // Auto also follows Windows Settings > Accessibility > Text size (TextScaleFactor): the middle size, 1.15,
+        // from 115%, and large from 135%.
         g.textBoost = ts == "large" || (ts != "normal" && (g.scale < 0.8f || winTs >= 135)) ? 1.3f
-                    : ts != "normal" && (smallScreen || winTs >= 115)                       ? 1.15f
+                    : ts != "normal" && winTs >= 115                                        ? 1.15f
                                                                                             : 1.f;
     }
     gr->ResetTransform();
