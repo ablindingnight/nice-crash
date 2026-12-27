@@ -144,7 +144,8 @@ def main():
     # Past MAX_PATH: Python makes the folders and the link through the \\?\ form; the launcher gets the plain path,
     # as a player's file manager would pass it.
     def deep_link(name, src):
-        deep = os.path.join(out, name, *(['a folder with a fairly long name for testing paths'] * 5),
+        # Not under OUT\<case>: run_case clears that folder first.
+        deep = os.path.join(out, 'deep', name, *(['a folder with a fairly long name for testing paths'] * 5),
                             os.path.basename(src))
         if os.path.splitdrive(out)[0].upper() != os.path.splitdrive(src)[0].upper():
             results.append((name, 'skipped', 'OUT is not on the image\'s drive (no copy is made)'))
