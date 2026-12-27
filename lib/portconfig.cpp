@@ -139,6 +139,73 @@ void RemoveOldPartials(const std::wstring& dest) {
     FindClose(h);
 }
 
+// A portable folder made by this code is complete when it appears, and says so with this file. A folder without it was made by
+// 0.6.5 or older, which made the folder first and copied into it afterwards: a crash or a save held for a moment left it with
+// settings only, or saves only, and every later run took it for finished.
+const wchar_t kDoneName[] = L"\\.copy-complete";
+
+bool WriteDone(const std::wstring& folder) {
+    const HANDLE h = CreateFileW((folder + kDoneName).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD n = 0;
+    const bool ok = WriteFile(h, "1", 1, &n, nullptr) && n == 1 && FlushFileBuffers(h);
+    CloseHandle(h);
+    return ok;
+}
+
+bool PathExists(const std::wstring& p) { return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
+
+// Is there a file anywhere in this folder? (A missing folder, or one holding only empty folders, has none.)
+bool HasFiles(const std::wstring& dir) {
+    WIN32_FIND_DATAW f;
+    HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &f);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    bool any = false;
+    do {
+        if (!wcscmp(f.cFileName, L".") || !wcscmp(f.cFileName, L"..")) continue;
+        if (f.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;
+        any = (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? HasFiles(dir + L"\\" + f.cFileName) : true;
+    } while (!any && FindNextFileW(h, &f));
+    FindClose(h);
+    return any;
+}
+
+// A folder from an older version, without the marker: a whole kind of file that is missing (no settings.ini, or no save file at
+// all) is copied in from the profile, never over anything. Each kind is made beside and moved into place, so a stop leaves
+// either all of it or none, and the next run finishes the job. Anything the player deleted from saves that are there is not
+// brought back. The marker is written when nothing is left to do; a copy that can't be finished leaves it out for the next run.
+void FillMissing(const std::wstring& dest, const std::wstring& src) {
+    int filled = 0;
+    bool whole = true;
+    const std::wstring settings = dest + L"\\settings.ini", nand = dest + L"\\nand";
+    if (!PathExists(settings) && PathExists(src + L"\\settings.ini")) {
+        const std::wstring tmp = settings + L".filling";
+        if (CopyFileW((src + L"\\settings.ini").c_str(), tmp.c_str(), FALSE) && MoveFileExW(tmp.c_str(), settings.c_str(), MOVEFILE_WRITE_THROUGH))
+            filled++;
+        else {
+            DeleteFileW(tmp.c_str());
+            whole = false;
+        }
+    }
+    const DWORD a = GetFileAttributesW((src + L"\\nand").c_str());
+    if (!HasFiles(nand) && a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) && !(a & FILE_ATTRIBUTE_REPARSE_POINT) &&
+        HasFiles(src + L"\\nand")) {
+        const std::wstring tmp = nand + L".filling";
+        RemoveTree(tmp);
+        FirstCopy copy;
+        const size_t before = copy.files.size();
+        bool ok = copy.Tree(src + L"\\nand", tmp);
+        if (ok && PathExists(nand)) RemoveTree(nand);  // only empty folders are in it (HasFiles said so)
+        if (ok && MoveFileExW(tmp.c_str(), nand.c_str(), MOVEFILE_WRITE_THROUGH))
+            filled += (int)(copy.files.size() - before);
+        else {
+            copy.Discard();
+            whole = false;
+        }
+    }
+    if (whole && WriteDone(dest) && filled) fprintf(stderr, "[portable] filled %d missing files from the profile\n", filled);
+}
+
 // The first portable run takes the settings and saves along from the profile, if this PC already has some. The disc
 // import is not copied: its paths point into the profile, so the launcher imports again.
 // The copy is made complete beside the final folder and moved into place, so a run that stops half-way (a crash, a power cut)
@@ -146,7 +213,7 @@ void RemoveOldPartials(const std::wstring& dest) {
 bool MakePortableDir(const std::string& data, const std::string& dir) {
     const auto dest = configpath::Extended(dir);
     if (dest.empty()) return false;
-    if (IsDir(dest)) return true;
+    if (IsDir(dest) && PathExists(dest + kDoneName)) return true;
     const auto parent = configpath::Extended(data), src = configpath::Extended(ProfileDir());
     if (src.empty() || parent.empty()) return false;
     if (!CreateDirectoryW(parent.c_str(), nullptr) && !IsDir(parent)) return false;
@@ -160,18 +227,20 @@ bool MakePortableDir(const std::string& data, const std::string& dir) {
     const DWORD got = mutex ? WaitForSingleObject(mutex, 15000) : WAIT_FAILED;
     const bool mine = got == WAIT_OBJECT_0 || got == WAIT_ABANDONED;
     bool ok = IsDir(dest);  // the other one may have finished while we waited
-    if (!ok) {
+    if (ok) {
+        if (!PathExists(dest + kDoneName)) FillMissing(dest, src);
+    } else {
         if (mine) RemoveOldPartials(dest);
         // A killed process can leave a partial sibling: a new name every time, and never adopted.
         const auto tmp = dest + L".migrating-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64());
         FirstCopy copy;
         if (copy.Folder(tmp) && copy.Optional(src + L"\\settings.ini", tmp + L"\\settings.ini", false) &&
-            copy.Optional(src + L"\\nand", tmp + L"\\nand", true) &&
+            copy.Optional(src + L"\\nand", tmp + L"\\nand", true) && WriteDone(tmp) &&
             MoveFileExW(tmp.c_str(), dest.c_str(), MOVEFILE_WRITE_THROUGH))
             ok = true;
         else {
             copy.Discard();
-            ok = IsDir(dest);  // another launcher may have finished first
+            ok = IsDir(dest);  // another launcher may have finished first (its folder is checked at the next start)
         }
     }
     if (mutex) {
