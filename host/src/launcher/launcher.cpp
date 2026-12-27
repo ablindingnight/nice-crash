@@ -330,8 +330,12 @@ void DrawToast() {
     if (A.toast.empty() || Now() > A.toastUntil) return;
     float a = (float)std::min(1.0, (A.toastUntil - Now()) / 0.4);
     float w = TextWidth(A.toast, F_BODY_SEMI, 15) + 40;
-    // Home has its links (Button guide, Logs, About) along the bottom: there the toast sits above them, under the tiles.
-    float x = 640 - w / 2, y = (A.screen == HOME ? 590 : 662) + g.viewB - 720;  // with the footers (a taller window)
+    // Never over a button. Home has its links (Button guide, Logs, About) along the bottom: there the toast sits above
+    // them, under the tiles. The disc and first-run screens: just above their action bar (its top is their footer's fy),
+    // whose CONTINUE, key hints and HOME reach towards the middle. Elsewhere a list scrolls down to the footer: there the
+    // toast sits in the footer, between its note on the left and its button on the right.
+    const float at = A.screen == HOME ? 590 : A.screen == DISC ? 618 - 48 : A.screen == FIRSTRUN ? 636 - 48 : 662;
+    float x = 640 - w / 2, y = at + g.viewB - 720;  // with the footers (a taller window)
     if (SlidesOn()) {  // rises 16 px into place as it fades in; at the end it fades out over 0.3 s, settling 6 px
         const float in = Slide(A.toastSince, 0.16f);
         const float out = g_uiShot ? 1 : (float)std::max(0.0, std::min(1.0, (A.toastUntil - Now()) / 0.3));
