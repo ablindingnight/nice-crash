@@ -188,7 +188,7 @@ std::string Sha256(const Bytes& b) {
 // ---- the swap, and the way back. update.old\files.txt is written before anything moves, a line for each file:
 // "<SHA-256 of the old file, or - for a file that is new> <SHA-256 of the new one, or - for one taken out> <path>". The old
 // files go to update.old.
-// update.old\swapped: all the new ones are in place.
+// update.old\swapped: the new launcher has reported that it works. Until then keep the rollback journal live.
 struct Item {
     bool replaced;
     std::string rel, oldSum, newSum;
@@ -414,8 +414,10 @@ std::wstring Swap(const std::vector<Item>& items) {
             return L"The update failed and some files couldn't be put back. Restart the PC, then open Nice Crash again.";
         }
     }
-    if (!WriteWhole(Old() + L"\\swapped", "1", 1)) {
-        RollBack();
+    // Reserve and flush the marker now. Publish it only after the launcher answers.
+    if (!WriteWhole(Old() + L"\\swapped.tmp", "1", 1)) {
+        if (!RollBack())
+            return L"The update failed and some files couldn't be put back. Restart the PC, then open Nice Crash again.";
         return L"Couldn't write in Nice Crash's folder. The version you had is back in place.";
     }
     return L"";
@@ -445,6 +447,11 @@ bool StartNew() {
     if (StartLauncher(pi)) {
         const HANDLE h[2] = {ev, pi.hProcess};
         ok = WaitForMultipleObjects(2, h, FALSE, 45000) == WAIT_OBJECT_0;
+        // The new launcher waits for this process to exit. On failure, stop it before restoring its files.
+        if (ok && !Move(Old() + L"\\swapped.tmp", Old() + L"\\swapped")) {
+            tasks::LogLine("[update] cannot confirm the new version (error %lu)", GetLastError());
+            ok = false;
+        }
         if (!ok) {
             TerminateProcess(pi.hProcess, 1);
             WaitForSingleObject(pi.hProcess, 5000);
@@ -520,7 +527,7 @@ std::wstring Work(const Result& r) {
     Set(STARTING, L"Starting the new version");
     Settings_FlushWithRetry();
     if (StartNew()) return L"";
-    tasks::LogLine("[update] the new version did not start: putting the old one back");
+    tasks::LogLine("[update] could not confirm startup: putting the old version back");
     return RollBack() ? L"The new version didn't start, so the one you had is back in place."
                       : L"The new version didn't start, and some files couldn't be put back. Restart the PC, then open Nice Crash again.";
 }
