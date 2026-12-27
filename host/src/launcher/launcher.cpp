@@ -206,7 +206,7 @@ void TellDamagedSettings() {
     checked = true;
     std::string name;
     if (!Settings_TakeDamagedNotice(name)) return;
-    tasks::LogLine("[settings] settings.ini was damaged and moved aside as %s; the settings went back to their defaults", name.c_str());
+    // The process which set the file aside already logged the fallback without the filename.
     Toast(L"Your settings file was damaged, so your settings are back to their defaults. The old file is kept as " + ui::W(name) + L".", 10);
 }
 
@@ -2001,7 +2001,8 @@ void PageFiles() {
             seen.list = savebackup::List();
             savebackup::Files cur, b;
             std::string when;
-            if (savebackup::Load(savebackup::SaveDir(), cur, &when) && savebackup::HasSave(cur)) seen.current = when;
+            static bool reported = false;
+            if (savebackup::LoadCurrent(cur, when, reported) && savebackup::HasSave(cur)) seen.current = when;
             for (const std::string& n : seen.list)
                 if (savebackup::Load(savebackup::Dir() + "\\" + n, b))
                     seen.how[n] = savebackup::Damaged(b) ? 2 : !seen.current.empty() && b == cur ? 1 : 0;

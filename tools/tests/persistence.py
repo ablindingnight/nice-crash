@@ -19,6 +19,14 @@ nand-unsupported nand-ok ini-locked ini-readonly ini-temp ini-short ini-buffer i
 ini-ok ini-launcher-readonly ini-launcher-off-readonly put-readonly put-short put-buffer put-full
 put-close backup-full backup-rename backup-mkdir backup-ok portable-locked restore-rename
 """.split()
+load = """
+ini-load-launcher-bad message-readerr current-launcher-locked current-missing heal-locked
+message-locked message-missing ini-load-locked-again ini-load-locked-cached nand-load-close
+nand-load-length restore-invalid nand-load-fdlimit nand-load-seek ini-load-notice nand-load-missing
+nand-load-locked nand-load-readerr nand-load-ok ini-load-missing ini-load-locked ini-load-readerr
+ini-load-close ini-load-ok ini-load-launcher-locked ini-load-launcher-off-locked ini-load-bad
+ini-load-setaside restore-locked
+""".split()
 
 def case(d, exe, key):
     d.mkdir()
@@ -37,15 +45,19 @@ def case(d, exe, key):
         a.write_bytes(b'old')
     if 'home' in key:
         (n / 'private.nctmp').write_bytes(b'x')
-        (n / 'private.nctmp').chmod(292)
+        (n / 'private.nctmp').chmod(0o444)
     if 'readonly' in key or 'delete' in key:
-        (b if key.startswith('ini') else a).chmod(292)
+        (b if key.startswith('ini') else a).chmod(0o444)
     if 'mkdir' in key:
         (d / 'private_nand_backups').write_bytes(b'file')
     if 'restore' in key:
         sub = d / 'private_nand_backups/2026-10-01_00-00-00'
         sub.mkdir(parents=True)
-        (sub / 'private.sav').write_bytes(b'old')
+        (sub / ('foo.bar' if 'invalid' in key else 'private.sav')).write_bytes(b'old')
+    if key == 'current-missing':
+        n.rmdir()
+    if key in ('message-locked', 'message-readerr'):
+        (d / 'private.ini.notice').write_bytes(b'private.ini.damaged')
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(('NICECRASH', 'RECOMPLAUNCHER'))}
     env.update(NICECRASH_NAND='private_nand', NICECRASH_SETTINGS_FILE='private.ini', NICECRASH_HIDEWINDOW='1', NICECRASH_PORTABLE='0', LOCALAPPDATA=str(d / 'profile'), APPDATA=str(d / 'profile'))
     if 'portable' in key:
@@ -77,8 +89,22 @@ def case(d, exe, key):
         assert 'unsaved=1 recovered=1' in msg
     if key in ('ini-load-locked', 'ini-load-readerr', 'ini-load-launcher-locked'):
         assert 'value=80 reload=80 recover=25' in msg
-    quiet = any((t in key for t in ('-ok', '-off', '-missing', '-bad')))
-    assert len(lines) == int(not quiet), (key, lines)
+    quiet = any((t in key for t in ('-ok', '-off', '-missing')))
+    assert len(lines) == (2 if 'again' in key or key == 'ini-load-notice' else int(not quiet)), (key, lines)
+    if 'bad' in key or key == 'ini-load-notice':
+        assert 'defaults restored' in lines[0] and 'win32=13' in lines[0]
+    if key == 'ini-load-notice':
+        assert '[settings notice]' in lines[1]
+    if key == 'ini-load-locked-cached':
+        assert 'prior=25 value=25 reload=25 recover=25' in msg
+    if key == 'nand-load-readerr':
+        assert 'read=0 retry=0 close=0' in msg
+    if key in ('message-locked', 'message-readerr'):
+        assert (d / 'private.ini.notice').read_bytes() == b'private.ini.damaged'
+    if key == 'current-launcher-locked':
+        assert 'poll=0 poll=0' in msg
+    if key == 'nand-load-ok':
+        assert 'open=0 read=3 close=0' in msg
     assert all((re.fullmatch('\\[[a-z ]+\\] [a-z (),]+ failed \\((win32|errno)=[1-9][0-9]*\\)', x) for x in lines)), lines
     if 'launcher' in key:
         assert log.stat().st_size == 0
@@ -115,7 +141,7 @@ def main():
                 "-I", work, "-I", root / "lib", "-I", root / "sdk", P(__file__).with_name("persistence_test.cpp").resolve(),
                 root / "assets/icon/nicecrash.manifest", "-luser32", "-o", exe], cwd=folder, check=True)
         print(arch)
-        for key in save:
+        for key in save + load:
             case(folder / key, exe, key)
         print("PASS", arch)
 

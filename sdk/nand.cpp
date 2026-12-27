@@ -46,6 +46,7 @@ struct NANDCommandBlock {
 };
 
 FILE* g_fds[16];
+bool g_readFailed[16];  // ferror is sticky until close, even across repeated reads.
 bool g_writeFailed[16];  // A later successful flush cannot repair an earlier short write.
 // A file opened for writing is written as a copy, <name>.nctmp, which replaces the save only when the game closes it
 // complete: a crash, power cut or quit in the middle leaves the last whole save, not a torn one (review finding 9).
@@ -221,13 +222,13 @@ s32 NANDOpen(const char* path, NANDFileInfo* info, u8 mode) {
     std::string p = HostPath(path);
     if (GetFileAttributesA(p.c_str()) == INVALID_FILE_ATTRIBUTES) {
         DWORD e = GetLastError();
-        if (mode != 1 && !persist::Missing(e)) persist::Report("nand", {"write lookup", e});
+        if (!persist::Missing(e)) persist::Report("nand", {mode == 1 ? "read lookup" : "write lookup", e});
         return NAND_RESULT_NOEXISTS;
     }
     int fd = 0;
     while (fd < 16 && g_fds[fd]) fd++;
     if (fd == 16) {
-        if (mode != 1) persist::Report("nand", {"write open", ERROR_TOO_MANY_OPEN_FILES});
+        persist::Report("nand", {mode == 1 ? "read open" : "write open", ERROR_TOO_MANY_OPEN_FILES});
         return NAND_RESULT_MAXFD;
     }
     std::string open = p;
@@ -249,12 +250,11 @@ s32 NANDOpen(const char* path, NANDFileInfo* info, u8 mode) {
     }
     FILE* f = fopen(open.c_str(), mode == 1 ? "rb" : "r+b");
     if (!f) {
-        if (mode != 1) persist::Report("nand", persist::Crt("write open"));
-        else sdk_log("NANDOpen: cannot open save for reading");
+        persist::Report("nand", persist::Crt(mode == 1 ? "read open" : "write open"));
         return NAND_RESULT_ACCESS;
     }
     g_fds[fd] = f;
-    g_writeFailed[fd] = false;
+    g_readFailed[fd] = g_writeFailed[fd] = false;
     g_commitTo[fd] = mode == 1 ? std::string() : p;
     memset(info, 0, sizeof *info);
     info->fd = fd;
@@ -271,11 +271,12 @@ s32 NANDClose(NANDFileInfo* info) {
     FILE* f = g_fds[info->fd];
     std::string to;
     to.swap(g_commitTo[info->fd]);
+    const bool readFailed = g_readFailed[info->fd];
     bool ok = !g_writeFailed[info->fd];
     g_fds[info->fd] = nullptr;
     info->fd = -1;
     if (to.empty()) {
-        fclose(f);
+        if (fclose(f) && !readFailed) persist::Report("nand", persist::Crt("read close"));
         return NAND_RESULT_OK;
     }
     std::string tmp = to + kTmp;
@@ -285,7 +286,7 @@ s32 NANDClose(NANDFileInfo* info) {
     if (ok && !error) error = FileFlushError(FlushFileBuffers((HANDLE)_get_osfhandle(_fileno(f))), "nand");
     if (fclose(f) && !error) error = persist::Crt("close");
     if (!ok || error) {
-        if (ok) persist::Report("nand", error);  // NANDWrite already reported a failed descriptor.
+        if (ok && !readFailed) persist::Report("nand", error);  // A transfer error was already reported.
         DeleteFileA(tmp.c_str());
         return NAND_RESULT_ACCESS;
     }
@@ -312,7 +313,15 @@ s32 NANDCloseAsync(NANDFileInfo* info, NANDAsyncCallback cb, NANDCommandBlock* b
 // Read/Write return the byte count (>= 0) or an error.
 s32 NANDRead(NANDFileInfo* info, void* buf, u32 len) {
     if (!info || info->fd < 0 || info->fd >= 16 || !g_fds[info->fd]) return NAND_RESULT_INVALID;
-    return (s32)fread(buf, 1, len, g_fds[info->fd]);
+    FILE* f = g_fds[info->fd];
+    errno = 0;
+    const size_t n = fread(buf, 1, len, f);
+    // A short read at ordinary EOF is legal. Keep the SDK byte count even on an I/O error.
+    if (n < len && ferror(f) && !g_readFailed[info->fd] && !g_writeFailed[info->fd]) {
+        g_readFailed[info->fd] = true;
+        persist::Report("nand", persist::Crt("read"));
+    }
+    return (s32)n;
 }
 s32 NANDReadAsync(NANDFileInfo* info, void* buf, u32 len, NANDAsyncCallback cb, NANDCommandBlock* block) {
     return Done(NANDRead(info, buf, len), cb, block, info);
@@ -326,7 +335,7 @@ s32 NANDWrite(NANDFileInfo* info, const void* buf, u32 len) {
     const size_t n = fwrite(buf, 1, len, f);
     if (n != len || fflush(f) != 0 || ferror(f)) {
         g_writeFailed[info->fd] = true;
-        persist::Report("nand", persist::Crt(n != len ? "write" : "buffer"));
+        if (!g_readFailed[info->fd] || n != len) persist::Report("nand", persist::Crt(n != len ? "write" : "buffer"));
         return NAND_RESULT_ACCESS;
     }
     return (s32)n;
@@ -337,17 +346,29 @@ s32 NANDWriteAsync(NANDFileInfo* info, const void* buf, u32 len, NANDAsyncCallba
 
 s32 NANDSeek(NANDFileInfo* info, s32 offset, s32 whence) {
     if (!info || info->fd < 0 || info->fd >= 16 || !g_fds[info->fd]) return NAND_RESULT_INVALID;
-    if (fseek(g_fds[info->fd], offset, whence == 0 ? SEEK_SET : whence == 1 ? SEEK_CUR : SEEK_END)) return NAND_RESULT_INVALID;
-    return (s32)ftell(g_fds[info->fd]);
+    FILE* f = g_fds[info->fd];
+    if (fseek(f, offset, whence == 0 ? SEEK_SET : whence == 1 ? SEEK_CUR : SEEK_END)) {
+        persist::Report("nand", persist::Crt("seek"));
+        return NAND_RESULT_INVALID;
+    }
+    long pos = ftell(f);
+    if (pos < 0) persist::Report("nand", persist::Crt("tell"));
+    return (s32)pos;
 }
 
 s32 NANDGetLength(NANDFileInfo* info, u32* length) {
     if (!info || info->fd < 0 || info->fd >= 16 || !g_fds[info->fd]) return NAND_RESULT_INVALID;
     FILE* f = g_fds[info->fd];
+    // Preserve the SDK result and position-restoration attempt. Report the first failure only.
+    persist::Error error;
     long pos = ftell(f);
-    fseek(f, 0, SEEK_END);
-    *length = (u32)ftell(f);
-    fseek(f, pos, SEEK_SET);
+    if (pos < 0) error = persist::Crt("tell");
+    if (fseek(f, 0, SEEK_END) && !error) error = persist::Crt("seek end");
+    long end = ftell(f);
+    if (end < 0 && !error) error = persist::Crt("length");
+    *length = (u32)end;
+    if (fseek(f, pos, SEEK_SET) && !error) error = persist::Crt("restore position");
+    if (error) persist::Report("nand", error);
     return NAND_RESULT_OK;
 }
 

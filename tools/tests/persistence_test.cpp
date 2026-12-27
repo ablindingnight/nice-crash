@@ -41,6 +41,11 @@ static BOOL WINAPI TestMove(const char* a,const char* b) {
     if(Is("rename")) {SetLastError(ERROR_ACCESS_DENIED);return FALSE;}
     return MoveFileA(a,b);
 }
+static int TestSeek(FILE* f,long offset,int origin) {
+    if(Is("length") && origin==SEEK_END) {errno=EIO;return -1;}
+    return fseek(f,offset,origin);
+}
+#define fseek TestSeek
 #define FlushFileBuffers TestFlush
 #define fwrite TestWrite
 #define fclose TestClose
@@ -54,6 +59,7 @@ static BOOL WINAPI TestMove(const char* a,const char* b) {
 #undef fclose
 #undef fwrite
 #undef FlushFileBuffers
+#undef fseek
 #include "sdklog.inc"
 #include "launcherlog.inc"
 static HANDLE Hold(const char* p,DWORD sharing=0) {
@@ -69,8 +75,30 @@ int main(int argc,char**argv) {
     if(Is("launcher")) persist::sink=[](const char* line){tasks::LogLine("%s",line);};
     const char* save="private_nand\\private.sav";
     const char* ini="private.ini";
-    if(Is("ini-")) {
+    if(Is("current-")) {
+        savebackup::Files out;
+        std::string when;
+        if(Is("locked")) Hold(save);
+        bool reported=false;
+        for(int j=0;j<2;j++) {
+            bool ok=savebackup::LoadCurrent(out,when,reported);
+            printf("poll=%d ",ok);
+        }
+    } else if(Is("heal-")) {
+        Hold(save);
+        std::string from;
+        printf("heal=%d",savebackup::Heal(&from));
+    } else if(Is("message-")) {
+        std::string name;
+        if(Is("locked")) Hold("private.ini.notice");
+        if(Is("readerr")) {
+            HANDLE h=Hold("private.ini.notice",FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE);
+            if(!LockFile(h,0,0,1,0))return 83;
+        }
+        printf("notice=%d",Settings_TakeDamagedNotice(name));
+    } else if(Is("ini-")) {
         HANDLE h=nullptr;
+        if(Is("cached")) printf("prior=%d ",Settings_GetInt("audio.master"));
         if(Is("locked")) h=Hold(ini);
         if(Is("setaside")) h=Hold(ini,FILE_SHARE_READ|FILE_SHARE_WRITE);
         if(Is("notice")) CreateDirectoryA("private.ini.notice",nullptr);
@@ -83,6 +111,7 @@ int main(int argc,char**argv) {
             Settings_Reload();
             printf("reload=%d ",Settings_GetInt("audio.master"));
             if(h && !Is("setaside")) {CloseHandle(h);Settings_Reload();printf("recover=%d",Settings_GetInt("audio.master"));}
+            if(Is("again")) {h=Hold(ini);Settings_Reload();Settings_Reload();CloseHandle(h);}
         } else {
             if(h) {CloseHandle(h);h=nullptr;}
             Settings_GetInt("audio.master");
@@ -117,10 +146,12 @@ int main(int argc,char**argv) {
             printf("open=%d",r);
             if(!r) {
                 if(Is("load")) {
+                    if(Is("length")) {u32 length;printf(" lengthrc=%d",NANDGetLength(&i,&length));}
                     if(Is("seek")) {printf(" seek=%d",NANDSeek(&i,-1,0));}
                     if(Is("readerr")) {HANDLE h=Hold(save,FILE_SHARE_READ|FILE_SHARE_WRITE);if(!LockFile(h,0,0,1,0))return 85;}
                     char b[32]={}; int n=NANDRead(&i,b,sizeof b);
                     printf(" read=%d",n);
+                    if(Is("readerr")) printf(" retry=%d",NANDRead(&i,b,sizeof b));
                 } else {
                     if(Is("replace")) Hold(save,FILE_SHARE_READ|FILE_SHARE_WRITE);
                     int n=NANDWrite(&i,"new",3);

@@ -92,8 +92,10 @@ inline std::wstring ReadFolder(const std::string& dir) {
     return full.compare(0, 2, L"\\\\") == 0 ? L"\\\\?\\UNC\\" + full.substr(2) : L"\\\\?\\" + full;
 }
 
-inline bool Load(const std::string& dir, Files& out, std::string* when = nullptr, const char* kind = nullptr) {
-    auto fail = [kind](persist::Error e) {
+inline bool Load(const std::string& dir, Files& out, std::string* when = nullptr,
+                 const char* kind = nullptr, persist::Error* why = nullptr) {
+    auto fail = [kind, why](persist::Error e) {
+        if (why) *why = e;
         if (kind) persist::Report(kind, e);
         return false;
     };
@@ -103,7 +105,11 @@ inline bool Load(const std::string& dir, Files& out, std::string* when = nullptr
     if (folder.empty()) return fail({"resolve", ERROR_INVALID_NAME});
     WIN32_FIND_DATAW fd;
     HANDLE h = FindFirstFileW((folder + L"\\*").c_str(), &fd);
-    if (h == INVALID_HANDLE_VALUE) return fail({"enumerate", GetLastError()});
+    if (h == INVALID_HANDLE_VALUE) {
+        DWORD e = GetLastError();
+        if (why && persist::Missing(e)) return false;  // optional current save, no folder yet
+        return fail({"enumerate", e});
+    }
     persist::Error error;
     do {
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
@@ -137,6 +143,17 @@ inline bool Load(const std::string& dir, Files& out, std::string* when = nullptr
     if (when) *when = Stamp(newest);
     return !error || fail(error);
 }
+// The launcher polls every two seconds. A missing folder is normal before first play.
+// A locked current save must not look like a new player with no explanation in the log.
+inline bool LoadCurrent(Files& out, std::string& when, bool& reported) {
+    persist::Error error;
+    bool ok = Load(SaveDir(), out, &when, nullptr, &error);
+    bool failed = !ok && error;
+    if (failed && !reported) persist::Report("current save", error);
+    reported = failed;
+    return ok;
+}
+
 // Is there any progress in it (more than the Wii Menu's banner)?
 inline bool HasSave(const Files& f) {
     for (auto& kv : f)
@@ -337,7 +354,7 @@ inline int BackUp(std::string* beforeRestore = nullptr, const std::string& from 
 // Nothing is lost: AtGameStart has put the damaged save among the backups.
 inline int Heal(std::string* from) {
     Files now, good;
-    if (!Load(SaveDir(), now) || !Damaged(now)) return 0;
+    if (!Load(SaveDir(), now, nullptr, "save check") || !Damaged(now)) return 0;
     for (auto& n : List()) {
         if (!Load(Dir() + "\\" + n, good) || !Good(good)) continue;
         for (auto& kv : good)
@@ -408,7 +425,10 @@ inline bool Restore(const std::string& name, std::string& err) {
         return false;
     }
     Files f;
-    if (!IsBackupName(name) || !Load(Dir() + "\\" + name, f) || !HasSave(f) || Damaged(f)) {
+    // Scanning the list is speculative. A selected backup is a player request.
+    const bool loaded = IsBackupName(name) && Load(Dir() + "\\" + name, f, nullptr, "restore source");
+    if (!loaded || !HasSave(f) || Damaged(f)) {
+        if (loaded) persist::Report("restore source", {"validate", ERROR_INVALID_DATA});
         err = "That backup couldn't be read.";
         return false;
     }

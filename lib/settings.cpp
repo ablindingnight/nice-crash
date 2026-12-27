@@ -219,8 +219,10 @@ bool SetAsideLocked(persist::Error& error) {
         if (fwrite(leaf.data(), 1, leaf.size(), f) != leaf.size()) notice = persist::Crt("write");
         if (fclose(f) && !notice) notice = persist::Crt("close");
     } else notice = persist::Crt("open");
-    if (notice) persist::Report("settings notice", notice);
     g_lines.clear();
+    // Report where the fallback happened, even when no launcher consumes the notice.
+    persist::Report("settings load", {"validation (moved aside, defaults restored)", ERROR_INVALID_DATA});
+    if (notice) persist::Report("settings notice", notice);
     return true;
 }
 
@@ -277,9 +279,15 @@ bool ReadLocked(int attempts, persist::Error& error) {
     return true;
 }
 
+// A failed first read leaves defaults, a failed reload keeps the last good view.
+// Report only after the open retries, once until the next successful read.
+bool g_loadReported = false;  // protected by g_lock
 bool LoadLocked() {
     persist::Error error;
-    return ReadLocked(5, error);
+    const bool ok = ReadLocked(5, error);
+    if (!ok && !g_loadReported) persist::Report("settings load", error);
+    g_loadReported = !ok;
+    return ok;
 }
 
 void EnsureLoaded() {
@@ -356,6 +364,7 @@ bool WriteNow(persist::Error& error) {
     if (!g_pending.empty()) {
         // A temporarily unreadable file may contain another writer's changes. Keep ours pending for a retry.
         if (!ReadLocked(1, error)) return false;
+        g_loadReported = false;
         error = {};
         for (auto& p : g_pending) {
             std::string sec, name;
@@ -554,11 +563,19 @@ bool Settings_TakeDamagedNotice(std::string& name) {
     EnsureLoaded();
     Lock lk;
     const std::string path = g_path + ".notice";
+    errno = 0;
     FILE* f = configpath::Open(path, "rb");
-    if (!f) return false;
+    if (!f) {
+        auto error = persist::Crt("open");
+        if (!configpath::Missing(path)) persist::Report("settings notice", error);
+        return false;
+    }
     char buf[300];
     const size_t n = fread(buf, 1, sizeof buf - 1, f);
-    fclose(f);
+    persist::Error error;
+    if (ferror(f)) error = persist::Crt("read");
+    if (fclose(f) && !error) error = persist::Crt("close");
+    if (error) return persist::Report("settings notice", error);  // retry on a later start
     configpath::Discard(path);
     name.assign(buf, n);
     return !name.empty();
