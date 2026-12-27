@@ -534,7 +534,7 @@ void BuildRows() {
                               {"linear", "Linear", "The keys turn fully at once; the stick as Smooth."},
                               {"sharp", "Sharp", "Small stick movements turn more; the keys turn at once."}}});
     controls.rows.push_back({"Steering sensitivity", "controls.tilt_sensitivity", kSlider,
-                             "How far the truck turns for the same stick, key or tilt. 100 is the original.", {}, 0, 200, 10});
+                             "How far the truck turns for the same stick, key, tilt or wheel. 100 is the original. At 0 the truck doesn't steer.", {}, 0, 200, 10});
     controls.rows.push_back({"Wheel: full steering at", "controls.wheel_lock", kSlider,
                              "Steering wheels: how much of the wheel's turn steers fully. Lower: smaller movements turn more.", {}, 10, 100, 5});
     controls.rows.push_back({"Wheel: pedals", "controls.wheel_pedals", kChoice, "Steering wheels: which pedal does what.",
