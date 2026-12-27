@@ -27,6 +27,32 @@ static std::wstring W(const std::string& s) {
     MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), &w[0], n);
     return w;
 }
+static std::wstring LongW(const std::wstring& p) {  // as vfmusic.cpp: deep folders need the \\?\ form
+    if (p.size() < 240 || p.compare(0, 4, L"\\\\?\\") == 0) return p;
+    std::wstring full(p.size() + MAX_PATH, L'\0');
+    const DWORD n = GetFullPathNameW(p.c_str(), (DWORD)full.size(), &full[0], nullptr);
+    if (!n || n >= full.size()) return p;
+    full.resize(n);
+    return full.compare(0, 2, L"\\\\") == 0 ? L"\\\\?\\UNC\\" + full.substr(2) : L"\\\\?\\" + full;
+}
+// Past MAX_PATH (260 characters) the "A" calls fail, so a disc image in a deep folder read as missing (0.6.2 to
+// 0.6.4: "The disc image isn't there any more"). A long path gets a second try through the "W" call in the \\?\ form;
+// every shorter one goes exactly as before. dtk takes long paths itself.
+static bool LongPath(const std::string& p) { return p.size() >= 240; }
+static DWORD AttrsOf(const std::string& p) {
+    DWORD a = GetFileAttributesA(p.c_str());
+    if (a == INVALID_FILE_ATTRIBUTES && LongPath(p)) a = GetFileAttributesW(LongW(W(p)).c_str());
+    return a;
+}
+static bool AttrsExOf(const std::string& p, WIN32_FILE_ATTRIBUTE_DATA* a) {
+    return GetFileAttributesExA(p.c_str(), GetFileExInfoStandard, a) ||
+           (LongPath(p) && GetFileAttributesExW(LongW(W(p)).c_str(), GetFileExInfoStandard, a));
+}
+static FILE* OpenRead(const std::string& p) {
+    FILE* f = fopen(p.c_str(), "rb");
+    if (!f && LongPath(p)) f = _wfopen(LongW(W(p)).c_str(), L"rb");
+    return f;
+}
 // CreateProcessW passing the child only its own standard handles (si's), not every inheritable handle the launcher
 // has open: otherwise a game started while Enhance runs would hold Enhance's output pipe, and the launcher would wait
 // for that pipe to close until the game exits (2026-12-09 review finding 10).
@@ -67,11 +93,11 @@ static std::string A(const std::wstring& w) {
     return s;
 }
 static bool IsFile(const std::string& p) {
-    DWORD a = GetFileAttributesA(p.c_str());
+    DWORD a = AttrsOf(p);
     return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
 }
 static bool IsDir(const std::string& p) {
-    DWORD a = GetFileAttributesA(p.c_str());
+    DWORD a = AttrsOf(p);
     return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
 }
 static std::string Full(const std::string& p) {
@@ -326,7 +352,7 @@ static std::string DtkTrouble(const DtkRun& r) {
 
 static long long FileSize64(const std::string& p) {
     WIN32_FILE_ATTRIBUTE_DATA a;
-    if (!GetFileAttributesExA(p.c_str(), GetFileExInfoStandard, &a)) return -1;
+    if (!AttrsExOf(p, &a)) return -1;
     return ((long long)a.nFileSizeHigh << 32) | a.nFileSizeLow;
 }
 
@@ -499,7 +525,7 @@ static bool CopyOut(FILE* f, long long off, long long n, const std::string& path
 
 // 1 = NKit image, 0 = not NKit, -1 = unreadable. id gets the game ID from the image header.
 static int IsNKitImage(const std::string& img, std::string& id) {
-    FILE* f = fopen(img.c_str(), "rb");
+    FILE* f = OpenRead(img);
     if (!f) return -1;
     unsigned char h[0x210];
     bool ok = ReadAt(f, 0, h, sizeof h);
@@ -512,7 +538,7 @@ static int IsNKitImage(const std::string& img, std::string& id) {
 
 // Extracts sys and files from a plain Wii NKit image into data. False with why when the layout isn't the one above.
 static bool ExtractNKit(const std::string& img, const std::string& data, std::string& why) {
-    FILE* f = fopen(img.c_str(), "rb");
+    FILE* f = OpenRead(img);
     if (!f) {
         why = "The disc image can't be opened.";
         return false;
@@ -621,7 +647,7 @@ static bool PrepareImage(const std::string& img, std::string& folder, std::strin
     long long size = FileSize64(img);
     unsigned long long utc = 0;
     WIN32_FILE_ATTRIBUTE_DATA fa;
-    if (GetFileAttributesExA(img.c_str(), GetFileExInfoStandard, &fa))
+    if (AttrsExOf(img, &fa))
         utc = (unsigned long long)fa.ftLastWriteTime.dwHighDateTime << 32 | fa.ftLastWriteTime.dwLowDateTime;
     char st[128];
     snprintf(st, sizeof st, "|%lld|utc %llu", size, utc);
@@ -2436,15 +2462,6 @@ std::string MusicFolder() {  // as sdk/vfmusic.cpp's Root()
     }
     while (!f.empty() && (f.back() == '\\' || f.back() == '/')) f.pop_back();
     return f;
-}
-
-static std::wstring LongW(const std::wstring& p) {  // as vfmusic.cpp: deep folders need the \\?\ form
-    if (p.size() < 240 || p.compare(0, 4, L"\\\\?\\") == 0) return p;
-    std::wstring full(p.size() + MAX_PATH, L'\0');
-    const DWORD n = GetFullPathNameW(p.c_str(), (DWORD)full.size(), &full[0], nullptr);
-    if (!n || n >= full.size()) return p;
-    full.resize(n);
-    return full.compare(0, 2, L"\\\\") == 0 ? L"\\\\?\\UNC\\" + full.substr(2) : L"\\\\?\\" + full;
 }
 
 // The first MP3 frame header after an ID3v2 tag: 0 MPEG 2.5 (8 to 12 kHz), 2 MPEG 2, 3 MPEG 1, -1 none found.

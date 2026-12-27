@@ -16,6 +16,9 @@ Cases (each gets its own scratch folder, so each unpacks the disc once: about 0.
   odd_path        the image hard-linked under a folder with spaces and non-English letters in OUT (only when OUT is on
                   the image's drive; nothing is copied)
   nkit            --nkit, an NKit image (read by the launcher itself, not dtk), from the other drive
+  long_path       the image hard-linked under folders that make its full path over 260 characters (0.6.2 to 0.6.4
+                  said "The disc image isn't there any more"); same drive rule as odd_path
+  long_nkit       the same for the --nkit image, when it is on OUT's drive
   not_a_disc      a small text file named .iso: must fail, with a "[launcher] disc: ... refused:" line in the log and
                   the reason on the last output line (Quiver shows only the last lines that aren't "progress")
 
@@ -137,6 +140,33 @@ def main():
         ready('nkit', other or drive, img=os.path.abspath(a.nkit))
     else:
         results.append(('nkit', 'skipped', 'no --nkit given'))
+
+    # Past MAX_PATH: Python makes the folders and the link through the \\?\ form; the launcher gets the plain path,
+    # as a player's file manager would pass it.
+    def deep_link(name, src):
+        # Not under OUT\<case>: run_case clears that folder first.
+        deep = os.path.join(out, 'deep', name, *(['a folder with a fairly long name for testing paths'] * 5),
+                            os.path.basename(src))
+        if os.path.splitdrive(out)[0].upper() != os.path.splitdrive(src)[0].upper():
+            results.append((name, 'skipped', 'OUT is not on the image\'s drive (no copy is made)'))
+            return None
+        try:
+            os.makedirs('\\\\?\\' + os.path.dirname(deep), exist_ok=True)
+            if not os.path.exists('\\\\?\\' + deep):
+                os.link(src, '\\\\?\\' + deep)
+        except OSError as e:
+            results.append((name, 'skipped', 'no hard link: %s' % e))
+            return None
+        assert len(deep) > 260, deep
+        return deep
+
+    deep = deep_link('long_path', image)
+    if deep:
+        ready('long_path', other or drive, img=deep)
+    if a.nkit:
+        deep = deep_link('long_nkit', os.path.abspath(a.nkit))
+        if deep:
+            ready('long_nkit', other or drive, img=deep)
 
     fake = os.path.join(out, 'not a disc.iso')
     with open(fake, 'w') as f:
