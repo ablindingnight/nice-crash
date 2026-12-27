@@ -942,20 +942,21 @@ std::string ImageInFolder(const std::string& dir) {
     if (!IsDir(dir) || LooksLikeDump(dir)) return "";
     std::vector<std::string> images;
     std::string named, usa;
-    WIN32_FIND_DATAA fd;
-    HANDLE h = FindFirstFileA((dir + "\\*").c_str(), &fd);
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(LongW(W(dir) + L"\\*").c_str(), &fd);
     if (h == INVALID_HANDLE_VALUE) return "";
     do {
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
-        std::string p = dir + "\\" + fd.cFileName;
+        const std::string leaf = A(fd.cFileName);
+        std::string p = dir + "\\" + leaf;
         if (!IsDiscImage(p)) continue;
         images.push_back(p);
-        if (!NamedLikeTheGame(fd.cFileName)) continue;
+        if (!NamedLikeTheGame(leaf)) continue;
         if (named.empty()) named = p;
-        std::string l = fd.cFileName;
+        std::string l = leaf;
         for (char& c : l) c = (char)tolower((unsigned char)c);
         if (usa.empty() && (l.find("usa") != std::string::npos || l.find("rexe") != std::string::npos)) usa = p;
-    } while (FindNextFileA(h, &fd));
+    } while (FindNextFileW(h, &fd));
     FindClose(h);
     return images.size() == 1 ? images[0] : !usa.empty() ? usa : named;
 }
