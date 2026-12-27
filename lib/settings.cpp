@@ -281,11 +281,13 @@ bool ReadLocked(int attempts, persist::Error& error) {
 
 // A failed first read leaves defaults, a failed reload keeps the last good view.
 // Report only after the open retries, once until the next successful read.
+bool g_haveSnapshot = false;  // unlike g_loaded, true only after a successful read (including a missing file)
 bool g_loadReported = false;  // protected by g_lock
 bool LoadLocked() {
     persist::Error error;
     const bool ok = ReadLocked(5, error);
     if (!ok && !g_loadReported) persist::Report("settings load", error);
+    if (ok) g_haveSnapshot = true;
     g_loadReported = !ok;
     return ok;
 }
@@ -349,8 +351,8 @@ bool WriteLocked() {
     persist::Error error;
     const bool ok = WriteNow(error);
     // Retries (including shutdown and the background writer) share one pending edit batch.
-    if (!ok && !g_unsaved) persist::Report("settings save", error);
-    g_unsaved = !ok && g_dirty;
+    if (!ok && error && !g_unsaved) persist::Report("settings save", error);
+    g_unsaved = !ok && g_dirty && !g_pending.empty();
     return ok;
 }
 
@@ -360,12 +362,29 @@ bool WriteNow(persist::Error& error) {
         error = {"writer lock", fm.error};
         return false;
     }
-    // Take in what the other program wrote since we read the file, then put our own changes back on top.
-    if (!g_pending.empty()) {
-        // A temporarily unreadable file may contain another writer's changes. Keep ours pending for a retry.
-        if (!ReadLocked(1, error)) return false;
+    // Before the first good read, a key edited and returned to its fallback (e.g. 80 -> 75 -> 80)
+    // is absent from our view. Cancel the whole sequence, or replay would erase an unseen saved value.
+    if (!g_haveSnapshot) {
+        g_pending.erase(std::remove_if(g_pending.begin(), g_pending.end(), [](const Pending& p) {
+            std::string sec, name;
+            Split(p.key.c_str(), sec, name);
+            return !FindLine(sec, name);
+        }), g_pending.end());
+    }
+    // Even with only cancellations left, refresh our view. Never serialize the fallback.
+    if (!g_pending.empty() || !g_haveSnapshot) {
+        if (!ReadLocked(1, error)) {
+            if (!g_haveSnapshot && g_loadReported) error = {};  // already reported by the initial load
+            return false;
+        }
+        g_haveSnapshot = true;
         g_loadReported = false;
         error = {};
+        if (g_pending.empty()) {
+            g_dirty = false;
+            return true;
+        }
+        // Replay our changes onto the latest file from the other program.
         for (auto& p : g_pending) {
             std::string sec, name;
             Split(p.key.c_str(), sec, name);
