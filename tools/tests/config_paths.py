@@ -33,11 +33,12 @@ def compiler():
     return found[0]
 
 
-def main():
+def build(prefix="cfgpath_"):
+    """Compiles the probe; returns (scratch folder, exe)."""
     zig = compiler()
     tests = ROOT / "build/tests"
     tests.mkdir(parents=True, exist_ok=True)
-    work = Path(tempfile.mkdtemp(prefix="cfgpath_", dir=tests))
+    work = Path(tempfile.mkdtemp(prefix=prefix, dir=tests))
     print("Test folder", work.relative_to(ROOT), flush=True)
     env = dict(os.environ, ZIG_LOCAL_CACHE_DIR=str(work / "cache"))
     res = work / "probe.res"
@@ -45,7 +46,12 @@ def main():
     exe = work / "config_paths_test.exe"
     subprocess.run([zig, "c++", "-target", "x86_64-windows-gnu", "-std=c++17", "-O1", "-g0", "-I", ROOT / "lib", "-I", ROOT / "sdk",
                     Path(__file__).with_name("config_paths_test.cpp").resolve(), ROOT / "lib/settings.cpp",
-                    ROOT / "lib/portconfig.cpp", res, "-o", exe], check=True, cwd=work, env=env)
+                    ROOT / "lib/portconfig.cpp", ROOT / "sdk/hostcfg.cpp", res, "-o", exe], check=True, cwd=work, env=env)
+    return work, exe
+
+
+def main():
+    work, exe = build()
     out = work / "cases"
     out.mkdir()
     base_env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("NICECRASH", "RECOMPLAUNCHER"))}

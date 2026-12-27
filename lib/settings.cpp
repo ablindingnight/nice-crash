@@ -5,10 +5,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <algorithm>
 #include <atomic>
 #include "portconfig.h"
 #include "project.h"
 #include "configpath.h"
+#include "inilines.h"
 
 namespace {
 
@@ -191,6 +193,29 @@ void Split(const char* key, std::string& sec, std::string& name) {
     name = dot + 1;
 }
 
+// A settings.ini the reader refuses for good (zero bytes, which a power cut can leave; a Ctrl-Z; more than the limits in
+// inilines.h) would block every later save, since each write reads the file first. It is moved aside as settings.ini.damaged
+// (.damaged2, .damaged3 ... when that is taken; never deleted, never overwritten) and the settings go on from the defaults plus
+// the changes waiting to be saved. <settings>.notice holds the new name until the launcher has told the player.
+// Returns false (g_lines kept) when the file can't be moved.
+bool SetAsideLocked() {
+    std::string moved;
+    for (int n = 1; n < 1000 && moved.empty(); n++) {
+        const std::string to = g_path + ".damaged" + (n > 1 ? std::to_string(n) : "");
+        if (configpath::MoveNew(g_path, to)) moved = to;
+        else if (GetLastError() != ERROR_ALREADY_EXISTS && GetLastError() != ERROR_FILE_EXISTS) return false;
+    }
+    if (moved.empty()) return false;
+    const std::string leaf = moved.substr(moved.find_last_of("\\/") + 1);
+    OutputDebugStringA(("settings.ini was damaged and set aside as " + leaf + "\n").c_str());
+    if (FILE* f = configpath::Open(g_path + ".notice", "wb")) {
+        fwrite(leaf.data(), 1, leaf.size(), f);
+        fclose(f);
+    }
+    g_lines.clear();
+    return true;
+}
+
 // False (and g_lines kept) when the file is there but can't be read, e.g. a virus scanner holding it for a moment.
 bool LoadLocked(int attempts = 5) {
     if (g_path.empty()) {
@@ -211,15 +236,7 @@ bool LoadLocked(int attempts = 5) {
     // A read can fail after a valid prefix. Never merge changes into a partial file.
     std::vector<Line> loaded;
     std::string sec;
-    char buf[4096];
-    bool first = true;
-    while (fgets(buf, sizeof buf, f)) {
-        std::string s = buf;
-        if (first && s.size() >= 3 && (unsigned char)s[0] == 0xEF && (unsigned char)s[1] == 0xBB &&
-            (unsigned char)s[2] == 0xBF)
-            s = s.substr(3);  // UTF-8 BOM from Notepad
-        first = false;
-        while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) s.pop_back();
+    const inilines::Result result = inilines::Read(f, [&](const std::string& s) {
         Line l;
         std::string t = Trim(s);
         if (!t.empty() && t[0] == '[' && t.back() == ']') {
@@ -238,9 +255,10 @@ bool LoadLocked(int attempts = 5) {
             l.raw = s;
         }
         loaded.push_back(l);
-    }
-    bool ok = !ferror(f);
-    if (fclose(f) != 0 || !ok) return false;
+    });
+    if (fclose(f) != 0) return false;
+    if (result == inilines::Refused) return SetAsideLocked();  // the file itself is unreadable for good
+    if (result != inilines::Ok) return false;
     g_lines.swap(loaded);
     return true;
 }
@@ -322,6 +340,7 @@ bool WriteNow() {
     if (text.empty())
         text = std::string("# ") + PROJECT_NAME +
                " settings. Only values you changed are listed; delete a line to go back to its default.\n";
+    if (!inilines::Fits(text)) return false;
     std::string tmp = g_path + "." + std::to_string(GetCurrentProcessId()) + ".tmp";
     FILE* f = configpath::Open(tmp, "wb");
     if (!f) return false;
@@ -409,14 +428,13 @@ void Fire(const std::vector<std::string>& keys) {
 
 // Remove the key from the file (back on the default). Returns whether it was there.
 bool EraseLocked(const std::string& sec, const std::string& name) {
-    for (size_t i = 0; i < g_lines.size(); i++) {
-        Line& l = g_lines[i];
-        if (!l.header && !l.key.empty() && l.section == sec && _stricmp(l.key.c_str(), name.c_str()) == 0) {
-            g_lines.erase(g_lines.begin() + i);
-            return true;
-        }
-    }
-    return false;
+    // First occurrence wins on read. Removing only that one would activate a shadowed value.
+    auto end = std::remove_if(g_lines.begin(), g_lines.end(), [&](const Line& l) {
+        return !l.header && !l.key.empty() && l.section == sec && _stricmp(l.key.c_str(), name.c_str()) == 0;
+    });
+    if (end == g_lines.end()) return false;
+    g_lines.erase(end, g_lines.end());
+    return true;
 }
 
 // Set key (sec.name) to v in g_lines; a default value removes the line. Returns whether anything changed.
@@ -492,6 +510,20 @@ std::string Settings_FindData(const std::string& rel) {
     if (GetFileAttributesA(d.c_str()) != INVALID_FILE_ATTRIBUTES) return d;
     std::string legacy = portcfg::Dir() + rel;
     return GetFileAttributesA(legacy.c_str()) != INVALID_FILE_ATTRIBUTES ? legacy : d;
+}
+
+bool Settings_TakeDamagedNotice(std::string& name) {
+    EnsureLoaded();
+    Lock lk;
+    const std::string path = g_path + ".notice";
+    FILE* f = configpath::Open(path, "rb");
+    if (!f) return false;
+    char buf[300];
+    const size_t n = fread(buf, 1, sizeof buf - 1, f);
+    fclose(f);
+    configpath::Discard(path);
+    name.assign(buf, n);
+    return !name.empty();
 }
 
 const char* Settings_Path(void) {

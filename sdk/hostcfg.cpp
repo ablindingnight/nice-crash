@@ -13,8 +13,8 @@ static HostCfg Load() {
     c.windowMode = !strcmp(m, "windowed") ? 0 : !strcmp(m, "fullscreen") ? 2 : 1;
     c.windowW = Settings_GetInt("display.window_width");
     c.windowH = Settings_GetInt("display.window_height");
-    if (c.windowW < 320) c.windowW = 1280;
-    if (c.windowH < 240) c.windowH = 720;
+    if (c.windowW < 320 || c.windowW > 32767) c.windowW = 1280;
+    if (c.windowH < 240 || c.windowH > 32767) c.windowH = 720;
     const char* x = Settings_Get("display.window_x");
     const char* y = Settings_Get("display.window_y");
     c.windowX = x[0] ? atoi(x) : INT_MIN;
@@ -56,8 +56,8 @@ static HostCfg Load() {
     c.msaa = Settings_GetInt("graphics.msaa");
     if (c.msaa != 2 && c.msaa != 4 && c.msaa != 8) c.msaa = 0;
     const char* is = Settings_Get("graphics.internal_scale");
-    c.internalLines = !strcmp(is, "window") ? 0 : !strcmp(is, "auto") ? -1 : !strcmp(is, "1.5") ? 720 : 480 * atoi(is);
-    if (c.internalLines < -1 || c.internalLines > 480 * 4) c.internalLines = 0;
+    c.internalLines = !strcmp(is, "auto") ? -1 : !strcmp(is, "1.5") ? 720 :
+                      is[0] >= '1' && is[0] <= '4' && !is[1] ? 480 * (is[0] - '0') : 0;
     const char* tf = Settings_Get("graphics.texture_filter");
     c.texFilter = !strcmp(tf, "bilinear") ? 1 : !strcmp(tf, "trilinear") ? 2 : !strcmp(tf, "aniso16") ? 3 : !strcmp(tf, "aniso4") ? 4 : !strcmp(tf, "auto") ? 5 : 0;
     c.menuOnTab = Settings_GetInt("game.menu_on_tab") != 0;

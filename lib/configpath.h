@@ -62,6 +62,12 @@ inline bool Replace(const std::string& tmp, const std::string& path) {
     auto a = Extended(tmp), b = Extended(path);
     return !a.empty() && !b.empty() && MoveFileExW(a.c_str(), b.c_str(), flags);
 }
+// Moves a file to a name that is not taken (fails with ERROR_ALREADY_EXISTS rather than replacing it).
+inline bool MoveNew(const std::string& from, const std::string& to) {
+    if (from.size() < 240 && to.size() < 240) return MoveFileExA(from.c_str(), to.c_str(), 0) != 0;
+    auto a = Extended(from), b = Extended(to);
+    return !a.empty() && !b.empty() && MoveFileExW(a.c_str(), b.c_str(), 0);
+}
 inline void Discard(const std::string& tmp) {
     if (tmp.size() < 240) DeleteFileA(tmp.c_str());
     else if (auto w = Extended(tmp); !w.empty()) DeleteFileW(w.c_str());
