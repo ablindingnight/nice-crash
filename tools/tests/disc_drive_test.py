@@ -24,6 +24,8 @@ Cases (each gets its own scratch folder, so each unpacks the disc once: about 0.
 
 The "other drive" is the first fixed drive that isn't the image's (or --other, a folder on it). Exit 0 when every case
 that could run passed; a case that can't run here (one drive only, no admin share) is reported as skipped.
+For a gate, repeat --require for each case that must pass, e.g. --require long_path --require long_nkit.
+A pre-existing link in OUT must still refer to the requested image. Use a fresh OUT if it does not.
 """
 import argparse
 import ctypes
@@ -86,6 +88,10 @@ def main():
     ap.add_argument('--data', help='a folder for the data_elsewhere case (best on a third drive)')
     ap.add_argument('--nkit', help='an NKit image (.nkit.iso) for the nkit case; only read')
     ap.add_argument('--out', help='scratch folder (default: a new temporary one)')
+    ap.add_argument('--require', action='append', default=[], metavar='CASE',
+                    choices=('same_drive', 'other_drive', 'data_elsewhere', 'share', 'odd_path', 'nkit',
+                             'long_path', 'long_nkit', 'not_a_disc'),
+                    help='fail if this case is skipped or absent (repeatable)')
     a = ap.parse_args()
     pkg = os.path.abspath(a.package)
     if not os.path.isfile(os.path.join(pkg, 'build', 'NiceCrash.exe')):
@@ -122,16 +128,23 @@ def main():
     else:
         results.append(('share', 'skipped', 'the admin share %s$ can\'t be read here' % drive[0]))
 
+    def link_image(name, src, dst):
+        try:
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            if not os.path.exists(dst):
+                os.link(src, dst)
+            if not os.path.samefile(src, dst):
+                results.append((name, 'FAIL', 'existing link names another image; use a fresh --out'))
+                return False
+        except OSError as e:
+            results.append((name, 'skipped', 'cannot create or check hard link: %s' % e))
+            return False
+        return True
+
     odd = os.path.join(out, 'Jeux vid\u00e9o \u2013 Wii \u6e38\u620f \u00fc', os.path.basename(image))
     linked = False
     if os.path.splitdrive(out)[0].upper() == drive[:2]:
-        os.makedirs(os.path.dirname(odd), exist_ok=True)
-        try:
-            if not os.path.exists(odd):
-                os.link(image, odd)
-            linked = True
-        except OSError as e:
-            results.append(('odd_path', 'skipped', 'no hard link: %s' % e))
+        linked = link_image('odd_path', image, odd)
     else:
         results.append(('odd_path', 'skipped', 'OUT is not on the image\'s drive (no copy is made)'))
     if linked:
@@ -150,12 +163,7 @@ def main():
         if os.path.splitdrive(out)[0].upper() != os.path.splitdrive(src)[0].upper():
             results.append((name, 'skipped', 'OUT is not on the image\'s drive (no copy is made)'))
             return None
-        try:
-            os.makedirs('\\\\?\\' + os.path.dirname(deep), exist_ok=True)
-            if not os.path.exists('\\\\?\\' + deep):
-                os.link(src, '\\\\?\\' + deep)
-        except OSError as e:
-            results.append((name, 'skipped', 'no hard link: %s' % e))
+        if not link_image(name, src, '\\\\?\\' + deep):
             return None
         assert len(deep) > 260, deep
         return deep
@@ -180,7 +188,10 @@ def main():
     for name, verdict, note in results:
         print('%-15s %-7s %s' % (name, verdict, note))
     print('scratch: ' + out)
-    return 1 if any(v == 'FAIL' for _, v, _ in results) else 0
+    missing = set(a.require) - {name for name, verdict, _ in results if verdict == 'pass'}
+    if missing:
+        print('required cases did not pass: ' + ', '.join(sorted(missing)))
+    return 1 if missing or any(v == 'FAIL' for _, v, _ in results) else 0
 
 
 if __name__ == '__main__':
