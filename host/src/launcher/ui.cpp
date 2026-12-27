@@ -49,7 +49,7 @@ void SetTheme(int id) {
         col::tilt = Color(0xFF, 0x00, 0xD4, 0xB8);
         col::ok = Color(0xFF, 0x2E, 0xE5, 0x8D);
         col::warn = Color(0xFF, 0xFF, 0xB8, 0x1C);
-        col::bad = Color(0xFF, 0xFF, 0x3B, 0x4E);
+        col::bad = Color(0xFF, 0xFF, 0x6B, 0x7A);
         col::playFg = Color(0xFF, 0x12, 0x07, 0x00);
         col::chip = Color(33, 0x00, 0xD4, 0xB8);
         col::onGold = Color(0xFF, 0x12, 0x07, 0x00);
@@ -70,11 +70,11 @@ void SetTheme(int id) {
         col::rule = Color(70, 0xE8, 0x52, 0x00);
         col::boost = Color(0xFF, 0xF2, 0x54, 0x00);
         col::gold = Color(0xFF, 0xFF, 0xB8, 0x00);
-        col::goldTxt = Color(0xFF, 0xA0, 0x56, 0x00);
-        col::tilt = Color(0xFF, 0x00, 0x7E, 0x70);
-        col::ok = Color(0xFF, 0x10, 0x7F, 0x49);
-        col::warn = Color(0xFF, 0xA0, 0x56, 0x00);
-        col::bad = Color(0xFF, 0xD0, 0x25, 0x36);
+        col::goldTxt = Color(0xFF, 0x8F, 0x4B, 0x00);
+        col::tilt = Color(0xFF, 0x00, 0x6B, 0x5E);
+        col::ok = Color(0xFF, 0x0D, 0x6B, 0x3D);
+        col::warn = Color(0xFF, 0x8F, 0x4B, 0x00);
+        col::bad = Color(0xFF, 0xB8, 0x1D, 0x2D);
         col::playFg = Color(0xFF, 0x12, 0x07, 0x00);
         col::chip = Color(28, 0x00, 0x7E, 0x70);
         col::onGold = Color(0xFF, 0x12, 0x07, 0x00);
@@ -292,10 +292,10 @@ static float Measure(const std::wstring& s, Font f, float size) {
     return r.Width;
 }
 
-// Larger text (g.textBoost, launcher.text_size): every size under 15 canvas units grows by the factor, so hints,
-// help lines and labels stay readable in a small window. Applied once, where a size comes in from the screens.
-static float Big(float size) { return g.textBoost > 1 && size < 15 ? size * g.textBoost : size; }
-static float Small(float big) { return g.textBoost > 1 && big < 15 * g.textBoost ? big / g.textBoost : big; }  // Big's inverse
+// Larger text (g.textBoost, launcher.text_size): every size up to 16 canvas units grows by the factor, so hints,
+// help lines, labels and values stay readable in a small window, and 15-unit text is never smaller than 13-unit help. Applied once, where a size comes in from the screens.
+static float Big(float size) { return g.textBoost > 1 && size <= 16 ? size * g.textBoost : size; }
+static float Small(float big) { return g.textBoost > 1 && big <= 16 * g.textBoost ? big / g.textBoost : big; }  // Big's inverse
 
 static float Width(const std::wstring& s, Font f, float size, float tracking) {
     if (s.empty()) return 0;
@@ -853,7 +853,10 @@ bool Link(const std::wstring& label, float x, float y, float size, const Color& 
     Color cc = hov ? Mix(c, col::fg, 0.35f) : c;
     Text(label, F_BODY_SEMI, size, x, y + (h - size * 1.2f) / 2, cc);
     if (chev) Icon("chev", x + tw + 6, y + h / 2 - size * 0.3f, size * 0.6f, cc, 2.4f);
-    if (Focused(f) && g.focusVisible) Line(x, y + h + 1, x + w, y + h + 1, col::goldTxt, 2);
+    if (Focused(f) && g.focusVisible) {  // the same outline as a button, around the text as drawn (larger text is taller)
+        const float top = y + (h - size * 1.2f) / 2, th = Big(size) * 1.25f;
+        StrokeRound(x - 6, top - 3, w + 12, th + 6, 5, col::tilt, 2);
+    }
     return Activated(f, x - 2, y - 2, w + 4, h + 4);
 }
 
