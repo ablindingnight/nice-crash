@@ -1,9 +1,13 @@
 @@@ include/game/gxcanvas.h | PORT-ONLY: CANV pixels begin immediately after the 36-byte record. Both the file pixels and the runtime canvas buffers live in game memory.
 <<<
 #define GAME_GXCANVAS_H
+// gxCanvas describes a software pixel buffer. gxClipRect holds its clipping bounds.
+// gxcanvas.cpp draws and copies pixels, decodes stamp runs and draws debug text.
 #include "types.h"
 ===
 #define GAME_GXCANVAS_H
+// gxCanvas describes a software pixel buffer. gxClipRect holds its clipping bounds.
+// gxcanvas.cpp draws and copies pixels, decodes stamp runs and draws debug text.
 #include "types.h"
 #include "port_fileslot.h"
 >>>
