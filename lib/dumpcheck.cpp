@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <vector>
 #include "project.h"
+#include "configpath.h"
 
 static std::string Sha1File(const std::string& path) {
     FILE* f = fopen(path.c_str(), "rb");
@@ -67,7 +68,7 @@ static bool IsFile(const std::string& p) {
 static std::string Full(const std::string& p) {
     char b[MAX_PATH * 4];
     DWORD n = GetFullPathNameA(p.c_str(), sizeof b, b, nullptr);
-    std::string r = n ? std::string(b, n) : p;
+    std::string r = n && n < sizeof b ? std::string(b, n) : configpath::FullUtf8(p);
     while (r.size() > 3 && (r.back() == '\\' || r.back() == '/')) r.pop_back();
     return r;
 }

@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include "project.h"
+#include "configpath.h"
 #include "winraise.h"
 
 namespace portcfg {
@@ -121,7 +122,7 @@ std::string DumpIniPath() { return Dir() + "/dump.ini"; }
 std::string SetIndexPath() { return Dir() + "/sets.tsv"; }
 
 bool Read(const std::string& path, Values& out) {
-    FILE* f = fopen(path.c_str(), "r");
+    FILE* f = configpath::Open(path, "r");
     if (!f) return false;
     char line[2048];
     while (fgets(line, sizeof line, f)) {
@@ -136,7 +137,7 @@ bool Read(const std::string& path, Values& out) {
 }
 
 bool Write(const std::string& path, const Values& v, const char* header) {
-    FILE* f = fopen(path.c_str(), "w");
+    FILE* f = configpath::Open(path, "w");
     if (!f) return false;
     if (header) fprintf(f, "# %s\n", header);
     for (auto& kv : v) fprintf(f, "%s=%s\n", kv.first.c_str(), kv.second.c_str());
