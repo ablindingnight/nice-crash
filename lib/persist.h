@@ -34,5 +34,18 @@ inline bool Report(const char* kind, Error e) {
     reporting = false;
     return false;
 }
+// A plain line for the player's log, by the same route as Report. Never a full path: a file's own name at most.
+inline void Note(const char* line) {
+    static thread_local bool noting;
+    if (noting) return;
+    noting = true;
+    DWORD last = GetLastError();
+    int saved = errno;
+    if (sink) sink(line);
+    else fprintf(stderr, "%s\n", line);
+    errno = saved;
+    SetLastError(last);
+    noting = false;
+}
 inline bool Missing(DWORD e) { return e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND; }
 }  // namespace persist

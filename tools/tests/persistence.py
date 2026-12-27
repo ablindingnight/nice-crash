@@ -89,6 +89,15 @@ def case(d, exe, key):
         assert 'unsaved=1 recovered=1' in msg
     if key in ('ini-load-locked', 'ini-load-readerr', 'ini-load-launcher-locked'):
         assert 'value=80 reload=80 recover=25' in msg
+    # A file set aside is said plainly first, with its own name and the new one (never a folder); the rest keep one shape.
+    plain = [x for x in lines if x.startswith('[settings] ')]
+    if 'bad' in key or key == 'ini-load-notice':
+        assert len(plain) == 1 and lines[0] == plain[0], (key, lines)
+        assert re.fullmatch(r'\[settings\] [a-z.]+ was damaged and moved aside as [a-z.]+\.damaged[0-9]*; '
+                            r'the settings went back to their defaults', plain[0]), plain
+    else:
+        assert not plain, (key, lines)
+    lines = lines[len(plain):]
     quiet = any((t in key for t in ('-ok', '-off', '-missing')))
     assert len(lines) == (2 if 'again' in key or key == 'ini-load-notice' else int(not quiet)), (key, lines)
     if 'bad' in key or key == 'ini-load-notice':

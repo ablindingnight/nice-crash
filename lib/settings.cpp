@@ -220,7 +220,13 @@ bool SetAsideLocked(persist::Error& error) {
         if (fclose(f) && !notice) notice = persist::Crt("close");
     } else notice = persist::Crt("open");
     g_lines.clear();
-    // Report where the fallback happened, even when no launcher consumes the notice.
+    // Report where the fallback happened, even when no launcher consumes the notice: first plainly, with the new name
+    // (the file's own name, never its folder), then in the shared shape.
+    const std::string file = g_path.substr(g_path.find_last_of("\\/") + 1);
+    char plain[200];
+    snprintf(plain, sizeof plain, "[settings] %s was damaged and moved aside as %s; the settings went back to their defaults",
+             file.c_str(), leaf.c_str());
+    persist::Note(plain);
     persist::Report("settings load", {"validation (moved aside, defaults restored)", ERROR_INVALID_DATA});
     if (notice) persist::Report("settings notice", notice);
     return true;

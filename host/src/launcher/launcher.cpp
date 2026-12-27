@@ -206,7 +206,7 @@ void TellDamagedSettings() {
     checked = true;
     std::string name;
     if (!Settings_TakeDamagedNotice(name)) return;
-    // The process which set the file aside already logged the fallback without the filename.
+    // The process which set the file aside already logged it, with the new name.
     Toast(L"Your settings file was damaged, so your settings are back to their defaults. The old file is kept as " + ui::W(name) + L".", 10);
 }
 
