@@ -194,39 +194,67 @@ struct Item {
     std::string rel, oldSum, newSum;
 };
 
-std::vector<Item> ReadList() {
+// {} for a list that can't be read (`readable` false: a sharing error, say) or isn't whole (cut off, or damaged).
+std::vector<Item> ReadList(bool* readable = nullptr) {
     std::vector<Item> v;
     Bytes b;
-    if (!ReadWhole(Old() + L"\\files.txt", b)) return v;
+    const bool got = ReadWhole(Old() + L"\\files.txt", b);
+    if (readable) *readable = got;
+    if (!got) return v;
     std::string line;
     for (uint8_t c : b) {
         if (c != '\n') { line += (char)c; continue; }
         const size_t a = line.find(' '), b2 = a == std::string::npos ? a : line.find(' ', a + 1);
-        if (b2 != std::string::npos)
-            v.push_back({line[0] != '-', line.substr(b2 + 1), line.substr(0, a), line.substr(a + 1, b2 - a - 1)});
+        if (b2 == std::string::npos || b2 + 1 == line.size()) return {};
+        v.push_back({line[0] != '-', line.substr(b2 + 1), line.substr(0, a), line.substr(a + 1, b2 - a - 1)});
         line.clear();
     }
+    if (!line.empty()) return {};
     return v;
 }
 
-// After a swap that was cut off: is every file still as the swap left it? Not when the player has unzipped a version over it
-// since; that one must stay then.
-bool AsTheSwapLeftIt() {
-    for (const Item& i : ReadList()) {
-        Bytes b;
-        const std::wstring at = Root() + Win(i.rel);
-        const bool here = Exists(at), moved = Exists(Old() + Win(i.rel));
-        if (here && !ReadWhole(at, b)) return true;  // can't tell
-        const std::string sum = here ? Sha256(b) : "";
-        if (i.replaced && !moved ? sum != i.oldSum : here && sum != i.newSum) return false;
-    }
-    return true;
+// True when update.old holds nothing but the journal (or its unfinished copy): no file has been moved yet.
+bool OnlyTheJournal() {
+    WIN32_FIND_DATAW f;
+    const HANDLE h = FindFirstFileW((Old() + L"\\*").c_str(), &f);
+    if (h == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND;
+    bool only = true;
+    do {
+        const std::wstring n = f.cFileName;
+        if (n != L"." && n != L".." && _wcsicmp(n.c_str(), L"files.txt") && _wcsicmp(n.c_str(), L"files.txt.tmp")) only = false;
+    } while (only && FindNextFileW(h, &f));
+    FindClose(h);
+    return only;
 }
 
-// Puts the old version back from whatever point the swap reached. False if some file couldn't be.
-bool RollBack(std::set<std::string>* restored = nullptr) {
+// Only a definite match permits rollback. A sharing error is not evidence either way.
+// Keep the whole journal on uncertainty, even when another row was manually replaced.
+enum class SwapState { Match, Changed, Retry };
+SwapState InspectSwap(const std::vector<Item>& items) {
+    if (items.empty()) return SwapState::Retry;
+    auto present = [](const std::wstring& path, bool& found) {
+        found = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+        const DWORD e = GetLastError();
+        return found || e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND;
+    };
+    bool changed = false;
+    for (const Item& i : items) {
+        Bytes b;
+        const std::wstring at = Root() + Win(i.rel);
+        bool here, moved;
+        if (!present(at, here) || !present(Old() + Win(i.rel), moved)) return SwapState::Retry;
+        if (here && !ReadWhole(at, b)) return SwapState::Retry;
+        const std::string sum = here ? Sha256(b) : "";
+        if (here && sum.empty()) return SwapState::Retry;
+        if (i.replaced && !moved ? sum != i.oldSum : here && sum != i.newSum) changed = true;
+    }
+    return changed ? SwapState::Changed : SwapState::Match;
+}
+
+// Use the same list we just checked. A missing or unreadable list must never count as success.
+bool RollBack(std::set<std::string>* restored = nullptr, const std::vector<Item>& v = ReadList()) {
     DeleteFileW((Old() + L"\\swapped").c_str());
-    const std::vector<Item> v = ReadList();
+    if (v.empty()) return false;
     bool ok = true;
     for (size_t i = v.size(); i--;) {
         const std::wstring at = Root() + Win(v[i].rel), old = Old() + Win(v[i].rel), aside = g_aside + Win(v[i].rel);
@@ -400,8 +428,10 @@ bool GameOpen() { return tasks::GameRunning() || savebackup::GameHasSave() || Fi
 std::wstring Swap(const std::vector<Item>& items) {
     std::string list;
     for (const Item& i : items) list += i.oldSum + " " + i.newSum + " " + i.rel + "\n";
+    // Written beside and moved into place: a files.txt that exists is whole, and a cut-off write leaves only files.txt.tmp.
     if (!RemoveTree(Old()) || !CreateDirectoryW(Old().c_str(), nullptr) ||
-        !WriteWhole(Old() + L"\\files.txt", list.data(), list.size()))
+        !WriteWhole(Old() + L"\\files.txt.tmp", list.data(), list.size()) ||
+        !Move(Old() + L"\\files.txt.tmp", Old() + L"\\files.txt"))
         return L"Couldn't write in Nice Crash's folder. Nothing was changed.";
     for (const Item& i : items) {
         const std::wstring at = Root() + Win(i.rel), old = Old() + Win(i.rel);
@@ -629,11 +659,24 @@ bool TidyUp(bool afterUpdate) {
     std::unique_ptr<Lock> lock(new Lock(5000));
     if (!*lock) return false;  // another launcher is at work here
     FreshNames();
-    if (!afterUpdate && Exists(Old() + L"\\files.txt") && !Exists(Old() + L"\\swapped") && !AsTheSwapLeftIt()) {
+    const bool pending = !afterUpdate && Exists(Old() + L"\\files.txt") && !Exists(Old() + L"\\swapped");
+    bool readable = true;
+    const auto items = pending ? ReadList(&readable) : std::vector<Item>{};
+    // A list that is empty or cut off, with nothing else in update.old, is from a stop before the first file was moved (older
+    // versions wrote it in place): there is nothing to put back. Without this such a stop would block every later update.
+    const bool nothingMoved = pending && readable && items.empty() && OnlyTheJournal();
+    const SwapState state = pending && !nothingMoved ? InspectSwap(items) : SwapState::Match;
+    if (nothingMoved) {
+        tasks::LogLine("[update] the last one was cut off before it changed anything");
+    } else if (state == SwapState::Retry) {
+        tasks::LogLine("[update] cannot verify the interrupted update. Keeping its files to retry on next start");
+        return false;
+    }
+    if (state == SwapState::Changed) {
         tasks::LogLine("[update] the last one was cut off, but these files were replaced since: left as they are");
-    } else if (!afterUpdate && Exists(Old() + L"\\files.txt") && !Exists(Old() + L"\\swapped")) {
+    } else if (pending && !nothingMoved && state == SwapState::Match) {
         std::set<std::string> back;
-        const bool ok = RollBack(&back);
+        const bool ok = RollBack(&back, items);
         tasks::LogLine("[update] the last one was cut off: %s", ok ? "the old version is back" : "some files could not be put back");
         if (!ok) return false;  // the next start tries again
         if (back.count("build/NiceCrash.exe")) {

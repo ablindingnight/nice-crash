@@ -25,7 +25,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 KEYS = ["build/NiceCrashGame.exe", "build/build_info.txt", "NiceCrash.exe", "build/NiceCrash.exe"]
-KILLS = ("mid", "topgap", "innergap", "premarkack")
+KILLS = ("mid", "topgap", "innergap", "premarkack", "editedrow", "heldmatch")
+GAP = ("editedrow", "heldmatch")  # stopped as innergap; at the next start the first file is held open (and, for editedrow, a later one replaced)
+# journals cut off or damaged (no install ran: a "missingdigest" run, then this is written as update.old\files.txt)
+JOURNALS = {"jempty": b"", "jpart": b"-aaaa bbbb build/Nice", "jdamaged": b"-aaaa bbbb build/Nice"}
 # case: (disk after the run, disk after the next start (None: not run), text the player is told must hold)
 EXPECT = {
     "ok": ("NNNN", None, "phase=7"),
@@ -49,7 +52,31 @@ EXPECT = {
     "topgap": ("NN-O", "OOOO", None),
     "innergap": ("NNN-", "OOOO", None),
     "premarkack": ("NNNN", "OOOO", None),
+    # stopped in the gap (as innergap), then the first file can't be read for a while and a later one was put right by hand:
+    # the next start must leave the hand-made file (and not roll back over it)
+    "editedrow": ("NNN-", "NN?-", None),
+    # the same stop, nobody has touched anything, the first file is only held for a while: nothing is decided until it is free
+    "heldmatch": ("NNN-", "NNN-", None),
+    # a journal cut off before anything moved is tidied away; one that is damaged while update.old holds files is kept
+    "jempty": ("OOOO", "OOOO", None),
+    "jpart": ("OOOO", "OOOO", None),
+    "jdamaged": ("OOOO", "OOOO", None),
 }
+AFTER_RELEASE = {"editedrow": "NN?-", "heldmatch": "OOOO"}
+
+
+def hold_open(path):
+    """Opens a file with no sharing, so that nobody else can read it, until the handle is closed. Returns the closer."""
+    import ctypes
+    k = ctypes.windll.kernel32
+    k.CreateFileW.restype = ctypes.c_void_p
+    k.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32,
+                              ctypes.c_uint32, ctypes.c_void_p]
+    h = k.CreateFileW(str(path), 0x80000000, 0, None, 3, 0x80, None)
+    if h in (None, ctypes.c_void_p(-1).value):
+        raise RuntimeError("could not hold %s" % path)
+    k.CloseHandle.argtypes = [ctypes.c_void_p]
+    return lambda: k.CloseHandle(h)
 
 
 def compiler():
@@ -99,8 +126,13 @@ def main():
     digest = hashlib.sha256(asset.read_bytes()).hexdigest()
 
     def state(d):
-        return "".join("-" if not (d / k).is_file() else "O" if (d / k).read_bytes() == old[k] else
-                       "N" if (d / k).read_bytes() == new[k] else "?" for k in KEYS)
+        def one(f, k):
+            try:
+                got = f.read_bytes()
+            except PermissionError:  # held open by this test (cases GAP): it is the new file
+                return "N"
+            return "O" if got == old[k] else "N" if got == new[k] else "?"
+        return "".join("-" if not (d / k).is_file() else one(d / k, k) for k in KEYS)
 
     failures = []
     cases = sys.argv[1:] or list(EXPECT)
@@ -119,7 +151,7 @@ def main():
         obj = {"name": "NiceCrash-1.0-windows-x64.zip", "size": asset.stat().st_size + (key == "size"),
                "digest": "sha256:" + ("0" * 64 if key == "hash" else digest),
                "browser_download_url": "https://github.com/ablindingnight/nice-crash/releases/download/v1.0/NiceCrash-1.0-windows-x64.zip"}
-        if key == "missingdigest":
+        if key == "missingdigest" or key in JOURNALS:
             del obj["digest"]
         (answer / "answer.txt").write_text("200\n" + json.dumps({"tag_name": "v1.0", "assets": [obj]}))
         if key in ("resume", "cut"):
@@ -133,7 +165,7 @@ def main():
         if key == "backupfail":
             (d / "nand_backups").write_bytes(b"busy")
         run_env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("NICECRASH", "RECOMPLAUNCHER", "UPDATER_"))}
-        run_env.update(CASE=key, NICECRASH_UPDATE_TEST=str(answer), NICECRASH_NAND=str(d / "nand"), NICECRASH_SAVEBACKUP="1",
+        run_env.update(CASE="innergap" if key in GAP else "missingdigest" if key in JOURNALS else key, NICECRASH_UPDATE_TEST=str(answer), NICECRASH_NAND=str(d / "nand"), NICECRASH_SAVEBACKUP="1",
                        NICECRASH_UPDATE_TEST_MS="150" if key == "cancel" else "2", LOCALAPPDATA=str(d))
         if key == "childfail":
             run_env["UPDATER_FAIL"] = "1"
@@ -154,11 +186,33 @@ def main():
             raise RuntimeError("%s: exit %s %s" % (key, p.returncode, out + err))
         disk, text = state(d), out.decode().strip()
         tidy = ""
+        bad_early = ""
         if want_tidy:
             run_env["CASE"] = "recover"
+            release = None
+            if key in JOURNALS:
+                shutil.rmtree(d / "update.old", ignore_errors=True)
+                (d / "update.old").mkdir()
+                (d / "update.old/files.txt").write_bytes(JOURNALS[key])
+                if key == "jdamaged":
+                    (d / "update.old/build").mkdir()
+                    (d / "update.old/build/NiceCrashGame.exe").write_bytes(b"an old copy")
+            if key in GAP:
+                release = hold_open(d / KEYS[0])
+                if key == "editedrow":
+                    (d / KEYS[2]).write_bytes(b"put right by hand")
             r = subprocess.run([probe, "tidy"], timeout=15, **args)
             tidy = state(d)
-        bad = []
+            if release:
+                if (d / "update.old/files.txt").exists() is False:
+                    bad_early = "the journal went while a file was held"
+                release()
+                r = subprocess.run([probe, "tidy"], timeout=15, **args)
+                if state(d) != AFTER_RELEASE[key]:
+                    bad_early = "after the file was free %s, wanted %s" % (state(d), AFTER_RELEASE[key])
+        bad = [bad_early] if bad_early else []
+        if key in JOURNALS and (d / "update.old/files.txt").exists() != (key == "jdamaged"):
+            bad.append("update.old\\files.txt %s" % ("kept" if key != "jdamaged" else "gone"))
         if disk != want_disk:
             bad.append("disk %s, wanted %s" % (disk, want_disk))
         if want_tidy and tidy != want_tidy:
