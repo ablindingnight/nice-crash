@@ -263,20 +263,20 @@ s32 VFSetMediaCallback(s32, void (*ins)(int), void (*rem)(int)) {
 
 // The game's Drive (sdmp3.cpp): by name, as its pointer is wider on 64-bit.
 struct Drive {
-    u8 pad0[4];
+    u8 part[4];
     void* cache;
-    char letter;
-    u8 flags;
+    char drive;
+    u8 stat;
     u8 padA[2];
 };
-static_assert(sizeof(void*) != 4 || (offsetof(Drive, letter) == 8 && offsetof(Drive, flags) == 9), "the game's Drive layout");
+static_assert(sizeof(void*) != 4 || (offsetof(Drive, drive) == 8 && offsetof(Drive, stat) == 9), "the game's Drive layout");
 
-// The game reads the drive's "inserted" bit (flags bit 4) right after attaching.
+// The game reads the drive's "inserted" bit (stat bit 4) right after attaching.
 s32 VFAttachDrive(s32, s32, s32, void* drive) {
     Drive* d = (Drive*)drive;
-    d->letter = 'A';
-    if (Inserted()) d->flags |= 0x10;
-    else d->flags &= ~0x10;
+    d->drive = 'A';
+    if (Inserted()) d->stat |= 0x10;
+    else d->stat &= ~0x10;
     sdk_log("VF: music folder %s %s", Utf8(Root()).c_str(), Inserted() ? "found" : "not found (no custom soundtrack)");
     return 0;
 }

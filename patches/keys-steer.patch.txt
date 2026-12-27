@@ -7,8 +7,8 @@ void PhysDriver::Update(f32 dt) {
     extern int IsChalListOpen(void);     // game/phystask.cpp
     // Menus shown while the trucks tick on: the Tutorial's lesson list, and the results (Next / Retry / View Replay)
     // after the finish line, while the truck drives itself.
-    if (!IsChalListOpen() && !IsCarFinished(car)) {
-        port_driving(GetPlayerController(car));
+    if (!IsChalListOpen() && !IsCarFinished(player)) {
+        port_driving(GetPlayerController(player));
     }
 >>>
 @@@ physdriver.cpp | PORT-ONLY (keyboard): IsCarFinished for the hunk above

@@ -122,7 +122,7 @@ extern "C" void port_draw_tex_rect(s32 tex, int color, f32 x, f32 y, f32 w, f32 
         const char* where = c->elem;
         const int pic = port_lesson_art(this, c->elem, c->art, &where);
         if (pic > 0 && pic < 16 && gPortLessonTex[pic]) {  // the port's picture, in the box `where`, on its texture
-            GartElem* b = layout->FindBox(where);
+            GartElem* b = layout->FindGart(where);
             const s32 like = port_art_tex(layout->FindSet(c->art));
             if (like >= 0) {  // drawn as the picture it replaces is: its blend, depth and alpha test
                 GXTex* t = GetGxTexture(gPortLessonTex[pic]);

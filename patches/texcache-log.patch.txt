@@ -29,7 +29,7 @@ void LogTextureEvent(const char* name, const char* what) {
     const long long i = (name - base) / (long long)sizeof(TexListEntry);  // the whole distance, then the bounds
     if (name >= base && i >= 0 && i < 512 && name == gTextureList[i].name) {
         printf("[mip0] r%lu %s %s %dK size %g uses %d\n", VIGetRetraceCount(), what, name, (int)(gTextureList[i].mip0Bytes / 1024),
-               gTextureList[i].size, (int)gTextureList[i].uses);
+               gTextureList[i].pixelSize, (int)gTextureList[i].uses);
     } else {
         printf("[mip0] r%lu %s %s\n", VIGetRetraceCount(), what, name);
     }
@@ -59,7 +59,7 @@ void LogTextureEvent(const char* name, const char* what) {
                 loading++;
             } else if (e->uses > 0) {
                 f32 dim = (f32)(GetTextureMaxDimension(i) * 2);
-                if (dim * e->size - 1.0f < 0.75f) want++;
+                if (dim * e->pixelSize - 1.0f < 0.75f) want++;
             }
         }
         int now[6] = {res, resKB, loading, want, streamed, allKB};

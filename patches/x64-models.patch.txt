@@ -156,16 +156,16 @@ static_assert(sizeof(Surf) == 0x40, "a surface keeps its Wii size in its file");
 
 @@@ model.cpp | (same): the scroll command travels as a game address like the other draw commands' words
 <<<
-    u32 mat = (u32)mrCreateTextureScrollCommand(a, b, range);
+    u32 scrollCmd = (u32)mrCreateTextureScrollCommand(a, b, range);
 ===
-    u32 mat = ToGameAddr(mrCreateTextureScrollCommand(a, b, range));  // PORT: a game address
+    u32 scrollCmd = ToGameAddr(mrCreateTextureScrollCommand(a, b, range));  // PORT: a game address
 >>>
 
 @@@ terchunk.cpp | (same): the terrain chunks' scroll command, as model.cpp's (the decomp now casts the BoneCmd* to s32, which a 64-bit pointer does not fit)
 <<<
-    s32 color = (s32)mrCreateTextureScrollCommand(1.0f - frac, 0.0f, 50.0f);
+    s32 scrollCmd = (s32)mrCreateTextureScrollCommand(1.0f - frac, 0.0f, 50.0f);
 ===
-    s32 color = (s32)ToGameAddr(mrCreateTextureScrollCommand(1.0f - frac, 0.0f, 50.0f));  // PORT: a game address
+    s32 scrollCmd = (s32)ToGameAddr(mrCreateTextureScrollCommand(1.0f - frac, 0.0f, 50.0f));  // PORT: a game address
 >>>
 
 @@@ boneset.cpp | (same): the bone frame command UpdateBoneTransforms and its twin return, a game address in an s32 (both returns)
@@ -212,9 +212,9 @@ static_assert(sizeof(Surf) == 0x40, "a surface keeps its Wii size in its file");
 
 @@@ carmodel.cpp | (same)
 <<<
-        s32 h = (s32)mrCreateBoneVectorCommand(1, &car->meshPoints[1], xrayBones);
+        s32 h = (s32)mrCreateBoneVectorCommand(1, &car->meshPoints[1], numEfxBones);
 ===
-        s32 h = (s32)ToGameAddr(mrCreateBoneVectorCommand(1, &car->meshPoints[1], xrayBones));  // PORT: a game address
+        s32 h = (s32)ToGameAddr(mrCreateBoneVectorCommand(1, &car->meshPoints[1], numEfxBones));  // PORT: a game address
 >>>
 
 @@@ carmodel.cpp | (same)

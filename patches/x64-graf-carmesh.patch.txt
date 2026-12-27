@@ -274,7 +274,7 @@ static inline void Fix(GameRef<T>& p, u32 base) {  // PORT: base is a game addre
 #include "port_fileslot.h"  // PORT_FILE_SLOTS, GameRef
 >>>
 
-@@@ carmesh.cpp | PORT-ONLY (64-bit): the pin (12-byte) and link (0x1C-byte) records keep the file's layout on disc and are widened on load into host PPinDesc/PLink arrays in game memory, which the mesh's slots then point at; the records the game builds itself (drivmod, InitPSys) are host records as before (plan: Decisions, 12-19 "widen on load")
+@@@ carmesh.cpp | PORT-ONLY (64-bit): the pin (12-byte) and link (0x1C-byte) records keep the file's layout on disc and are widened on load into host PPinDesc/PLink arrays in game memory, which the mesh's slots then point at; the records the game builds itself (drivmod, PSys::Init) are host records as before (plan: Decisions, 12-19 "widen on load")
 <<<
     for (i = 0; i < m->nPins; i++) {
         SwapWords(&m->pins[i], sizeof(PPinDesc) / sizeof(u32));
