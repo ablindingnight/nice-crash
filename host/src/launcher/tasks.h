@@ -85,6 +85,7 @@ struct Checklist {
     std::vector<Step> steps;
     std::vector<std::string> log;
     bool running = false, finished = false, failed = false, cancelled = false;
+    bool rebuild = false;       // Also true for Check again on a ready-made download.
     int kind = 0;              // 0 first run / rebuild, 1 "Enhance my game"
     bool paused = false;       // "Enhance my game": the upscaler is suspended while the game runs
 };

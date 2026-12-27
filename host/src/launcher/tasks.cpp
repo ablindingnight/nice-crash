@@ -843,6 +843,7 @@ DumpInfo InspectDump(const std::string& path, bool measure) {
     }
     d.found = true;
     d.verified = c.verified;
+    if (c.verified) d.gameId = c.id;  // Use the verified main.dol region even if boot.bin is missing or disagrees.
     if (!d.verified)
         d.why = "This disc doesn't match a retail Excite Truck disc (USA, Europe or Japan), so Nice Crash can't "
                 "run it. A damaged or modified dump looks like this: dump or extract it again.";
@@ -858,6 +859,25 @@ static std::string DateText(int y, int mo, int d, int h, int mi) {
     static const char* mon[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
     snprintf(b, sizeof b, "%d %s %d, %02d:%02d", d, mon[(mo + 11) % 12], y, h, mi);
     return b;
+}
+// make_package.py writes the packager's wall clock. Validate the calendar without a time-zone conversion.
+static bool PackageDate(const char* line, std::string& result) {
+    int y, mo, d, h, mi;
+    if (sscanf(line, "built=%4d-%2d-%2d %2d:%2d", &y, &mo, &d, &h, &mi) != 5) return false;
+    char canonical[32];
+    snprintf(canonical, sizeof canonical, "built=%04d-%02d-%02d %02d:%02d", y, mo, d, h, mi);
+    const size_t n = strcspn(line, "\r\n");
+    if (n != strlen(canonical) || strncmp(line, canonical, n) != 0) return false;
+    SYSTEMTIME stamp = {};
+    stamp.wYear = (WORD)y;
+    stamp.wMonth = (WORD)mo;
+    stamp.wDay = (WORD)d;
+    stamp.wHour = (WORD)h;
+    stamp.wMinute = (WORD)mi;
+    FILETIME unused;
+    if (y < 1601 || !SystemTimeToFileTime(&stamp, &unused)) return false;
+    result = DateText(y, mo, d, h, mi);
+    return true;
 }
 static std::string FileDate(const std::string& p) {
     WIN32_FILE_ATTRIBUTE_DATA a;
@@ -893,13 +913,11 @@ State Refresh() {
         }
     } else if (FILE* f = fopen((ExeDir() + "build_info.txt").c_str(), "r")) {  // make_package.py --prebuilt
         char b[256];
-        int y, mo, d, h, mi;
         while (fgets(b, sizeof b, f)) {
             if (!strncmp(b, "decomp=", 7)) s.decompRef = std::string(b + 7).substr(0, 7);
             // When the package was made (its maker's clock), not the game file's time: an update that copies the
             // files over gives them the time of the copy.
-            else if (s.built && sscanf(b, "built=%d-%d-%d %d:%d", &y, &mo, &d, &h, &mi) == 5 && mo >= 1 && mo <= 12)
-                s.builtWhen = DateText(y, mo, d, h, mi);
+            else if (s.built) PackageDate(b, s.builtWhen);
         }
         fclose(f);
     }
@@ -1558,6 +1576,7 @@ void StartChecklist(const std::string& dumpPath, bool rebuild) {
         Lk lk;
         if (s_check.running) return;
         s_check = Checklist();
+        s_check.rebuild = rebuild;
         bool ready = Prebuilt();
         s_check.title = rebuild ? (ready ? L"Checking your game again" : L"Rebuilding Nice Crash") : L"Getting Nice Crash ready";
         s_check.sub = ready ? L"We check your disc dump and read its files. This takes a few seconds."

@@ -1422,10 +1422,9 @@ void FirstRunScreen() {
         A.checkRefreshed = true;
         // Offer shortcuts once, after a first run (not a rebuild), for the ones that don't exist yet. Not under Wine
         // (Batocera): there is no desktop or Start menu to put them on, and the ticks would do nothing.
-        bool rebuild = c.title.find(L"Rebuild") != std::wstring::npos;
         A.scDesktop = !tasks::ShortcutExists(0);
         A.scStart = !tasks::ShortcutExists(1);
-        A.offerShortcuts = !c.failed && !rebuild && !portcfg::UnderWine() && (A.scDesktop || A.scStart);
+        A.offerShortcuts = c.kind == 0 && !c.failed && !c.rebuild && !portcfg::UnderWine() && (A.scDesktop || A.scStart);
         A.pendingFocus = true;  // the footer changed (Cancel -> PLAY / Try again): focus its default
         if (!c.failed && c.kind == 0) A.showDetails = false;  // all passed: the checklist folds (ReadyStage)
 
@@ -1610,10 +1609,9 @@ void FirstRunScreen() {
         float bw = TextWidth(L"TRY AGAIN", F_DISPLAY, 17, 0.12f) + 52, bw2;
         int ti = g.focusCount;
         if (Button2(L"Try again", bx - bw, fy)) {
-            bool rebuild = c.title.find(L"Rebuild") != std::wstring::npos;
             if (c.kind == 1) tasks::RetryEnhance();
             else if (c.steps[0].state == tasks::FAILED || c.steps[1].state == tasks::FAILED) Go(DISC);
-            else { A.checkRefreshed = false; tasks::StartChecklist(A.st.dump.path, rebuild); }
+            else { A.checkRefreshed = false; tasks::StartChecklist(A.st.dump.path, c.rebuild); }
         }
         DefaultFocus(ti);
         bw2 = TextWidth(L"BACK", F_DISPLAY, 17, 0.12f) + 52;
@@ -2536,7 +2534,7 @@ void PageControls() {
                : L"Tilt the pad needs a PS4 pad, or a Switch 2 Pro on USB.");
     // controls.tilt_sensitivity (the old name, kept in settings.ini) scales every steering source (sdk/input.cpp).
     SliderRow(L"Steering sensitivity", "controls.tilt_sensitivity", 0, 200, 10, L"%",
-              L"How far the truck turns for the same stick, key or tilt. 100% is the original.");
+              L"Applies to keys, sticks, tilt and wheels. 100% is normal. 0% disables steering.");
     SliderRow(L"Dead zone", "controls.deadzone", 0, 40, 2, L"%");
     SegRow(L"Steering curve", "controls.steer_curve", {{"linear", L"Linear"}, {"smooth", L"Smooth"}, {"sharp", L"Sharp"}});
     ToggleRow(L"Invert steering", "controls.invert_steer");
@@ -2549,7 +2547,7 @@ void PageControls() {
            L"Two players with one controller: which one the keyboard is. The controller is the other. Outside Versus both drive the same truck, as always.");
     SubHead(L"Steering wheel");
     SliderRow(L"Full steering at", "controls.wheel_lock", 10, 100, 5, L"%",
-              L"How much of the wheel's turn steers fully. Lower: smaller movements turn more.");
+              L"Wheel travel for full steering at 100% sensitivity with the Smooth or Linear curve.");
     SegRow(L"Pedals", "controls.wheel_pedals", {{"auto", L"Auto"}, {"swap", L"Swapped"}, {"one", L"One axis"}},
            L"Swapped: if the brake accelerates. One axis: older wheels whose two pedals share an axis.");
     SubHead(L"Buttons");
