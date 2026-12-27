@@ -4,6 +4,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
+#include <cwctype>
+#include <string>
+#include <vector>
 #include "project.h"
 #include "configpath.h"
 #include "winraise.h"
@@ -12,11 +16,13 @@ namespace portcfg {
 
 namespace {
 
-bool IsDir(const std::string& p) {
-    DWORD a = GetFileAttributesA(p.c_str());
+bool IsDir(const std::wstring& p) {
+    DWORD a = GetFileAttributesW(p.c_str());
     return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
 }
-bool Exists(const std::string& p) { return GetFileAttributesA(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
+bool Exists(const std::string& p) {
+    return GetFileAttributesW(configpath::Extended(p).c_str()) != INVALID_FILE_ATTRIBUTES;
+}
 
 // The folder the game was unzipped into: the exe's folder, or its parent for <install>\build\*.exe.
 std::string InstallDir() {
@@ -45,36 +51,134 @@ std::string FindPortableRoot() {
     return "";
 }
 
-void CopyTree(const std::string& from, const std::string& to) {
-    CreateDirectoryA(to.c_str(), nullptr);
-    WIN32_FIND_DATAA f;
-    HANDLE h = FindFirstFileA((from + "\\*").c_str(), &f);
-    if (h == INVALID_HANDLE_VALUE) return;
-    do {
-        if (!strcmp(f.cFileName, ".") || !strcmp(f.cFileName, "..")) continue;
-        std::string a = from + "\\" + f.cFileName, b = to + "\\" + f.cFileName;
-        if (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
-            CopyTree(a, b);
-        else
-            CopyFileA(a.c_str(), b.c_str(), TRUE);
-    } while (FindNextFileA(h, &f));
-    FindClose(h);
-}
+// Remember only paths this attempt made. Never merge into or replace a previous portable save.
+struct FirstCopy {
+    std::vector<std::wstring> files, dirs;
+    bool Folder(const std::wstring& to) {
+        if (!CreateDirectoryW(to.c_str(), nullptr)) return false;
+        dirs.push_back(to);
+        return true;
+    }
+    bool File(const std::wstring& from, const std::wstring& to) {
+        if (!CopyFileW(from.c_str(), to.c_str(), TRUE)) return false;
+        files.push_back(to);
+        return true;
+    }
+    bool Tree(const std::wstring& from, const std::wstring& to) {
+        if (!Folder(to)) return false;
+        WIN32_FIND_DATAW f;
+        HANDLE h = FindFirstFileW((from + L"\\*").c_str(), &f);
+        if (h == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_FILE_NOT_FOUND;
+        bool ok = true;
+        do {
+            if (!wcscmp(f.cFileName, L".") || !wcscmp(f.cFileName, L"..")) continue;
+            const std::wstring a = from + L"\\" + f.cFileName, b = to + L"\\" + f.cFileName;
+            if (f.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) { ok = false; break; }
+            ok = (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? Tree(a, b) : File(a, b);
+            if (!ok) break;
+        } while (FindNextFileW(h, &f));
+        ok = ok && GetLastError() == ERROR_NO_MORE_FILES;
+        FindClose(h);
+        return ok;
+    }
+    bool Optional(const std::wstring& from, const std::wstring& to, bool folder) {
+        const DWORD a = GetFileAttributesW(from.c_str());
+        if (a == INVALID_FILE_ATTRIBUTES) {
+            const DWORD e = GetLastError();
+            return e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND;
+        }
+        if ((a & FILE_ATTRIBUTE_REPARSE_POINT) || bool(a & FILE_ATTRIBUTE_DIRECTORY) != folder) return false;
+        return folder ? Tree(from, to) : File(from, to);
+    }
+    void Discard() {
+        for (const auto& p : files) {
+            SetFileAttributesW(p.c_str(), FILE_ATTRIBUTE_NORMAL);
+            DeleteFileW(p.c_str());
+        }
+        for (auto i = dirs.rbegin(); i != dirs.rend(); ++i) RemoveDirectoryW(i->c_str());
+    }
+};
 
 std::string ProfileDir() {
     const char* base = getenv("LOCALAPPDATA");
     return std::string(base ? base : ".") + "\\" + PROJECT_DIRNAME;
 }
 
+// Removes a half-made copy from an earlier run (a folder, not followed through links).
+void RemoveTree(const std::wstring& dir) {
+    WIN32_FIND_DATAW f;
+    HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &f);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if (!wcscmp(f.cFileName, L".") || !wcscmp(f.cFileName, L"..")) continue;
+            const std::wstring p = dir + L"\\" + f.cFileName;
+            if ((f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(f.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) RemoveTree(p);
+            else if (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) RemoveDirectoryW(p.c_str());
+            else {
+                SetFileAttributesW(p.c_str(), FILE_ATTRIBUTE_NORMAL);
+                DeleteFileW(p.c_str());
+            }
+        } while (FindNextFileW(h, &f));
+        FindClose(h);
+    }
+    RemoveDirectoryW(dir.c_str());
+}
+
+// Copies made by runs that were killed: <portable folder>.migrating-*. Only called while holding the copy's mutex.
+void RemoveOldPartials(const std::wstring& dest) {
+    const size_t cut = dest.find_last_of(L'\\');
+    if (cut == std::wstring::npos) return;
+    const std::wstring parent = dest.substr(0, cut + 1), leaf = dest.substr(cut + 1) + L".migrating-";
+    WIN32_FIND_DATAW f;
+    HANDLE h = FindFirstFileW((parent + leaf + L"*").c_str(), &f);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        if ((f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(f.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+            RemoveTree(parent + f.cFileName);
+    } while (FindNextFileW(h, &f));
+    FindClose(h);
+}
+
 // The first portable run takes the settings and saves along from the profile, if this PC already has some. The disc
 // import is not copied: its paths point into the profile, so the launcher imports again.
-void MakePortableDir(const std::string& data, const std::string& dir) {
-    if (IsDir(dir)) return;
-    CreateDirectoryA(data.c_str(), nullptr);
-    CreateDirectoryA(dir.c_str(), nullptr);
-    std::string old = ProfileDir();
-    CopyFileA((old + "\\settings.ini").c_str(), (dir + "\\settings.ini").c_str(), TRUE);
-    if (IsDir(old + "\\nand")) CopyTree(old + "\\nand", dir + "\\nand");
+// The copy is made complete beside the final folder and moved into place, so a run that stops half-way (a crash, a power cut)
+// can't leave a folder that later runs take for the finished copy. False: it could not be made (nothing is left half done).
+bool MakePortableDir(const std::string& data, const std::string& dir) {
+    const auto dest = configpath::Extended(dir);
+    if (dest.empty()) return false;
+    if (IsDir(dest)) return true;
+    const auto parent = configpath::Extended(data), src = configpath::Extended(ProfileDir());
+    if (src.empty() || parent.empty()) return false;
+    if (!CreateDirectoryW(parent.c_str(), nullptr) && !IsDir(parent)) return false;
+
+    // The launcher and the game can both be here on a first run: one makes the copy, the other waits for it.
+    unsigned long long hash = 1469598103934665603ULL;  // FNV-1a of the folder, a mutex name of its own
+    for (wchar_t c : dest) hash = (hash ^ (unsigned long long)towlower(c)) * 1099511628211ULL;
+    wchar_t name[64];
+    swprintf(name, 64, L"NiceCrashPortableCopy-%016llx", hash);
+    const HANDLE mutex = CreateMutexW(nullptr, FALSE, name);
+    const DWORD got = mutex ? WaitForSingleObject(mutex, 15000) : WAIT_FAILED;
+    const bool mine = got == WAIT_OBJECT_0 || got == WAIT_ABANDONED;
+    bool ok = IsDir(dest);  // the other one may have finished while we waited
+    if (!ok) {
+        if (mine) RemoveOldPartials(dest);
+        // A killed process can leave a partial sibling: a new name every time, and never adopted.
+        const auto tmp = dest + L".migrating-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64());
+        FirstCopy copy;
+        if (copy.Folder(tmp) && copy.Optional(src + L"\\settings.ini", tmp + L"\\settings.ini", false) &&
+            copy.Optional(src + L"\\nand", tmp + L"\\nand", true) &&
+            MoveFileExW(tmp.c_str(), dest.c_str(), MOVEFILE_WRITE_THROUGH))
+            ok = true;
+        else {
+            copy.Discard();
+            ok = IsDir(dest);  // another launcher may have finished first
+        }
+    }
+    if (mutex) {
+        if (mine) ReleaseMutex(mutex);
+        CloseHandle(mutex);
+    }
+    return ok;
 }
 
 }  // namespace
@@ -114,7 +218,20 @@ std::string Dir() {
         return d;
     }
     std::string d = data + "\\" + PROJECT_DIRNAME;
-    MakePortableDir(data, d);
+    // Callers append filenames and may create directories. Never hand them an incomplete destination. A file held for a
+    // moment (a scanner, a backup program) is tried again first; then the player is asked.
+    for (int tries = 0; !MakePortableDir(data, d); tries++) {
+        if (tries < 3) {
+            Sleep(400);
+            continue;
+        }
+        if (MessageBoxW(nullptr, L"Nice Crash couldn't copy your settings and saves into its own folder. Close any program "
+                                  L"that is using them and make sure the drive has room, then choose Retry. Cancel closes "
+                                  L"Nice Crash. Nothing is lost.",
+                        L"Nice Crash", MB_RETRYCANCEL | MB_ICONERROR) != IDRETRY)
+            ExitProcess(ERROR_WRITE_FAULT);
+        tries = 0;
+    }
     return d;
 }
 
