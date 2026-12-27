@@ -2534,7 +2534,7 @@ void PageControls() {
                : L"Tilt the pad needs a PS4 pad, or a Switch 2 Pro on USB.");
     // controls.tilt_sensitivity (the old name, kept in settings.ini) scales every steering source (sdk/input.cpp).
     SliderRow(L"Steering sensitivity", "controls.tilt_sensitivity", 0, 200, 10, L"%",
-              L"Applies to keys, sticks, tilt and wheels. 100% is normal. 0% disables steering.");
+              L"How far the truck turns for the same stick, key, tilt or wheel. 100% is the original. At 0% the truck doesn't steer.");
     SliderRow(L"Dead zone", "controls.deadzone", 0, 40, 2, L"%");
     SegRow(L"Steering curve", "controls.steer_curve", {{"linear", L"Linear"}, {"smooth", L"Smooth"}, {"sharp", L"Sharp"}});
     ToggleRow(L"Invert steering", "controls.invert_steer");
@@ -2547,7 +2547,7 @@ void PageControls() {
            L"Two players with one controller: which one the keyboard is. The controller is the other. Outside Versus both drive the same truck, as always.");
     SubHead(L"Steering wheel");
     SliderRow(L"Full steering at", "controls.wheel_lock", 10, 100, 5, L"%",
-              L"Wheel travel for full steering at 100% sensitivity with the Smooth or Linear curve.");
+              L"How much of the wheel's turn steers fully. Lower: smaller movements turn more.");
     SegRow(L"Pedals", "controls.wheel_pedals", {{"auto", L"Auto"}, {"swap", L"Swapped"}, {"one", L"One axis"}},
            L"Swapped: if the brake accelerates. One axis: older wheels whose two pedals share an axis.");
     SubHead(L"Buttons");
