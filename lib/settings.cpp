@@ -8,6 +8,7 @@
 #include <atomic>
 #include "portconfig.h"
 #include "project.h"
+#include "configpath.h"
 
 namespace {
 
@@ -198,12 +199,12 @@ bool LoadLocked(int attempts = 5) {
     }
     g_loaded = true;
     FILE* f = nullptr;
-    for (int i = 0; i < attempts && !(f = fopen(g_path.c_str(), "rb")); i++) {
-        if (GetFileAttributesA(g_path.c_str()) == INVALID_FILE_ATTRIBUTES) break;  // no file: nothing to read
+    for (int i = 0; i < attempts && !(f = configpath::Open(g_path, "rb")); i++) {
+        if (configpath::Missing(g_path)) break;  // no file: nothing to read
         if (i + 1 < attempts) Sleep(20);
     }
     if (!f) {
-        if (GetFileAttributesA(g_path.c_str()) != INVALID_FILE_ATTRIBUTES) return false;
+        if (!configpath::Missing(g_path)) return false;
         g_lines.clear();
         return true;
     }
@@ -322,13 +323,13 @@ bool WriteNow() {
         text = std::string("# ") + PROJECT_NAME +
                " settings. Only values you changed are listed; delete a line to go back to its default.\n";
     std::string tmp = g_path + "." + std::to_string(GetCurrentProcessId()) + ".tmp";
-    FILE* f = fopen(tmp.c_str(), "wb");
+    FILE* f = configpath::Open(tmp, "wb");
     if (!f) return false;
     bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
     ok = fclose(f) == 0 && ok;
-    if (!ok) { DeleteFileA(tmp.c_str()); return false; }
-    if (!MoveFileExA(tmp.c_str(), g_path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        DeleteFileA(tmp.c_str());
+    if (!ok) { configpath::Discard(tmp); return false; }
+    if (!configpath::Replace(tmp, g_path)) {
+        configpath::Discard(tmp);
         return false;
     }
     g_dirty = false;
@@ -475,7 +476,8 @@ std::string Settings_DataDir(void) {
     // A portable install keeps the game data beside the game too, unless the player chose a folder.
     if (!portcfg::UserDataDir().empty() && v == Settings_Default("launcher.data_dir"))
         v = portcfg::UserDataDir() + "\\Games";
-    if (!ExpandEnvironmentStringsA(v.c_str(), out, sizeof out) || strchr(out, '%')) return portcfg::Dir();
+    DWORD expanded = ExpandEnvironmentStringsA(v.c_str(), out, sizeof out);
+    if (!expanded || expanded > sizeof out || strchr(out, '%')) return portcfg::Dir();
     std::string d = out;
     while (d.size() > 3 && (d.back() == '\\' || d.back() == '/')) d.pop_back();
     // Create it, parent by parent (the default's Games folder may not exist yet).
