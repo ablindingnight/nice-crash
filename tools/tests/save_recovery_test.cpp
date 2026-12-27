@@ -492,6 +492,20 @@ int main(int argc, char** argv) {
     using namespace savebackup;
     if (argc != 2 || SaveDir() != "mock" || Dir() != "mock_backups" || !Guarded()) return 2;
     const std::string test = argv[1];
+    if (test == "deep_backup") {
+        // The active file is 239 characters long, its dated copy 267.
+        wchar_t cwd[MAX_PATH];
+        DWORD n = GetCurrentDirectoryW(MAX_PATH, cwd);
+        REQUIRE(n && n < 224);
+        std::wstring deep = std::wstring(cwd) + L"\\" + std::wstring(224 - n, L'd');
+        REQUIRE(CreateDirectoryW(deep.c_str(), nullptr));
+        REQUIRE(SetCurrentDirectoryW(deep.c_str()));
+        Make(SaveDir());
+        REQUIRE(Put(SaveDir() + "\\progress", "active"));
+        bool ok = BackUp() == 1 && Backed("active") && BackUp() == 0 && List().size() == 1;
+        std::puts(ok ? "PASS" : "FAIL");
+        return ok ? 0 : 1;
+    }
     bool interrupted = test == "helper" || test == "startup" || test == "empty_home" || test == "occupied_home" ||
                        test == "completed" || test == "retry";
     if (test == "probe") return MarkRunning() ? 0 : 3;
