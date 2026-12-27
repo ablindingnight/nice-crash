@@ -7,6 +7,7 @@
 #include <cstring>
 #include <atomic>
 #include "portconfig.h"
+#include "fileflush.h"
 #include "project.h"
 #include "configpath.h"
 
@@ -326,6 +327,8 @@ bool WriteNow() {
     FILE* f = configpath::Open(tmp, "wb");
     if (!f) return false;
     bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
+    ok = fflush(f) == 0 && ok;
+    if (ok) ok = FileFlushOK(FlushFileBuffers((HANDLE)_get_osfhandle(_fileno(f))), tmp.c_str());
     ok = fclose(f) == 0 && ok;
     if (!ok) { configpath::Discard(tmp); return false; }
     if (!configpath::Replace(tmp, g_path)) {

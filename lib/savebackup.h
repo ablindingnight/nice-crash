@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 #include "portconfig.h"
+#include "fileflush.h"
 
 namespace savebackup {
 
@@ -116,10 +117,7 @@ inline bool Put(const std::string& path, const std::string& b) {
     if (!f) return false;
     bool ok = fwrite(b.data(), 1, b.size(), f) == b.size();
     ok = fflush(f) == 0 && ok;
-    // Some drives refuse a flush (network and virtual drives, a mount under Wine) and still keep the data: as the
-    // game's own saves (NANDClose), a refused flush is only logged, so that backups, Heal and updates still work there.
-    if (ok && !FlushFileBuffers((HANDLE)_get_osfhandle(_fileno(f))))
-        fprintf(stderr, "[save] the drive didn't flush %s (error %lu): written all the same\n", tmp.c_str(), GetLastError());
+    if (ok) ok = FileFlushOK(FlushFileBuffers((HANDLE)_get_osfhandle(_fileno(f))), tmp.c_str());
     ok = fclose(f) == 0 && ok;
     ok = ok && MoveFileExA(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
     if (!ok) DeleteFileA(tmp.c_str());
