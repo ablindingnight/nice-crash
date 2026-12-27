@@ -14,7 +14,8 @@ Without --dol/--disc only the name rules run. With them (the developer's own dum
      with 4+ distinct values >= 0x10000 (floats as bits; string characters don't count). 64+ values fail (a data
      table pasted into source); shorter ones (vtables, SDK constant tables, tuning-float structs: code constants
      every decompiled source has) are printed for review.
-Exit status 1 if anything is found.
+Exit status 1 if anything is found, 2 for missing or empty inputs. Only a scan given both --dol and --disc says
+"clean"; one given less says "partial scan" (add --full to make that an error, for a release).
 """
 import argparse, hashlib, os, re, struct, sys
 
@@ -79,12 +80,21 @@ def main():
     ap.add_argument('pkg')
     ap.add_argument('--dol')
     ap.add_argument('--disc')
+    ap.add_argument('--full', action='store_true', help='a release gate: fail unless --dol and --disc are both given')
     a = ap.parse_args()
+    if a.full and not (a.dol and a.disc):
+        ap.error('--full needs both --dol and --disc')
     pkg = os.path.abspath(a.pkg)
+    if a.dol is not None and (not os.path.isfile(a.dol) or os.path.getsize(a.dol) < 0x100):
+        ap.error('--dol must name an existing file with a complete header')
+    if a.disc is not None and not os.path.isdir(a.disc):
+        ap.error('--disc must name an existing extracted folder')
     files = []
-    for r, _, fs in os.walk(pkg):
+    for r, _, fs in os.walk(pkg, onerror=ap.error):
         for f in fs:
             files.append(os.path.join(r, f))
+    if not files:
+        ap.error('no files in the package folder')
     problems, review = [], []
 
     def rel(p):
@@ -97,10 +107,12 @@ def main():
     disc_names = set(DISC_NAMES)
     disc_files = []
     if a.disc:
-        for r, _, fs in os.walk(a.disc):
+        for r, _, fs in os.walk(a.disc, onerror=ap.error):
             for f in fs:
                 disc_files.append(os.path.join(r, f))
                 disc_names.add(f.lower())
+        if not disc_files:
+            ap.error('no files in the --disc folder')
     generic = {'readme.txt', 'license.txt', 'readme.md'}
     for p in files:
         n = os.path.basename(p).lower()
@@ -128,7 +140,9 @@ def main():
                     hits += 1
         print('scan 2 hashes       %d disc files, %d same-size candidates hashed' % (len(disc_files), len(cache)),
               flush=True)
-    if a.dol and os.path.exists(a.dol):
+    else:
+        print('scan 2 skipped      (no --disc)', flush=True)
+    if a.dol:
         dol = open(a.dol, 'rb').read()
         dh = hashlib.sha1(dol).hexdigest()
         for p in files:
@@ -161,6 +175,8 @@ def main():
         data_secs = [k for k in range(7, 18) if struct.unpack_from('>I', dol, 0x90 + k * 4)[0]]
         for k in range(18):
             off, addr, size = (struct.unpack_from('>I', dol, x)[0] for x in (k * 4, 0x48 + k * 4, 0x90 + k * 4))
+            if size and (off < 0x100 or off + size > len(dol)):
+                ap.error('--dol has a section outside the file')
             sec = dol[off:off + size]
             forms = [(sec, False)]
             if k in data_secs[:-2]:
@@ -175,6 +191,8 @@ def main():
                             chunks.setdefault(c, (addr + i, True))
                         else:
                             chunks[c] = (addr + i, False)
+        if not chunks:
+            ap.error('--dol yielded no byte runs to compare')
         # Tables computed from a published formula, not game data: the CRC-32 tables (MSB-first 0x04C11DB7, which the
         # game's lbl_802F8F08 is and lib/crc.cpp generates; the reflected 0xEDB88320), in either byte order.
         std_runs = set()
@@ -283,8 +301,8 @@ def main():
     for p in files:
         try:
             data = open(p, 'rb').read().lower()
-        except OSError:
-            continue
+        except OSError as error:
+            ap.error(str(error))
         for nd in needles:
             if nd in data:
                 hits += 1
@@ -297,7 +315,10 @@ def main():
         for x in problems[:200]:
             print('  ' + x)
         return 1
-    print('\nclean: no file or byte run from the disc or main.dol')
+    if a.disc and a.dol:
+        print('\nclean: no file or byte run from the disc or main.dol')
+    else:
+        print('\npartial scan: no problems in the checks run (see skipped checks above)')
     return 0
 
 
