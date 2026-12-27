@@ -73,18 +73,47 @@ inline std::string Stamp(const FILETIME& utc) {
     return s;
 }
 
+// Moving "working" to a dated folder adds twelve characters. The search
+// pattern and the files inside can then need an extended path.
+inline std::wstring ReadFolder(const std::string& dir) {
+    int count = MultiByteToWideChar(CP_ACP, MB_ERR_INVALID_CHARS, dir.c_str(), -1, nullptr, 0);
+    if (!count) return {};
+    std::wstring w(count, 0);
+    if (!MultiByteToWideChar(CP_ACP, MB_ERR_INVALID_CHARS, dir.c_str(), -1, &w[0], count)) return {};
+    w.pop_back();
+    if (w.compare(0, 4, L"\\\\?\\") == 0) return w;
+    DWORD need = GetFullPathNameW(w.c_str(), 0, nullptr, nullptr);
+    if (!need) return {};
+    std::wstring full(need, 0);
+    DWORD n = GetFullPathNameW(w.c_str(), need, &full[0], nullptr);
+    if (!n || n >= need) return {};
+    full.resize(n);
+    return full.compare(0, 2, L"\\\\") == 0 ? L"\\\\?\\UNC\\" + full.substr(2) : L"\\\\?\\" + full;
+}
+
 inline bool Load(const std::string& dir, Files& out, std::string* when = nullptr) {
     out.clear();
     FILETIME newest{};
-    WIN32_FIND_DATAA fd;
-    HANDLE h = FindFirstFileA((dir + "\\*").c_str(), &fd);
+    const std::wstring folder = ReadFolder(dir);
+    if (folder.empty()) return false;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((folder + L"\\*").c_str(), &fd);
     if (h == INVALID_HANDLE_VALUE) return false;
     bool ok = true;
     do {
-        std::string n = fd.cFileName;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        // Put still takes narrow names. Refuse a name we could not restore exactly.
+        char leaf[MAX_PATH * 3];
+        wchar_t check[MAX_PATH];
+        if (!WideCharToMultiByte(CP_ACP, 0, fd.cFileName, -1, leaf, sizeof leaf, nullptr, nullptr) ||
+            !MultiByteToWideChar(CP_ACP, 0, leaf, -1, check, MAX_PATH) || wcscmp(check, fd.cFileName)) {
+            ok = false;
+            break;
+        }
+        std::string n = leaf;
         auto endsWith = [&n](const char* e) { size_t k = strlen(e); return n.size() > k && n.compare(n.size() - k, k, e) == 0; };
-        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || endsWith(".tmp") || endsWith(".nctmp")) continue;
-        FILE* f = fopen((dir + "\\" + n).c_str(), "rb");
+        if (endsWith(".tmp") || endsWith(".nctmp")) continue;
+        FILE* f = _wfopen((folder + L"\\" + fd.cFileName).c_str(), L"rb");
         if (!f || fd.nFileSizeHigh || fd.nFileSizeLow > (16u << 20)) {
             if (f) fclose(f);
             ok = false;
@@ -95,7 +124,7 @@ inline bool Load(const std::string& dir, Files& out, std::string* when = nullptr
         fclose(f);
         if (n != "banner.bin" && CompareFileTime(&fd.ftLastWriteTime, &newest) > 0) newest = fd.ftLastWriteTime;
         out[n] = b;
-    } while (ok && FindNextFileA(h, &fd));
+    } while (ok && FindNextFileW(h, &fd));
     if (ok && GetLastError() != ERROR_NO_MORE_FILES) ok = false;
     FindClose(h);
     if (when) *when = Stamp(newest);
@@ -275,6 +304,10 @@ inline int BackUp(std::string* beforeRestore = nullptr, const std::string& from 
         RemoveFolder(work);
         return -1;
     }
+    // A rename can succeed even if the new names are too long to open.
+    // Keep the copy, but never prune older backups or approve a swap on that basis.
+    Files saved;
+    if (!Load(dst, saved) || saved != now) return -1;
     if (beforeRestore) *beforeRestore = name;
     else TrimBackups({name});
     return 1;
