@@ -1,0 +1,22 @@
+@@@ homebtn.cpp | PORT-ONLY (64-bit): the HOME menu's sound heap is 0x19000 bytes on the Wii; the sound player's set-up buffer is counted from the sound archive times the sizes of the player's own classes, which hold pointers: 73,700 bytes on a 32-bit build, 98,152 on a 64-bit one, where only 3,224 of the heap's bytes stayed free. The 64-bit build takes 0x20000, which gives it the 32-bit build's room again
+<<<
+static u8* gHomeMenuSoundHeap;    // sound heap
+===
+static u8* gHomeMenuSoundHeap;    // sound heap
+// PORT: its size; larger where pointers are 8 bytes (see patches/x64-home-sound-heap)
+static const u32 kHomeMenuSoundHeapSize = sizeof(void*) == 8 ? 0x20000 : 0x19000;
+>>>
+@@@ homebtn.cpp | (same)
+<<<
+    gHomeMenuSoundHeap = new ("home_snd") u8[0x19000];
+    memset(gHomeMenuSoundHeap, 0, 0x19000);
+===
+    gHomeMenuSoundHeap = new ("home_snd") u8[kHomeMenuSoundHeapSize];
+    memset(gHomeMenuSoundHeap, 0, kHomeMenuSoundHeapSize);
+>>>
+@@@ homebtn.cpp | (same)
+<<<
+            HBMCreateSound((const char*)gHomeMenuSoundArchive, gHomeMenuSoundHeap, 0x19000);
+===
+            HBMCreateSound((const char*)gHomeMenuSoundArchive, gHomeMenuSoundHeap, kHomeMenuSoundHeapSize);
+>>>
