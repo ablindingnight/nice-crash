@@ -13,6 +13,7 @@
 #include "project.h"
 #include "kiosk.h"
 #include "savebackup.h"
+#include "fileflush.h"
 #include "sdk.h"
 
 namespace {
@@ -45,6 +46,7 @@ struct NANDCommandBlock {
 };
 
 FILE* g_fds[16];
+bool g_writeFailed[16];  // A later successful flush cannot repair an earlier short write.
 // A file opened for writing is written as a copy, <name>.nctmp, which replaces the save only when the game closes it
 // complete: a crash, power cut or quit in the middle leaves the last whole save, not a torn one (review finding 9).
 std::string g_commitTo[16];
@@ -231,6 +233,7 @@ s32 NANDOpen(const char* path, NANDFileInfo* info, u8 mode) {
         return NAND_RESULT_ACCESS;
     }
     g_fds[fd] = f;
+    g_writeFailed[fd] = false;
     g_commitTo[fd] = mode == 1 ? std::string() : p;
     memset(info, 0, sizeof *info);
     info->fd = fd;
@@ -247,16 +250,22 @@ s32 NANDClose(NANDFileInfo* info) {
     FILE* f = g_fds[info->fd];
     std::string to;
     to.swap(g_commitTo[info->fd]);
+    bool ok = !g_writeFailed[info->fd];
     g_fds[info->fd] = nullptr;
     info->fd = -1;
     if (to.empty()) {
         fclose(f);
         return NAND_RESULT_OK;
     }
-    fflush(f);
-    FlushFileBuffers((HANDLE)_get_osfhandle(_fileno(f)));  // on the disk before it replaces the save
-    fclose(f);
     std::string tmp = to + kTmp;
+    ok = fflush(f) == 0 && !ferror(f) && ok;
+    if (ok) ok = FileFlushOK(FlushFileBuffers((HANDLE)_get_osfhandle(_fileno(f))), tmp.c_str());
+    ok = fclose(f) == 0 && ok;
+    if (!ok) {
+        sdk_log("NANDClose: incomplete write, keeping %s", to.c_str());
+        DeleteFileA(tmp.c_str());
+        return NAND_RESULT_ACCESS;
+    }
     // Antivirus, OneDrive or the search indexer may hold the save for a moment: try for about a second.
     bool moved = false;
     for (int i = 0; i < 10 && !moved; i++) {
@@ -285,9 +294,14 @@ s32 NANDReadAsync(NANDFileInfo* info, void* buf, u32 len, NANDAsyncCallback cb, 
 
 s32 NANDWrite(NANDFileInfo* info, const void* buf, u32 len) {
     if (!info || info->fd < 0 || info->fd >= 16 || !g_fds[info->fd]) return NAND_RESULT_INVALID;
-    s32 n = (s32)fwrite(buf, 1, len, g_fds[info->fd]);
-    fflush(g_fds[info->fd]);
-    return n;
+    FILE* f = g_fds[info->fd];
+    if (g_writeFailed[info->fd]) return NAND_RESULT_ACCESS;
+    const size_t n = fwrite(buf, 1, len, f);
+    if (n != len || fflush(f) != 0 || ferror(f)) {
+        g_writeFailed[info->fd] = true;
+        return NAND_RESULT_ACCESS;
+    }
+    return (s32)n;
 }
 s32 NANDWriteAsync(NANDFileInfo* info, const void* buf, u32 len, NANDAsyncCallback cb, NANDCommandBlock* block) {
     return Done(NANDWrite(info, buf, len), cb, block, info);
