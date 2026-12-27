@@ -41,6 +41,9 @@ void Settings_Flush(void);                         // write now if a debounced w
 void Settings_FlushWithRetry(void);                // allow about a second before exit or starting another process
 bool Settings_Unsaved(void);                       // changes are waiting because the last write failed (retried)
 void Settings_Reload(void);                        // re-read the file (another program may have changed it)
+// When settings.ini was found unreadable (zero bytes, Ctrl-Z, too large) it was moved aside as settings.ini.damaged (or
+// .damaged2 ...) and the settings restarted from the defaults. True once, with the file's new name, until the next time.
+bool Settings_TakeDamagedNotice(std::string& name);
 const char* Settings_Path(void);
 // launcher.data_dir expanded and created (default %USERPROFILE%\Games\Nice Crash): the extracted disc, enhanced
 // files, texture packs and dumps. Falls back to the settings folder when it can't be created.

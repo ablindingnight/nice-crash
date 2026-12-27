@@ -192,10 +192,22 @@ void AdvanceAnimation() {
 }
 
 bool OwnPicker();
-void Toast(const std::wstring& s) {
+void Toast(const std::wstring& s, double seconds = 3.5) {
     if (A.toast.empty() || Now() > A.toastUntil) A.toastSince = Now();  // a new toast rises; a replaced one stays put
     A.toast = s;
-    A.toastUntil = Now() + 3.5;
+    A.toastUntil = Now() + seconds;
+}
+
+// settings.ini was found unreadable (zero bytes after a power cut, ...) and moved aside by lib/settings.cpp, possibly by the game:
+// say so once, on the launcher's first screen. A notice that doesn't block.
+void TellDamagedSettings() {
+    static bool checked;
+    if (checked) return;
+    checked = true;
+    std::string name;
+    if (!Settings_TakeDamagedNotice(name)) return;
+    tasks::LogLine("[settings] settings.ini was damaged and moved aside as %s; the settings went back to their defaults", name.c_str());
+    Toast(L"Your settings file was damaged, so your settings are back to their defaults. The old file is kept as " + ui::W(name) + L".", 10);
 }
 
 void OpenReleasePage(const update::Result& r) {
@@ -3822,6 +3834,7 @@ void Frame(Gdiplus::Graphics* gr, int w, int h, const Input& in) {
     }
     LARGE_INTEGER qb; QueryPerformanceCounter(&qb); g_tScreen = qb.QuadPart;
     DrawDiscJob();
+    TellDamagedSettings();
     DrawToast();
     if (A.wantFocus >= 0) { g.focus = A.wantFocus; A.wantFocus = -1; }
     EndFrame();

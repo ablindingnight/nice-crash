@@ -6,6 +6,7 @@
 #include <cstring>
 #include "project.h"
 #include "configpath.h"
+#include "inilines.h"
 #include "winraise.h"
 
 namespace portcfg {
@@ -122,27 +123,28 @@ std::string DumpIniPath() { return Dir() + "/dump.ini"; }
 std::string SetIndexPath() { return Dir() + "/sets.tsv"; }
 
 bool Read(const std::string& path, Values& out) {
-    FILE* f = configpath::Open(path, "r");
+    FILE* f = configpath::Open(path, "rb");
     if (!f) return false;
-    char line[2048];
-    while (fgets(line, sizeof line, f)) {
-        std::string s = line;
-        while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) s.pop_back();
-        if (s.empty() || s[0] == '#' || s[0] == ';') continue;
+    Values loaded;
+    bool ok = inilines::Ok == inilines::Read(f, [&](const std::string& s) {
+        if (s.empty() || s[0] == '#' || s[0] == ';') return;
         size_t eq = s.find('=');
-        if (eq != std::string::npos) out[s.substr(0, eq)] = s.substr(eq + 1);
-    }
-    fclose(f);
+        if (eq != std::string::npos) loaded[s.substr(0, eq)] = s.substr(eq + 1);
+    });
+    if (fclose(f) != 0 || !ok) return false;
+    for (const auto& kv : loaded) out[kv.first] = kv.second;
     return true;
 }
 
 bool Write(const std::string& path, const Values& v, const char* header) {
-    FILE* f = configpath::Open(path, "w");
+    std::string text;
+    if (header) text = std::string("# ") + header + "\r\n";
+    for (const auto& kv : v) text += kv.first + "=" + kv.second + "\r\n";
+    if (!inilines::Fits(text)) return false;
+    FILE* f = configpath::Open(path, "wb");
     if (!f) return false;
-    if (header) fprintf(f, "# %s\n", header);
-    for (auto& kv : v) fprintf(f, "%s=%s\n", kv.first.c_str(), kv.second.c_str());
-    fclose(f);
-    return true;
+    bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
+    return fclose(f) == 0 && ok;
 }
 
 }  // namespace portcfg
