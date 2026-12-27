@@ -309,6 +309,9 @@ void RefreshWinTheme() {
     LONG rc = RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
                            L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &val, &sz);
     g_winLight = (rc == ERROR_SUCCESS && val == 1);
+    // Test only: NICECRASH_UISHOT_WINLIGHT=1|0 stands in for Windows' light or dark mode in a --ui-shot picture, so
+    // Auto can be pictured both ways without touching the PC's setting. A normal start does not read it.
+    if (const char* e = g_uiShot ? getenv("NICECRASH_UISHOT_WINLIGHT") : nullptr) g_winLight = atoi(e) != 0;
     DWORD ts = 100;
     sz = sizeof ts;
     rc = RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Accessibility",
