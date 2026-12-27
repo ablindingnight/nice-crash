@@ -28,8 +28,34 @@ int main(int argc, char** argv) {
     const int first = Settings_GetInt(master);
     if (first != (test == "cached" ? 25 : 80)) return 7;
     if (test.compare(0, 5, "game-") == 0) Settings_Set("graphics.detected_gpu", "test_gpu");
+    if (test == "game-unlock-left" || test == "launcher-unlock-left" || test == "undo-then-left" ||
+        test == "pending-then-left" || test == "unlock-default" || test == "unlock-reset" || test == "unlock-section") {
+        if (test == "undo-then-left") {
+            Settings_SetInt(master, 75);
+            Settings_SetInt(master, 80);
+        }
+        if (test == "pending-then-left") Settings_SetInt("audio.music", 19);
+        if (!CloseHandle(h)) return 14;
+        if (test == "unlock-default") Settings_SetInt(master, 80);
+        else if (test == "unlock-reset") Settings_Reset(master);
+        else if (test == "unlock-section") Settings_ResetSection("audio");
+        else {
+            // The menu and launcher have to retry before reading the initial slider value.
+            Settings_PrepareEdit();
+            Settings_SetInt(master, Settings_GetInt(master) - 5);
+            if (test == "pending-then-left") {  // writer must still re-read at commit
+                FILE* f = fopen(path, "ab");
+                if (!f || fputs("peer = newer\n", f) < 0 || fclose(f)) return 15;
+            }
+        }
+        Settings_FlushWithRetry();
+        ExitProcess(Settings_Unsaved() ? 16 : 0);
+    }
     if (test == "game-toggle") Settings_SetInt("game.menu_on_tab", !Settings_GetInt("game.menu_on_tab"));
-    else if (test == "game-left") Settings_SetInt(master, first - 5);
+    else if (test == "game-left" || test == "launcher-locked-left") {
+        Settings_PrepareEdit();
+        Settings_SetInt(master, Settings_GetInt(master) - 5);
+    }
     else if (test == "held" || test == "done-edit") Settings_SetInt(master, 15);
     else if (test == "cached") Settings_SetInt(master, 80);
     else if (test == "game-return" || test == "done-return" || test == "reset" ||

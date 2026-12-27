@@ -356,12 +356,9 @@ bool WriteLocked() {
     return ok;
 }
 
-bool WriteNow(persist::Error& error) {
-    FileMutex fm(g_path);
-    if (!fm.h) {
-        error = {"writer lock", fm.error};
-        return false;
-    }
+// With g_lock and the file mutex held, refresh the view without committing pending edits.
+// A relative control needs this before computing its new value, even if GPU detection is pending.
+bool MergeLocked(persist::Error& error) {
     // Before the first good read, a key edited and returned to its fallback (e.g. 80 -> 75 -> 80)
     // is absent from our view. Cancel the whole sequence, or replay would erase an unseen saved value.
     if (!g_haveSnapshot) {
@@ -371,27 +368,34 @@ bool WriteNow(persist::Error& error) {
             return !FindLine(sec, name);
         }), g_pending.end());
     }
-    // Even with only cancellations left, refresh our view. Never serialize the fallback.
-    if (!g_pending.empty() || !g_haveSnapshot) {
-        if (!ReadLocked(1, error)) {
-            if (!g_haveSnapshot && g_loadReported) error = {};  // already reported by the initial load
-            return false;
-        }
-        g_haveSnapshot = true;
-        g_loadReported = false;
-        error = {};
-        if (g_pending.empty()) {
-            g_dirty = false;
-            return true;
-        }
-        // Replay our changes onto the latest file from the other program.
-        for (auto& p : g_pending) {
-            std::string sec, name;
-            Split(p.key.c_str(), sec, name);
-            if (p.erase) EraseLocked(sec, name);
-            else SetLocked(p.key.c_str(), p.value);
-        }
+    if (!ReadLocked(1, error)) {
+        if (!g_haveSnapshot && g_loadReported) error = {};  // already reported by the initial load
+        return false;
     }
+    g_haveSnapshot = true;
+    g_loadReported = false;
+    error = {};
+    for (auto& p : g_pending) {
+        std::string sec, name;
+        Split(p.key.c_str(), sec, name);
+        if (p.erase) EraseLocked(sec, name);
+        else SetLocked(p.key.c_str(), p.value);
+    }
+    if (g_pending.empty()) {  // only cancellations, or a read before the first edit
+        g_dirty = false;
+        g_unsaved = false;
+    }
+    return true;
+}
+
+bool WriteNow(persist::Error& error) {
+    FileMutex fm(g_path);
+    if (!fm.h) {
+        error = {"writer lock", fm.error};
+        return false;
+    }
+    if (!MergeLocked(error)) return false;
+    if (g_pending.empty()) return true;
     std::string text = TextLocked();
     if (text.empty())
         text = std::string("# ") + PROJECT_NAME +
@@ -632,8 +636,17 @@ const char* Settings_Get(const char* key) {
 int Settings_GetInt(const char* key) { return atoi(settings::Get(key).c_str()); }
 float Settings_GetFloat(const char* key) { return (float)atof(settings::Get(key).c_str()); }
 
-void Settings_Set(const char* key, const char* value) {
+bool Settings_PrepareEdit() {
     EnsureLoaded();
+    Lock lk;
+    if (!g_loadReported) return false;
+    FileMutex fm(g_path);
+    persist::Error error;
+    return fm.h && MergeLocked(error);  // one attempt, no sleep or duplicate load warning
+}
+
+void Settings_Set(const char* key, const char* value) {
+    Settings_PrepareEdit();
     std::string v = Trim(value ? value : "");
     bool changed;
     {
@@ -650,7 +663,7 @@ void Settings_Set(const char* key, const char* value) {
 void Settings_SetInt(const char* key, int value) { Settings_Set(key, std::to_string(value).c_str()); }
 
 void Settings_Reset(const char* key) {
-    EnsureLoaded();
+    Settings_PrepareEdit();
     std::string sec, name;
     Split(key, sec, name);
     bool changed;
@@ -666,7 +679,7 @@ void Settings_Reset(const char* key) {
 }
 
 void Settings_ResetSection(const char* section) {
-    EnsureLoaded();
+    Settings_PrepareEdit();
     std::vector<std::string> keys;
     {
         Lock lk;

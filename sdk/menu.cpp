@@ -613,6 +613,7 @@ void SetPreset(int p) {
 }
 
 void Change(Row& r, int dir) {
+    if (Settings_PrepareEdit() && r.kind == kWinSize) host_cfg_reload();  // SizeIndex uses the cached dimensions
     if (IsPreset(r)) {
         int c = preset::Current(), n = preset::COUNT;
         SetPreset(c == preset::CUSTOM ? (dir > 0 ? 0 : n - 1) : (c + dir + n) % n);

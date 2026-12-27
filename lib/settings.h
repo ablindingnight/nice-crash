@@ -23,6 +23,9 @@
 const char* Settings_Get(const char* key);
 int Settings_GetInt(const char* key);
 float Settings_GetFloat(const char* key);
+// Before reading the starting value of a relative edit, retry a failed load once.
+// True if the view was refreshed. Pending edits stay pending. Ordinary getters never poll.
+bool Settings_PrepareEdit(void);
 // Writes the file (debounced 300 ms) and fires the change callbacks. Setting the default value removes the
 // key from the file (the player is back on the default).
 void Settings_Set(const char* key, const char* value);

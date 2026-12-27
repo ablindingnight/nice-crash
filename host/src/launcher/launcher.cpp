@@ -3187,6 +3187,9 @@ const char* kPageSection[P_COUNT] = {nullptr, "display", "graphics", "audio", "c
 bool g_dirty = true;  // something changed (input, size, a message): the next frame repaints everything
 
 void SettingsScreen() {
+    // Recover before the controls read their starting values, never on idle repaints.
+    if (g.in.left || g.in.right || g.in.accept || g.in.reset || g.in.pressed || g.in.released)
+        Settings_PrepareEdit();
     UpdateSettingsLayout();
     // The tabs, between the page keys (Q / E, LB / RB). The footer's "Next:" uses the same names.
     const wchar_t* shortLabels[P_COUNT] = {L"Files", L"Display", L"Graphics", L"Audio", L"Controls", L"Language",

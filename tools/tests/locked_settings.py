@@ -12,6 +12,14 @@ SEED = (b"# original\r\n[audio]\r\nmaster = 25\r\nmusic = 42\r\nsfx = 31\r\n"
         b"[graphics]\r\ndetected_gpu = old_gpu\r\n[future]\r\nkeep = foreign\r\n")
 GPU = {"graphics.detected_gpu": "test_gpu"}
 CASES = {
+    "game-unlock-left": {**GPU, "audio.master": "20"},
+    "launcher-unlock-left": {"audio.master": "20"},
+    "launcher-locked-left": {"audio.master": "75"},
+    "undo-then-left": {"audio.master": "20"},
+    "pending-then-left": {"audio.master": "20", "audio.music": "19", "future.peer": "newer"},
+    "unlock-default": {"audio.master": None},
+    "unlock-reset": {"audio.master": None},
+    "unlock-section": {"audio.master": None, "audio.music": None, "audio.sfx": None},
     "game-toggle": {**GPU, "game.menu_on_tab": "0"},     # 3a
     "exit": {}, "game-exit": GPU,                        # 3b, with and without GPU detection
     "game-left": {**GPU, "audio.master": "75"},          # 3c
