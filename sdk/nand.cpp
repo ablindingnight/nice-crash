@@ -99,7 +99,7 @@ void HealSave() {
         m = "Your save file is damaged, and a backup couldn't be put back. Close the game, then try Restore in the "
             "launcher, under Settings > Files.";
     }
-    fprintf(stderr, "[nand] %s\n", m.c_str());
+    if (r != -2) fprintf(stderr, "[nand] %s\n", m.c_str());  // Put reports the write error.
     if (getenv("NICECRASH_HIDEWINDOW") || kiosk::Active()) return;
     if (r != -2) m += "\n\nThe damaged file is kept with your save backups (launcher, Settings > Files).";
     MessageBoxA(nullptr, m.c_str(), PROJECT_NAME, MB_OK | MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND);
@@ -130,29 +130,31 @@ std::string Home() {
         if (savebackup::Guarded() && !savebackup::RecoverInterrupted()) {
             const char* message = "Couldn't recover the previous save. Keep both save folders. "
                                   "Close any apps using them and try again.";
-            fprintf(stderr, "[nand] %s\n", message);
             if (!getenv("NICECRASH_HIDEWINDOW") && !kiosk::Active())
                 MessageBoxA(nullptr, message, PROJECT_NAME, MB_OK | MB_ICONERROR);
             ExitProcess(1);
         }
-        // Said once, and loudly when the folder can't be used: a broken path (a test script's NICECRASH_NAND split
-        // at a space, 2026-11-23) made every save fail without a word.
-        if (!CreateDirectoryA(home.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS)
-            sdk_log("NAND folder [%s] cannot be created (error %lu): saves will fail", home.c_str(), GetLastError());
-        else
-            sdk_log("NAND folder %s", home.c_str());
+        if (!CreateDirectoryA(home.c_str(), nullptr)) {
+            DWORD e = GetLastError();
+            if (e != ERROR_ALREADY_EXISTS) persist::Report("nand", {"mkdir", e});
+            else {
+                DWORD attr = GetFileAttributesA(home.c_str());
+                if (attr == INVALID_FILE_ATTRIBUTES) persist::Report("nand", {"lookup", GetLastError()});
+                else if (!(attr & FILE_ATTRIBUTE_DIRECTORY)) persist::Report("nand", {"mkdir", ERROR_DIRECTORY});
+            }
+        }
         // A copy left by a run that stopped mid-write: the save it was meant to replace is still whole.
         WIN32_FIND_DATAA fd;
         HANDLE h = FindFirstFileA((home + "\\*" + kTmp).c_str(), &fd);
         if (h != INVALID_HANDLE_VALUE) {
             do {
-                DeleteFileA((home + "\\" + fd.cFileName).c_str());
-                sdk_log("unfinished save write %s discarded", fd.cFileName);
+                if (!DeleteFileA((home + "\\" + fd.cFileName).c_str()))
+                    persist::Report("nand", {"discard unfinished write", GetLastError()});
             } while (FindNextFileA(h, &fd));
             FindClose(h);
         }
         int b = savebackup::AtGameStart();
-        if (b) sdk_log(b > 0 ? "save backed up to %s" : "the save could not be backed up to %s", savebackup::Dir().c_str());
+        if (b > 0) sdk_log("save backed up");
         if (savebackup::Guarded() && b >= 0) HealSave();
     }
     return home;
@@ -185,11 +187,13 @@ s32 NANDCreate(const char* path, u8 perm, u8 attr) {
     if (GetFileAttributesA(p.c_str()) != INVALID_FILE_ATTRIBUTES) return NAND_RESULT_EXISTS;
     FILE* f = fopen(p.c_str(), "wb");
     if (!f) {
-        sdk_log("NANDCreate %s: cannot create %s", path, p.c_str());
+        persist::Report("nand", persist::Crt("create"));
         return NAND_RESULT_ACCESS;
     }
-    fclose(f);
-    sdk_log("NANDCreate %s", path);
+    if (fclose(f)) {
+        persist::Report("nand", persist::Crt("create close"));
+        return NAND_RESULT_ACCESS;
+    }
     return NAND_RESULT_OK;
 }
 s32 NANDCreateAsync(const char* path, u8 perm, u8 attr, NANDAsyncCallback cb, NANDCommandBlock* block) {
@@ -198,9 +202,15 @@ s32 NANDCreateAsync(const char* path, u8 perm, u8 attr, NANDAsyncCallback cb, NA
 
 s32 NANDDelete(const char* path) {
     std::string p = HostPath(path);
-    if (GetFileAttributesA(p.c_str()) == INVALID_FILE_ATTRIBUTES) return NAND_RESULT_NOEXISTS;
-    if (!DeleteFileA(p.c_str())) return NAND_RESULT_ACCESS;
-    sdk_log("NANDDelete %s", path);
+    if (GetFileAttributesA(p.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        DWORD e = GetLastError();
+        if (!persist::Missing(e)) persist::Report("nand", {"delete lookup", e});
+        return NAND_RESULT_NOEXISTS;
+    }
+    if (!DeleteFileA(p.c_str())) {
+        persist::Report("nand", {"delete", GetLastError()});
+        return NAND_RESULT_ACCESS;
+    }
     return NAND_RESULT_OK;
 }
 s32 NANDDeleteAsync(const char* path, NANDAsyncCallback cb, NANDCommandBlock* block) {
@@ -209,27 +219,38 @@ s32 NANDDeleteAsync(const char* path, NANDAsyncCallback cb, NANDCommandBlock* bl
 
 s32 NANDOpen(const char* path, NANDFileInfo* info, u8 mode) {
     std::string p = HostPath(path);
-    if (GetFileAttributesA(p.c_str()) == INVALID_FILE_ATTRIBUTES) return NAND_RESULT_NOEXISTS;
+    if (GetFileAttributesA(p.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        DWORD e = GetLastError();
+        if (mode != 1 && !persist::Missing(e)) persist::Report("nand", {"write lookup", e});
+        return NAND_RESULT_NOEXISTS;
+    }
     int fd = 0;
     while (fd < 16 && g_fds[fd]) fd++;
-    if (fd == 16) return NAND_RESULT_MAXFD;
+    if (fd == 16) {
+        if (mode != 1) persist::Report("nand", {"write open", ERROR_TOO_MANY_OPEN_FILES});
+        return NAND_RESULT_MAXFD;
+    }
     std::string open = p;
     if (mode != 1) {  // 1 = read, 2 = write, 3 = read/write: writes go to a copy (g_commitTo)
         open = p + kTmp;
+        DWORD error = 0;
         bool copied = false;  // the save may be held for a moment (antivirus, OneDrive): try for about a second
         for (int i = 0; i < 10 && !copied; i++) {
             copied = CopyFileA(p.c_str(), open.c_str(), FALSE) != 0;
-            if (!copied && GetLastError() != ERROR_SHARING_VIOLATION && GetLastError() != ERROR_LOCK_VIOLATION) break;
-            if (!copied) Sleep(100);
+            if (copied) break;
+            error = GetLastError();
+            if (error != ERROR_SHARING_VIOLATION && error != ERROR_LOCK_VIOLATION) break;
+            Sleep(100);
         }
         if (!copied) {
-            sdk_log("NANDOpen %s (mode %d): cannot copy to %s (error %lu)", path, mode, open.c_str(), GetLastError());
+            persist::Report("nand", {"stage", error});
             return NAND_RESULT_ACCESS;
         }
     }
     FILE* f = fopen(open.c_str(), mode == 1 ? "rb" : "r+b");
     if (!f) {
-        sdk_log("NANDOpen %s (mode %d): cannot open %s", path, mode, p.c_str());
+        if (mode != 1) persist::Report("nand", persist::Crt("write open"));
+        else sdk_log("NANDOpen: cannot open save for reading");
         return NAND_RESULT_ACCESS;
     }
     g_fds[fd] = f;
@@ -258,11 +279,13 @@ s32 NANDClose(NANDFileInfo* info) {
         return NAND_RESULT_OK;
     }
     std::string tmp = to + kTmp;
-    ok = fflush(f) == 0 && !ferror(f) && ok;
-    if (ok) ok = FileFlushOK(FlushFileBuffers((HANDLE)_get_osfhandle(_fileno(f))), tmp.c_str());
-    ok = fclose(f) == 0 && ok;
-    if (!ok) {
-        sdk_log("NANDClose: incomplete write, keeping %s", to.c_str());
+    persist::Error error;
+    errno = 0;
+    if (fflush(f) || ferror(f)) error = persist::Crt("buffer");
+    if (ok && !error) error = FileFlushError(FlushFileBuffers((HANDLE)_get_osfhandle(_fileno(f))), "nand");
+    if (fclose(f) && !error) error = persist::Crt("close");
+    if (!ok || error) {
+        if (ok) persist::Report("nand", error);  // NANDWrite already reported a failed descriptor.
         DeleteFileA(tmp.c_str());
         return NAND_RESULT_ACCESS;
     }
@@ -270,10 +293,13 @@ s32 NANDClose(NANDFileInfo* info) {
     bool moved = false;
     for (int i = 0; i < 10 && !moved; i++) {
         moved = MoveFileExA(tmp.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
-        if (!moved) Sleep(100);
+        if (!moved) {
+            error = {"replace", GetLastError()};
+            Sleep(100);
+        }
     }
     if (!moved) {
-        sdk_log("NANDClose: cannot replace %s (error %lu)", to.c_str(), GetLastError());
+        persist::Report("nand", error);
         DeleteFileA(tmp.c_str());
         return NAND_RESULT_ACCESS;
     }
@@ -296,9 +322,11 @@ s32 NANDWrite(NANDFileInfo* info, const void* buf, u32 len) {
     if (!info || info->fd < 0 || info->fd >= 16 || !g_fds[info->fd]) return NAND_RESULT_INVALID;
     FILE* f = g_fds[info->fd];
     if (g_writeFailed[info->fd]) return NAND_RESULT_ACCESS;
+    errno = 0;
     const size_t n = fwrite(buf, 1, len, f);
     if (n != len || fflush(f) != 0 || ferror(f)) {
         g_writeFailed[info->fd] = true;
+        persist::Report("nand", persist::Crt(n != len ? "write" : "buffer"));
         return NAND_RESULT_ACCESS;
     }
     return (s32)n;

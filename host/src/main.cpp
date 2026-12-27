@@ -21,6 +21,7 @@
 #include <string>
 #include "launcher/launcher.h"
 #include "launcher/tasks.h"
+#include "persist.h"
 #include "launcher/uisound.h"
 #include <algorithm>
 
@@ -36,6 +37,7 @@ static void AttachParentConsole() {
 }
 
 int main(int argc, char** argv) {
+    persist::sink = [](const char* line) { tasks::LogLine("%s", line); };
     if (argc >= 4 && std::string(argv[1]) == "--ui-shot") {
         AttachParentConsole();
         int w = argc >= 6 ? atoi(argv[4]) : 1280, h = argc >= 6 ? atoi(argv[5]) : 720;
