@@ -5,6 +5,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <io.h>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -165,6 +166,57 @@ std::string HostPath(const char* path) {
     return p;
 }
 
+// A failed read open is not a recoverable error to ReadMemoryCardFile: after the checks,
+// even "busy" makes MemCardSystemLoad reset the chunks and request a new save.
+bool SavePart(const char* path) {
+    if (*path == '/') ++path;
+    return !_stricmp(path, "foo.bar") || !_stricmp(path, "banner.bin");
+}
+
+void RetrySave(const char* path, DWORD error) {
+    const char* message = "Your save file is busy or can't be opened. Close any app using it and try again.\n\n"
+                          "Retry to load your save, or Cancel to close the game without replacing it.";
+    fprintf(stderr, "[nand] %s (error %lu): %s\n", path, error, message);
+    if (!getenv("NICECRASH_HIDEWINDOW") && !kiosk::Active() &&
+        MessageBoxA(nullptr, message, PROJECT_NAME, MB_RETRYCANCEL | MB_ICONWARNING | MB_TOPMOST) == IDRETRY)
+        return;
+    ExitProcess(1);
+}
+
+// Return null only for an absent file. Once seen, a disappearing file is also unsafe.
+FILE* OpenSave(const char* path, const std::string& p) {
+    bool seen = false;
+    for (;;) {
+        DWORD error = 0;
+        for (int i = 0; i < 10; ++i) {
+            if (i) Sleep(100);
+            if (GetFileAttributesA(p.c_str()) == INVALID_FILE_ATTRIBUTES) {
+                error = GetLastError();
+                if (!seen && (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)) return nullptr;
+            } else {
+                seen = true;
+                if (FILE* f = fopen(p.c_str(), "rb")) return f;
+                error = GetLastError();
+                if (errno != EACCES && error != ERROR_SHARING_VIOLATION && error != ERROR_LOCK_VIOLATION) break;
+            }
+        }
+        RetrySave(path, error);
+        seen = true;
+    }
+}
+
+// A reset image can pass the checksum. Keep the previous bytes even if the game has
+// saved since startup. BackUp ignores .nctmp and reuses an identical verified copy.
+bool PreserveSave(const char* path) {
+    if (*path == '/') ++path;
+    if (_stricmp(path, "foo.bar") || !savebackup::Guarded() || savebackup::BackUp() >= 0) return true;
+    const char* message = "Couldn't back up your save. The previous save was kept. Check free space and file access.";
+    fprintf(stderr, "[nand] %s\n", message);
+    if (!getenv("NICECRASH_HIDEWINDOW") && !kiosk::Active())
+        MessageBoxA(nullptr, message, PROJECT_NAME, MB_OK | MB_ICONERROR);
+    return false;
+}
+
 s32 Done(s32 r, NANDAsyncCallback cb, NANDCommandBlock* block, NANDFileInfo* info = nullptr) {
     if (block) {
         block->callback = cb;
@@ -183,6 +235,13 @@ s32 NANDInit(void) { return NAND_RESULT_OK; }
 s32 NANDCreate(const char* path, u8 perm, u8 attr) {
     std::string p = HostPath(path);
     if (GetFileAttributesA(p.c_str()) != INVALID_FILE_ATTRIBUTES) return NAND_RESULT_EXISTS;
+    if (SavePart(path)) {  // a denied attribute check or a concurrent create must never truncate a save
+        HANDLE h = CreateFileA(p.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h == INVALID_HANDLE_VALUE)
+            return GetLastError() == ERROR_FILE_EXISTS ? NAND_RESULT_EXISTS : NAND_RESULT_ACCESS;
+        CloseHandle(h);
+        return NAND_RESULT_OK;
+    }
     FILE* f = fopen(p.c_str(), "wb");
     if (!f) {
         sdk_log("NANDCreate %s: cannot create %s", path, p.c_str());
@@ -199,7 +258,7 @@ s32 NANDCreateAsync(const char* path, u8 perm, u8 attr, NANDAsyncCallback cb, NA
 s32 NANDDelete(const char* path) {
     std::string p = HostPath(path);
     if (GetFileAttributesA(p.c_str()) == INVALID_FILE_ATTRIBUTES) return NAND_RESULT_NOEXISTS;
-    if (!DeleteFileA(p.c_str())) return NAND_RESULT_ACCESS;
+    if (!PreserveSave(path) || !DeleteFileA(p.c_str())) return NAND_RESULT_ACCESS;
     sdk_log("NANDDelete %s", path);
     return NAND_RESULT_OK;
 }
@@ -209,10 +268,16 @@ s32 NANDDeleteAsync(const char* path, NANDAsyncCallback cb, NANDCommandBlock* bl
 
 s32 NANDOpen(const char* path, NANDFileInfo* info, u8 mode) {
     std::string p = HostPath(path);
-    if (GetFileAttributesA(p.c_str()) == INVALID_FILE_ATTRIBUTES) return NAND_RESULT_NOEXISTS;
-    int fd = 0;
-    while (fd < 16 && g_fds[fd]) fd++;
-    if (fd == 16) return NAND_RESULT_MAXFD;
+    const bool readSave = mode == 1 && SavePart(path);
+    if (!readSave && GetFileAttributesA(p.c_str()) == INVALID_FILE_ATTRIBUTES) return NAND_RESULT_NOEXISTS;
+    int fd;
+    for (;;) {
+        fd = 0;
+        while (fd < 16 && g_fds[fd]) fd++;
+        if (fd < 16) break;
+        if (!readSave) return NAND_RESULT_MAXFD;
+        RetrySave(path, ERROR_TOO_MANY_OPEN_FILES);
+    }
     std::string open = p;
     if (mode != 1) {  // 1 = read, 2 = write, 3 = read/write: writes go to a copy (g_commitTo)
         open = p + kTmp;
@@ -227,7 +292,8 @@ s32 NANDOpen(const char* path, NANDFileInfo* info, u8 mode) {
             return NAND_RESULT_ACCESS;
         }
     }
-    FILE* f = fopen(open.c_str(), mode == 1 ? "rb" : "r+b");
+    FILE* f = readSave ? OpenSave(path, p) : fopen(open.c_str(), mode == 1 ? "rb" : "r+b");
+    if (readSave && !f) return NAND_RESULT_NOEXISTS;
     if (!f) {
         sdk_log("NANDOpen %s (mode %d): cannot open %s", path, mode, p.c_str());
         return NAND_RESULT_ACCESS;
@@ -261,6 +327,7 @@ s32 NANDClose(NANDFileInfo* info) {
     ok = fflush(f) == 0 && !ferror(f) && ok;
     if (ok) ok = FileFlushOK(FlushFileBuffers((HANDLE)_get_osfhandle(_fileno(f))), tmp.c_str());
     ok = fclose(f) == 0 && ok;
+    if (ok) ok = PreserveSave(info->openPath);
     if (!ok) {
         sdk_log("NANDClose: incomplete write, keeping %s", to.c_str());
         DeleteFileA(tmp.c_str());
