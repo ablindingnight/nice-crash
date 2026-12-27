@@ -27,15 +27,13 @@ void TexBufTake(std::vector<unsigned char>& out, size_t need);
 // The queued swap (display.queued_swap, sdk/vi.cpp): Swap returns before the driver's wait for the display. The
 // writer turns it on and off (it stays off with the GL thread off) and may wait for the swap it queued (WaitSwap);
 // any thread may wait a while for it to be made (SwapSettled: false if it was not, within ms). The window thread holds
-// queued swaps back while it changes the window (HoldSwaps(true) before SwapSettled, HoldSwaps(false) after); a swap
-// not made in time, it lets go and tries again later (sdk/winmode.inc).
+// queued swaps back while it changes the window (HoldSwaps(true) before SwapSettled, HoldSwaps(false) after).
 void SetQueuedSwap(bool on);
 bool SwapQueued();
 void WaitSwap();
 void HoldSwaps(bool on);
 LONG SwapsMade(LONGLONG* lastAt);  // queued swaps made so far, and when the last returned (QPC): NICECRASH_PACELOG
 bool SwapSettled(DWORD ms);
-DWORD SwapOutFor();  // how long the queued swap still out has been (queued, then in the driver), in ms; 0: none
 }  // namespace glq
 
 // kind, return type, name, (parameters), (arguments). Kinds: A = queued; S = waits for the GL thread (and gives its
