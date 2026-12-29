@@ -15,6 +15,7 @@
 #include <io.h>
 #include <string>
 #include "portconfig.h"
+#include "persist.h"
 #include "wiimem.h"
 
 struct DolFix {
@@ -121,15 +122,22 @@ static void OwnLog() {
 __attribute__((constructor(104))) static void LoadDolData() {
     std::string path;
     portcfg::Values v;
+    // First portable migration can fail before stderr has been redirected.
+    static std::string pending;
+    persist::sink = [](const char* line) { pending += line; pending += '\n'; };
     if (portcfg::Read(portcfg::DumpIniPath(), v)) path = v["dol"];
+    persist::sink = nullptr;
     if (const char* e = getenv("NICECRASH_DOL")) path = e;
     FILE* f = path.empty() ? nullptr : fopen(path.c_str(), "rb");
     if (!f) {
+        fputs(pending.c_str(), stderr);
         HandToLauncher();
         fprintf(stderr, "[dol] cannot open main.dol (%s): run build/import.exe on your disc first\n", path.c_str());
         exit(94);
     }
     OwnLog();
+    fputs(pending.c_str(), stderr);
+    pending.clear();
     unsigned char h[0x100];
     if (fread(h, 1, sizeof h, f) != sizeof h) exit(94);
     const RegionDol* region = nullptr;

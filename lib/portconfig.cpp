@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include "project.h"
+#include "persist.h"
 #include "configpath.h"
 #include "inilines.h"
 #include "winraise.h"
@@ -46,19 +47,31 @@ std::string FindPortableRoot() {
     return "";
 }
 
+void EnsureDir(const std::string& dir) {
+    if (CreateDirectoryA(dir.c_str(), nullptr)) return;
+    DWORD e = GetLastError();
+    if (e == ERROR_ALREADY_EXISTS && IsDir(dir)) return;
+    persist::Report("profile", {"mkdir", e});
+}
+
 void CopyTree(const std::string& from, const std::string& to) {
-    CreateDirectoryA(to.c_str(), nullptr);
+    EnsureDir(to);
     WIN32_FIND_DATAA f;
     HANDLE h = FindFirstFileA((from + "\\*").c_str(), &f);
-    if (h == INVALID_HANDLE_VALUE) return;
+    if (h == INVALID_HANDLE_VALUE) {
+        DWORD e = GetLastError();
+        if (e != ERROR_FILE_NOT_FOUND) persist::Report("portable save", {"enumerate", e});
+        return;
+    }
     do {
         if (!strcmp(f.cFileName, ".") || !strcmp(f.cFileName, "..")) continue;
         std::string a = from + "\\" + f.cFileName, b = to + "\\" + f.cFileName;
         if (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
             CopyTree(a, b);
-        else
-            CopyFileA(a.c_str(), b.c_str(), TRUE);
+        else if (!CopyFileA(a.c_str(), b.c_str(), TRUE))
+            persist::Report("portable save", {"copy", GetLastError()});
     } while (FindNextFileA(h, &f));
+    if (GetLastError() != ERROR_NO_MORE_FILES) persist::Report("portable save", {"enumerate", GetLastError()});
     FindClose(h);
 }
 
@@ -71,10 +84,13 @@ std::string ProfileDir() {
 // import is not copied: its paths point into the profile, so the launcher imports again.
 void MakePortableDir(const std::string& data, const std::string& dir) {
     if (IsDir(dir)) return;
-    CreateDirectoryA(data.c_str(), nullptr);
-    CreateDirectoryA(dir.c_str(), nullptr);
+    EnsureDir(data);
+    EnsureDir(dir);
     std::string old = ProfileDir();
-    CopyFileA((old + "\\settings.ini").c_str(), (dir + "\\settings.ini").c_str(), TRUE);
+    if (!CopyFileA((old + "\\settings.ini").c_str(), (dir + "\\settings.ini").c_str(), TRUE)) {
+        DWORD e = GetLastError();
+        if (!persist::Missing(e)) persist::Report("portable settings", {"copy", e});
+    }
     if (IsDir(old + "\\nand")) CopyTree(old + "\\nand", dir + "\\nand");
 }
 
@@ -111,11 +127,16 @@ std::string Dir() {
     const std::string& data = UserDataDir();
     if (data.empty()) {
         std::string d = ProfileDir();
-        CreateDirectoryA(d.c_str(), nullptr);
+        EnsureDir(d);
         return d;
     }
     std::string d = data + "\\" + PROJECT_DIRNAME;
-    MakePortableDir(data, d);
+    static thread_local bool creating;
+    if (!creating) {
+        creating = true;
+        MakePortableDir(data, d);
+        creating = false;
+    }
     return d;
 }
 

@@ -92,15 +92,25 @@ inline std::wstring ReadFolder(const std::string& dir) {
     return full.compare(0, 2, L"\\\\") == 0 ? L"\\\\?\\UNC\\" + full.substr(2) : L"\\\\?\\" + full;
 }
 
-inline bool Load(const std::string& dir, Files& out, std::string* when = nullptr) {
+inline bool Load(const std::string& dir, Files& out, std::string* when = nullptr,
+                 const char* kind = nullptr, persist::Error* why = nullptr) {
+    auto fail = [kind, why](persist::Error e) {
+        if (why) *why = e;
+        if (kind) persist::Report(kind, e);
+        return false;
+    };
     out.clear();
     FILETIME newest{};
     const std::wstring folder = ReadFolder(dir);
-    if (folder.empty()) return false;
+    if (folder.empty()) return fail({"resolve", ERROR_INVALID_NAME});
     WIN32_FIND_DATAW fd;
     HANDLE h = FindFirstFileW((folder + L"\\*").c_str(), &fd);
-    if (h == INVALID_HANDLE_VALUE) return false;
-    bool ok = true;
+    if (h == INVALID_HANDLE_VALUE) {
+        DWORD e = GetLastError();
+        if (why && persist::Missing(e)) return false;  // optional current save, no folder yet
+        return fail({"enumerate", e});
+    }
+    persist::Error error;
     do {
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
         // Put still takes narrow names. Refuse a name we could not restore exactly.
@@ -108,7 +118,7 @@ inline bool Load(const std::string& dir, Files& out, std::string* when = nullptr
         wchar_t check[MAX_PATH];
         if (!WideCharToMultiByte(CP_ACP, 0, fd.cFileName, -1, leaf, sizeof leaf, nullptr, nullptr) ||
             !MultiByteToWideChar(CP_ACP, 0, leaf, -1, check, MAX_PATH) || wcscmp(check, fd.cFileName)) {
-            ok = false;
+            error = {"encode name", ERROR_NO_UNICODE_TRANSLATION};
             break;
         }
         std::string n = leaf;
@@ -116,21 +126,34 @@ inline bool Load(const std::string& dir, Files& out, std::string* when = nullptr
         if (endsWith(".tmp") || endsWith(".nctmp")) continue;
         FILE* f = _wfopen((folder + L"\\" + fd.cFileName).c_str(), L"rb");
         if (!f || fd.nFileSizeHigh || fd.nFileSizeLow > (16u << 20)) {
+            error = !f ? persist::Crt("open") : persist::Error{"size", ERROR_FILE_TOO_LARGE};
             if (f) fclose(f);
-            ok = false;
             break;
         }
         std::string b(fd.nFileSizeLow, 0);
-        ok = fread(&b[0], 1, b.size(), f) == b.size();
+        errno = 0;
+        if (fread(&b[0], 1, b.size(), f) != b.size())
+            error = ferror(f) ? persist::Crt("read") : persist::Error{"read", ERROR_HANDLE_EOF};
         fclose(f);
         if (n != "banner.bin" && CompareFileTime(&fd.ftLastWriteTime, &newest) > 0) newest = fd.ftLastWriteTime;
         out[n] = b;
-    } while (ok && FindNextFileW(h, &fd));
-    if (ok && GetLastError() != ERROR_NO_MORE_FILES) ok = false;
+    } while (!error && FindNextFileW(h, &fd));
+    if (!error && GetLastError() != ERROR_NO_MORE_FILES) error = {"enumerate", GetLastError()};
     FindClose(h);
     if (when) *when = Stamp(newest);
+    return !error || fail(error);
+}
+// The launcher polls every two seconds. A missing folder is normal before first play.
+// A locked current save must not look like a new player with no explanation in the log.
+inline bool LoadCurrent(Files& out, std::string& when, bool& reported) {
+    persist::Error error;
+    bool ok = Load(SaveDir(), out, &when, nullptr, &error);
+    bool failed = !ok && error;
+    if (failed && !reported) persist::Report("current save", error);
+    reported = failed;
     return ok;
 }
+
 // Is there any progress in it (more than the Wii Menu's banner)?
 inline bool HasSave(const Files& f) {
     for (auto& kv : f)
@@ -143,14 +166,18 @@ inline bool HasSave(const Files& f) {
 inline bool Put(const std::string& path, const std::string& b) {
     std::string tmp = path + ".tmp";
     FILE* f = fopen(tmp.c_str(), "wb");
-    if (!f) return false;
-    bool ok = fwrite(b.data(), 1, b.size(), f) == b.size();
-    ok = fflush(f) == 0 && ok;
-    if (ok) ok = FileFlushOK(FlushFileBuffers((HANDLE)_get_osfhandle(_fileno(f))), tmp.c_str());
-    ok = fclose(f) == 0 && ok;
-    ok = ok && MoveFileExA(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
-    if (!ok) DeleteFileA(tmp.c_str());
-    return ok;
+    if (!f) return persist::Report("backup", persist::Crt("stage"));
+    persist::Error error;
+    errno = 0;
+    if (fwrite(b.data(), 1, b.size(), f) != b.size()) error = persist::Crt("write");
+    if (fflush(f) && !error) error = persist::Crt("buffer");
+    if (!error) error = FileFlushError(FlushFileBuffers((HANDLE)_get_osfhandle(_fileno(f))), "backup");
+    if (fclose(f) && !error) error = persist::Crt("close");
+    if (!error && !MoveFileExA(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+        error = {"replace", GetLastError()};
+    if (!error) return true;
+    DeleteFileA(tmp.c_str());
+    return persist::Report("backup", error);
 }
 
 inline bool IsBackupName(const std::string& n) {
@@ -270,9 +297,11 @@ inline int BackUp(std::string* beforeRestore = nullptr, const std::string& from 
     std::string when;
     if (GetFileAttributesA(src.c_str()) == INVALID_FILE_ATTRIBUTES) {
         DWORD e = GetLastError();
-        return e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND ? 0 : -1;
+        if (persist::Missing(e)) return 0;
+        persist::Report("backup", {"source lookup", e});
+        return -1;
     }
-    if (!Load(src, now, &when)) return -1;
+    if (!Load(src, now, &when, "backup source")) return -1;
     if (!HasSave(now)) return 0;
     for (auto& n : List()) {
         Files old;
@@ -289,15 +318,20 @@ inline int BackUp(std::string* beforeRestore = nullptr, const std::string& from 
     CreateDirectoryA(Dir().c_str(), nullptr);
     std::string name = when;
     for (int i = 2; GetFileAttributesA((Dir() + "\\" + name).c_str()) != INVALID_FILE_ATTRIBUTES; i++) {
-        if (i > 9) return -1;
+        if (i > 9) {
+            persist::Report("backup", {"reserve name", ERROR_ALREADY_EXISTS});
+            return -1;
+        }
         name = when + "+" + std::to_string(i);
     }
     // Filled under another name first: a half-written copy never looks like a backup.
     std::string work = Dir() + "\\working", dst = Dir() + "\\" + name;
     RemoveFolder(work);
     bool ok = CreateDirectoryA(work.c_str(), nullptr) != 0;
+    if (!ok) persist::Report("backup", {"mkdir", GetLastError()});
     for (auto& kv : now) ok = ok && Put(work + "\\" + kv.first, kv.second);
-    ok = ok && MoveFileA(work.c_str(), dst.c_str());
+    if (ok && !MoveFileA(work.c_str(), dst.c_str()))
+        ok = persist::Report("backup", {"publish", GetLastError()});
     if (!ok) {
         RemoveFolder(work);
         return -1;
@@ -305,7 +339,11 @@ inline int BackUp(std::string* beforeRestore = nullptr, const std::string& from 
     // A rename can succeed even if the new names are too long to open.
     // Keep the copy, but never prune older backups or approve a swap on that basis.
     Files saved;
-    if (!Load(dst, saved) || saved != now) return -1;
+    if (!Load(dst, saved, nullptr, "backup verify")) return -1;
+    if (saved != now) {
+        persist::Report("backup", {"verify", ERROR_INVALID_DATA});
+        return -1;
+    }
     if (beforeRestore) *beforeRestore = name;
     else TrimBackups({name});
     return 1;
@@ -316,7 +354,7 @@ inline int BackUp(std::string* beforeRestore = nullptr, const std::string& from 
 // Nothing is lost: AtGameStart has put the damaged save among the backups.
 inline int Heal(std::string* from) {
     Files now, good;
-    if (!Load(SaveDir(), now) || !Damaged(now)) return 0;
+    if (!Load(SaveDir(), now, nullptr, "save check") || !Damaged(now)) return 0;
     for (auto& n : List()) {
         if (!Load(Dir() + "\\" + n, good) || !Good(good)) continue;
         for (auto& kv : good)
@@ -334,22 +372,23 @@ inline bool RecoverInterrupted() {
     DWORD prior = GetFileAttributesA(old.c_str());
     if (prior == INVALID_FILE_ATTRIBUTES) {
         DWORD e = GetLastError();
-        return e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND;
+        return persist::Missing(e) || persist::Report("recovery", {"lookup", e});
     }
-    if (!(prior & FILE_ATTRIBUTE_DIRECTORY)) return false;
+    if (!(prior & FILE_ATTRIBUTE_DIRECTORY)) return persist::Report("recovery", {"lookup", ERROR_DIRECTORY});
     DWORD attr = GetFileAttributesA(dir.c_str());
     if (attr == INVALID_FILE_ATTRIBUTES) {
-        if (GetLastError() != ERROR_FILE_NOT_FOUND) return false;
-        return MoveFileA(old.c_str(), dir.c_str()) != 0;
+        if (GetLastError() != ERROR_FILE_NOT_FOUND) return persist::Report("recovery", {"lookup", GetLastError()});
+        return MoveFileA(old.c_str(), dir.c_str()) || persist::Report("recovery", {"restore", GetLastError()});
     }
     // A completed second rename wins. An older build may also have created an
     // empty folder first. Never recursively clear a folder to make recovery fit.
     Files cur, prev;
-    if (!Load(dir, cur)) return false;
+    if (!Load(dir, cur, nullptr, "recovery current")) return false;
     if (HasSave(cur)) return true;
-    if (!Load(old, prev)) return false;
+    if (!Load(old, prev, nullptr, "recovery previous")) return false;
     if (!HasSave(prev)) return true;
-    if (RemoveDirectoryA(dir.c_str())) return MoveFileA(old.c_str(), dir.c_str()) != 0;
+    if (RemoveDirectoryA(dir.c_str()))
+        return MoveFileA(old.c_str(), dir.c_str()) || persist::Report("recovery", {"restore", GetLastError()});
     // Files but no progress (a 0.5.6 game started a new folder after its restore was cut off, and wrote its banner):
     // that folder is set aside whole, nothing deleted, and the progress goes back in its place.
     std::string aside;
@@ -357,13 +396,14 @@ inline bool RecoverInterrupted() {
         std::string a = dir + "_set_aside_" + std::to_string(n);
         if (GetFileAttributesA(a.c_str()) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND) aside = a;
     }
-    if (aside.empty() || !MoveFileA(dir.c_str(), aside.c_str())) return false;
+    if (aside.empty()) return persist::Report("recovery", {"reserve name", ERROR_ALREADY_EXISTS});
+    if (!MoveFileA(dir.c_str(), aside.c_str())) return persist::Report("recovery", {"set aside", GetLastError()});
     if (!MoveFileA(old.c_str(), dir.c_str())) {
-        MoveFileA(aside.c_str(), dir.c_str());
+        persist::Report("recovery", {"restore", GetLastError()});
+        if (!MoveFileA(aside.c_str(), dir.c_str())) persist::Report("recovery", {"rollback", GetLastError()});
         return false;
     }
-    fprintf(stderr, "[save] an interrupted restore was finished: the save from %s is back, and the folder without progress "
-                    "that stood in its place was kept as %s\n", old.c_str(), aside.c_str());
+    fprintf(stderr, "[save] interrupted restore finished, previous folder kept aside\n");
     return true;
 }
 
@@ -385,7 +425,10 @@ inline bool Restore(const std::string& name, std::string& err) {
         return false;
     }
     Files f;
-    if (!IsBackupName(name) || !Load(Dir() + "\\" + name, f) || !HasSave(f) || Damaged(f)) {
+    // Scanning the list is speculative. A selected backup is a player request.
+    const bool loaded = IsBackupName(name) && Load(Dir() + "\\" + name, f, nullptr, "restore source");
+    if (!loaded || !HasSave(f) || Damaged(f)) {
+        if (loaded) persist::Report("restore source", {"validate", ERROR_INVALID_DATA});
         err = "That backup couldn't be read.";
         return false;
     }
@@ -412,11 +455,15 @@ inline bool Restore(const std::string& name, std::string& err) {
     RemoveFolder(fresh);
     if (GetFileAttributesA(dir.c_str()) != INVALID_FILE_ATTRIBUTES) RemoveFolder(old);
     bool ok = CreateDirectoryA(fresh.c_str(), nullptr) != 0;
+    if (!ok) persist::Report("restore", {"mkdir", GetLastError()});
     for (auto& kv : f) ok = ok && Put(fresh + "\\" + kv.first, kv.second);
     bool had = GetFileAttributesA(dir.c_str()) != INVALID_FILE_ATTRIBUTES;
-    if (ok && had && !MoveFileA(dir.c_str(), old.c_str())) ok = false;
+    if (ok && had && !MoveFileA(dir.c_str(), old.c_str()))
+        ok = persist::Report("restore", {"set aside", GetLastError()});
     if (ok && !MoveFileA(fresh.c_str(), dir.c_str())) {
+        persist::Report("restore", {"publish", GetLastError()});
         if (had && !MoveFileA(old.c_str(), dir.c_str())) {
+            persist::Report("restore", {"rollback", GetLastError()});
             RemoveFolder(fresh);
             err = "Restore failed. Your previous save is in nand_replaced. Close apps using the save and restart the game.";
             return false;

@@ -2179,7 +2179,6 @@ static bool BackUpBefore64(std::string& err) {
     }
     if (!savebackup::RecoverInterrupted()) {
         err = "Your save couldn't be checked, so the 64-bit game didn't start. Try again, or use the 32-bit game.";
-        LogLine("[launcher] save recovery before the first 64-bit start failed");
         return false;
     }
     savebackup::Files now;
@@ -2187,7 +2186,6 @@ static bool BackUpBefore64(std::string& err) {
     const int r = savebackup::BackUp();
     if (r < 0) {
         err = "Your save couldn't be backed up, so the 64-bit game didn't start. Try again, or use the 32-bit game.";
-        LogLine("[launcher] save backup before the first 64-bit start failed");
         return false;
     }
     if (r > 0 || have) {  // 0 with a save: an identical backup is there already

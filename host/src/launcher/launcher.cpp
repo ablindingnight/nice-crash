@@ -206,7 +206,7 @@ void TellDamagedSettings() {
     checked = true;
     std::string name;
     if (!Settings_TakeDamagedNotice(name)) return;
-    tasks::LogLine("[settings] settings.ini was damaged and moved aside as %s; the settings went back to their defaults", name.c_str());
+    // The process which set the file aside already logged it, with the new name.
     Toast(L"Your settings file was damaged, so your settings are back to their defaults. The old file is kept as " + ui::W(name) + L".", 10);
 }
 
@@ -2095,7 +2095,8 @@ void PageFiles() {
             seen.list = savebackup::List();
             savebackup::Files cur, b;
             std::string when;
-            if (savebackup::Load(savebackup::SaveDir(), cur, &when) && savebackup::HasSave(cur)) seen.current = when;
+            static bool reported = false;
+            if (savebackup::LoadCurrent(cur, when, reported) && savebackup::HasSave(cur)) seen.current = when;
             for (const std::string& n : seen.list)
                 if (savebackup::Load(savebackup::Dir() + "\\" + n, b))
                     seen.how[n] = savebackup::Damaged(b) ? 2 : !seen.current.empty() && b == cur ? 1 : 0;
@@ -3310,6 +3311,9 @@ const char* kPageSection[P_COUNT] = {nullptr, "display", "graphics", "audio", "c
 bool g_dirty = true;  // something changed (input, size, a message): the next frame repaints everything
 
 void SettingsScreen() {
+    // Recover before the controls read their starting values, never on idle repaints.
+    if (g.in.left || g.in.right || g.in.accept || g.in.reset || g.in.pressed || g.in.released)
+        Settings_PrepareEdit();
     UpdateSettingsLayout();
     // The tabs, between the page keys (Q / E, LB / RB). The footer's "Next:" uses the same names.
     const wchar_t* shortLabels[P_COUNT] = {L"Files", L"Display", L"Graphics", L"Audio", L"Controls", L"Language",

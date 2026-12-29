@@ -200,33 +200,52 @@ void Split(const char* key, std::string& sec, std::string& name) {
 // (.damaged2, .damaged3 ... when that is taken; never deleted, never overwritten) and the settings go on from the defaults plus
 // the changes waiting to be saved. <settings>.notice holds the new name until the launcher has told the player.
 // Returns false (g_lines kept) when the file can't be moved.
-bool SetAsideLocked() {
+bool SetAsideLocked(persist::Error& error) {
+    error = {"set aside", ERROR_ALREADY_EXISTS};
     std::string moved;
     for (int n = 1; n < 1000 && moved.empty(); n++) {
         const std::string to = g_path + ".damaged" + (n > 1 ? std::to_string(n) : "");
         if (configpath::MoveNew(g_path, to)) moved = to;
-        else if (GetLastError() != ERROR_ALREADY_EXISTS && GetLastError() != ERROR_FILE_EXISTS) return false;
+        else {
+            error.code = GetLastError();
+            if (error.code != ERROR_ALREADY_EXISTS && error.code != ERROR_FILE_EXISTS) return false;
+        }
     }
     if (moved.empty()) return false;
     const std::string leaf = moved.substr(moved.find_last_of("\\/") + 1);
-    OutputDebugStringA(("settings.ini was damaged and set aside as " + leaf + "\n").c_str());
+    error = {};
+    persist::Error notice;
+    errno = 0;
     if (FILE* f = configpath::Open(g_path + ".notice", "wb")) {
-        fwrite(leaf.data(), 1, leaf.size(), f);
-        fclose(f);
-    }
+        if (fwrite(leaf.data(), 1, leaf.size(), f) != leaf.size()) notice = persist::Crt("write");
+        if (fclose(f) && !notice) notice = persist::Crt("close");
+    } else notice = persist::Crt("open");
     g_lines.clear();
+    // Report where the fallback happened, even when no launcher consumes the notice: first plainly, with the new name
+    // (the file's own name, never its folder), then in the shared shape.
+    const std::string file = g_path.substr(g_path.find_last_of("\\/") + 1);
+    char plain[200];
+    snprintf(plain, sizeof plain, "[settings] %s was damaged and moved aside as %s; the settings went back to their defaults",
+             file.c_str(), leaf.c_str());
+    persist::Note(plain);
+    persist::Report("settings load", {"validation (moved aside, defaults restored)", ERROR_INVALID_DATA});
+    if (notice) persist::Report("settings notice", notice);
     return true;
 }
 
 // False (and g_lines kept) when the file is there but can't be read, e.g. a virus scanner holding it for a moment.
-bool LoadLocked(int attempts = 5) {
+bool ReadLocked(int attempts, persist::Error& error) {
     if (g_path.empty()) {
         const char* e = getenv("NICECRASH_SETTINGS_FILE");  // tests and debugging: another file
         g_path = e && *e ? e : portcfg::Dir() + "\\settings.ini";
     }
     g_loaded = true;
     FILE* f = nullptr;
-    for (int i = 0; i < attempts && !(f = configpath::Open(g_path, "rb")); i++) {
+    for (int i = 0; i < attempts; i++) {
+        errno = 0;
+        f = configpath::Open(g_path, "rb");
+        if (f) break;
+        error = persist::Crt("open");
         if (configpath::Missing(g_path)) break;  // no file: nothing to read
         if (i + 1 < attempts) Sleep(20);
     }
@@ -238,6 +257,7 @@ bool LoadLocked(int attempts = 5) {
     // A read can fail after a valid prefix. Never merge changes into a partial file.
     std::vector<Line> loaded;
     std::string sec;
+    errno = 0;
     const inilines::Result result = inilines::Read(f, [&](const std::string& s) {
         Line l;
         std::string t = Trim(s);
@@ -258,11 +278,25 @@ bool LoadLocked(int attempts = 5) {
         }
         loaded.push_back(l);
     });
-    if (fclose(f) != 0) return false;
-    if (result == inilines::Refused) return SetAsideLocked();  // the file itself is unreadable for good
-    if (result != inilines::Ok) return false;
+    error = result == inilines::IoError ? persist::Crt("read") : persist::Error{};
+    if (fclose(f) && !error) error = persist::Crt("read close");
+    if (error) return false;
+    if (result == inilines::Refused) return SetAsideLocked(error);
     g_lines.swap(loaded);
     return true;
+}
+
+// A failed first read leaves defaults, a failed reload keeps the last good view.
+// Report only after the open retries, once until the next successful read.
+bool g_haveSnapshot = false;  // unlike g_loaded, true only after a successful read (including a missing file)
+bool g_loadReported = false;  // protected by g_lock
+bool LoadLocked() {
+    persist::Error error;
+    const bool ok = ReadLocked(5, error);
+    if (!ok && !g_loadReported) persist::Report("settings load", error);
+    if (ok) g_haveSnapshot = true;
+    g_loadReported = !ok;
+    return ok;
 }
 
 void EnsureLoaded() {
@@ -296,16 +330,18 @@ bool EraseLocked(const std::string& sec, const std::string& name);
 // One writer at a time across programs (launcher, game) for this settings file.
 struct FileMutex {
     HANDLE h = nullptr;
+    DWORD error = 0;
     explicit FileMutex(const std::string& path) {
         unsigned hash = 2166136261u;
         for (char c : path) hash = (hash ^ (unsigned char)tolower((unsigned char)c)) * 16777619u;
         char name[64];
         snprintf(name, sizeof name, "Local\\NiceCrashSettings_%08X", hash);
         h = CreateMutexA(nullptr, FALSE, name);
-        if (!h) return;
+        if (!h) { error = GetLastError(); return; }
         // Menu and game reads also need g_lock. Retry outside it if another writer is busy.
         DWORD result = WaitForSingleObject(h, 0);
         if (result != WAIT_OBJECT_0 && result != WAIT_ABANDONED) {
+            error = result == WAIT_FAILED ? GetLastError() : ERROR_BUSY;
             CloseHandle(h);
             h = nullptr;
         }
@@ -315,43 +351,79 @@ struct FileMutex {
     }
 };
 
-bool WriteNow();
+bool WriteNow(persist::Error& error);
 // Unsaved changes after a write that failed (read without the lock, by the launcher's every frame).
 std::atomic<bool> g_unsaved{false};
 bool WriteLocked() {
-    const bool ok = WriteNow();
-    g_unsaved = !ok && g_dirty;
+    persist::Error error;
+    const bool ok = WriteNow(error);
+    // Retries (including shutdown and the background writer) share one pending edit batch.
+    if (!ok && error && !g_unsaved) persist::Report("settings save", error);
+    g_unsaved = !ok && g_dirty && !g_pending.empty();
     return ok;
 }
 
-bool WriteNow() {
-    FileMutex fm(g_path);
-    if (!fm.h) return false;  // Keep edits pending until we can merge and replace under the same lock.
-    // Take in what the other program wrote since we read the file, then put our own changes back on top.
-    if (!g_pending.empty()) {
-        // A temporarily unreadable file may contain another writer's changes. Keep ours pending for a retry.
-        if (!LoadLocked(1)) return false;
-        for (auto& p : g_pending) {
+// With g_lock and the file mutex held, refresh the view without committing pending edits.
+// A relative control needs this before computing its new value, even if GPU detection is pending.
+bool MergeLocked(persist::Error& error) {
+    // Before the first good read, a key edited and returned to its fallback (e.g. 80 -> 75 -> 80)
+    // is absent from our view. Cancel the whole sequence, or replay would erase an unseen saved value.
+    if (!g_haveSnapshot) {
+        g_pending.erase(std::remove_if(g_pending.begin(), g_pending.end(), [](const Pending& p) {
             std::string sec, name;
             Split(p.key.c_str(), sec, name);
-            if (p.erase) EraseLocked(sec, name);
-            else SetLocked(p.key.c_str(), p.value);
-        }
+            return !FindLine(sec, name);
+        }), g_pending.end());
     }
+    if (!ReadLocked(1, error)) {
+        if (!g_haveSnapshot && g_loadReported) error = {};  // already reported by the initial load
+        return false;
+    }
+    g_haveSnapshot = true;
+    g_loadReported = false;
+    error = {};
+    for (auto& p : g_pending) {
+        std::string sec, name;
+        Split(p.key.c_str(), sec, name);
+        if (p.erase) EraseLocked(sec, name);
+        else SetLocked(p.key.c_str(), p.value);
+    }
+    if (g_pending.empty()) {  // only cancellations, or a read before the first edit
+        g_dirty = false;
+        g_unsaved = false;
+    }
+    return true;
+}
+
+bool WriteNow(persist::Error& error) {
+    FileMutex fm(g_path);
+    if (!fm.h) {
+        error = {"writer lock", fm.error};
+        return false;
+    }
+    if (!MergeLocked(error)) return false;
+    if (g_pending.empty()) return true;
     std::string text = TextLocked();
     if (text.empty())
         text = std::string("# ") + PROJECT_NAME +
                " settings. Only values you changed are listed; delete a line to go back to its default.\n";
-    if (!inilines::Fits(text)) return false;
+    if (!inilines::Fits(text)) {
+        error = {"validate", ERROR_INVALID_DATA};
+        return false;
+    }
     std::string tmp = g_path + "." + std::to_string(GetCurrentProcessId()) + ".tmp";
+    errno = 0;
     FILE* f = configpath::Open(tmp, "wb");
-    if (!f) return false;
-    bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
-    ok = fflush(f) == 0 && ok;
-    if (ok) ok = FileFlushOK(FlushFileBuffers((HANDLE)_get_osfhandle(_fileno(f))), tmp.c_str());
-    ok = fclose(f) == 0 && ok;
-    if (!ok) { configpath::Discard(tmp); return false; }
-    if (!configpath::Replace(tmp, g_path)) {
+    if (!f) {
+        error = persist::Crt("stage");
+        return false;
+    }
+    if (fwrite(text.data(), 1, text.size(), f) != text.size()) error = persist::Crt("write");
+    if (fflush(f) && !error) error = persist::Crt("buffer");
+    if (!error) error = FileFlushError(FlushFileBuffers((HANDLE)_get_osfhandle(_fileno(f))), "settings save");
+    if (fclose(f) && !error) error = persist::Crt("close");
+    if (!error && !configpath::Replace(tmp, g_path)) error = {"replace", GetLastError()};
+    if (error) {
         configpath::Discard(tmp);
         return false;
     }
@@ -386,16 +458,17 @@ void ScheduleWrite() {  // with the lock held
     g_lastChange = GetTickCount();
     if (!g_wake) {
         g_wake = CreateEventA(nullptr, FALSE, FALSE, nullptr);
-        if (!g_wake) return;
+        if (!g_wake) { persist::Report("settings save", {"create event", GetLastError()}); return; }
         HANDLE t = CreateThread(nullptr, 0, Writer, nullptr, 0, nullptr);
         if (!t) {
+            persist::Report("settings save", {"start writer", GetLastError()});
             CloseHandle(g_wake);
             g_wake = nullptr;
             return;
         }
         CloseHandle(t);
     }
-    SetEvent(g_wake);
+    if (!SetEvent(g_wake)) persist::Report("settings save", {"wake writer", GetLastError()});
 }
 
 std::string EnvName(const char* key) {
@@ -520,11 +593,19 @@ bool Settings_TakeDamagedNotice(std::string& name) {
     EnsureLoaded();
     Lock lk;
     const std::string path = g_path + ".notice";
+    errno = 0;
     FILE* f = configpath::Open(path, "rb");
-    if (!f) return false;
+    if (!f) {
+        auto error = persist::Crt("open");
+        if (!configpath::Missing(path)) persist::Report("settings notice", error);
+        return false;
+    }
     char buf[300];
     const size_t n = fread(buf, 1, sizeof buf - 1, f);
-    fclose(f);
+    persist::Error error;
+    if (ferror(f)) error = persist::Crt("read");
+    if (fclose(f) && !error) error = persist::Crt("close");
+    if (error) return persist::Report("settings notice", error);  // retry on a later start
     configpath::Discard(path);
     name.assign(buf, n);
     return !name.empty();
@@ -562,8 +643,17 @@ const char* Settings_Get(const char* key) {
 int Settings_GetInt(const char* key) { return atoi(settings::Get(key).c_str()); }
 float Settings_GetFloat(const char* key) { return (float)atof(settings::Get(key).c_str()); }
 
-void Settings_Set(const char* key, const char* value) {
+bool Settings_PrepareEdit() {
     EnsureLoaded();
+    Lock lk;
+    if (!g_loadReported) return false;
+    FileMutex fm(g_path);
+    persist::Error error;
+    return fm.h && MergeLocked(error);  // one attempt, no sleep or duplicate load warning
+}
+
+void Settings_Set(const char* key, const char* value) {
+    Settings_PrepareEdit();
     std::string v = Trim(value ? value : "");
     bool changed;
     {
@@ -580,7 +670,7 @@ void Settings_Set(const char* key, const char* value) {
 void Settings_SetInt(const char* key, int value) { Settings_Set(key, std::to_string(value).c_str()); }
 
 void Settings_Reset(const char* key) {
-    EnsureLoaded();
+    Settings_PrepareEdit();
     std::string sec, name;
     Split(key, sec, name);
     bool changed;
@@ -596,7 +686,7 @@ void Settings_Reset(const char* key) {
 }
 
 void Settings_ResetSection(const char* section) {
-    EnsureLoaded();
+    Settings_PrepareEdit();
     std::vector<std::string> keys;
     {
         Lock lk;
