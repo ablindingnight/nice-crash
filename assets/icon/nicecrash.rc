@@ -28,7 +28,7 @@
 #define NC_DESC "Nice Crash disc importer"
 #define NC_FILE "import.exe"
 #elif NC_EXE == 4
-#define NC_DESC "Nice Crash Enhance my game encoder"
+#define NC_DESC "Nice Crash video encoder (Enhance my game)"
 #define NC_FILE "enhance.exe"
 #elif NC_EXE == 5
 #define NC_DESC "Nice Crash game (32-bit)"
@@ -66,7 +66,7 @@ BEGIN
             VALUE "OriginalFilename", NC_FILE
             VALUE "ProductName", PROJECT_NAME
             VALUE "ProductVersion", NC_VERSTR
-            VALUE "LegalCopyright", "Nice Crash's own code: CC0 1.0. Other parts: see the LICENSES folder"
+            VALUE "LegalCopyright", "Nice Crash's own code is public domain (CC0 1.0). Other parts: see the LICENSES folder"
             VALUE "Comments", "Unofficial open-source PC port. Source: https://github.com/ablindingnight/nice-crash"
         END
     END
