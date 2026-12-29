@@ -200,7 +200,8 @@ std::unordered_map<std::string, Replacement> g_repl;
 
 std::wstring Wide(const std::string& s) {
     std::wstring w(s.size() + 1, L'\0');
-    int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, &w[0], (int)w.size());
+    // Settings_FindData and GetFileAttributesA use the active code page (UTF-8 under the release manifest).
+    int n = MultiByteToWideChar(CP_ACP, 0, s.c_str(), -1, &w[0], (int)w.size());
     w.resize(n > 0 ? n - 1 : 0);
     return w;
 }
