@@ -24,7 +24,7 @@ FIRST RUN (about 5 to 15 minutes, once)
   3. The launcher asks for your game: drag your disc image (or the extracted folder) onto the window, or pick it.
   4. It checks that it is the retail USA disc, unpacks it, indexes the files and then BUILDS the game on your PC.
      The build is the slow part; your PC will be busy for a few minutes. Leave the window open.
-  5. When it says "Ready to play", press PLAY. The launcher can put a shortcut on your desktop.
+  5. When it says "Ready to race", press PLAY. The launcher can put a shortcut on your desktop.
 
 IF SOMETHING GOES WRONG
   - The launcher's Logs page lists every run. "Save report" makes a folder with the log, your settings and build
