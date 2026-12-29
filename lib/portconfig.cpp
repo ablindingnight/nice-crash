@@ -23,9 +23,26 @@ bool IsDir(const std::wstring& p) {
     DWORD a = GetFileAttributesW(p.c_str());
     return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
 }
-bool Exists(const std::string& p) {
-    return GetFileAttributesW(configpath::Extended(p).c_str()) != INVALID_FILE_ATTRIBUTES;
+// The paths here come from the exe's own name and the environment, in Windows' own code page (UTF-8 under the release
+// manifest, on Windows 10 1903 and later; the PC's code page before that). Read as UTF-8 there, a folder with an
+// accented letter gave no path at all, and a portable copy in it was taken for an installed one.
+std::wstring Wide(const std::string& p) {
+    const int n = MultiByteToWideChar(CP_ACP, 0, p.c_str(), -1, nullptr, 0);
+    if (n <= 1) return {};
+    std::wstring w(n, 0);
+    if (!MultiByteToWideChar(CP_ACP, 0, p.c_str(), -1, &w[0], n)) return {};
+    w.resize(n - 1);
+    for (auto& c : w) if (c == L'/') c = L'\\';
+    if (w.compare(0, 4, L"\\\\?\\") == 0 || w.compare(0, 4, L"\\\\.\\") == 0) return w;
+    const DWORD len = GetFullPathNameW(w.c_str(), 0, nullptr, nullptr);
+    if (!len) return {};
+    std::wstring full(len, 0);
+    const DWORD got = GetFullPathNameW(w.c_str(), len, &full[0], nullptr);
+    if (!got || got >= len) return {};
+    full.resize(got);
+    return full.compare(0, 2, L"\\\\") == 0 ? L"\\\\?\\UNC\\" + full.substr(2) : L"\\\\?\\" + full;
 }
+bool Exists(const std::string& p) { return GetFileAttributesW(Wide(p).c_str()) != INVALID_FILE_ATTRIBUTES; }
 
 // The folder the game was unzipped into: the exe's folder, or its parent for <install>\build\*.exe.
 std::string InstallDir() {
@@ -57,7 +74,7 @@ std::string FindPortableRoot() {
 void EnsureDir(const std::string& dir) {
     if (CreateDirectoryA(dir.c_str(), nullptr)) return;
     DWORD e = GetLastError();
-    if (e == ERROR_ALREADY_EXISTS && IsDir(configpath::Extended(dir))) return;
+    if (e == ERROR_ALREADY_EXISTS && IsDir(Wide(dir))) return;
     persist::Report("profile", {"mkdir", e});
 }
 
@@ -148,6 +165,10 @@ void RemoveOldPartials(const std::wstring& dest) {
     HANDLE h = FindFirstFileW((parent + leaf + L"*").c_str(), &f);
     if (h == INVALID_HANDLE_VALUE) return;
     do {
+        // Ours are named <process id>-<tick count>. Anything else with this beginning is the player's own folder.
+        const wchar_t* tail = f.cFileName + leaf.size();
+        size_t digits = wcsspn(tail, L"0123456789"), more = tail[digits] == L'-' ? wcsspn(tail + digits + 1, L"0123456789") : 0;
+        if (!digits || !more || tail[digits + 1 + more]) continue;
         if ((f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(f.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
             RemoveTree(parent + f.cFileName);
     } while (FindNextFileW(h, &f));
@@ -170,61 +191,91 @@ bool WriteDone(const std::wstring& folder) {
 
 bool PathExists(const std::wstring& p) { return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
 
-// Is there a file anywhere in this folder? (A missing folder, or one holding only empty folders, has none.)
-bool HasFiles(const std::wstring& dir) {
+// Is there a file anywhere in this folder? 1: yes. 0: no (a missing folder, or one holding only empty folders). -1: it
+// couldn't be listed (*error says why): then nobody may act as if it were empty.
+int HasFiles(const std::wstring& dir, DWORD* error) {
     WIN32_FIND_DATAW f;
     HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &f);
-    if (h == INVALID_HANDLE_VALUE) return false;
-    bool any = false;
+    if (h == INVALID_HANDLE_VALUE) {
+        *error = GetLastError();
+        return persist::Missing(*error) ? 0 : -1;
+    }
+    int any = 0;
+    DWORD last = ERROR_NO_MORE_FILES;
     do {
         if (!wcscmp(f.cFileName, L".") || !wcscmp(f.cFileName, L"..")) continue;
         if (f.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;
-        any = (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? HasFiles(dir + L"\\" + f.cFileName) : true;
-    } while (!any && FindNextFileW(h, &f));
+        any = (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? HasFiles(dir + L"\\" + f.cFileName, error) : 1;
+    } while (!any && (FindNextFileW(h, &f) || (last = GetLastError(), false)));
     FindClose(h);
+    if (!any && last != ERROR_NO_MORE_FILES) {
+        *error = last;
+        return -1;
+    }
     return any;
 }
 
-// A folder from an older version, without the marker: a whole kind of file that is missing (no settings.ini, or no save file at
-// all) is copied in from the profile, never over anything. Each kind is made beside and moved into place, so a stop leaves
-// either all of it or none, and the next run finishes the job. Anything the player deleted from saves that are there is not
-// brought back. The marker is written when nothing is left to do; a copy that can't be finished leaves it out for the next run.
-void FillMissing(const std::wstring& dest, const std::wstring& src, persist::Error& why) {
+// Is this path there? 1: yes. 0: no. -1: it couldn't be told (*error says why).
+int Present(const std::wstring& path, DWORD* error) {
+    if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) return 1;
+    *error = GetLastError();
+    return persist::Missing(*error) ? 0 : -1;
+}
+
+// A folder from an older version, without the marker: a whole kind of file that is missing (no settings.ini, or no save
+// folder) is copied in from the profile, never over or into anything. A save folder that is there, even an empty one, is
+// the player's: the profile's saves are never put into it, so the two are never mixed and saves deleted on purpose stay
+// deleted. Each kind is made beside and moved into place, so a stop leaves either all of it or none, and the next run
+// finishes the job. The marker is written when nothing is left to do; a copy that can't be finished leaves it out for
+// the next run.
+// False: something that should have been copied couldn't be (why says which step), or a folder couldn't be looked at:
+// the caller tries again instead of going on with a folder that lacks the player's settings or saves.
+bool FillMissing(const std::wstring& dest, const std::wstring& src, persist::Error& why) {
     int filled = 0;
     bool whole = true;
+    const auto fail = [&](const char* step, DWORD code) {
+        if (!why) why = {step, code};
+        whole = false;
+    };
     const std::wstring settings = dest + L"\\settings.ini", nand = dest + L"\\nand";
     if (!PathExists(settings) && PathExists(src + L"\\settings.ini")) {
         const std::wstring tmp = settings + L".filling";
         if (CopyFileW((src + L"\\settings.ini").c_str(), tmp.c_str(), FALSE) && MoveFileExW(tmp.c_str(), settings.c_str(), MOVEFILE_WRITE_THROUGH))
             filled++;
         else {
-            if (!why) why = {"settings fill", GetLastError()};
+            fail("settings fill", GetLastError());
             DeleteFileW(tmp.c_str());
-            whole = false;
         }
     }
+    // A restore that was cut off (lib/savebackup.h) leaves the player's save in nand_replaced or nand_restoring with no nand
+    // beside it, and puts it back at the next start. Saves from the profile must not get in first: that one is then
+    // taken for the save, and the player's own stays hidden. So no saves are brought here, and no marker is written yet.
+    const bool restoring = PathExists(dest + L"\\nand_replaced") || PathExists(dest + L"\\nand_restoring");
     const DWORD a = GetFileAttributesW((src + L"\\nand").c_str());
-    if (!HasFiles(nand) && a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) && !(a & FILE_ATTRIBUTE_REPARSE_POINT) &&
-        HasFiles(src + L"\\nand")) {
+    DWORD e = 0;
+    const int here = restoring ? 1 : Present(nand, &e);
+    const bool srcDir = a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) && !(a & FILE_ATTRIBUTE_REPARSE_POINT);
+    const int there = here == 0 && srcDir ? HasFiles(src + L"\\nand", &e) : 0;
+    if (here < 0) fail("save lookup", e);
+    else if (there < 0) fail("enumerate", e);
+    else if (there > 0) {
         const std::wstring tmp = nand + L".filling";
         RemoveTree(tmp);
         FirstCopy copy;
         const size_t before = copy.files.size();
+        // Moved into place only where there is still no save folder: one that appeared meanwhile (another program, a
+        // sync) makes the move fail, and it stays as it is.
         bool ok = copy.Tree(src + L"\\nand", tmp);
-        if (ok && PathExists(nand)) RemoveTree(nand);  // only empty folders are in it (HasFiles said so)
         if (ok && (MoveFileExW(tmp.c_str(), nand.c_str(), MOVEFILE_WRITE_THROUGH) || copy.Fail("save move", GetLastError())))
             filled += (int)(copy.files.size() - before);
         else {
-            if (!why) why = copy.error;
+            fail(copy.error.step, copy.error.code);
             copy.Discard();
-            whole = false;
         }
     }
-    if (whole && !WriteDone(dest)) {
-        if (!why) why = {"marker", GetLastError()};
-        return;
-    }
     if (whole && filled) fprintf(stderr, "[portable] filled %d missing files from the profile\n", filled);
+    if (whole && !restoring && !WriteDone(dest)) fail("marker", GetLastError());
+    return whole;
 }
 
 // The first portable run takes the settings and saves along from the profile, if this PC already has some. The disc
@@ -234,10 +285,10 @@ void FillMissing(const std::wstring& dest, const std::wstring& src, persist::Err
 // why: the step that failed, in the first copy or in filling an older folder. Not logged here: the launcher's log lives in
 // this folder, so Dir() says it once the folder is there.
 bool MakePortableDir(const std::string& data, const std::string& dir, persist::Error& why) {
-    const auto dest = configpath::Extended(dir);
+    const auto dest = Wide(dir);
     if (dest.empty()) return false;
     if (IsDir(dest) && PathExists(dest + kDoneName)) return true;
-    const auto parent = configpath::Extended(data), src = configpath::Extended(ProfileDir());
+    const auto parent = Wide(data), src = Wide(ProfileDir());
     if (src.empty() || parent.empty()) return false;
     if (!CreateDirectoryW(parent.c_str(), nullptr) && !IsDir(parent)) return false;
 
@@ -248,10 +299,19 @@ bool MakePortableDir(const std::string& data, const std::string& dir, persist::E
     swprintf(name, 64, L"NiceCrashPortableCopy-%016llx", hash);
     const HANDLE mutex = CreateMutexW(nullptr, FALSE, name);
     const DWORD got = mutex ? WaitForSingleObject(mutex, 15000) : WAIT_FAILED;
+    const DWORD waitError = got == WAIT_FAILED ? GetLastError() : (DWORD)WAIT_TIMEOUT;
     const bool mine = got == WAIT_OBJECT_0 || got == WAIT_ABANDONED;
     bool ok = IsDir(dest);  // the other one may have finished while we waited
     if (ok) {
-        if (!PathExists(dest + kDoneName)) FillMissing(dest, src, why);
+        // An older folder is only completed by the one that holds the mutex; the one that waited in vain tries again.
+        // (No mutex could be made at all: there is nothing to wait for, and it goes ahead.)
+        if (PathExists(dest + kDoneName)) {
+        } else if (mutex && !mine) {
+            why = {"wait", waitError};
+            ok = false;
+        } else {
+            ok = FillMissing(dest, src, why);
+        }
     } else {
         if (mine) RemoveOldPartials(dest);
         // A killed process can leave a partial sibling: a new name every time, and never adopted.

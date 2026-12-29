@@ -9,8 +9,14 @@ file copy, each followed by a second run; a save file held open by another progr
 is free: complete copy, one question; or Cancel: exit code 29, no portable folder, nothing half done); a half copy of a killed
 run lying beside (removed); a portable folder that already exists (left as it is, never completed or merged). Afterwards the
 portable folder must hold all three files exactly as in the profile (the last case: only what it had), nothing is left over
-beside it, and the profile is untouched. Exit 0 when every case holds, 1 for a failed case, 2 for a setup or build error.
+beside it, and the profile is untouched. Then the cases where an older folder must not be harmed or left half filled: a
+save folder that is there is never filled, not even an empty one (the player's saves and the profile's are never mixed);
+a listing of the profile's saves that fails once; another program's save appearing while the fill runs; a profile
+file held open (asked, Retry); the mutex wait timing out; a restore that was cut off (its save in nand_replaced is left
+for the game to put back); the player's own folder named like a half copy; and an install folder with an accented letter
+under a Windows code page that is not UTF-8 (skipped, and said so, where the code page can't show it). Exit 0 when every case holds, 1 for a failed case, 2 for a setup or build error.
 """
+import ctypes
 import os
 import shutil
 import subprocess
@@ -24,7 +30,8 @@ FILES = {"settings.ini": b"[audio]\nmaster = 33\n", "nand/foo.bar": b"S" * 5000,
 # case: stop before copy number n (0: run through)
 CASES = {"normal": 0, "stop_before_1": 1, "stop_before_2": 2, "stop_before_3": 3, "held_then_free": 0, "held_cancel": 0,
          "old_partial": 0, "two_at_once": 0, "old_settings_only": 0, "old_saves_only": 0, "old_complete": 0, "has_marker": 0,
-         "deleted_save": 0, "fill_cut_1": 1, "fill_cut_2": 2}
+         "deleted_save": 0, "fill_cut_1": 1, "fill_cut_2": 2, "enum_dest": 0, "enum_src": 0, "peer": 0, "lock_ini": 0,
+         "lock_save": 0, "timeout": 0, "restore": 0, "older_copy": 0, "accent": 0, "empty_nand": 0}
 CUSTOM = b"[audio]\nmaster = 50\n"
 SAVE = b"player save"
 DONE = ".copy-complete"
@@ -37,6 +44,25 @@ OLD = {  # case: (before, after)
     "deleted_save": ({"settings.ini": CUSTOM, "nand/banner.bin": SAVE}, {"settings.ini": CUSTOM, "nand/banner.bin": SAVE}),
     "fill_cut_1": ({"settings.ini": CUSTOM}, dict(FILES, **{"settings.ini": CUSTOM})),
     "fill_cut_2": ({"settings.ini": CUSTOM}, dict(FILES, **{"settings.ini": CUSTOM})),
+    "enum_dest": ({"settings.ini": CUSTOM, "nand/foo.bar": SAVE, "nand/banner.bin": b"own banner"},
+                  {"settings.ini": CUSTOM, "nand/foo.bar": SAVE, "nand/banner.bin": b"own banner"}),
+    "enum_src": ({"settings.ini": CUSTOM}, dict(FILES, **{"settings.ini": CUSTOM})),
+    "peer": ({"settings.ini": CUSTOM}, {"settings.ini": CUSTOM, "nand/foo.bar": b"peer save", "nand/banner.bin": b"peer banner"}),
+    "lock_ini": ({"nand/foo.bar": SAVE}, {"settings.ini": FILES["settings.ini"], "nand/foo.bar": SAVE}),
+    "lock_save": ({"settings.ini": CUSTOM}, dict(FILES, **{"settings.ini": CUSTOM})),
+    "timeout": ({"settings.ini": CUSTOM}, dict(FILES, **{"settings.ini": CUSTOM})),
+    "empty_nand": ({"settings.ini": CUSTOM}, {"settings.ini": CUSTOM}),  # and an empty nand folder, made below
+    "restore": ({"settings.ini": CUSTOM, "nand_replaced/foo.bar": SAVE, "nand_replaced/banner.bin": b"own banner"},
+                {"settings.ini": CUSTOM, "nand_replaced/foo.bar": SAVE, "nand_replaced/banner.bin": b"own banner"}),
+}
+# What each of those cases is made to meet, how often the player is asked, and the one log line it leaves.
+MEET = {  # case: (environment, questions, log line)
+    "enum_dest": ({"ENUM_FAIL": "userdata\\NiceCrash\\nand\\*"}, 0, None),  # its saves are never listed, so nothing can fail
+    "enum_src": ({"ENUM_FAIL": "profile\\NiceCrash\\nand\\*"}, 0, "enumerate failed (win32=5)"),
+    "peer": ({"PEER_AT": "1"}, 0, "save move failed (win32=183)"),
+    "lock_ini": ({"HOLD": "settings.ini"}, 1, "settings fill failed (win32=32)"),
+    "lock_save": ({"HOLD": "nand/foo.bar"}, 1, "copy failed (win32=32)"),
+    "timeout": ({"MUTEX_TIMEOUT": "1"}, 0, "wait failed (win32=258)"),
 }
 
 
@@ -65,6 +91,16 @@ def main():
         for case, stop in CASES.items():
             base = work / arch / case
             install, profile = base / "install", base / "profile"
+            if case == "accent":
+                page = ctypes.windll.kernel32.GetACP()
+                try:
+                    plain = page != 65001 and len("\u00e9".encode("cp%d" % page)) == 1
+                except (LookupError, UnicodeError):
+                    plain = False
+                if not plain:
+                    print("%-7s %-14s skipped: Windows' code page here is %d" % (arch, case, page), flush=True)
+                    continue
+                install = base / "caf\u00e9"
             (install / "build").mkdir(parents=True)
             (install / "portable.txt").write_bytes(b"")
             (install / "scratch.only").write_bytes(b"")
@@ -96,6 +132,24 @@ def main():
                 if case == "held_cancel":
                     e["DIALOG"] = "cancel"
                     want_exit = 29  # ERROR_WRITE_FAULT
+            want_said = ["[portable copy] copy failed (win32=32)"] if case == "held_then_free" else []
+            keep_beside = []
+            if case in MEET:
+                more, want_dialogs, line = MEET[case]
+                more = dict(more)
+                if "HOLD" in more:
+                    more["HOLD"] = str(profile / "NiceCrash" / more["HOLD"])
+                if "PEER_AT" in more:
+                    more["PEER_DIR"] = str(install / "userdata" / "NiceCrash" / "nand")
+                e.update(more)
+                want_said = ["[portable copy] " + line] if line else []
+            if case == "older_copy":  # the player's own folder, named like a half copy: not ours to remove
+                own = install / "userdata" / "NiceCrash.migrating-backup"
+                (own / "nand").mkdir(parents=True)
+                (own / "nand" / "foo.bar").write_bytes(SAVE)
+                keep_beside = [own.name]
+            if case == "restore":
+                want_done = False
             if case == "old_partial":
                 part = install / "userdata" / "NiceCrash.migrating-1-1"
                 (part / "nand").mkdir(parents=True)
@@ -107,6 +161,8 @@ def main():
                     (data / rel).write_bytes(payload)
                 if case in OLD:
                     want_files = dict(want_files)
+                if case == "empty_nand":  # the player deleted every save, or an old copy stopped right after making it
+                    (data / "nand").mkdir()
             if case.startswith("fill_cut"):
                 # the fill is stopped part-way: what is there must still be usable, and the next start finishes it
                 p = subprocess.Popen([str(test)], cwd=install / "build", env=dict(e, STOP_AT=str(stop)), stdout=subprocess.PIPE,
@@ -131,11 +187,10 @@ def main():
                                creationflags=subprocess.CREATE_NO_WINDOW)
             if r.returncode != want_exit:
                 bad.append("exit %s, wanted %s" % (r.returncode, want_exit))
-            if want_exit == 0 and "dialogs=%d" % want_dialogs not in r.stdout.decode():
-                bad.append("asked %s, wanted %d question(s)" % (r.stdout.decode().strip().rsplit("dialogs=", 1)[-1], want_dialogs))
+            if want_exit == 0 and "dialogs=%d" % want_dialogs not in r.stdout.decode(errors="replace"):
+                bad.append("asked %s, wanted %d question(s)" % (r.stdout.decode(errors="replace").strip().rsplit("dialogs=", 1)[-1], want_dialogs))
             # The step that failed is logged once, and only when there is a folder to hold the log.
             said = [x for x in r.stderr.decode(errors="replace").splitlines() if x.startswith("[portable copy]")]
-            want_said = ["[portable copy] copy failed (win32=32)"] if case == "held_then_free" else []
             if said != want_said:
                 bad.append("log lines %s, wanted %s" % (said, want_said))
             if case == "held_cancel":
@@ -152,11 +207,20 @@ def main():
                     want_done = True
                     if present != [DONE]:
                         bad.append("a folder with the marker was touched: %s" % present)
-                elif want_files and present != sorted(list(want_files) + [DONE]):
+                elif want_files and present != sorted(list(want_files) + ([DONE] if want_done else [])):
                     bad.append("files in the folder: %s" % present)
                 if (data / DONE).exists() != want_done:
                     bad.append("marker %s" % ("missing" if want_done else "present"))
-            extra = sorted(x.name for x in (install / "userdata").iterdir() if x.name != "NiceCrash")
+            if not (install / "userdata").is_dir():
+                bad.append("no portable folder was made")
+            extra = sorted(x.name for x in (install / "userdata").iterdir() if x.name != "NiceCrash") if (install / "userdata").is_dir() else []
+            if case == "older_copy" and (not (own / "nand" / "foo.bar").is_file() or (own / "nand" / "foo.bar").read_bytes() != SAVE):
+                bad.append("the player's own folder beside it was removed or changed")
+            if case == "empty_nand" and (not (data / "nand").is_dir() or any((data / "nand").iterdir())):
+                bad.append("the empty save folder was filled or removed")
+            if case == "accent" and "userdata" not in r.stdout.decode(errors="replace"):
+                bad.append("not taken for a portable copy: %s" % r.stdout.decode(errors="replace").strip()[:80])
+            extra = [x for x in extra if x not in keep_beside]
             if extra:
                 bad.append("left beside it: %s" % ", ".join(extra))
             for rel, want in FILES.items():
