@@ -36,6 +36,14 @@ import classify  # noqa: E402
 LOW = 0x08000000 | 0x00004000  # no window, below-normal priority
 
 
+def version_defines(exe):
+    """/d arguments for assets/icon/nicecrash.rc's version resource: which program (NC_EXE) and lib/project.h's
+    NICECRASH_VERSION as numbers (NC_VER, e.g. 0,6,5,0)."""
+    v = re.search(r'#define NICECRASH_VERSION "([0-9.]+)', open(os.path.join(PORT, 'lib', 'project.h')).read())
+    n = (v.group(1).split('.') if v else []) + ['0'] * 3
+    return ['/d', 'NC_EXE=%d' % exe, '/d', 'NC_VER=%s,0' % ','.join(str(int(x or 0)) for x in n[:3])]
+
+
 def zig(*args, cache):
     return subprocess.run([trial.find_zig(), *args], cwd=PORT, capture_output=True, text=True, errors='replace',
                           env=dict(os.environ, ZIG_LOCAL_CACHE_DIR=cache), creationflags=LOW)
@@ -209,7 +217,7 @@ def main():
     # Embed the game icon and UTF-8 manifest, as in the 32-bit link.
     icons = os.path.join(PORT, 'assets', 'icon')
     res = os.path.join(out, 'nicecrash.res')
-    rr = subprocess.run([trial.find_zig(), 'rc', '/fo', res, os.path.join(icons, 'nicecrash.rc')],
+    rr = subprocess.run([trial.find_zig(), 'rc', *version_defines(6), '/fo', res, os.path.join(icons, 'nicecrash.rc')],
                         cwd=icons, capture_output=True, text=True, errors='replace', creationflags=LOW)
     if rr.returncode:
         sys.exit('link64: icon/manifest resource not built:\n' + rr.stderr[:500])

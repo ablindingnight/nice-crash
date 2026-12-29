@@ -17,25 +17,30 @@ cxx() {
   "$Z" c++ -target x86_64-windows-gnu -std=c++17 -O2 -g -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing \
     -I "$L" "$@" "$L/crc.cpp" "$L/res.cpp" "$L/texture.cpp" "$L/dumpcheck.cpp" "$L/portconfig.cpp" "$L/settings.cpp" -lbcrypt
 }
-# The program icon and manifest (assets/icon: UTF-8 code page for non-Latin user names): every exe embeds it.
-(cd "$HERE/assets/icon" && MSYS_NO_PATHCONV=1 "$Z" rc /fo "$(cygpath -w "$B/nicecrash.res")" nicecrash.rc)
-cxx -o "$B/import.exe" "$HERE/tools/import/import.cpp" "$B/nicecrash.res"
+V=$(sed -n 's/^#define LAUNCHER_VERSION "\(.*\)".*/\1/p' "$L/project.h")
+# The program icon, manifest (assets/icon: UTF-8 code page for non-Latin user names) and version resource: every exe
+# embeds one, made for it (nicecrash.rc: NC_EXE says which program it is; NC_VER is the version as numbers).
+NV=$(echo "$V" | sed 's/[^0-9.].*//' | awk -F. '{printf "%d,%d,%d,0", $1, $2, $3}')
+res() {  # res <NC_EXE> <name>: $B/<name>.res
+  (cd "$HERE/assets/icon" && MSYS_NO_PATHCONV=1 "$Z" rc /d NC_EXE="$1" /d NC_VER="$NV" /fo "$(cygpath -w "$B/$2.res")" nicecrash.rc)
+}
+res 1 nicecrash-launcher; res 2 nicecrash-start; res 3 nicecrash-import; res 4 nicecrash-enhance
+cxx -o "$B/import.exe" "$HERE/tools/import/import.cpp" "$B/nicecrash-import.res"
 echo "built $B/import.exe"
 # "Enhance my game" movie encoder (tools/enhance): Windows components only (WIC, Media Foundation).
-"$Z" c++ -target x86_64-windows-gnu -std=c++17 -O2 -o "$B/enhance.exe" "$HERE/tools/enhance/enhance.cpp" "$B/nicecrash.res"   -lmfplat -lmfreadwrite -lole32 -lwindowscodecs
+"$Z" c++ -target x86_64-windows-gnu -std=c++17 -O2 -o "$B/enhance.exe" "$HERE/tools/enhance/enhance.cpp" "$B/nicecrash-enhance.res"   -lmfplat -lmfreadwrite -lole32 -lwindowscodecs
 echo "built $B/enhance.exe"
 H="$HERE/host/src"
 # A build made after its version's release tag (a test build) shows its commit in the launcher's title bar.
-V=$(sed -n 's/^#define LAUNCHER_VERSION "\(.*\)".*/\1/p' "$L/project.h")
 # Release tags are vX.Y.Z (from 0.4.2) or vX.Y-preview (up to 0.4.1).
 T=$(git -C "$HERE" rev-parse -q --verify "v$V^{commit}" 2>/dev/null || git -C "$HERE" rev-parse -q --verify "v$V-preview^{commit}" 2>/dev/null || true)
 TAG=""
 if [ -n "$T" ] && [ "$T" != "$(git -C "$HERE" rev-parse HEAD)" ]; then TAG="+$(git -C "$HERE" rev-parse --short HEAD)"; fi
 cxx -DLAUNCHER_BUILD_TAG="\"$TAG\"" -o "$B/NiceCrash.exe" "$H/main.cpp" "$H/viewer.cpp" "$H/launcher/launcher.cpp" "$H/launcher/ui.cpp" \
-  "$H/launcher/tasks.cpp" "$H/launcher/browse.cpp" "$H/launcher/truckrun.cpp" "$H/launcher/update.cpp" "$H/launcher/selfupdate.cpp" "$H/launcher/uisound.cpp" "$B/nicecrash.res" -lwinhttp -lopengl32 -lgdi32 -luser32 -lgdiplus -lole32 -lshell32 -lwinmm \
+  "$H/launcher/tasks.cpp" "$H/launcher/browse.cpp" "$H/launcher/truckrun.cpp" "$H/launcher/update.cpp" "$H/launcher/selfupdate.cpp" "$H/launcher/uisound.cpp" "$B/nicecrash-launcher.res" -lwinhttp -lopengl32 -lgdi32 -luser32 -lgdiplus -lole32 -lshell32 -lwinmm \
   -Wl,--subsystem,windows
 echo "built $B/NiceCrash.exe"
 # "NiceCrash.exe" for the top of the release folder: starts build\NiceCrash.exe (host/src/starter.cpp).
-"$Z" c++ -target x86_64-windows-gnu -std=c++17 -O2 -municode -o "$B/NiceCrashStart.exe" "$H/starter.cpp" "$B/nicecrash.res" \
+"$Z" c++ -target x86_64-windows-gnu -std=c++17 -O2 -municode -o "$B/NiceCrashStart.exe" "$H/starter.cpp" "$B/nicecrash-start.res" \
   -Wl,--subsystem,windows
 echo "built $B/NiceCrashStart.exe"
