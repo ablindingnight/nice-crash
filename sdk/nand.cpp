@@ -60,6 +60,10 @@ bool g_mainRead[16];  // the descriptor reads foo.bar
 bool g_readBad[16];
 unsigned long long g_readGot[16], g_readLen[16];
 bool g_saveUnread = true;
+// foo.bar [0] and banner.bin [1], once this process has seen them (found, created or written): from then on a missing
+// one is a save another program is replacing, not a new player, until the game itself deletes it.
+bool g_seen[2];
+bool g_mainDeleteRefused;  // the last delete of foo.bar was refused: banner.bin is kept with it
 
 // Another copy of the game holds the save: bring it to the front, tell the player, and end this one before it
 // touches any save file.
@@ -176,10 +180,11 @@ std::string HostPath(const char* path) {
 
 // A failed read open is not a recoverable error to ReadMemoryCardFile: after the checks,
 // even "busy" makes MemCardSystemLoad reset the chunks and request a new save.
-bool SavePart(const char* path) {
+int SaveIndex(const char* path) {
     if (*path == '/') ++path;
-    return !_stricmp(path, "foo.bar") || !_stricmp(path, "banner.bin");
+    return !_stricmp(path, "foo.bar") ? 0 : !_stricmp(path, "banner.bin") ? 1 : -1;
 }
+bool SavePart(const char* path) { return SaveIndex(path) >= 0; }
 
 void RetrySave(const char* path, DWORD error) {
     const char* message = "Another program is using your save file (often an antivirus, or a cloud sync like OneDrive), "
@@ -189,7 +194,8 @@ void RetrySave(const char* path, DWORD error) {
     fprintf(stderr, "[nand] %s is in use by another program or can't be opened (error %lu): %s\n", path, error,
             ask ? "asking to retry or cancel" : "closing, the save unchanged (no box in a hidden or kiosk run)");
     fflush(stderr);
-    if (ask && MessageBoxA(nullptr, message, PROJECT_NAME, MB_RETRYCANCEL | MB_ICONWARNING | MB_TOPMOST) == IDRETRY) {
+    if (ask && MessageBoxA(nullptr, message, PROJECT_NAME,
+                           MB_RETRYCANCEL | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND) == IDRETRY) {
         fprintf(stderr, "[nand] retry\n");
         return;
     }
@@ -198,9 +204,9 @@ void RetrySave(const char* path, DWORD error) {
     ExitProcess(1);
 }
 
-// Return null only for an absent file. Once seen, a disappearing file is also unsafe.
+// Return null only for an absent file this process has never seen. Once seen, a missing file is not a new player.
 FILE* OpenSave(const char* path, const std::string& p) {
-    bool seen = false;
+    bool& seen = g_seen[SaveIndex(path)];
     for (;;) {
         DWORD error = 0;
         for (int i = 0; i < 10; ++i) {
@@ -236,7 +242,7 @@ bool PreserveSave(const char* path, bool always) {
                                             : "save refused: no backup of the previous save could be made, so it was kept");
     // A refused delete only logs: the game goes on to save a new profile, and that save, refused in turn, tells the player.
     if (!always && !getenv("NICECRASH_HIDEWINDOW") && !kiosk::Active())
-        MessageBoxA(nullptr, message, PROJECT_NAME, MB_OK | MB_ICONERROR);
+        MessageBoxA(nullptr, message, PROJECT_NAME, MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND);
     return false;
 }
 
@@ -263,6 +269,7 @@ s32 NANDCreate(const char* path, u8 perm, u8 attr) {
         if (h == INVALID_HANDLE_VALUE)
             return GetLastError() == ERROR_FILE_EXISTS ? NAND_RESULT_EXISTS : NAND_RESULT_ACCESS;
         CloseHandle(h);
+        g_seen[SaveIndex(path)] = true;
         return NAND_RESULT_OK;
     }
     FILE* f = fopen(p.c_str(), "wb");
@@ -280,9 +287,20 @@ s32 NANDCreateAsync(const char* path, u8 perm, u8 attr, NANDAsyncCallback cb, NA
 
 s32 NANDDelete(const char* path) {
     std::string p = HostPath(path);
-    if (GetFileAttributesA(p.c_str()) == INVALID_FILE_ATTRIBUTES) return NAND_RESULT_NOEXISTS;
-    if (IsMain(path)) g_saveUnread = true;  // deleted or not, the next save over it is guarded
-    if (!PreserveSave(path, true) || !DeleteFileA(p.c_str())) return NAND_RESULT_ACCESS;
+    const int part = SaveIndex(path);
+    if (GetFileAttributesA(p.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        if (part == 0) g_mainDeleteRefused = false;
+        return NAND_RESULT_NOEXISTS;
+    }
+    if (part == 1 && g_mainDeleteRefused) {  // never half a save: the game deletes foo.bar, then banner.bin
+        fprintf(stderr, "[nand] delete refused: banner.bin kept with the save it belongs to\n");
+        return NAND_RESULT_ACCESS;
+    }
+    if (part == 0) g_saveUnread = true;  // deleted or not, the next save over it is guarded
+    const bool ok = PreserveSave(path, true) && DeleteFileA(p.c_str());
+    if (part == 0) g_mainDeleteRefused = !ok;
+    if (!ok) return NAND_RESULT_ACCESS;
+    if (part >= 0) g_seen[part] = false;  // gone by the game's own choice: a new player from here
     sdk_log("NANDDelete %s", path);
     return NAND_RESULT_OK;
 }
@@ -379,6 +397,7 @@ s32 NANDClose(NANDFileInfo* info) {
         return NAND_RESULT_ACCESS;
     }
     if (IsMain(info->openPath)) g_saveUnread = false;  // the save on disk is now this run's own
+    if (SavePart(info->openPath)) g_seen[SaveIndex(info->openPath)] = true;
     return NAND_RESULT_OK;
 }
 s32 NANDCloseAsync(NANDFileInfo* info, NANDAsyncCallback cb, NANDCommandBlock* block) {

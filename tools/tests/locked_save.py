@@ -26,7 +26,7 @@ def extracts(port, game):
              'u32 ComputeCrc32(const void* p, s32 n) { return SaveCrc(std::string(0x20D0, 0) + '
              'std::string((const char*)p, n), n); }',
              (game / "include/game/mcchunk.h").read_text(encoding="utf8")]
-    for first, last in [(30, 48), (51, 244), (270, 270), (279, 279), (379, 410),
+    for first, last in [(30, 48), (51, 244), (270, 270), (279, 279), (379, 427),
                         (492, 580), (590, 608)]:
         parts += [f'#line {first} "rmemcard.cpp"', *r[first-1:last]]
     parts += ['#line 15 "mcsys.cpp"', *m[14:]]
@@ -51,13 +51,15 @@ def main():
     assert header.count(marker) == 1
     (lab / "savebackup.h").write_text(header.replace(marker, '"SaveTest_%s"' % uuid.uuid4().hex), encoding="utf8")
     failures = []
+    nand = (port / "sdk/nand.cpp").read_text(encoding="utf8")
+    state = [d for d, s in (("-DTEST_HAS_SEEN", "bool g_seen[2]"), ("-DTEST_HAS_UNREAD", "bool g_saveUnread")) if s in nand]
     for arch in ("x86", "x86_64"):
         exe = lab / (arch + ".exe")
-        subprocess.run([zig, "c++", "-target", arch + "-windows-gnu", "-std=c++17", "-O1", "-g0", "-I", lab,
+        subprocess.run([zig, "c++", "-target", arch + "-windows-gnu", "-std=c++17", "-O1", "-g0", *state, "-I", lab,
                         "-I", port / "lib", "-I", port / "sdk", Path(__file__).with_name("locked_save_test.cpp").resolve(),
                         "-luser32", "-o", exe], cwd=lab, check=True)
-        for case in ("pulse", "held", "whole", "retry", "normal", "replace", "backupfail", "access", "delete",
-                     "deletefail"):
+        for case in ("pulse", "held", "whole", "retry", "normal", "access", "vanish", "vanishfirst", "empty", "short",
+                     "shortfail", "delete", "deletefail"):
             d = lab / (arch + "-" + case)
             d.mkdir()
             (d / "scratch.only").touch()
@@ -72,8 +74,8 @@ def main():
             main = d / "nand/foo.bar"
             same = main.exists() and (d / "before").read_bytes() == main.read_bytes()
             clean = not list((d / "nand").glob("*.nctmp"))
-            dialog = ("dialog at denial 10:" in log and "Another program is using your save file" in log
-                      and "try again" in log)
+            dialog = ("dialog at denial 10 (topmost=1 foreground=1):" in log
+                      and "Another program is using your save file" in log and "try again" in log)
             read = "prompts=0 loaded=7 resets=0 queued=0" in log
             ok = p.returncode == 0 and read and clean
             if case in ("held", "whole"):
@@ -82,17 +84,25 @@ def main():
                 ok &= same and "real read denial" in log and dialog == (case == "retry")
             elif case == "access":
                 ok &= same and "denied=1" in log
-            elif case == "backupfail":  # the save missing at the reopen, then the reset save refused: no backup possible
-                ok = (p.returncode == 0 and "loaded=0 resets=7 queued=1" in log and same and clean and "saved=0" in log
-                      and "save refused" in log)
-            elif case == "delete":  # always backed up first
-                ok = p.returncode == 0 and "deleted=1 kept=0 prior_backup=1 saved_over=0" in log
-            elif case == "deletefail":
-                ok = (p.returncode == 0 and same and "deleted=0 kept=1 prior_backup=0 saved_over=0" in log
-                      and "delete refused" in log and "save refused" in log and log.count("dialog at denial") == 1)
-            elif case == "replace":  # the save missing at the reopen: the reset save replaces it, after a backup
-                ok = (p.returncode == 0 and "loaded=0 resets=7 queued=1" in log and clean and not same
-                      and "saved=1" in log and "prior_backup=1" in log and "first_payload=00" in log)
+            elif case in ("vanish", "vanishfirst"):  # seen, then missing at the reopen: asked, put back, loaded whole
+                ok &= (same and "main save missing at the reopen" in log and "saved=1 prior_backup=0" in log
+                       and log.count("dialog at denial 0 (topmost=1 foreground=1): Another program is using") == 1)
+            elif case == "empty":  # no save at all: the game's create question, no box
+                ok = (p.returncode == 0 and "valid=1 empty prompts=1 loaded=0 main=0 banner=0" in log
+                      and "dialog" not in log)
+            elif case == "short":  # a short read, then a save: the save on disk is backed up first
+                ok = (p.returncode == 0 and "prompts=1" in log and clean and not same and "saved=1 prior_backup=1" in log
+                      and "short=1" in log)
+            elif case == "shortfail":  # the same with no backup possible: the save kept, the player told once
+                ok = (p.returncode == 0 and "prompts=1" in log and clean and same and "saved=0" in log
+                      and "save refused" in log and log.count("dialog at denial") == 1
+                      and "(topmost=1 foreground=1): Your progress wasn't saved" in log)
+            elif case == "delete":  # always backed up first; both files go
+                ok = p.returncode == 0 and "deleted=1 kept=0 banner_kept=0 prior_backup=1 saved_over=0" in log
+            elif case == "deletefail":  # no backup possible: both files kept, and the save over them refused
+                ok = (p.returncode == 0 and same and "deleted=0 kept=1 banner_kept=1 prior_backup=0 saved_over=0" in log
+                      and "delete refused" in log and "banner.bin kept" in log and "save refused" in log
+                      and log.count("dialog at denial") == 1)
             else:  # normal: a save after a whole read is written as in 0.6.5, with no backup
                 ok &= (not same and "saved=1" in log and "first_payload=4e" in log and "prior_backup=0" in log)
             print(arch, case, "PASS" if ok else "FAIL", "exit", p.returncode, "same", same,

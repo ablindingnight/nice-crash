@@ -11,8 +11,10 @@
 #include "savebackup.h"
 static std::string scenario;
 static HANDLE lockFile = INVALID_HANDLE_VALUE;
-static int reads, denied, prompts, resets, loaded;
-static bool armed;
+static int reads, denied, prompts, resets, loaded, shortReads;
+static bool armed, away;
+static bool Vanishing() { return scenario == "vanish" || scenario == "vanishfirst"; }
+static bool Shortening() { return scenario == "short" || scenario == "shortfail"; }
 static void Lock() {
     lockFile = CreateFileA("nand\\foo.bar", GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
     CHECK(lockFile != INVALID_HANDLE_VALUE);
@@ -41,18 +43,34 @@ static FILE* TestOpen(const char* path, const char* mode) {
     }
     return f;
 }
+// A read of the whole save that comes up short once (a sync tool cutting it while the game reads).
+static size_t TestRead(void* buf, size_t size, size_t n, FILE* f) {
+    if (armed && Shortening() && !shortReads && size * n == 0x54000) {
+        ++shortReads;
+        return fread(buf, size, n - 0x100, f);
+    }
+    return fread(buf, size, n, f);
+}
 static int WINAPI Dialog(HWND, LPCSTR text, LPCSTR, UINT flags) {
-    fprintf(stderr, "dialog at denial %d: %s\n", denied, text);
+    fprintf(stderr, "dialog at denial %d (topmost=%d foreground=%d): %s\n", denied, !!(flags & MB_TOPMOST),
+            !!(flags & MB_SETFOREGROUND), text);
     if (scenario == "retry" && (flags & MB_RETRYCANCEL) == MB_RETRYCANCEL) {
         Unlock();
+        return IDRETRY;
+    }
+    if (away && (flags & MB_RETRYCANCEL) == MB_RETRYCANCEL) {  // the other program puts the save back; Retry
+        CHECK(MoveFileA("away.bar", "nand\\foo.bar"));
+        away = false;
         return IDRETRY;
     }
     return IDCANCEL;
 }
 #define fopen TestOpen
+#define fread TestRead
 #define MessageBoxA Dialog
 #include "nand.cpp"
 #undef MessageBoxA
+#undef fread
 #undef fopen
 namespace portcfg {
 std::string Dir() { abort(); }
@@ -62,14 +80,12 @@ void sdk_log(const char*, ...) {}
 static s32 OpenForTest(const char* path, NANDFileInfo* info, u8 mode) {
     if (armed && mode == 1 && !strcmp(path, "foo.bar")) {
         if (reads == 1 && (scenario == "pulse" || scenario == "held" || scenario == "retry")) Lock();
-        // The save gone for a moment at the reopen (a sync replacing it): the game starts over and saves over it.
-        if (reads == 1 && (scenario == "replace" || scenario == "backupfail")) {
+        // The save gone between the check and the reopen (a sync tool replacing it): it was seen, so it is waited for
+        // and asked about, never taken for a new player.
+        if (reads == 1 && Vanishing()) {
             CHECK(MoveFileA("nand\\foo.bar", "away.bar"));
-            const s32 r = NANDOpen(path, info, mode);
-            CHECK(MoveFileA("away.bar", "nand\\foo.bar"));
+            away = true;
             fprintf(stderr, "main save missing at the reopen\n");
-            ++reads;
-            return r;
         }
         ++reads;
     }
@@ -89,6 +105,7 @@ static void PromptNandWearCorrupt() { ++prompts; }
 extern u8 gSavingDisabled;
 static bool PromptDeleteCorruptSave() { ++prompts; gSavingDisabled = 1; return false; }
 struct FileNameGuard { explicit FileNameGuard(const char*) {} };
+static const char* g_filename = "foo.bar";  // DeleteMemCardFiles' file
 static unsigned char banner[0xF0A0], buffer[0x55730];
 static u8* gMemcardAsyncBuffer = buffer;
 u8 gSavingDisabled;
@@ -129,23 +146,44 @@ int main(int argc, char** argv) {
         memset(data, 0x57, c[2]);
         AddMemCardChunk(c[0], c[1], data, c[2], Event);
     }
+    if (scenario == "empty") {  // a new player: no save at all still reaches the game's own create question
+        CHECK(savebackup::Put("before", ""));
+        MemCardSystemLoad();
+        printf("valid=1 empty prompts=%d loaded=%d main=%d banner=%d\n", prompts, loaded,
+               int(GetFileAttributesA("nand\\foo.bar") != INVALID_FILE_ATTRIBUTES),
+               int(GetFileAttributesA("nand\\banner.bin") != INVALID_FILE_ATTRIBUTES));
+        return 0;
+    }
     CHECK(GetMemCardFileSize() == 0x54000 && MemCardSystemSave() && Drain());
     const std::string before = Current();
     CHECK(savebackup::Put("before", before));
+    if (scenario == "vanishfirst") {  // as a new process would start: the save not yet seen or read
+#ifdef TEST_HAS_SEEN  // (older revisions, run as controls, keep no such state)
+        g_seen[0] = g_seen[1] = false;
+#endif
+#ifdef TEST_HAS_UNREAD
+        g_saveUnread = true;
+#endif
+        armed = true;
+    }
     MemCardSystemLoad();
-    CHECK(!gFirstMemcardRead && loaded == 7 && !resets && !prompts);
-    loaded = 0;
-    armed = true;
-    if (scenario == "whole") Lock();
-    MemCardSystemLoad();
+    if (scenario != "vanishfirst") {
+        CHECK(!gFirstMemcardRead && loaded == 7 && !resets && !prompts);
+        loaded = 0;
+        armed = true;
+        if (scenario == "whole") Lock();
+        MemCardSystemLoad();
+    }
     armed = false;
     bool queued = gMemcardSaveTask.state == kSaveStart;
     fprintf(stderr, "opens=%d denied=%d prompts=%d loaded=%d resets=%d queued=%d\n",
             reads, denied, prompts, loaded, resets, int(queued));
     if (lockFile != INVALID_HANDLE_VALUE) Unlock();
-    if (scenario == "backupfail" || scenario == "deletefail") CHECK(savebackup::Put("nand_backups", "blocked"));
-    if (scenario == "delete" || scenario == "deletefail") {  // the "corrupted" screen's Delete file
-        const s32 r = NANDDelete("foo.bar");
+    if (scenario == "shortfail" || scenario == "deletefail") CHECK(savebackup::Put("nand_backups", "blocked"));
+    if (scenario == "delete" || scenario == "deletefail") {  // the "corrupted" screen's Delete file: the game's own code
+        DeleteMemCardFiles();
+        const bool bannerKept = GetFileAttributesA("nand\\banner.bin") != INVALID_FILE_ATTRIBUTES;
+        const s32 r = GetFileAttributesA("nand\\foo.bar") == INVALID_FILE_ATTRIBUTES ? 0 : -1;
         bool backup = false;
         for (const auto& n : savebackup::List()) {
             savebackup::Files f;
@@ -159,13 +197,15 @@ int main(int argc, char** argv) {
             CHECK(MemCardSystemSave());
             over = Drain() && !(GetFileAttributesA("nand\\foo.bar") != INVALID_FILE_ATTRIBUTES && Current() == before);
         }
-        printf("valid=1 deleted=%d kept=%d prior_backup=%d saved_over=%d\n", int(r == 0), int(kept), int(backup), int(over));
+        printf("valid=1 deleted=%d kept=%d banner_kept=%d prior_backup=%d saved_over=%d\n", int(r == 0), int(kept),
+               int(bannerKept), int(backup), int(over));
         return 0;
     }
-    if (scenario == "normal" || scenario == "replace" || scenario == "backupfail") {
+    if (scenario == "normal" || Shortening()) {
+        gSavingDisabled = 0;  // after a short read the stand-in "corrupted" screen turned saving off: a save anyway
         for (auto& c : gMemCardChunks) if (c.data)
-            memset(c.data, scenario == "normal" ? 0x4e : 0, c.size);
-        if (!queued) CHECK(MemCardSystemSave());  // replace, backupfail: the queued reset save is the replacement
+            memset(c.data, scenario == "normal" ? 0x4e : 0x53, c.size);
+        if (!queued) CHECK(MemCardSystemSave());
     }
     const bool saved = Drain();
     const std::string after = Current();
@@ -175,7 +215,9 @@ int main(int argc, char** argv) {
         if (savebackup::Load("nand_backups\\" + n, f) && savebackup::Good(f) && f.at("foo.bar") == before)
             backup = true;
     }
-    printf("valid=1 same=%d saved=%d prior_backup=%d first_payload=%02x\n",
-           int(before == after), int(saved), int(backup), (unsigned char)after[0x20D0]);
+    unsigned sum = 0;  // a normal save's bytes, to compare with 0.6.5's run of the same case
+    for (unsigned char ch : after) sum = sum * 31 + ch;
+    printf("valid=1 same=%d saved=%d prior_backup=%d first_payload=%02x short=%d bytes=%08x\n",
+           int(before == after), int(saved), int(backup), (unsigned char)after[0x20D0], shortReads, sum);
     return 0;
 }
