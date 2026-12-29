@@ -3476,6 +3476,7 @@ void SettingsScreen() {
         if (Link(resetLbl, doneX - 24, fy + 10, linkFs, col::tilt, false, nullptr, RIGHT)) {
             Settings_ResetSection(kPageSection[A.page]);
             if (A.page == P_LANGUAGE) Settings_Reset("game.language");
+            if (A.page == P_DISPLAY) Settings_Reset("launcher.theme");  // the Launcher theme row is on this page too
             Toast(L"Back to the defaults for this page.");
         }
         if (presetIdx >= 0 && resetIdx >= 0) SideNav(presetIdx, resetIdx);
