@@ -117,6 +117,21 @@ To use another folder, set `music_folder` under `[audio]` in `settings.ini` and 
 **About** page has **Open settings folder**, which opens the folder that holds `settings.ini`.
 If a song is listed but stays silent, see [Common problems](docs/COMMON_PROBLEMS.md#sound).
 
+### The launcher's buttons, and its light or dark look
+
+At the top right of the launcher are, from the left: **Settings** (the cog), the theme button (a sun or a moon),
+minimize and close. Point at one to see its name. The cog isn't drawn on the Settings pages themselves.
+
+The launcher has a dark look (the usual one) and a light one. The theme button shows the look in use, a sun in Dark
+and a moon in Light, and switches to the other. So does the last of Home's links along the bottom, which says the
+look it switches to (**Light** or **Dark**). Settings > **Display** > **Launcher theme**, also on the **Builds** page,
+offers **Dark**, **Light** and **Auto**: Auto follows Windows' light or dark setting. The theme button and the Home
+link always choose Light or Dark; to go back to Auto, use that row. A change applies straight away and stays for the
+next start. Only the launcher changes: the game looks the same.
+
+Settings > **Builds** > **Launcher text**: **Large** makes the launcher's small text easier to read. **Auto** follows
+Windows' text size (Windows Settings > Accessibility > Text size), and is large when the window is small.
+
 ### Graphics
 
 Settings > **Graphics** > **Preset** sets the main picture settings together. **Auto**, the default, picks one for your
