@@ -304,11 +304,13 @@ full before it replaces the old one, so a crash or power cut while saving can't 
 **"Another program is using your save file (often an antivirus, or a cloud sync like OneDrive), so the game can't read it yet."**
 Something else had your save file open when the game went to read it: an antivirus scanning it, or OneDrive or
 another cloud sync copying it. Close that program, or leave the save folder (`%LOCALAPPDATA%\NiceCrash\nand`, or
-`userdata\nand` in portable mode) out of its syncing, then press **Retry**. **Cancel** closes the game. Your save
-isn't changed either way. Answer the box with the keyboard or the mouse: **Enter** is Retry and **Esc** is Cancel; a
-controller can't press its buttons. On Batocera, and on a Steam Deck set up as in [its guide](STEAM_DECK.md), no box
-appears: the game closes and your save is kept. Start it again once the other program has let go of the file. (A
-second copy of the game says something else: "Nice Crash is already running.")
+`userdata\nand` in portable mode) out of its syncing, then press **Retry**. If a cloud sync program puts back or
+replaces your save while the game is running, the game can't tell, so keep the save folder out of syncing while you
+play. **Cancel** closes the game. Your save isn't changed either way. Answer the box with the keyboard or the mouse:
+**Enter** is Retry and **Esc** is Cancel; a controller can't press its buttons. On Batocera, and on a Steam Deck set
+up as in [its guide](STEAM_DECK.md), no box appears: the game closes and your save is kept. Start it again once the
+other program has let go of the file. (A second copy of the game says something else: "Nice Crash is already
+running.")
 
 **"Your progress wasn't saved, to keep your previous save safe: the game couldn't make a backup of it first."**
 Before the game writes over a save it couldn't read in full this time (it started a new one instead, say), it keeps a
