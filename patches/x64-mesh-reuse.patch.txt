@@ -1,0 +1,26 @@
+@@@ mem.cpp | PORT-ONLY (64-bit): reuse a freed MEM2 block for the same widened mesh array while another truck keeps it on the stack
+<<<
+    if (gNextAllocAlign) {
+        if (!gNextAllocFromMem2) {
+===
+#if defined(_WIN64) && defined(PORT_FILE_SLOTS)
+    // Alternating truck changes leave the other truck's arrays above the freed ones.
+    // Search only the current chain. An exact match keeps the request, footer and back link intact.
+    if (gNextAllocFromMem2 && type == 3 && !gNextAllocAlign && size > 0 && name &&
+        (!strcmp(name, "carmesh pins") || !strcmp(name, "carmesh links"))) {
+        for (StackBlock* b = gMem2Heap.top; b; b = b->prev) {
+            if (b->inUse || b->type != type || b->request != (u32)size || strcmp(b->name, name)) continue;
+            if (b->cookie != STACK_COOKIE || b->cookie2 != STACK_COOKIE || b->size != MemAlignUp(size, 64) ||
+                *(u32*)(b->data + MemAlignUp(size, 4)) != STACK_COOKIE) {
+                GamePanic("MemAlloc: damaged free block for %s", name);
+            }
+            memset(b->data, FILL_BYTE, size);
+            b->inUse = 1;
+            gNextAllocFromMem2 = 0;
+            return b->data;
+        }
+    }
+#endif
+    if (gNextAllocAlign) {
+        if (!gNextAllocFromMem2) {
+>>>
