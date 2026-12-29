@@ -143,9 +143,10 @@ IWICImagingFactory* Wic() {
     return f;
 }
 
-std::wstring Wide(const std::string& s) {
+// Scan and the dump folder use Win32 A paths. Screenshots arrive explicitly encoded as UTF-8.
+std::wstring Wide(const std::string& s, UINT page) {
     std::wstring w(s.size() + 1, L'\0');
-    int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, &w[0], (int)w.size());
+    int n = MultiByteToWideChar(page, 0, s.c_str(), -1, &w[0], (int)w.size());
     w.resize(n > 0 ? n - 1 : 0);
     return w;
 }
@@ -167,7 +168,7 @@ bool LoadPng(const std::string& path, std::vector<u8>& rgba, u32* w, u32* h) {
     IWICImagingFactory* f = Wic();
     if (!f) return false;
     IWICBitmapDecoder* dec = nullptr;
-    if (FAILED(f->CreateDecoderFromFilename(Wide(path).c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand,
+    if (FAILED(f->CreateDecoderFromFilename(Wide(path, CP_ACP).c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand,
                                             &dec)))
         return false;
     IWICBitmapFrameDecode* fr = nullptr;
@@ -205,14 +206,14 @@ bool LoadPng(const std::string& path, std::vector<u8>& rgba, u32* w, u32* h) {
     return ok;
 }
 
-bool SavePng(const std::string& path, const std::vector<u8>& rgba, u32 w, u32 h) {
+bool SavePng(const std::wstring& path, const std::vector<u8>& rgba, u32 w, u32 h) {
     IWICImagingFactory* f = Wic();
     if (!f) return false;
     IWICStream* st = nullptr;
     IWICBitmapEncoder* enc = nullptr;
     IWICBitmapFrameEncode* fr = nullptr;
     bool ok = SUCCEEDED(f->CreateStream(&st)) &&
-              SUCCEEDED(st->InitializeFromFilename(Wide(path).c_str(), GENERIC_WRITE)) &&
+              SUCCEEDED(st->InitializeFromFilename(path.c_str(), GENERIC_WRITE)) &&
               SUCCEEDED(f->CreateEncoder(GUID_ContainerFormatPng, nullptr, &enc)) &&
               SUCCEEDED(enc->Initialize(st, WICBitmapEncoderNoCache)) &&
               SUCCEEDED(enc->CreateNewFrame(&fr, nullptr)) && SUCCEEDED(fr->Initialize(nullptr)) &&
@@ -235,7 +236,7 @@ bool SavePng(const std::string& path, const std::vector<u8>& rgba, u32 w, u32 h)
 
 bool host_save_png(const char* path, const u8* rgba, int w, int h) {
     std::vector<u8> v(rgba, rgba + (size_t)w * h * 4);
-    return SavePng(path, v, (u32)w, (u32)h);
+    return SavePng(Wide(path, CP_UTF8), v, (u32)w, (u32)h);
 }
 
 std::string texpack_name(int fmt, int w, int h, bool mips, const u8* data, size_t bytes, const u8* tlut) {
@@ -512,6 +513,7 @@ void texpack_dump(const std::string& name, const std::vector<u8>& rgba, int w, i
     }
     std::string path = dir + "\\" + name + ".png";
     if (GetFileAttributesA(path.c_str()) != INVALID_FILE_ATTRIBUTES) return;
-    if (!SavePng(path, rgba, (u32)w, (u32)h)) fprintf(stderr, "[texpack] cannot write %s\n", path.c_str());
+    if (!SavePng(Wide(path, CP_ACP), rgba, (u32)w, (u32)h))
+        fprintf(stderr, "[texpack] cannot write %s\n", path.c_str());
     else if (done.size() % 100 == 0) fprintf(stderr, "[texpack] dumped %zu textures\n", done.size());
 }
