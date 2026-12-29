@@ -348,6 +348,7 @@ struct DiPad {
     bool isWheel;   // a steering wheel (lib/wheel.h)
     wheel::State wheel;
     bool supplemental;  // DirectInput calls it an extra part of something, not a pad (see SeenPad)
+    bool clicks;        // its buttons 11 and 12 are the stick clicks (dipad::HasClicks)
 };
 static DiPad g_diPads[4];
 static bool IsDs4Product(DWORD pr) { return pr == 0x05C4054C || pr == 0x09CC054C || pr == 0x0BA0054C; }
@@ -423,7 +424,8 @@ static BOOL CALLBACK EnumPad(LPCDIDEVICEINSTANCEA inst, LPVOID) {
         }
     }
     const bool isWheel = GET_DIDEVICE_TYPE(inst->dwDevType) == DI8DEVTYPE_DRIVING;
-    g_diPads[g_nDi] = {d, inst->guidInstance, false, inst->guidProduct.Data1, {}, bt, isWheel, {}, supplemental};
+    g_diPads[g_nDi] = {d, inst->guidInstance, false, inst->guidProduct.Data1, {}, bt, isWheel, {}, supplemental,
+                       dipad::HasClicks(GET_DIDEVICE_TYPE(inst->dwDevType), inst->guidProduct.Data1)};
     if (isWheel) {
         DIDEVCAPS caps{};
         caps.dwSize = sizeof caps;
@@ -491,7 +493,7 @@ static bool DiRead(int i, XState* x, WheelRead* wr) {
         return true;
     }
     dipad::Read r;
-    dipad::FromState(js, p.product, &r);
+    dipad::FromState(js, p.product, p.clicks, &r);
     x->buttons = r.buttons;
     x->lt = r.lt;
     x->rt = r.rt;

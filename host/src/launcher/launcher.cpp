@@ -4338,6 +4338,7 @@ struct DiDev {
     DWORD product;  // product id << 16 | vendor id
     bool isWheel;
     wheel::State state;
+    bool clicks;  // its buttons 11 and 12 are the stick clicks (dipad::HasClicks)
 };
 BOOL CALLBACK SeenDi(LPCDIDEVICEINSTANCEA inst, LPVOID arg) {
     ((std::vector<DIDEVICEINSTANCEA>*)arg)->push_back(*inst);
@@ -4361,7 +4362,7 @@ void FindDi(IDirectInput8A* di, std::vector<DiDev>& devs) {
             continue;
         }
         d->SetCooperativeLevel(A.hwnd, DISCL_BACKGROUND | DISCL_NONEXCLUSIVE);
-        DiDev n{d, inst.guidInstance, product, type == DI8DEVTYPE_DRIVING, {}};
+        DiDev n{d, inst.guidInstance, product, type == DI8DEVTYPE_DRIVING, {}, dipad::HasClicks(type, product)};
         DIDEVCAPS caps{};
         caps.dwSize = sizeof caps;
         d->GetCapabilities(&caps);
@@ -4442,7 +4443,7 @@ DWORD WINAPI WheelReader(void*) {
                     own |= o;
                 } else {
                     dipad::Read r;
-                    dipad::FromState(js, d.product, &r);
+                    dipad::FromState(js, d.product, d.clicks, &r);
                     bits |= r.buttons | (r.lt ? bind::PAD_LT : 0) | (r.rt ? bind::PAD_RT : 0);
                     if (abs(r.lx) > abs(lx)) lx = r.lx;
                     if (abs(r.ly) > abs(ly)) ly = r.ly;
