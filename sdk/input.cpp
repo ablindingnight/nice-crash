@@ -83,12 +83,15 @@ struct Scripted {
 static Scripted g_script[1024];
 static int g_nscript = -1;
 // NICECRASH_INPUT2 (testing): the same kind of script for remote 2, which then counts as connected without a pad
-// (Versus and other two-player menus in scripted runs).
+// (Versus and other two-player menus in scripted runs). NICECRASH_INPUT2_GONE=<retrace>: from then on it is
+// unplugged (the missing-controller messages).
 static Scripted g_script2[256];
 static int g_nscript2 = -1;
 static bool Remote2Scripted() {
     static const bool on = getenv("NICECRASH_INPUT2") != nullptr;
-    return on;
+    static const char* gone = getenv("NICECRASH_INPUT2_GONE");
+    static const unsigned goneAt = gone ? (unsigned)strtoul(gone, nullptr, 10) : 0;
+    return on && !(goneAt && sdk_vi_retrace_count() >= goneAt);
 }
 
 static u32 ButtonBits(const char* name) {
