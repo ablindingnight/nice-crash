@@ -45,6 +45,17 @@ static int TestSeek(FILE* f,long offset,int origin) {
     if(Is("length") && origin==SEEK_END) {errno=EIO;return -1;}
     return fseek(f,offset,origin);
 }
+// The portable copy asks the player after its own retries (lib/portconfig.cpp). Not shown here: counted, the held
+// file is let go, and the answer is Retry.
+static HANDLE g_held=INVALID_HANDLE_VALUE;
+static int g_dialogs;
+static int WINAPI TestAsk(HWND,LPCWSTR,LPCWSTR,UINT) {
+    g_dialogs++;
+    if(g_held!=INVALID_HANDLE_VALUE) CloseHandle(g_held);
+    g_held=INVALID_HANDLE_VALUE;
+    return IDRETRY;
+}
+#define MessageBoxW TestAsk
 #define fseek TestSeek
 #define FlushFileBuffers TestFlush
 #define fwrite TestWrite
@@ -54,6 +65,7 @@ static int TestSeek(FILE* f,long offset,int origin) {
 #include "nand.cpp"
 #include "settings.cpp"
 #include "portconfig.cpp"
+#undef MessageBoxW
 #undef MoveFileA
 #undef fflush
 #undef fclose
@@ -169,8 +181,9 @@ int main(int argc,char**argv) {
         if(Is("locked"))Hold(save);
         printf("backup=%d",savebackup::BackUp());
     } else if(Is("portable-")) {
-        Hold(Is("tree")?"profile\\NiceCrash\\nand\\private.sav":"profile\\NiceCrash\\settings.ini");
+        g_held=Hold(Is("tree")?"profile\\NiceCrash\\nand\\private.sav":"profile\\NiceCrash\\settings.ini");
         portcfg::Dir();portcfg::Dir();
+        printf("dialogs=%d",g_dialogs);
     } else if(Is("restore-")) {
         std::string err;
         if(Is("locked")) Hold("private_nand_backups\\2026-10-01_00-00-00\\private.sav");

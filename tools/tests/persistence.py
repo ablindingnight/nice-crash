@@ -112,6 +112,13 @@ def case(d, exe, key):
         assert (d / 'private.ini.notice').read_bytes() == b'private.ini.damaged'
     if key == 'current-launcher-locked':
         assert 'poll=0 poll=0' in msg
+    if 'portable' in key:
+        # The copy is whole or not made: held, it is tried again, the player is asked once, and it is then complete.
+        # The step that failed is logged once, however often the folder is asked for.
+        assert msg == 'dialogs=1' and lines == ['[portable copy] copy failed (win32=32)'], (key, msg, lines)
+        made = d / 'portable/NiceCrash'
+        assert (made / 'settings.ini').read_bytes() == b'private' and (made / 'nand/private.sav').read_bytes() == b'old', key
+        assert (made / '.copy-complete').exists() and len(list((d / 'portable').iterdir())) == 1, key
     if key == 'nand-load-ok':
         assert 'open=0 read=3 close=0' in msg
     assert all((re.fullmatch('\\[[a-z ]+\\] [a-z (),]+ failed \\((win32|errno)=[1-9][0-9]*\\)', x) for x in lines)), lines
