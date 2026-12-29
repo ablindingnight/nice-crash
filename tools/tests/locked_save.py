@@ -56,7 +56,8 @@ def main():
         subprocess.run([zig, "c++", "-target", arch + "-windows-gnu", "-std=c++17", "-O1", "-g0", "-I", lab,
                         "-I", port / "lib", "-I", port / "sdk", Path(__file__).with_name("locked_save_test.cpp").resolve(),
                         "-luser32", "-o", exe], cwd=lab, check=True)
-        for case in ("pulse", "held", "whole", "retry", "normal", "replace", "backupfail", "access"):
+        for case in ("pulse", "held", "whole", "retry", "normal", "replace", "backupfail", "access", "delete",
+                     "deletefail"):
             d = lab / (arch + "-" + case)
             d.mkdir()
             (d / "scratch.only").touch()
@@ -68,9 +69,11 @@ def main():
             (d / "result.log").write_text(log)
             if not (d / "before").exists():
                 raise RuntimeError(f"{arch} {case} fixture failed ({p.returncode}): {log}")
-            same = (d / "before").read_bytes() == (d / "nand/foo.bar").read_bytes()
+            main = d / "nand/foo.bar"
+            same = main.exists() and (d / "before").read_bytes() == main.read_bytes()
             clean = not list((d / "nand").glob("*.nctmp"))
-            dialog = "dialog at denial 10:" in log and "busy" in log and "try again" in log
+            dialog = ("dialog at denial 10:" in log and "Another program is using your save file" in log
+                      and "try again" in log)
             read = "prompts=0 loaded=7 resets=0 queued=0" in log
             ok = p.returncode == 0 and read and clean
             if case in ("held", "whole"):
@@ -79,12 +82,19 @@ def main():
                 ok &= same and "real read denial" in log and dialog == (case == "retry")
             elif case == "access":
                 ok &= same and "denied=1" in log
-            elif case == "backupfail":
-                ok &= same and "saved=0" in log
-            else:
-                ok &= not same and "saved=1" in log and ("first_payload=4e" if case == "normal" else "first_payload=00") in log
-                if case == "replace":
-                    ok &= "prior_backup=1" in log
+            elif case == "backupfail":  # the save missing at the reopen, then the reset save refused: no backup possible
+                ok = (p.returncode == 0 and "loaded=0 resets=7 queued=1" in log and same and clean and "saved=0" in log
+                      and "save refused" in log)
+            elif case == "delete":  # always backed up first
+                ok = p.returncode == 0 and "deleted=1 kept=0 prior_backup=1 saved_over=0" in log
+            elif case == "deletefail":
+                ok = (p.returncode == 0 and same and "deleted=0 kept=1 prior_backup=0 saved_over=0" in log
+                      and "delete refused" in log and "save refused" in log and log.count("dialog at denial") == 1)
+            elif case == "replace":  # the save missing at the reopen: the reset save replaces it, after a backup
+                ok = (p.returncode == 0 and "loaded=0 resets=7 queued=1" in log and clean and not same
+                      and "saved=1" in log and "prior_backup=1" in log and "first_payload=00" in log)
+            else:  # normal: a save after a whole read is written as in 0.6.5, with no backup
+                ok &= (not same and "saved=1" in log and "first_payload=4e" in log and "prior_backup=0" in log)
             print(arch, case, "PASS" if ok else "FAIL", "exit", p.returncode, "same", same,
                   " ".join(log.split()), flush=True)
             if not ok:

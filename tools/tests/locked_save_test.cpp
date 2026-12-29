@@ -62,6 +62,15 @@ void sdk_log(const char*, ...) {}
 static s32 OpenForTest(const char* path, NANDFileInfo* info, u8 mode) {
     if (armed && mode == 1 && !strcmp(path, "foo.bar")) {
         if (reads == 1 && (scenario == "pulse" || scenario == "held" || scenario == "retry")) Lock();
+        // The save gone for a moment at the reopen (a sync replacing it): the game starts over and saves over it.
+        if (reads == 1 && (scenario == "replace" || scenario == "backupfail")) {
+            CHECK(MoveFileA("nand\\foo.bar", "away.bar"));
+            const s32 r = NANDOpen(path, info, mode);
+            CHECK(MoveFileA("away.bar", "nand\\foo.bar"));
+            fprintf(stderr, "main save missing at the reopen\n");
+            ++reads;
+            return r;
+        }
         ++reads;
     }
     return NANDOpen(path, info, mode);
@@ -134,11 +143,29 @@ int main(int argc, char** argv) {
     fprintf(stderr, "opens=%d denied=%d prompts=%d loaded=%d resets=%d queued=%d\n",
             reads, denied, prompts, loaded, resets, int(queued));
     if (lockFile != INVALID_HANDLE_VALUE) Unlock();
+    if (scenario == "backupfail" || scenario == "deletefail") CHECK(savebackup::Put("nand_backups", "blocked"));
+    if (scenario == "delete" || scenario == "deletefail") {  // the "corrupted" screen's Delete file
+        const s32 r = NANDDelete("foo.bar");
+        bool backup = false;
+        for (const auto& n : savebackup::List()) {
+            savebackup::Files f;
+            if (savebackup::Load("nand_backups\\" + n, f) && f.count("foo.bar") && f.at("foo.bar") == before) backup = true;
+        }
+        const bool kept = GetFileAttributesA("nand\\foo.bar") != INVALID_FILE_ATTRIBUTES;
+        // The game ignores a failed delete and saves a new profile: over a kept save, that save must be refused too.
+        bool over = false;
+        if (kept) {
+            for (auto& c : gMemCardChunks) if (c.data) memset(c.data, 0, c.size);
+            CHECK(MemCardSystemSave());
+            over = Drain() && !(GetFileAttributesA("nand\\foo.bar") != INVALID_FILE_ATTRIBUTES && Current() == before);
+        }
+        printf("valid=1 deleted=%d kept=%d prior_backup=%d saved_over=%d\n", int(r == 0), int(kept), int(backup), int(over));
+        return 0;
+    }
     if (scenario == "normal" || scenario == "replace" || scenario == "backupfail") {
-        if (scenario == "backupfail") CHECK(savebackup::Put("nand_backups", "blocked"));
         for (auto& c : gMemCardChunks) if (c.data)
             memset(c.data, scenario == "normal" ? 0x4e : 0, c.size);
-        CHECK(MemCardSystemSave());
+        if (!queued) CHECK(MemCardSystemSave());  // replace, backupfail: the queued reset save is the replacement
     }
     const bool saved = Drain();
     const std::string after = Current();
