@@ -183,16 +183,26 @@ bool CreateShortcut(int where) {
     std::wstring path = ShortcutPath(where);
     if (path.empty()) return false;
     wchar_t exe[MAX_PATH];
-    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    const DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    if (!n || n >= MAX_PATH) return false;
+    std::wstring target(exe, n);
+    // In a release the top-level starter can restore a missing inner launcher.
+    // A developer build or a copy without the starter still uses the running program.
+    const wchar_t suffix[] = L"\\build\\NiceCrash.exe";
+    const size_t len = wcslen(suffix);
+    if (n > len && !_wcsicmp(exe + n - len, suffix)) {
+        const std::wstring starter = target.substr(0, n - len) + L"\\NiceCrash.exe";
+        const DWORD a = GetFileAttributesW(starter.c_str());
+        if (a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY)) target = starter;
+    }
+    const std::wstring work = target.substr(0, target.find_last_of(L"\\/") + 1);
     IShellLinkW* link = nullptr;
     if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_IShellLinkW, (void**)&link)))
         return false;
-    link->SetPath(exe);
-    link->SetWorkingDirectory(W(ExeDir()).c_str());
-    link->SetIconLocation(exe, 0);
-    link->SetDescription(L"Nice Crash launcher");
     IPersistFile* pf = nullptr;
-    bool ok = SUCCEEDED(link->QueryInterface(IID_IPersistFile, (void**)&pf)) && SUCCEEDED(pf->Save(path.c_str(), TRUE));
+    bool ok = SUCCEEDED(link->SetPath(target.c_str())) && SUCCEEDED(link->SetWorkingDirectory(work.c_str())) &&
+              SUCCEEDED(link->SetIconLocation(target.c_str(), 0)) && SUCCEEDED(link->SetDescription(L"Nice Crash launcher")) &&
+              SUCCEEDED(link->QueryInterface(IID_IPersistFile, (void**)&pf)) && SUCCEEDED(pf->Save(path.c_str(), TRUE));
     if (pf) pf->Release();
     link->Release();
     if (!ok) LogLine("[launcher] couldn't create the shortcut %s", A(path).c_str());
