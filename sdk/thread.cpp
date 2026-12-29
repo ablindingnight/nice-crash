@@ -201,8 +201,16 @@ s32 OSResumeThread(void* thread) {
     HostThread* t = FindThread(thread);
     if (!t) return 0;
     if (!t->started) {
-        t->started = true;
         t->handle = CreateThread(nullptr, 1 << 20, ThreadMain, t, 0, &t->tid);
+        if (!t->handle) {
+            // No worker to join. A retry can still use this entry until another thread needs it.
+            t->done = true;
+            fprintf(stderr, "[thread] OSResumeThread %p: CreateThread failed (%lu)\n", thread, GetLastError());
+            return 0;
+        }
+        // The caller holds the Wii CPU, so ThreadMain can't finish before we publish this start.
+        t->done = false;
+        t->started = true;
         return 1;  // previous suspend count
     }
     return 0;
