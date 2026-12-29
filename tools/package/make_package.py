@@ -299,7 +299,7 @@ def pe_resource_types(path):
     return set()
 
 
-def check_hygiene(prebuilt):
+def check_hygiene(prebuilt, game64=False):
     """What a scanner sees first: no script files, and our programs labelled (version resource and manifest)."""
     bad = []
     for r, _, fs in os.walk(PKG):
@@ -309,14 +309,17 @@ def check_hygiene(prebuilt):
                 bad.append('a script file: ' + rel)
     for rel in OWN_EXES if prebuilt else OWN_EXES[:4]:
         p = os.path.join(PKG, *rel.split('/'))
-        if not os.path.exists(p):
-            continue  # missing programs are check_update_rules' business (and the 64-bit game is optional)
+        if not os.path.isfile(p):
+            if rel != 'build/NiceCrashGame64.exe' or game64:
+                bad.append('missing program: ' + rel)
+            continue
         types = pe_resource_types(p)
         if types is None or not {16, 24} <= types:
             bad.append('%s has no version resource or manifest (assets/icon/nicecrash.rc)' % rel)
     if bad:
         sys.exit('make_package: the package would look suspect to antivirus programs:\n  ' + '\n  '.join(bad))
-    log('hygiene            no scripts; our programs carry a version resource and a manifest')
+    log('hygiene            required programs present with version resource and manifest' +
+        ('; script check passed' if prebuilt else ''))
 
 
 def write_sums(zp):
@@ -326,15 +329,20 @@ def write_sums(zp):
     import hashlib
     rows = []
 
-    def add(path, name):
-        with open(path, 'rb') as f:
-            rows.append('%s  %s' % (hashlib.sha256(f.read()).hexdigest(), name))
-    add(zp, os.path.basename(zp))
-    for r, _, fs in sorted(os.walk(PKG)):
-        for f in sorted(fs):
-            if f.lower().endswith(('.exe', '.dll')):
-                p = os.path.join(r, f)
-                add(p, os.path.relpath(p, OUT).replace('\\', '/'))
+    def add(stream, name):
+        digest = hashlib.sha256()
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(chunk)
+        rows.append('%s  %s' % (digest.hexdigest(), name))
+
+    # Read the finished archive. Another build may already be changing the staging directory.
+    with open(zp, 'rb') as archive:
+        add(archive, os.path.basename(zp))
+        with zipfile.ZipFile(archive) as z:
+            for info in sorted(z.infolist(), key=lambda i: i.filename):
+                if info.filename.lower().endswith(('.exe', '.dll')):
+                    with z.open(info) as member:
+                        add(member, info.filename)
     sp = zp[:-4] + '.sha256.txt'
     with open(sp, 'w', newline='\n') as f:
         f.write('\n'.join(rows) + '\n')
@@ -383,7 +391,7 @@ def main():
         copy_decomp()
     copy_tools(a.python_zip, not a.no_upscaler, a.prebuilt)
     top_files(a.prebuilt)
-    check_hygiene(a.prebuilt)
+    check_hygiene(a.prebuilt, bool(a.game64))
     log('package            %s, %.0f MB' % (PKG, dir_size(PKG) / 1048576))
     # No one's own user folder in what we publish (tools/tests/private_paths.py: the tracked files).
     if subprocess.run([sys.executable, '-I', os.path.join(PORT, 'tools', 'tests', 'private_paths.py')]).returncode:
