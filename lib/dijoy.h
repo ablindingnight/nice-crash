@@ -31,24 +31,34 @@ static void BuildJoyFormat() {  // the layout of c_dfDIJoystick: 6 axes, 2 slide
 
 // A pad that only DirectInput shows, read as an XInput pad: the game's pads and the launcher's menus go the same way.
 namespace dipad {
-// DirectInput button numbers for A B X Y LB RB LT RT Back Start. Default = the common DirectInput layout
-// (Logitech D mode, DualShock 4, most generic pads: 1/X/Square, 2/A/Cross, 3/B/Circle, 4/Y/Triangle, then L1 R1
-// L2 R2 Select Start). NICECRASH_DIBUTTONS="1,2,0,3,4,5,6,7,8,9" (0-based, in that order) remaps.
-static int g_map[10] = {1, 2, 0, 3, 4, 5, 6, 7, 8, 9};
+// DirectInput button numbers for A B X Y LB RB LT RT Back Start LS RS. Default = the common DirectInput layout
+// (Logitech D mode, DualShock 4, DualSense, most generic pads: 1/X/Square, 2/A/Cross, 3/B/Circle, 4/Y/Triangle, then
+// L1 R1 L2 R2 Select Start, then the stick clicks L3 R3). NICECRASH_DIBUTTONS="1,2,0,3,4,5,6,7,8,9,10,11" (0-based, in
+// that order; the stick clicks may be left out) remaps.
+// Until 0.6.7 the stick clicks were not read at all, so such a pad had no Reset (RS, Wii A) until the player gave it
+// another button; a pad without stick clicks has no buttons there, so nothing else changes for it.
+enum { kButtons = 12 };
+static int g_map[kButtons] = {1, 2, 0, 3, 4, 5, 6, 7, 8, 9, 10, 11};
 // Xbox pads (vendor 045E, models from 0200 on: Microsoft's old SideWinder pads come before) that only DirectInput shows,
 // because a driver or a tool hides them from XInput, count their buttons A B X Y LB RB Back Start, with both triggers on
 // Z and the right stick on Rx/Ry. Read in the common order, A was turbo, B the gas and X the brake. (Wine shows a pad
 // plugged in after it started this way too.)
-static const int kXboxMap[10] = {0, 1, 2, 3, 4, 5, -1, -1, 6, 7};
+static const int kXboxMap[kButtons] = {0, 1, 2, 3, 4, 5, -1, -1, 6, 7, 8, 9};
 static bool g_mapSet;  // NICECRASH_DIBUTTONS is given: it holds for every pad
 static void LoadMap() {
     const char* s = getenv("NICECRASH_DIBUTTONS");
     g_mapSet = s && *s;
-    for (int i = 0; s && *s && i < 10; i++) {
+    int given = 0;
+    for (int i = 0; s && *s && i < kButtons; i++, given++) {
         g_map[i] = atoi(s);
         s = strchr(s, ',');
         if (s) s++;
     }
+    // A map from before the stick clicks (10 numbers) keeps them at 10 and 11 unless it gave one of those to
+    // another job: one button, one job.
+    for (int k = given > 10 ? given : 10; given && k < kButtons; k++)
+        for (int j = 0; j < 10; j++)
+            if (g_map[j] == g_map[k]) g_map[k] = -1;
 }
 struct Read {
     WORD buttons;  // XInput's bits
@@ -58,9 +68,9 @@ struct Read {
 // js from a device whose axes run -32768..32767 (DIPROP_RANGE); product: product id << 16 | vendor id.
 static void FromState(const DIJOYSTATE& js, DWORD product, Read* r) {
     *r = Read{};
-    static const WORD bits[10] = {0x1000, 0x2000, 0x4000, 0x8000, 0x100, 0x200, 0, 0, 0x20, 0x10};
+    static const WORD bits[kButtons] = {0x1000, 0x2000, 0x4000, 0x8000, 0x100, 0x200, 0, 0, 0x20, 0x10, 0x40, 0x80};
     const bool xbox = (product & 0xFFFF) == 0x045E && product >> 16 >= 0x0200 && !g_mapSet;
-    for (int k = 0; k < 10; k++) {
+    for (int k = 0; k < kButtons; k++) {
         int b = xbox ? kXboxMap[k] : g_map[k];
         if (b < 0 || b >= 32 || !(js.rgbButtons[b] & 0x80)) continue;
         if (k == 6) r->lt = 255;
