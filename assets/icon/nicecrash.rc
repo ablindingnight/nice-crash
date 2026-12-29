@@ -28,7 +28,7 @@
 #define NC_DESC "Nice Crash disc importer"
 #define NC_FILE "import.exe"
 #elif NC_EXE == 4
-#define NC_DESC "Nice Crash video encoder (Enhance my game)"
+#define NC_DESC "Nice Crash enhancer (Enhance my game)"
 #define NC_FILE "enhance.exe"
 #elif NC_EXE == 5
 #define NC_DESC "Nice Crash game (32-bit)"
