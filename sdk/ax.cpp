@@ -575,9 +575,9 @@ bool Fill(WAVEHDR* h) {  // false: the device no longer takes buffers
 }
 
 bool OpenDevice();
-void CloseDevice() {
+void CloseDevice(int prepared = kNBuf) {
     waveOutReset(g_wo);
-    for (int i = 0; i < kNBuf; i++) waveOutUnprepareHeader(g_wo, &g_hdr[i], sizeof g_hdr[i]);
+    for (int i = 0; i < prepared; i++) waveOutUnprepareHeader(g_wo, &g_hdr[i], sizeof g_hdr[i]);
     waveOutClose(g_wo);
     g_wo = nullptr;
     // No buffer waits on a closed device: otherwise a long stall before the reopen would mix their sound ahead
@@ -994,24 +994,33 @@ bool OpenDevice() {
             if (logFail) fprintf(stderr, "[ax] open \"%s\" at %d Hz stereo 16-bit failed: %s\n", a.name.c_str(), a.rate, MmErr(e).c_str());
             continue;
         }
+        g_bufFrames = kBuf * a.rate / kRate;
+        int prepared = 0;
+        for (; prepared < kNBuf; ++prepared) {
+            WAVEHDR& h = g_hdr[prepared];
+            h = WAVEHDR{};
+            h.lpData = (LPSTR)g_bufs[prepared];
+            h.dwBufferLength = g_bufFrames * 4;
+            MMRESULT p = waveOutPrepareHeader(g_wo, &h, sizeof h);
+            if (p != MMSYSERR_NOERROR) {
+                if (logFail) fprintf(stderr, "[ax] waveOutPrepareHeader failed: %s\n", MmErr(p).c_str());
+                break;
+            }
+        }
+        if (prepared != kNBuf) {
+            CloseDevice(prepared);
+            continue;  // try the next format or output, just as for a failed open
+        }
+        for (int i = 0; i < kNBuf; ++i) g_hdr[i].dwFlags |= WHDR_DONE;
         g_cur = k;
         g_next = k;  // a reopen after a loss tries this again first (unless it never played: Feeder moves on)
         g_rounds = 0;
-        g_bufFrames = kBuf * a.rate / kRate;
         g_written = 0;
         g_step = (u32)(((unsigned long long)kRate << 16) / a.rate);
         g_frac = 0;
         g_blk = g_blkMode = 0;
         g_stalled = g_stall > 0;
         if (g_stall > 0) g_stall--;
-        for (int i = 0; i < kNBuf; i++) {
-            g_hdr[i] = WAVEHDR{};
-            g_hdr[i].lpData = (LPSTR)g_bufs[i];
-            g_hdr[i].dwBufferLength = g_bufFrames * 4;
-            MMRESULT p = waveOutPrepareHeader(g_wo, &g_hdr[i], sizeof g_hdr[i]);
-            if (p != MMSYSERR_NOERROR) fprintf(stderr, "[ax] waveOutPrepareHeader failed: %s\n", MmErr(p).c_str());
-            g_hdr[i].dwFlags |= WHDR_DONE;
-        }
         static bool outWavTried;
         if (!outWavTried) {
             outWavTried = true;
