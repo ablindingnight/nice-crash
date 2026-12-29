@@ -301,6 +301,37 @@ Saves live in `%LOCALAPPDATA%\NiceCrash\nand`, outside the download folder, so a
 keeps your last 10 saves: *Save backups* in the launcher's Settings > **Files** can restore one. A save is written in
 full before it replaces the old one, so a crash or power cut while saving can't damage it.
 
+**"Another program is using your save file (often an antivirus, or a cloud sync like OneDrive), so the game can't read it yet."**
+Something else had your save file open when the game went to read it: an antivirus scanning it, or OneDrive or
+another cloud sync copying it. Close that program, or leave the save folder (`%LOCALAPPDATA%\NiceCrash\nand`, or
+`userdata\nand` in portable mode) out of its syncing, then press **Retry**. If a cloud sync program puts back or
+replaces your save while the game is running, the game can't tell, so keep the save folder out of syncing while you
+play. **Cancel** closes the game. Your save isn't changed either way. Answer the box with the keyboard or the mouse:
+**Enter** is Retry and **Esc** is Cancel; a controller can't press its buttons. On Batocera, and on a Steam Deck set
+up as in [its guide](STEAM_DECK.md), no box appears: the game closes and your save is kept. Start it again once the
+other program has let go of the file. (A second copy of the game says something else: "Nice Crash is already
+running.")
+
+**"Your progress wasn't saved, to keep your previous save safe: the game couldn't make a backup of it first."**
+Before the game writes over a save it couldn't read in full this time (it started a new one instead, say), it keeps a
+copy of the old save with your save backups. When that copy can't be made, usually because the drive is full, it
+leaves the old save as it is, so the progress since then isn't saved. Free some space on the drive that holds
+`%LOCALAPPDATA%\NiceCrash` (or the game's folder in portable mode); the next save tries again.
+
+**"Your save file was damaged, so your last good save was put back."**
+As it starts, the game checks your save. When it is damaged, the newest good save from your save backups takes its
+place, and the message gives that save's date. The damaged file is kept with your save backups. "…and there is no
+good backup of it. The game will start a new one." means none of the backups is good either. "…and a backup couldn't
+be put back" means the swap itself failed: close the game and use **Restore** under *Save backups* in the launcher's
+Settings > **Files**. On Batocera the save is put back the same way, without a message.
+
+**"Your settings file was damaged, so your settings are back to their defaults."**
+settings.ini couldn't be read (a power cut while it was being written can do that), so Nice Crash set it aside and
+started again from the defaults; the launcher says so once. The old file stays beside the new one as
+`settings.ini.damaged` (or `.damaged2` and so on); nothing is deleted. Choose your settings again, or copy the lines
+you want from the old file into settings.ini (the launcher's **About** page > **Open settings folder**) with the game
+closed. Your saves are not in that file.
+
 **Moving to a new version.**
 Unzip the new version into a new folder and start it. Saves, settings and your unpacked disc carry over; the old
 folder can be deleted.

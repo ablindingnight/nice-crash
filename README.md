@@ -35,7 +35,7 @@ Bring your own disc: **no game files are included**. Everything is read from you
 
 ![First run: getting Nice Crash ready](docs/images/launcher-first-run.png)
 
-5. When it says **Ready to play**, press **PLAY**.
+5. When it says **Ready to race**, press **PLAY**.
 
 ### Controls
 

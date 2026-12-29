@@ -26,7 +26,7 @@ FIRST RUN (about a minute)
      Windows SmartScreen may warn that the app is unrecognised: click "More info", then "Run anyway".
   3. The launcher asks for your game: drag your disc image (or the extracted folder) onto the window, or pick it.
   4. It checks that it is a retail disc, unpacks it and indexes the files. Nothing is compiled.
-  5. When it says "Ready to play", press PLAY. The launcher can put a shortcut on your desktop.
+  5. When it says "Ready to race", press PLAY. The launcher can put a shortcut on your desktop.
 
 32-BIT OR 64-BIT
   PLAY starts the 32-bit game: the default, and the most tested. Since 0.6.0 Nice Crash also comes with a 64-bit
