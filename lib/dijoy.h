@@ -36,7 +36,9 @@ namespace dipad {
 // L1 R1 L2 R2 Select Start, then the stick clicks L3 R3). NICECRASH_DIBUTTONS="1,2,0,3,4,5,6,7,8,9,10,11" (0-based, in
 // that order; the stick clicks may be left out) remaps.
 // Until 0.6.7 the stick clicks were not read at all, so such a pad had no Reset (RS, Wii A) until the player gave it
-// another button; a pad without stick clicks has no buttons there, so nothing else changes for it.
+// another button. They are read only from devices known to be pads (HasClicks): on a wheel that Windows doesn't call a
+// wheel, a flight stick or another device, buttons 11 and 12 can be anything (a shifter's gears), so those stay as
+// before 0.6.7 unless the player's NICECRASH_DIBUTTONS names the clicks.
 enum { kButtons = 12 };
 static int g_map[kButtons] = {1, 2, 0, 3, 4, 5, 6, 7, 8, 9, 10, 11};
 // Xbox pads (vendor 045E, models from 0200 on: Microsoft's old SideWinder pads come before) that only DirectInput shows,
@@ -45,6 +47,19 @@ static int g_map[kButtons] = {1, 2, 0, 3, 4, 5, 6, 7, 8, 9, 10, 11};
 // plugged in after it started this way too.)
 static const int kXboxMap[kButtons] = {0, 1, 2, 3, 4, 5, -1, -1, 6, 7, 8, 9};
 static bool g_mapSet;  // NICECRASH_DIBUTTONS is given: it holds for every pad
+static int g_given;    // ... with this many numbers (more than 10: it names LS, or LS and RS, itself)
+// Does a device read its buttons 11 and 12 as the stick clicks? devType: DIDEVICEINSTANCE dwDevType's low byte
+// (GET_DIDEVICE_TYPE). Yes for what DirectInput calls a gamepad, and for the pads known to have them whatever their
+// descriptor says: DualShock 4 (two models and the USB wireless adapter), DualSense, DualSense Edge, Logitech F310,
+// F510 and F710 in D mode, and Xbox-type pads. Wheels Windows knows as wheels are read through lib/wheel.h instead.
+static bool HasClicks(DWORD devType, DWORD product) {
+    if (devType == DI8DEVTYPE_GAMEPAD) return true;
+    static const DWORD pads[] = {0x05C4054C, 0x09CC054C, 0x0BA0054C, 0x0CE6054C, 0x0DF2054C,
+                                 0xC216046D, 0xC218046D, 0xC219046D};
+    for (DWORD p : pads)
+        if (product == p) return true;
+    return (product & 0xFFFF) == 0x045E && product >> 16 >= 0x0200;
+}
 static void LoadMap() {
     const char* s = getenv("NICECRASH_DIBUTTONS");
     g_mapSet = s && *s;
@@ -59,18 +74,21 @@ static void LoadMap() {
     for (int k = given > 10 ? given : 10; given && k < kButtons; k++)
         for (int j = 0; j < k; j++)
             if (g_map[j] == g_map[k]) g_map[k] = -1;
+    g_given = given;
 }
 struct Read {
     WORD buttons;  // XInput's bits
     BYTE lt, rt;
     SHORT lx, ly, rx, ry;
 };
-// js from a device whose axes run -32768..32767 (DIPROP_RANGE); product: product id << 16 | vendor id.
-static void FromState(const DIJOYSTATE& js, DWORD product, Read* r) {
+// js from a device whose axes run -32768..32767 (DIPROP_RANGE); product: product id << 16 | vendor id; clicks: the
+// device's HasClicks.
+static void FromState(const DIJOYSTATE& js, DWORD product, bool clicks, Read* r) {
     *r = Read{};
     static const WORD bits[kButtons] = {0x1000, 0x2000, 0x4000, 0x8000, 0x100, 0x200, 0, 0, 0x20, 0x10, 0x40, 0x80};
     const bool xbox = (product & 0xFFFF) == 0x045E && product >> 16 >= 0x0200 && !g_mapSet;
     for (int k = 0; k < kButtons; k++) {
+        if (k >= 10 && !clicks && !(g_mapSet && k < g_given)) continue;
         int b = xbox ? kXboxMap[k] : g_map[k];
         if (b < 0 || b >= 32 || !(js.rgbButtons[b] & 0x80)) continue;
         if (k == 6) r->lt = 255;
