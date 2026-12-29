@@ -289,8 +289,16 @@ s32 NANDDelete(const char* path) {
     std::string p = HostPath(path);
     const int part = SaveIndex(path);
     if (GetFileAttributesA(p.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        if (part == 0) g_mainDeleteRefused = false;
-        return NAND_RESULT_NOEXISTS;
+        const DWORD e = GetLastError();
+        if (part != 0 || e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND) {
+            if (part == 0) g_mainDeleteRefused = false;
+            return NAND_RESULT_NOEXISTS;
+        }
+        // foo.bar there but not even its attributes readable (access denied): not deleted, and banner.bin stays with it
+        fprintf(stderr, "[nand] delete refused: foo.bar can't be checked (error %lu), so it was kept\n", e);
+        g_mainDeleteRefused = true;
+        g_saveUnread = true;
+        return NAND_RESULT_ACCESS;
     }
     if (part == 1 && g_mainDeleteRefused) {  // never half a save: the game deletes foo.bar, then banner.bin
         fprintf(stderr, "[nand] delete refused: banner.bin kept with the save it belongs to\n");

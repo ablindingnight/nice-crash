@@ -59,7 +59,7 @@ def main():
                         "-I", port / "lib", "-I", port / "sdk", Path(__file__).with_name("locked_save_test.cpp").resolve(),
                         "-luser32", "-o", exe], cwd=lab, check=True)
         for case in ("pulse", "held", "whole", "retry", "normal", "access", "vanish", "vanishfirst", "empty", "short",
-                     "shortfail", "delete", "deletefail"):
+                     "shortfail", "delete", "deletefail", "deletedenied"):
             d = lab / (arch + "-" + case)
             d.mkdir()
             (d / "scratch.only").touch()
@@ -98,11 +98,15 @@ def main():
                       and "save refused" in log and log.count("dialog at denial") == 1
                       and "(topmost=1 foreground=1): Your progress wasn't saved" in log)
             elif case == "delete":  # always backed up first; both files go
-                ok = p.returncode == 0 and "deleted=1 kept=0 banner_kept=0 prior_backup=1 saved_over=0" in log
+                ok = p.returncode == 0 and "deleted=1 kept=0 banner_kept=0 prior_backup=1 saved_over=0 backup_after=1" in log
             elif case == "deletefail":  # no backup possible: both files kept, and the save over them refused
-                ok = (p.returncode == 0 and same and "deleted=0 kept=1 banner_kept=1 prior_backup=0 saved_over=0" in log
+                ok = (p.returncode == 0 and same and "deleted=0 kept=1 banner_kept=1 prior_backup=0 saved_over=0 backup_after=0" in log
                       and "delete refused" in log and "banner.bin kept" in log and "save refused" in log
                       and log.count("dialog at denial") == 1)
+            elif case == "deletedenied":  # foo.bar's attributes denied: both files kept; a save over them backs up first
+                ok = (p.returncode == 0 and "deleted=0 kept=1 banner_kept=1 prior_backup=0 saved_over=1 backup_after=1" in log
+                      and "foo.bar can't be checked (error 5)" in log and "banner.bin kept" in log
+                      and "dialog at denial" not in log)
             else:  # normal: a save after a whole read is written as in 0.6.5, with no backup
                 ok &= (not same and "saved=1" in log and "first_payload=4e" in log and "prior_backup=0" in log)
             print(arch, case, "PASS" if ok else "FAIL", "exit", p.returncode, "same", same,

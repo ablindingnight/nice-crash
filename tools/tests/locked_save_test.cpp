@@ -15,6 +15,15 @@ static int reads, denied, prompts, resets, loaded, shortReads;
 static bool armed, away;
 static bool Vanishing() { return scenario == "vanish" || scenario == "vanishfirst"; }
 static bool Shortening() { return scenario == "short" || scenario == "shortfail"; }
+static bool denyAttributes;  // deletedenied: foo.bar's attributes can't be read while the game deletes it
+static DWORD WINAPI TestAttributes(LPCSTR path) {
+    const size_t n = strlen(path);
+    if (denyAttributes && n >= 8 && !_stricmp(path + n - 8, "\\foo.bar")) {
+        SetLastError(ERROR_ACCESS_DENIED);
+        return INVALID_FILE_ATTRIBUTES;
+    }
+    return GetFileAttributesA(path);
+}
 static void Lock() {
     lockFile = CreateFileA("nand\\foo.bar", GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
     CHECK(lockFile != INVALID_HANDLE_VALUE);
@@ -68,7 +77,9 @@ static int WINAPI Dialog(HWND, LPCSTR text, LPCSTR, UINT flags) {
 #define fopen TestOpen
 #define fread TestRead
 #define MessageBoxA Dialog
+#define GetFileAttributesA TestAttributes
 #include "nand.cpp"
+#undef GetFileAttributesA
 #undef MessageBoxA
 #undef fread
 #undef fopen
@@ -180,8 +191,10 @@ int main(int argc, char** argv) {
             reads, denied, prompts, loaded, resets, int(queued));
     if (lockFile != INVALID_HANDLE_VALUE) Unlock();
     if (scenario == "shortfail" || scenario == "deletefail") CHECK(savebackup::Put("nand_backups", "blocked"));
-    if (scenario == "delete" || scenario == "deletefail") {  // the "corrupted" screen's Delete file: the game's own code
+    if (scenario == "delete" || scenario == "deletefail" || scenario == "deletedenied") {  // the game's own Delete file
+        denyAttributes = scenario == "deletedenied";
         DeleteMemCardFiles();
+        denyAttributes = false;
         const bool bannerKept = GetFileAttributesA("nand\\banner.bin") != INVALID_FILE_ATTRIBUTES;
         const s32 r = GetFileAttributesA("nand\\foo.bar") == INVALID_FILE_ATTRIBUTES ? 0 : -1;
         bool backup = false;
@@ -197,8 +210,14 @@ int main(int argc, char** argv) {
             CHECK(MemCardSystemSave());
             over = Drain() && !(GetFileAttributesA("nand\\foo.bar") != INVALID_FILE_ATTRIBUTES && Current() == before);
         }
-        printf("valid=1 deleted=%d kept=%d banner_kept=%d prior_backup=%d saved_over=%d\n", int(r == 0), int(kept),
-               int(bannerKept), int(backup), int(over));
+        bool backupAfter = false;  // a save that went over a kept save had it backed up first
+        for (const auto& n : savebackup::List()) {
+            savebackup::Files f;
+            if (savebackup::Load("nand_backups\\" + n, f) && f.count("foo.bar") && f.at("foo.bar") == before)
+                backupAfter = true;
+        }
+        printf("valid=1 deleted=%d kept=%d banner_kept=%d prior_backup=%d saved_over=%d backup_after=%d\n", int(r == 0),
+               int(kept), int(bannerKept), int(backup), int(over), int(backupAfter));
         return 0;
     }
     if (scenario == "normal" || Shortening()) {
