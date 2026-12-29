@@ -266,12 +266,39 @@ inline bool Good(const Files& f) { return HasSave(f) && f.count("foo.bar") && !D
 inline void TrimBackups(std::vector<std::string> keep) {
     const std::vector<std::string> all = List();
     if ((int)all.size() <= KEEP) return;  // nothing to trim
+    // Keep the latest complete pair even when a newer main could be salvaged.
+    // On a read error protect that candidate too and continue to a verified pair.
+    // The newest one Heal can put back always stays as well, whatever else is kept.
+    bool keptMain = false, keptGood = false;
     for (const auto& n : all) {
         Files f;
-        if (Load(Dir() + "\\" + n, f) && Good(f)) {
+        if (!Load(Dir() + "\\" + n, f)) {
             keep.push_back(n);
-            break;
+            continue;
         }
+        if (!keptGood && Good(f)) {
+            keep.push_back(n);
+            keptGood = true;
+        }
+        auto main = f.find("foo.bar"), banner = f.find("banner.bin");
+        if (main == f.end() || main->second.size() != 0x54000) continue;
+        if (banner == f.end() || banner->second.size() != 0xF0A0) {
+            if (!keptMain) keep.push_back(n);  // leave one full-size candidate for banner repair
+            keptMain = true;
+            continue;
+        }
+        if (!Good(f)) continue;
+        // The 0.6.6 validator recognizes individual descriptors, including repeats.
+        // Require all seven in writer order before letting this copy displace another.
+        const unsigned order[] = {0x4F505473, 0x49646E74, 0x53746174, 0x41434856, 0x50435252, 0x546D7573, 0x52657030};
+        unsigned count;
+        memcpy(&count, main->second.data() + 0x2054, 4);
+        bool complete = count == sizeof order / sizeof order[0];
+        for (unsigned i = 0; complete && i < count; ++i)
+            complete = !memcmp(main->second.data() + 0x2058 + 12 * i, &order[i], 4);
+        if (!complete) continue;
+        keep.push_back(n);
+        break;
     }
     auto kept = [&](const std::string& n) { return std::find(keep.begin(), keep.end(), n) != keep.end(); };
     int count = 0;
