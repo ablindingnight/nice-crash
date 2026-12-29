@@ -104,7 +104,7 @@ struct App {
     bool runsLoaded = false, lastFailed = false;  // cached run history for Home (reloaded on Go(HOME) and game exit)
     tasks::Run lastRun;
     // titlebar buttons in window pixels, for hit-testing
-    RECT tbGear{}, tbMin{}, tbClose{};
+    RECT tbTheme{}, tbGear{}, tbMin{}, tbClose{};
     float tbBottom = 52;
     ULONGLONG t0 = 0;
 } A;
@@ -230,7 +230,7 @@ double g_restoreAskedUntil;
 // Windows Security's protection history shows an antivirus removal and can put the file back; it isn't there under
 // Wine. The log line is written once per run, so View log has the missing path in it.
 void Reveal(const std::string& path);
-float MissingGameLinks(float x, float y, Align a) {
+float MissingGameLinks(float x, float y, Align a, std::vector<std::pair<int, std::pair<float, float>>>* rects = nullptr) {
     static bool logged = false;
     if (!logged) {
         logged = true;
@@ -238,11 +238,13 @@ float MissingGameLinks(float x, float y, Align a) {
     }
     float h = 0, w;
     if (!portcfg::UnderWine()) {
+        if (rects) rects->push_back({g.focusCount, {y + A.scroll, 26}});
         if (Link(L"Windows Security", x, y, 15, col::tilt, true, &w, a))
             ShellExecuteW(nullptr, L"open", L"windowsdefender://threat/", nullptr, nullptr, SW_SHOWNORMAL);
         h += 26;
     }
     if (GetFileAttributesA(tasks::LogPath().c_str()) != INVALID_FILE_ATTRIBUTES) {
+        if (rects) rects->push_back({g.focusCount, {y + h + A.scroll, 26}});
         if (Link(L"View log", x, y + h, 15, col::tilt, true, &w, a)) Reveal(tasks::LogPath());
         h += 26;
     }
@@ -300,26 +302,90 @@ std::wstring Up(std::wstring s) {
 
 // ---------------------------------------------------------------- shared pieces
 
+bool g_winLight = false, g_winLightInit = false;
+int g_winTextScale = 100;
+void RefreshWinTheme() {
+    DWORD val = 0, sz = sizeof val;
+    LONG rc = RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                           L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &val, &sz);
+    g_winLight = (rc == ERROR_SUCCESS && val == 1);
+    // Test only: NICECRASH_UISHOT_WINLIGHT=1|0 stands in for Windows' light or dark mode in a --ui-shot picture, so
+    // Auto can be pictured both ways without touching the PC's setting. A normal start does not read it.
+    if (const char* e = g_uiShot ? getenv("NICECRASH_UISHOT_WINLIGHT") : nullptr) g_winLight = atoi(e) != 0;
+    DWORD ts = 100;
+    sz = sizeof ts;
+    rc = RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Accessibility",
+                      L"TextScaleFactor", RRF_RT_REG_DWORD, nullptr, &ts, &sz);
+    g_winTextScale = (rc == ERROR_SUCCESS && ts >= 100 && ts <= 225) ? (int)ts : 100;
+    g_winLightInit = true;
+}
+bool IsLightTheme() {
+    // Test only: NICECRASH_THEME=light|dark picks the theme for a --ui-shot picture, whatever settings.ini says. A
+    // normal start does not read it.
+    if (const char* env = g_uiShot ? getenv("NICECRASH_THEME") : nullptr) {
+        if (!strcmp(env, "light")) return true;
+        if (!strcmp(env, "dark")) return false;
+    }
+    const char* s = Settings_Get("launcher.theme");
+    if (!strcmp(s, "light")) return true;
+    if (!strcmp(s, "auto")) {
+        if (!g_winLightInit) RefreshWinTheme();
+        return g_winLight;
+    }
+    return false;
+}
+extern bool g_dirty;
+void ToggleTheme() {
+    const bool toLight = !IsLightTheme();
+    Settings_Set("launcher.theme", toLight ? "light" : "dark");
+    ui::SetTheme(toLight ? 1 : 0);
+    g_dirty = true;
+}
+
+const wchar_t* g_titleTip = nullptr;  // the title-bar button under the mouse: its name, and where the label goes
+float g_titleTipX = 0, g_titleTipY = 0;
+void DrawTitleTip() {
+    if (!g_titleTip) return;
+    const float w = TextWidth(g_titleTip, F_BODY_SEMI, 13) + 20;
+    const float x = std::max(g.viewL + 8, std::min(g_titleTipX - w / 2, g.viewR - 8 - w)), y = g_titleTipY;
+    FillRound(x, y, w, 26, 5, Alpha(col::panelHi, 0.97f));
+    StrokeRound(x, y, w, 26, 5, Alpha(col::dim, 0.45f), 1);
+    Text(g_titleTip, F_BODY_SEMI, 13, x + w / 2, y + 5, col::fg, CENTER);
+}
+
 // Along the window's top edge (g.viewT): a 3:2 window shows more than the 720 rows, and its buttons stay in the corner.
 void TitleBar() {
     float L = g.viewL, R = g.viewR, T = g.viewT;
-    Star(L + 28 + 8, T + 26, 8, col::gold);
+    Star(L + 28 + 8, T + 26, 8, ui::Theme() ? col::goldTxt : col::gold);
     float w = Text(L"NICE CRASH", F_DISPLAY, 15, L + 52, T + 18, col::fg, LEFT, 0.14f);
     Text(L"launcher " LAUNCHER_VERSION LAUNCHER_BUILD_TAG, F_MONO, 12, L + 52 + w + 14, T + 19, col::dim);
-    const char* icons[3] = {"gear", "min", "close"};
-    RECT* rects[3] = {&A.tbGear, &A.tbMin, &A.tbClose};
-    for (int i = 0; i < 3; i++) {
-        float bx = R - 22 - 34 * (3 - i), by = T + 11;
+    const bool light = IsLightTheme();
+    // Left to right: Settings, theme, minimize, close. The theme button shows the theme in use (a sun in Dark, a moon in
+    // Light). Settings has no job on the Settings pages themselves, so it is not drawn there. Each shows its name under
+    // it while the mouse is over it (DrawTitleTip, after the screen, so the label is on top).
+    const char* icons[4] = {"gear", light ? "moon" : "sun", "min", "close"};
+    const wchar_t* tips[4] = {L"Settings", light ? L"Theme: Light. Click for Dark" : L"Theme: Dark. Click for Light",
+                              L"Minimize", L"Close"};
+    RECT* rects[4] = {&A.tbGear, &A.tbTheme, &A.tbMin, &A.tbClose};
+    g_titleTip = nullptr;
+    for (int i = 0; i < 4; i++) {
+        if (i == 0 && A.screen == SETTINGS) {
+            *rects[i] = RECT{};  // the title bar there drags the window, like the rest of it
+            continue;
+        }
+        float bx = R - 22 - 34 * (4 - i), by = T + 11;
         bool hov = Hover(bx, by, 34, 30);
-        if (hov) FillRound(bx, by, 34, 30, 4, i == 2 ? Alpha(col::bad, 0.8f) : Alpha(col::panelHi, 0.9f));
-        Icon(icons[i], bx + 10, by + 8, 14, hov ? col::fg : col::dim, 1.6f);
+        if (hov) FillRound(bx, by, 34, 30, 4, i == 3 ? Alpha(col::bad, light ? 0.85f : 0.8f) : Alpha(col::panelHi, 0.9f));
+        Icon(icons[i], bx + 10, by + 8, 14, hov ? (i == 3 ? Color(0xFF, 0xFF, 0xF9, 0xF2) : col::fg) : col::dim, i == 0 ? 1.3f : 1.6f);
+        if (hov) g_titleTip = tips[i], g_titleTipX = bx + 17, g_titleTipY = by + 36;
         rects[i]->left = (LONG)(g.ox + bx * g.scale);
         rects[i]->top = (LONG)(g.oy + by * g.scale);
         rects[i]->right = (LONG)(g.ox + (bx + 34) * g.scale);
         rects[i]->bottom = (LONG)(g.oy + (by + 30) * g.scale);
         if (Clicked(bx, by, 34, 30)) {
             if (i == 0) GoPage(A.page);
-            else if (i == 1) ShowWindow(A.hwnd, SW_MINIMIZE);
+            else if (i == 1) ToggleTheme();
+            else if (i == 2) ShowWindow(A.hwnd, SW_MINIMIZE);
             else PostMessageA(A.hwnd, WM_CLOSE, 0, 0);
         }
     }
@@ -329,6 +395,8 @@ void TitleBar() {
 void DrawToast() {
     if (A.toast.empty() || Now() > A.toastUntil) return;
     float a = (float)std::min(1.0, (A.toastUntil - Now()) / 0.4);
+    // 15-unit text grows with the launcher's text size (ui.cpp Big); fs is the drawn size, to centre it in the pill.
+    const float fs = 15 * std::max(1.f, g.textBoost);
     float w = TextWidth(A.toast, F_BODY_SEMI, 15) + 40;
     // Never over a button. Home has its links (Button guide, Logs, About) along the bottom: there the toast sits above
     // them, under the tiles. The disc and first-run screens: just above their action bar (its top is their footer's fy),
@@ -344,7 +412,7 @@ void DrawToast() {
     }
     FillRound(x, y, w, 40, 6, Alpha(col::panelHi, 0.96f * a));
     StrokeRound(x, y, w, 40, 6, Alpha(col::gold, 0.5f * a), 1);
-    Text(A.toast, F_BODY_SEMI, 15, 640, y + 11, Alpha(col::fg, a), CENTER);
+    Text(A.toast, F_BODY_SEMI, 15, x + w / 2, y + (40 - fs * 1.2f) * 0.5f, Alpha(col::fg, a), CENTER);
 }
 
 // ---------------------------------------------------------------- actions
@@ -688,7 +756,7 @@ bool ArcadeTile(float x, float y, float w, float h, const char* icon, const std:
     FillRect(x, y + 10, 5, h - 20, accent);
     if (foc && !SlidesOn()) StrokeRound(x - 4, y - 4, w + 8, h + 8, 9, col::tilt, 2.5f);  // else HomeScreen slides it
     Pop();
-    Icon(icon, x + 22, y + 18, 22, accent, 2.f);
+    Icon(icon, x + 22, y + 18, 22, accent, strcmp(icon, "gear") ? 2.f : 1.5f);  // the cog's teeth close up under a thick line
     Text(Up(title), F_DISPLAY, 20, x + 54, y + 14, col::fg, LEFT, 0.08f);
     Text(sub, F_BODY_SEMI, FitSize(sub, F_BODY_SEMI, 13, w - 38), x + 22, y + 48, col::dim);  // smaller rather than cut
     bool act = !g.consumed && (Clicked(x, y, w, h) || (Focused(f) && g.in.accept));
@@ -795,7 +863,7 @@ void HomeScreen() {
                        : act == ACT_SELECT_DISC ? L"CHECK YOUR DISC"
                                                 : L"ALMOST READY";
     Color badgeCol = longPath ? col::warn : gameGone || fail64 || crashed ? col::bad : act == ACT_PLAY ? col::ok : col::boost;
-    Color badgeTxt = longPath ? col::warn : gameGone || fail64 || crashed ? col::bad : act == ACT_PLAY ? col::ok : col::gold;
+    Color badgeTxt = longPath ? col::warn : gameGone || fail64 || crashed ? col::bad : act == ACT_PLAY ? col::ok : col::goldTxt;
     float bw = TextWidth(badge, F_DISPLAY_CAPS, 11.5f, 0.18f) + 24;
     PushSkew(x + 90, y + 12, -16);
     FillRound(x, y, bw, 24, 3, Alpha(badgeCol, act == ACT_PLAY ? 0.18f : 0.22f));
@@ -837,7 +905,7 @@ void HomeScreen() {
                          noRoom64 ? L"Windows didn't give it the memory it needs. The 32-bit game should work here." : A.start64Error,
                          TextWidth(L"Use 32-bit", F_BODY_SEMI, 13.5f) + 24, noRoom64 && lastRun.logged ? 2 : 1,
                          [&](float rx, float ly, float step) {
-            if (Link(L"Use 32-bit", rx, ly, 13.5f, col::gold, true, nullptr, RIGHT)) {
+            if (Link(L"Use 32-bit", rx, ly, 13.5f, col::goldTxt, true, nullptr, RIGHT)) {
                 Settings_Set("launcher.game_bits", "32");
                 A.start64Error.clear();
                 A.lastFailed = false;
@@ -893,7 +961,7 @@ void HomeScreen() {
                                       : L"The 64-bit game is missing, so PLAY starts the 32-bit game.",
                          L"Reinstall or update to get it back.", TextWidth(L"Use 32-bit", F_BODY_SEMI, 13.5f) + 24, 1,
                          [&](float rx, float ly, float) {
-            if (Link(L"Use 32-bit", rx, ly, 13.5f, col::gold, true, nullptr, RIGHT)) {
+            if (Link(L"Use 32-bit", rx, ly, 13.5f, col::goldTxt, true, nullptr, RIGHT)) {
                 Settings_Set("launcher.game_bits", "32");
                 A.ran32For64 = false;
                 Toast(L"PLAY starts the 32-bit game. You can change it in Builds.");
@@ -907,7 +975,7 @@ void HomeScreen() {
         const float by = py;
         py += HomeBanner(x, py, bannerW, col::gold, t, Ellipsize(d, F_BODY, 13, bannerW - 140),
                          TextWidth(L"Details", F_BODY_SEMI, 14) + 24, 1, [](float rx, float ly, float) {
-            if (Link(L"Details", rx, ly, 14, col::gold, true, nullptr, RIGHT)) Go(FIRSTRUN);
+            if (Link(L"Details", rx, ly, 14, col::goldTxt, true, nullptr, RIGHT)) Go(FIRSTRUN);
         });
         if (ec.paused)
             Badge(L"Paused while you play", x + 16 + TextWidth(t, F_BODY_SEMI, 14.5f) + 10, by + 12, col::warn, false);
@@ -927,11 +995,11 @@ void HomeScreen() {
                          TextWidth(L"Update now", F_BODY_SEMI, 14) + 24, can && !stopped ? 2 : 1,
                          [&](float rx, float ly, float step) {
             if (!can) {
-                if (Link(L"Get it", rx, ly, 14, col::gold, true, nullptr, RIGHT)) OpenReleasePage(up);
+                if (Link(L"Get it", rx, ly, 14, col::goldTxt, true, nullptr, RIGHT)) OpenReleasePage(up);
             } else if (stopped) {
-                if (Link(L"Try again", rx, ly, 14, col::gold, true, nullptr, RIGHT)) update::Install(up);
+                if (Link(L"Try again", rx, ly, 14, col::goldTxt, true, nullptr, RIGHT)) update::Install(up);
             } else {
-                if (Link(L"Update now", rx, ly, 14, col::gold, true, nullptr, RIGHT)) update::Install(up);
+                if (Link(L"Update now", rx, ly, 14, col::goldTxt, true, nullptr, RIGHT)) update::Install(up);
                 if (Link(L"What's new", rx, ly + step, 14, col::tilt, true, nullptr, RIGHT)) OpenReleasePage(up);
             }
         });
@@ -990,7 +1058,7 @@ void HomeScreen() {
                                        : L"Not built yet  \u00B7  About two minutes";
 
     int tile0 = g.focusCount;
-    if (ArcadeTile(x, ty, tw, th, "gear", L"Settings", dispSub, col::gold)) GoPage(P_DISPLAY);
+    if (ArcadeTile(x, ty, tw, th, "gear", L"Settings", dispSub, col::goldTxt)) GoPage(P_DISPLAY);
     if (ArcadeTile(x + tw + gap, ty, tw, th, "pad", L"Change buttons", L"Keyboard, pad and wheel", col::tilt)) GoButtons();
     if (ArcadeTile(x, ty + th + 16, tw, th, "disc", L"Game files", discSub, s.dump.verified ? col::ok : col::warn)) {
         if (!s.haveDump || !s.dump.found || !s.dump.verified) Go(DISC);
@@ -1042,6 +1110,16 @@ void HomeScreen() {
     if (NavLink(L"Logs", "logs", lx, by, &lw, ns)) GoPage(P_LOGS);
     lx += lw + 28;
     if (NavLink(L"About", "about", lx, by, &lw, ns)) GoPage(P_ABOUT);
+    lx += lw + 28;
+    const bool lightNow = IsLightTheme();
+    if (NavLink(lightNow ? L"Dark" : L"Light", lightNow ? "moon" : "sun", lx, by, &lw, ns)) ToggleTheme();
+    if (Hover(lx, by - 4, lw, 28)) {  // the same label as the title bar's theme button, to the link's right
+        const bool autoNow = !strcmp(Settings_Get("launcher.theme"), "auto");
+        g_titleTip = autoNow    ? (lightNow ? L"Auto: follows Windows. Click for Dark" : L"Auto: follows Windows. Click for Light")
+                     : lightNow ? L"Theme: Light. Click for Dark"
+                                : L"Theme: Dark. Click for Light";
+        g_titleTipX = lx + lw + 14 + (TextWidth(g_titleTip, F_BODY_SEMI, 13) + 20) / 2, g_titleTipY = by - 3;
+    }
 
     // Up / Down in the grid go along its columns: PLAY, a top tile, the tile below it, the "Did you know?" card when
     // it shows, then the links. (ui.cpp has already stepped the focus by one in reading order: from where it was, it
@@ -1055,7 +1133,7 @@ void HomeScreen() {
             g.focus = g.in.dn ? (t < 2 ? tile0 + t + 2 : cardIdx >= 0 ? cardIdx : nav0) : (t >= 2 ? tile0 + t - 2 : playIdx);
         } else if (cardIdx >= 0 && was == cardIdx) {
             g.focus = g.in.dn ? nav0 : tile0 + lastBottom;
-        } else if (was >= nav0 && was < nav0 + 3) {
+        } else if (was >= nav0 && was < nav0 + 4) {
             // Down from the links wraps to the top, as from the last one
             g.focus = g.in.up ? (cardIdx >= 0 ? cardIdx : tile0 + lastBottom) : 0;
         }
@@ -1065,8 +1143,8 @@ void HomeScreen() {
         if (g.focus >= tile0 && g.focus < tile0 + 4) {
             g.focus = tile0 + ((g.focus - tile0) ^ 1);
             g.consumed = true;
-        } else if (g.focus >= nav0 && g.focus < nav0 + 3) {
-            g.focus = nav0 + (g.focus - nav0 + (g.in.right ? 1 : 2)) % 3;
+        } else if (g.focus >= nav0 && g.focus < nav0 + 4) {
+            g.focus = nav0 + (g.focus - nav0 + (g.in.right ? 1 : 3)) % 4;
             g.consumed = true;
         }
     }
@@ -1129,7 +1207,7 @@ void DiscScreen() {
                    F_BODY, 17, x, sy, colW, col::dim, 1.45f) + 18;
     Text(L"FOUND ON THIS PC", F_DISPLAY_CAPS, 13, x, sy, col::dim, LEFT, 0.22f);
     std::wstring sum = tasks::DiscScanSummary();
-    Text(sum, F_MONO, 12, x + colW, sy + 1, Alpha(col::dim, 0.8f), RIGHT);
+    Text(sum, F_MONO, 12, x + colW, sy + 1, col::dim, RIGHT);
     if (tasks::DiscScanRunning()) Arc(x + colW - TextWidth(sum, F_MONO, 12) - 16, sy + 8, 6, (float)Now() * 400, 270, col::gold, 2);
     float cy = sy + 28;
     int shown = 0;
@@ -1235,7 +1313,7 @@ void DiscScreen() {
                                       L"Your dump is only read, never changed. A disc image is unpacked once."};
             float iy = ay + 50;
             for (auto it : items) {
-                Star(ax + 31, iy + 9, 7, col::gold);
+                Star(ax + 31, iy + 9, 7, col::goldTxt);
                 iy += TextWrap(it, F_BODY, 14, ax + 48, iy, aw - 72, col::fg, 1.45f) + 10;
             }
             float ty = iy + 4;
@@ -1472,7 +1550,7 @@ void FirstRunScreen() {
         float ex = x;
         for (const wchar_t* n : names) ex += TextWidth(n, F_DISPLAY_CAPS, 12, 0.18f) + 26 + 12;
         Eyebrow(c.failed ? (c.cancelled ? L"Cancelled" : L"Something went wrong") : eb, ex + 10, y - 2,
-                c.failed ? col::bad : c.finished ? col::ok : col::gold);
+                c.failed ? col::bad : c.finished ? col::ok : col::goldTxt);
     }
     const bool ready = c.finished && !c.failed && c.kind == 0;  // a first run (or rebuild) that passed every step
     if (ready) {
@@ -1526,7 +1604,7 @@ void FirstRunScreen() {
             Line(dx - 5, dy, dx + 5, dy, col::dim, 2.2f);
         } else if (s.state == tasks::FAILED) {
             Circle(dx, dy, r, col::bad);
-            Icon("cross", dx - r * 0.5f, dy - r * 0.5f, r, col::fg, 2.6f);
+            Icon("cross", dx - r * 0.5f, dy - r * 0.5f, r, Color(0xFF, 0xFF, 0xF9, 0xF2), 2.6f);  // white on the red disc in both themes
         } else if (s.state == tasks::ACTIVE) {
             Ring(dx, dy, r - 1, col::faint, 2);
             Arc(dx, dy, r - 1, fmodf((float)Now() * 300, 360), 90, col::boost, 2.8f);
@@ -1535,7 +1613,8 @@ void FirstRunScreen() {
         }
         bool pend = s.state == tasks::PENDING;
         float tx = x + 28 + 50;
-        Text(s.title, pend || isSkip ? F_BODY : F_BODY_SEMI, compact ? 16 : 18, tx, sy + (compact ? 6 : 4),
+        const bool big = !compact && g.textBoost >= 1.25f;  // the detail line is 18.2 then: the title stays the larger
+        Text(s.title, pend || isSkip ? F_BODY : F_BODY_SEMI, compact ? 16 : big ? 20 : 18, tx, sy + (compact ? 6 : big ? 2 : 4),
              pend || isSkip ? col::dim : s.state == tasks::FAILED ? col::bad : col::fg);
         // The first run's last row ("Press PLAY to start.") also says what the Auto preset comes to here, while it is Auto.
         std::wstring detail = s.detail;
@@ -1563,11 +1642,11 @@ void FirstRunScreen() {
             swprintf(b, 16, L"%d:%02d", (int)secs / 60, (int)secs % 60);
             tm = b;
         }
-        Text(tm, F_MONO, 13, x + w - 28, sy + (compact ? 8 : 9), s.state == tasks::ACTIVE ? col::gold : col::dim, RIGHT);
+        Text(tm, F_MONO, 13, x + w - 28, sy + (compact ? 8 : 9), s.state == tasks::ACTIVE ? col::goldTxt : col::dim, RIGHT);
         if (c.finished && !c.failed && i + 1 == c.steps.size() && c.kind != 1) {
             const float lx = x + w - 96;
             Icon("pad", lx - TextWidth(L"See what each controller button does", F_BODY_SEMI, 15) - 9 - 30, sy + (compact ? 7 : 8), 18,
-                 col::gold, 1.8f);
+                 col::goldTxt, 1.8f);
             if (Link(L"See what each controller button does", lx, sy + (compact ? 4 : 6), 15, col::tilt, true, nullptr, RIGHT))
                 OpenGuide();
         }
@@ -1710,7 +1789,9 @@ std::vector<std::pair<int, std::pair<float, float>>> g_rowRects;  // focus idx -
 // control at (kCtlX, returned y). Returns the row's focus index.
 int Row(const std::wstring& label, const std::wstring& help, const char* key, float ctlH, float* ctlY, bool dimmed = false) {
     float ctlW = kMainW - (kCtlX - kMainX);
-    float lf = g_compact ? 18.f : 15.5f, hf = 13.f;  // help: larger with the launcher's larger text (g.textBoost)
+    // The help line grows with the launcher's larger text (g.textBoost: 13 becomes 16.9), so the row's name grows too:
+    // a name must not be smaller than its own help.
+    float lf = g_compact || g.textBoost >= 1.25f ? 18.f : g.textBoost > 1 ? 17.f : 15.5f, hf = 13.f;
     float helpH = help.empty() ? 0 : TextWrap(help, F_BODY, hf, kCtlX, 0, ctlW, col::dim, 1.38f, false) + 6;
     const char* ov = key ? Settings_OverriddenBy(key) : nullptr;
     float labelExtra = (key && Settings_NeedsRestart(key) ? 24 : 0) + (ov ? 18 : 0);
@@ -1729,7 +1810,7 @@ int Row(const std::wstring& label, const std::wstring& help, const char* key, fl
         RowHighlight(y, h);
     }
     Text(label, F_BODY_SEMI, lf, kMainX, y + kPad + std::max(0.f, (ctlH - lf - 6) / 2) - (labelExtra > 0 ? 4 : 0),
-         dimmed ? Alpha(col::fg, 0.5f) : col::fg);
+         dimmed ? Alpha(col::fg, ui::Theme() ? 0.65f : 0.62f) : col::fg);
     float ty = y + kPad + std::max(0.f, (ctlH - lf - 6) / 2) + lf + 5;
     if (key && Settings_NeedsRestart(key)) {
         Badge(L"Next start", kMainX, ty, col::warn, false);
@@ -1739,7 +1820,7 @@ int Row(const std::wstring& label, const std::wstring& help, const char* key, fl
         float s = FitSize(L"set by " + ui::W(ov), F_MONO, 11, kCtlX - kMainX - 16);
         Text(L"set by " + ui::W(ov), F_MONO, s, kMainX, ty, col::tilt);
     }
-    if (!help.empty()) TextWrap(help, F_BODY, hf, kCtlX, y + kPad + ctlH + 6, ctlW, dimmed ? Alpha(col::dim, 0.55f) : col::dim, 1.38f);
+    if (!help.empty()) TextWrap(help, F_BODY, hf, kCtlX, y + kPad + ctlH + 6, ctlW, dimmed ? Alpha(col::dim, ui::Theme() ? 0.85f : 0.72f) : col::dim, 1.38f);
     Line(kMainX, y + h, kMainX + kMainW, y + h, Alpha(col::boost, 0.20f), 1);
     *ctlY = y + kPad;
     g_rowY += h;
@@ -1877,9 +1958,17 @@ void LoadModes() {
     }
 }
 
+// Buttons or links side by side (focus indexes first..last): Left and Right move between them and stop at the ends,
+// instead of falling through to the next settings page.
+static void SideNav(int first, int last) {
+    if (!(g.in.left || g.in.right) || g.consumed || g.focus < first || g.focus > last) return;
+    g.focus = std::max(first, std::min(last, g.focus + (g.in.right ? 1 : -1)));
+    g.focusVisible = true;
+    g.consumed = true;
+}
 void AsideTitle(const wchar_t* s, float y) {
     if (g_compact) return;
-    Text(Up(s), F_DISPLAY_CAPS, 12, kAsideX, y, col::boost, LEFT, 0.24f);
+    Text(Up(s), F_DISPLAY_CAPS, 12, kAsideX, y, ui::Theme() ? col::goldTxt : col::boost, LEFT, 0.24f);
 }
 
 void Note(const std::wstring& s, float y, bool tip = false) {
@@ -1971,14 +2060,19 @@ void PageFiles() {
     }
     g_rowY += 14;
     float bx = kMainX, bw;
+    const int filesBtnFirst = g.focusCount;
+    g_rowRects.push_back({g.focusCount, {g_rowY + A.scroll, 44}});
     if (Button2(L"Check again", bx, g_rowY, &bw)) {
         A.st = tasks::Refresh();
         Toast(A.st.dump.verified ? L"Your disc checks out." : L"Your disc didn't check out. See Status.");
     }
     bx += bw + 24;
+    if (s.dump.found) g_rowRects.push_back({g.focusCount, {g_rowY + A.scroll, 44}});
     if (Button2(L"Open folder", bx, g_rowY, &bw, s.dump.found)) Reveal(s.dump.path);
     bx += bw + 24;
+    if (s.dump.verified) g_rowRects.push_back({g.focusCount, {g_rowY + A.scroll, 44}});
     if (Button2(L"Index again", bx, g_rowY, &bw, s.dump.verified)) StartChecklist(false);
+    SideNav(filesBtnFirst, g.focusCount - 1);
     g_rowY += 48;
 
     SubHead(L"Save backups");
@@ -2029,6 +2123,7 @@ void PageFiles() {
                  : base > seen.current ? L"newer than your save" : L"older than your save",
                  F_BODY, 13, kMainX + 250, g_rowY + 2, how == 2 ? col::bad : col::dim);
             bool sure = asked == n;
+            if (how != 2 && how != 1) g_rowRects.push_back({g.focusCount, {g_rowY + A.scroll, 28}});
             if (how != 2 && how != 1 &&
                 Link(sure ? L"Replace my save with this one?" : L"Restore", kMainX + kMainW, g_rowY - 1, 14,
                      sure ? col::warn : col::tilt, false, nullptr, RIGHT)) {
@@ -2056,6 +2151,7 @@ void PageFiles() {
             }
         }
         g_rowY += 8;
+        if (!list.empty()) g_rowRects.push_back({g.focusCount, {g_rowY + A.scroll, 44}});
         if (Button2(L"Open backups", kMainX, g_rowY, nullptr, !list.empty())) Reveal(savebackup::Dir());
         g_rowY += 48;
     }
@@ -2068,6 +2164,13 @@ void PageFiles() {
                  L"once into the game data folder; extracted files stay where you put them.",
                  F_BODY, 13, kAsideX, ay + 26, kAsideW, col::dim, 1.5f);
     }
+}
+
+// The launcher's own theme: the same row on Display and on Builds, one setting (launcher.theme), so each shows what
+// the other chose.
+void ThemeRow() {
+    SegRow(L"Launcher theme", "launcher.theme", {{"dark", L"Dark"}, {"light", L"Light"}, {"auto", L"Auto"}},
+           L"Applies straight away. Auto follows Windows' light or dark setting.");
 }
 
 void PageDisplay() {
@@ -2138,6 +2241,7 @@ void PageDisplay() {
     }
     SegRow(L"Home animation", "display.background_animation", {{"auto", L"Auto"}, {"on", L"On"}, {"off", L"Off"}},
            L"The truck run and the turning stars on Home. Auto follows Windows' animation setting.");
+    ThemeRow();
     SegRow(L"Button prompts", "display.button_prompts", {{"auto", L"Your buttons"}, {"wii", L"Wii buttons"}},
            Settings_Get("display.button_prompts") == std::string("wii")
                ? L"The game's prompts show the Wii Remote's buttons, as in the original (\"Press 2 to Start\")."
@@ -2191,7 +2295,8 @@ void PageGraphics() {
         std::wstring help = have ? L"Enhanced on this PC (" + tasks::FormatBytes(tasks::EnhancedBytes()) +
                                        L")."
                                  : L"Sharpens your own intro on this PC with AI (see AI model below for the time). Your files are never changed.";
-        Row(L"Intro video", help, nullptr, 48, &cy);
+        const int enhIdx = Row(L"Intro video", help, nullptr, 48, &cy);
+        const auto enhRect = g_rowRects.empty() ? std::pair<float, float>{} : g_rowRects.back().second;
         g.focusCount--;  // the button shares the row's focus slot
         float bw = TextWidth(have ? L"ENHANCE AGAIN" : L"ENHANCE…", F_DISPLAY, 17, 0.12f) + 52;
         if (Button2(have ? L"Enhance again" : L"Enhance…", kMainX + kMainW - bw, cy)) {
@@ -2199,8 +2304,11 @@ void PageGraphics() {
             Go(FIRSTRUN);
         }
         if (have) {
+            const int rmIdx = g.focusCount;
+            g_rowRects.push_back({rmIdx, enhRect});
             float rw = TextWidth(L"REMOVE", F_DISPLAY, 17, 0.12f) + 52;
             if (Button2(L"Remove", kMainX + kMainW - bw - 16 - rw, cy)) tasks::RemoveEnhanced();
+            SideNav(enhIdx, rmIdx);
         }
     }
     {
@@ -2210,7 +2318,8 @@ void PageGraphics() {
         std::wstring help = have ? L"Enhanced on this PC (" + tasks::FormatBytes(tasks::EnhancedUiBytes()) +
                                        L"). Used when enhanced files are on."
                                  : L"Upscales the menu, HUD and font art with AI on this PC (a few minutes).";
-        Row(L"Menus and HUD", help, nullptr, 48, &cy);
+        const int enhIdx = Row(L"Menus and HUD", help, nullptr, 48, &cy);
+        const auto enhRect = g_rowRects.empty() ? std::pair<float, float>{} : g_rowRects.back().second;
         g.focusCount--;  // the button shares the row's focus slot
         float bw = TextWidth(have ? L"ENHANCE AGAIN" : L"ENHANCE…", F_DISPLAY, 17, 0.12f) + 52;
         if (Button2(have ? L"Enhance again" : L"Enhance…", kMainX + kMainW - bw, cy)) {
@@ -2218,8 +2327,11 @@ void PageGraphics() {
             Go(FIRSTRUN);
         }
         if (have) {
+            const int rmIdx = g.focusCount;
+            g_rowRects.push_back({rmIdx, enhRect});
             float rw = TextWidth(L"REMOVE", F_DISPLAY, 17, 0.12f) + 52;
             if (Button2(L"Remove", kMainX + kMainW - bw - 16 - rw, cy)) tasks::RemoveEnhancedUi();
+            SideNav(enhIdx, rmIdx);
         }
     }
     SegRow(L"AI model", "graphics.upscale_model", {{"realesrgan", L"Best quality"}, {"fast", L"Fast"}},
@@ -2277,6 +2389,7 @@ void AudioDeviceRow() {
         Settings_Set("audio.device", values[sel].c_str());
     g_rowY += 12;
     float bw;
+    g_rowRects.push_back({g.focusCount, {g_rowY + A.scroll, 44}});
     if (Button2(L"Test sound", kCtlX, g_rowY, &bw)) {
         float vol = std::max(0, std::min(100, atoi(Settings_Get("audio.master")))) / 100.0f;
         if (vol <= 0) vol = 0.8f;
@@ -2372,6 +2485,7 @@ float MusicAside(float x, float y, float w) {
         y += 26;
     }
     y += TextWrap(help, F_BODY, 13, x, y, w, col::dim, 1.5f) + 14;
+    if (g_compact) g_rowRects.push_back({g.focusCount, {y + A.scroll, 44}});
     if (Button2(L"Open music folder", x, y)) {
         std::string err;
         if (!tasks::OpenMusicFolder(err)) Toast(ui::W(err));
@@ -2493,7 +2607,7 @@ void BindRow(int a) {
             StrokeRound(x, cy, w, h, 4, waiting ? col::boost : hov ? Alpha(col::gold, 0.6f) : col::faint, waiting ? 2.f : 1.f);
         }
         float size = FitSize(s, F_BODY_SEMI, 14, w - 56);
-        Text(s, F_BODY_SEMI, size, x + w / 2, cy + h / 2 - size * 0.6f, waiting ? col::gold : lock || empty ? col::dim : col::fg, CENTER);
+        Text(s, F_BODY_SEMI, size, x + w / 2, cy + h / 2 - size * 0.6f, waiting ? col::goldTxt : lock || empty ? col::dim : col::fg, CENTER);
         // The little x at the right end of a box that has buttons sets it to None; so does a right click, or X on a pad.
         const float xx = x + w - 28;
         bool onX = false;
@@ -2568,6 +2682,7 @@ void PageControls() {
            L"Swapped: if the brake accelerates. One axis: older wheels whose two pedals share an axis.");
     SubHead(L"Buttons");
     // Back up to the steering rows, for whoever came here by "Change buttons".
+    g_rowRects.push_back({g.focusCount, {g_rowY - 27 + A.scroll, 24}});
     if (Link(L"Steering settings", kMainX + 84, g_rowY - 27, 13, col::tilt, false) && g_steerIdx >= 0) {
         g.focus = g_steerIdx;
         A.scroll = 0;
@@ -2647,7 +2762,7 @@ void PageBuilds() {
         }
     }
     if (GameFileGone()) {  // the same fixes as on Home, under the row
-        const float h = MissingGameLinks(kCtlX, g_rowY + 10, LEFT);
+        const float h = MissingGameLinks(kCtlX, g_rowY + 10, LEFT, &g_rowRects);
         g_rowY += h + 14;
         Line(kMainX, g_rowY, kMainX + kMainW, g_rowY, col::rule, 1);
     }
@@ -2685,7 +2800,7 @@ void PageBuilds() {
                              : ip.phase == update::HANDED_OVER || up.state == update::OFF || up.state == update::CHECKING ? nullptr
                              : avail                      ? (can ? (stopped ? L"Try again" : L"Update") : L"Get it")
                                                           : L"Check now";
-        Text(t, F_BODY_SEMI, 15, kCtlX, cy + 11, avail ? col::gold : col::fg);
+        Text(t, F_BODY_SEMI, 15, kCtlX, cy + 11, avail ? col::goldTxt : col::fg);
         if (ip.Busy() && ip.part >= 0) Meter(kCtlX, cy + 36, 200, 6, ip.part);
         if (act) {
             const float bw = TextWidth(Up(act), F_DISPLAY, 17, 0.12f) + 52;
@@ -2712,7 +2827,9 @@ void PageBuilds() {
     SegRow(L"When the game starts", "launcher.close_on_play", {{"1", L"Close the launcher"}, {"0", L"Minimise it"}},
            L"Minimise brings the launcher back when the game exits.");
     SegRow(L"Launcher text", "launcher.text_size", {{"auto", L"Auto"}, {"normal", L"Normal"}, {"large", L"Large"}},
-           L"Large makes the small text in this launcher easier to read. Auto: large when the window is small.");
+           L"Large makes the small text in this launcher easier to read. Auto: follows Windows' text size, and is large "
+           L"when the window is small.");
+    ThemeRow();
     SubHead(L"Advanced");
     // Shown while the 64-bit game is there or chosen. Chosen but gone (an antivirus, a part-copied folder): the row
     // stays and says so, with 64-bit marked missing, and it stays for this session after 32-bit is picked.
@@ -2756,6 +2873,7 @@ void PageLogs() {
     const std::wstring logHelp = L"Writes errors and warnings from the launcher and the game to a log file, to help track down "
                                  L"problems. Applies from the next time the game starts.";
     const float lh = TextWrap(logHelp, F_BODY, 13, kMainX + 36, y + 36, kMainW - 36, col::dim, 1.4f, false);
+    g_rowRects.push_back({idx, {y + A.scroll, 36 + lh + 6}});
     TakeFocus(kMainX - 20, y, kMainW + 20, 36 + lh + 6);
     if (Checkbox(&on, L"Save error logs", kMainX, y + 6, idx)) Settings_Set("launcher.error_log", on ? "1" : "0");
     TextWrap(logHelp, F_BODY, 13, kMainX + 36, y + 36, kMainW - 36, col::dim, 1.4f);
@@ -2786,6 +2904,7 @@ void PageLogs() {
         Text(desc, F_BODY_SEMI, dsz, kMainX + 240, g_rowY, c);
         std::string log = tasks::RunLogPath((int)i);
         if (!log.empty()) {
+            g_rowRects.push_back({g.focusCount, {g_rowY + A.scroll, 26}});
             if (Link(L"Open", kMainX + kMainW, g_rowY - 1, 14, col::tilt, false, nullptr, RIGHT)) Reveal(log);
         } else {
             Text(r.logged ? L"rotated out" : L"no log", F_BODY, 13, kMainX + kMainW, g_rowY + 1, col::dim, RIGHT);
@@ -2794,12 +2913,16 @@ void PageLogs() {
     }
     g_rowY += 12;
     float bx = kMainX, bw;
+    const int logBtnFirst = g.focusCount;
+    g_rowRects.push_back({g.focusCount, {g_rowY + A.scroll, 44}});
     if (Button2(L"Open folder", bx, g_rowY, &bw)) Reveal(tasks::LogDir());
     bx += bw + 24;
+    g_rowRects.push_back({g.focusCount, {g_rowY + A.scroll, 44}});
     if (Button2(L"Copy report", bx, g_rowY, &bw)) {
         if (tasks::CopyToClipboard(A.hwnd, tasks::BugReport())) Toast(L"Report copied. Paste it wherever you send it.");
     }
     bx += bw + 24;
+    g_rowRects.push_back({g.focusCount, {g_rowY + A.scroll, 44}});
     if (Button2(L"Save report", bx, g_rowY, &bw)) {
         std::string dir = tasks::SaveReport();
         if (dir.empty()) Toast(L"Couldn't write the report folder.");
@@ -2808,6 +2931,7 @@ void PageLogs() {
             Toast(L"Report saved. Nothing was sent; attach the folder wherever you report the problem.");
         }
     }
+    SideNav(logBtnFirst, g.focusCount - 1);
     g_rowY += 60;
     EndRows();
     if (!g_compact) {
@@ -2944,8 +3068,8 @@ float FactCard(int line, float x, float cy, float w, float fSize, bool mouseOk, 
     StrokeRound(x, cy, w, cardH, 6, hov ? col::gold : Alpha(col::gold, 0.42f), hov ? 1.8f : 1.2f);
     FillRect(x, cy + 8, 4, cardH - 16, col::boost);
     if (foc) StrokeRound(x - 3, cy - 3, w + 6, cardH + 6, 8, col::tilt, 2.5f);
-    Star(x + padX + 7, cy + padY + 1 + headDrawn * 0.5f, 7, col::gold);
-    Text(L"DID YOU KNOW?", F_BODY_BOLD, headSz, x + padX + 20, cy + padY + 1, col::gold, LEFT, 0.08f);
+    Star(x + padX + 7, cy + padY + 1 + headDrawn * 0.5f, 7, col::goldTxt);
+    Text(L"DID YOU KNOW?", F_BODY_BOLD, headSz, x + padX + 20, cy + padY + 1, col::goldTxt, LEFT, 0.08f);
     const Color mc = hov ? Mix(col::tilt, col::fg, 0.35f) : col::tilt;
     Text(L"More fun facts", F_BODY_SEMI, 13.5f, x + w - padX - 12, cy + padY, mc, RIGHT);
     Icon("chev", x + w - padX - 8, cy + padY + 4, 9, mc, 2.4f);
@@ -2961,7 +3085,7 @@ void PageAbout() {
     // The gaps around the section labels are 0.6.0's; compact has no room for them under the "Did you know?" card.
     const float gap = g_compact ? 6 : 10, headGap = g_compact ? 15 : 18;
     float y = g_rowY;
-    Star(kMainX + 14, y + 22, 14, col::gold);
+    Star(kMainX + 14, y + 22, 14, col::goldTxt);
     Text(L"Nice Crash", F_DISPLAY, 40, kMainX + 40, y, col::fg);
     Text(L"version " NICECRASH_VERSION L" \u00B7 launcher " LAUNCHER_VERSION, F_MONO, 12.5f, kMainX + 40, y + 43, col::dim);
     y += 62;
@@ -3046,9 +3170,9 @@ void FunFactsScreen() {
     const float pxPill = x + w - cwPill, pyPill = T + 94;
     PushSkew(pxPill + cwPill / 2, pyPill + 14, -14);
     FillRound(pxPill, pyPill, cwPill, 28, 4, Alpha(col::panelHi, 0.92f));
-    StrokeRound(pxPill, pyPill, cwPill, 28, 4, Alpha(col::gold, 0.55f), 1.2f);
+    StrokeRound(pxPill, pyPill, cwPill, 28, 4, Alpha(col::goldTxt, 0.55f), 1.2f);
     Pop();
-    Text(ctr, F_DISPLAY_CAPS, 13, pxPill + cwPill / 2, pyPill + 6, col::gold, CENTER, 0.16f);
+    Text(ctr, F_DISPLAY_CAPS, 13, pxPill + cwPill / 2, pyPill + 6, col::goldTxt, CENTER, 0.16f);
 
     // Pre-handle fast paging (LB/RB, Q/E, Left/Right jump 3 cards).
     if ((g.in.prevTab || g.in.left) && !g.consumed && g.focus < nFacts) {
@@ -3065,8 +3189,8 @@ void FunFactsScreen() {
     // Measure cards first so auto-scroll and scrollbar are exact on the first frame.
     const float bodySz = g_compact ? 16.5f : 14.5f;
     // The titles are the body font in bold, 4.5 larger than the text under them as drawn (the larger text setting
-    // enlarges text under 15): plain letters read more easily than the display font's condensed bold italic.
-    const float titleSz = (bodySz < 15.f ? bodySz * g.textBoost : bodySz) + 4.5f;
+    // enlarges text up to 16): plain letters read more easily than the display font's condensed bold italic.
+    const float titleSz = (bodySz <= 16.f ? bodySz * g.textBoost : bodySz) + 4.5f;
     const float tagSz = g_compact ? 13.f : 12.f;
     const float iconBox = 38.f, padL = 20.f, padR = 20.f, padV = 14.f, gap = 12.f;
     const float textX = x + padL + iconBox + 16.f;
@@ -3098,7 +3222,7 @@ void FunFactsScreen() {
     PushClip(x - 16, listTop - 2, w + 28, viewH + 4);
     const bool inList = g.my >= listTop && g.my < listBottom;
     int firstIdx = g.focusCount;
-    const Color accents[3] = {col::boost, col::gold, col::tilt};
+    const Color accents[3] = {col::boost, col::goldTxt, col::tilt};
     for (int i = 0; i < nFacts; i++) {
         const float cy = listTop + cardY[i] - A.factsScroll;
         const float ch = cardH[i];
@@ -3122,7 +3246,7 @@ void FunFactsScreen() {
         // Subtle #NN index at top right.
         wchar_t num[8];
         swprintf(num, 8, L"#%02d", i + 1);
-        Text(num, F_MONO, 12.f, x + w - padR, cy + padV + 2.f, Alpha(col::dim, 0.8f), RIGHT);
+        Text(num, F_MONO, 12.f, x + w - padR, cy + padV + 2.f, col::dim, RIGHT);
 
         // Title, body, and "Found in" chip.
         float ty = cy + padV;
@@ -3236,6 +3360,23 @@ void SettingsScreen() {
 
     // Rows (scrolling).
     g_rowRects.clear();
+    static float s_pageH[P_COUNT] = {};
+    static int s_pageW = 0, s_pageWinH = 0;
+    static float s_pageBoost = 0;
+    if (s_pageW != g.winW || s_pageWinH != g.winH || s_pageBoost != g.textBoost) {
+        for (float& h : s_pageH) h = 0;
+        s_pageW = g.winW;
+        s_pageWinH = g.winH;
+        s_pageBoost = g.textBoost;
+    }
+    if (ui::Theme()) {
+        // 30 to the left of the rows: the focused row's slanted bar (RowHighlight, from kMainX - 16) then clears the
+        // panel's rounded top-left corner. Short tabs hug their content so more of the horizon shows underneath.
+        const float maxH = kBottom - kTop + 4;
+        const float panelH = s_pageH[A.page] > 0 ? std::min(maxH, std::max(80.f, s_pageH[A.page] + 18.f)) : maxH;
+        FillRound(kMainX - 30, kTop - 2, kMainW + 38, panelH, 8, Alpha(col::panel, 0.78f));
+        StrokeRound(kMainX - 30, kTop - 2, kMainW + 38, panelH, 8, Alpha(col::fg, 0.08f), 1.f);
+    }
     PushClip(kMainX - 32, kTop - 2, kMainW + 40, kBottom - kTop + 4);
     g_rowsClipped = true;
     g_rowY = kTop - A.scroll;
@@ -3264,6 +3405,10 @@ void SettingsScreen() {
     A.focusBinds = false;
     if (hasRows && !A.flowEnd) DefaultFocus(firstIdx);
     float contentH = g_rowY + A.scroll - kTop;
+    if (contentH > 0 && fabsf(s_pageH[A.page] - contentH) > 1.f) {
+        s_pageH[A.page] = contentH;
+        g_dirty = true;
+    }
     float maxScroll = std::max(0.f, contentH - (kBottom - kTop));
     // Keep the focused row visible; the wheel scrolls (it never changes a value).
     if (g.focusVisible)
@@ -3309,16 +3454,13 @@ void SettingsScreen() {
     float doneX = 1280 - 56 - doneW;
     int resetIdx = -1, presetIdx = -1;
     if (kPageSection[A.page]) {
-        resetIdx = g.focusCount;
-        if (Link(L"Reset this page", doneX - 24, fy + 10, 15, col::tilt, false, nullptr, RIGHT)) {
-            Settings_ResetSection(kPageSection[A.page]);
-            if (A.page == P_LANGUAGE) Settings_Reset("game.language");
-            Toast(L"Back to the defaults for this page.");
-        }
+        const float linkFs = 15;
+        const wchar_t* resetLbl = L"Reset this page";
         if (A.page == P_CONTROLS) {
+            // Left-to-right visual order matches keyboard/pad focus order.
             presetIdx = g.focusCount;
-            const float rw = TextWidth(L"Reset this page", F_BODY_SEMI, 15);
-            if (Link(L"Right trigger = gas", doneX - 24 - rw - 28, fy + 10, 15, col::tilt, false, nullptr, RIGHT)) {
+            const float rw = TextWidth(resetLbl, F_BODY_SEMI, linkFs);
+            if (Link(L"Right trigger = gas", doneX - 24 - rw - 28, fy + 10, linkFs, col::tilt, false, nullptr, RIGHT)) {
                 auto pads = bind::Load(true, Settings_Get);
                 bind::PresetRightTriggerGas(pads);
                 for (int i = 0; i < bind::COUNT; i++)
@@ -3326,6 +3468,13 @@ void SettingsScreen() {
                 Toast(L"Pad: A or the right trigger accelerates; X or RB is the turbo.");
             }
         }
+        resetIdx = g.focusCount;
+        if (Link(resetLbl, doneX - 24, fy + 10, linkFs, col::tilt, false, nullptr, RIGHT)) {
+            Settings_ResetSection(kPageSection[A.page]);
+            if (A.page == P_LANGUAGE) Settings_Reset("game.language");
+            Toast(L"Back to the defaults for this page.");
+        }
+        if (presetIdx >= 0 && resetIdx >= 0) SideNav(presetIdx, resetIdx);
     }
     const int doneIdx = g.focusCount;
     if (Button2(L"Done", doneX, fy, &bw)) Go(HOME);
@@ -3343,7 +3492,7 @@ void SettingsScreen() {
     // Up/Down stops on this page (SettingsFlow). Done is the stop between the last page (About) and the first (Game
     // files) when it isn't already the first or last stop.
     A.flowFirst = hasRows ? firstIdx : resetIdx >= 0 ? resetIdx : doneIdx;
-    A.flowLast = presetIdx >= 0 ? presetIdx : resetIdx >= 0 ? resetIdx : hasRows ? rowLast : doneIdx;
+    A.flowLast = resetIdx >= 0 ? resetIdx : presetIdx >= 0 ? presetIdx : hasRows ? rowLast : doneIdx;
     A.flowRow = hasRows ? rowLast : A.flowLast;
     A.flowBack = (doneIdx != A.flowFirst && doneIdx != A.flowLast) ? doneIdx : -1;
     if (A.resetFocus) {
@@ -3663,6 +3812,13 @@ void GuideScreen() {
             Text(L"Nintendo button layout is on: letters as printed on a Switch 2 Pro", F_BODY, 12, 1280 - 84, sy + 44, col::dim, RIGHT);
     }
 
+    // Light: the lowest labels and the two menu lines sit where the backdrop's ridge and trees are, so the whole
+    // picture gets a soft sheet behind it (drawn first). Dark's ridge is dark already.
+    if (ui::Theme()) {
+        FillRound(48, cy - 186, 1280 - 96, 436, 10, Alpha(col::panel, 0.72f));
+        StrokeRound(48, cy - 186, 1280 - 96, 436, 10, Alpha(col::fg, 0.08f), 1.f);
+    }
+
     // The list: a glyph, what it does, and a thin line to the button.
     struct Item { unsigned code; GuideEntry e; float ax, ay; };  // (ax, ay): where its line meets the pad
     std::vector<Item> left, right, bottom;
@@ -3703,10 +3859,13 @@ void GuideScreen() {
         const float gx = toLeft ? x - 14 : x + 14, tx = toLeft ? x - 36 : x + 36;
         const Color tc = it.e.unused ? col::dim : col::fg;
         float ts = FitSize(it.e.title, F_BODY_SEMI, 16, tw);
-        Text(it.e.title, F_BODY_SEMI, ts, tx, y, tc, toLeft ? RIGHT : LEFT);
+        // Larger launcher text draws the title bigger (ui.cpp Big: sizes up to 16 grow): it stays centred on its
+        // glyph, and the detail line moves down by as much as the title grew, so the two never overlap.
+        const float grew = std::max(0.f, (ts <= 16 ? ts * std::max(1.f, g.textBoost) : ts) - 16);
+        Text(it.e.title, F_BODY_SEMI, ts, tx, y - grew * 0.5f, tc, toLeft ? RIGHT : LEFT);
         if (!it.e.detail.empty()) {
             float ds = FitSize(it.e.detail, F_BODY, 13, tw);
-            Text(it.e.detail, F_BODY, ds, tx, y + 21, col::dim, toLeft ? RIGHT : LEFT);
+            Text(it.e.detail, F_BODY, ds, tx, y + 21 + grew * 0.6f, col::dim, toLeft ? RIGHT : LEFT);
         }
         GuideGlyph(it.code, gx, y + 10, ps);
         if (Hover(toLeft ? x - 36 - tw : x, y - 6, tw + 36, 46)) lit = it.code;
@@ -3801,6 +3960,7 @@ long long g_tStart, g_tBack, g_tScreen;
 void Frame(Gdiplus::Graphics* gr, int w, int h, const Input& in) {
     LARGE_INTEGER qs; QueryPerformanceCounter(&qs); g_tStart = qs.QuadPart;
     g_frameNo++;
+    ui::SetTheme(IsLightTheme() ? 1 : 0);
     TrackPadGlyphs();
     Input none;  // while a disc image is unpacked, the screen underneath takes no input
     BeginFrame(gr, w, h, (float)Now(), DiscJobRunning() ? none : in);
@@ -3808,7 +3968,14 @@ void Frame(Gdiplus::Graphics* gr, int w, int h, const Input& in) {
     // (a 1024x576 window; an 800x480 screen is 62%), where 13-unit help lines fall under 10 pixels.
     {
         const std::string ts = Settings_Get("launcher.text_size");
-        g.textBoost = ts == "large" || (ts != "normal" && g.scale < 0.8f) ? 1.3f : 1.f;
+        if (!g_winLightInit) RefreshWinTheme();
+        const int winTs = (g_uiShot && getenv("NICECRASH_UISHOT_TEXTSCALE")) ? atoi(getenv("NICECRASH_UISHOT_TEXTSCALE"))
+                                                                             : g_winTextScale;
+        // Auto also follows Windows Settings > Accessibility > Text size (TextScaleFactor): the middle size, 1.15,
+        // from 115%, and large from 135%.
+        g.textBoost = ts == "large" || (ts != "normal" && (g.scale < 0.8f || winTs >= 135)) ? 1.3f
+                    : ts != "normal" && winTs >= 115                                        ? 1.15f
+                                                                                            : 1.f;
     }
     gr->ResetTransform();
     {
@@ -3838,6 +4005,7 @@ void Frame(Gdiplus::Graphics* gr, int w, int h, const Input& in) {
     DrawDiscJob();
     TellDamagedSettings();
     DrawToast();
+    DrawTitleTip();
     if (A.wantFocus >= 0) { g.focus = A.wantFocus; A.wantFocus = -1; }
     EndFrame();
 }
@@ -4583,7 +4751,11 @@ LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {  // anything that can change what's on screen asks for a full repaint
     case WM_MOUSEMOVE: case WM_MOUSELEAVE: case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_LBUTTONDBLCLK:
     case WM_RBUTTONUP: case WM_MOUSEWHEEL: case WM_KEYDOWN: case WM_SIZE: case WM_DPICHANGED: case WM_DROPFILES:
-    case WM_ACTIVATE: case WM_SHOWWINDOW: case WM_SETTINGCHANGE: case WM_APP + 1:
+    case WM_ACTIVATE: case WM_SHOWWINDOW: case WM_APP + 1:
+        g_dirty = true;
+        break;
+    case WM_SETTINGCHANGE:
+        RefreshWinTheme();
         g_dirty = true;
         break;
     }
@@ -4618,7 +4790,7 @@ LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
             if (t) return HTTOP;
             if (bo) return HTBOTTOM;
         }
-        for (RECT* r : {&A.tbGear, &A.tbMin, &A.tbClose})
+        for (RECT* r : {&A.tbTheme, &A.tbGear, &A.tbMin, &A.tbClose})
             if (PtInRect(r, p)) return HTCLIENT;
         if (p.y < A.tbBottom) return HTCAPTION;
         return HTCLIENT;
@@ -5029,6 +5201,11 @@ int LauncherShot(const std::string& which, const std::string& out, int w, int h)
         }
         // The key reaches the screen as the window's loop hands it over: after the screen's settling frame.
         Input fin = touch ? g_in : in;
+        // NICECRASH_UISHOT_HOVER=x,y (window pixels): the mouse rests there without a click.
+        if (const char* hv = getenv("NICECRASH_UISHOT_HOVER"); hv && !touch) {
+            float hx = 0, hy = 0;
+            if (sscanf(hv, "%f,%f", &hx, &hy) == 2) fin.mx = in.mx = hx, fin.my = in.my = hy;
+        }
         SettleOrNav(fin);
         Frame(&gr, w, h, fin);
         if (touch) ClearFrameEvents();

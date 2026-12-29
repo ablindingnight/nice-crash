@@ -21,15 +21,13 @@ namespace ui {
 using Gdiplus::Color;
 typedef Gdiplus::RectF Rect;
 
-// Theme tokens.
+// Theme tokens (switched live by SetTheme: 0 = Dark, 1 = Light).
 namespace col {
-const Color skyTop(0xFF, 0x0D, 0x0D, 0x0F), skyMid(0xFF, 0x17, 0x16, 0x1B), panel(0xFF, 0x1D, 0x1C, 0x22),
-    panelHi(0xFF, 0x2A, 0x28, 0x32), hill(0xFF, 0x09, 0x09, 0x0B), glow(0xFF, 0xFF, 0x7D, 0x1A),
-    fg(0xFF, 0xFF, 0xF9, 0xF2), dim(0xFF, 0xB8, 0xAF, 0xA6), faint(0xFF, 0x3A, 0x36, 0x42),
-    rule(72, 0xFF, 0x5E, 0x00), boost(0xFF, 0xFF, 0x5E, 0x00), gold(0xFF, 0xFF, 0xD0, 0x26),
-    tilt(0xFF, 0x00, 0xD4, 0xB8), ok(0xFF, 0x2E, 0xE5, 0x8D), warn(0xFF, 0xFF, 0xB8, 0x1C), bad(0xFF, 0xFF, 0x3B, 0x4E),
-    playFg(0xFF, 0x12, 0x07, 0x00), chip(33, 0x00, 0xD4, 0xB8), onGold(0xFF, 0x12, 0x07, 0x00);
+extern Color skyTop, skyMid, skyLow, skyHorizon, mesa, panel, panelHi, hill, glow, fg, dim, faint, rule, boost, gold,
+    goldTxt, tilt, ok, warn, bad, playFg, chip, onGold, ink;
 }
+void SetTheme(int id);
+int Theme();
 bool Compact();  // true on small handheld screens (<= 960x540)
 Color Alpha(const Color& c, float a);  // c with its alpha times a
 Color Mix(const Color& a, const Color& b, float t);
@@ -145,7 +143,7 @@ void Key(const std::wstring& label, float x, float y, float* wOut = nullptr);
 // A key chip as wide as the wider of two labels, showing `now`, cross-faded from `was` while blend < 1
 // (the keyboard and pad hints: switching never moves what sits beside the chip).
 void KeyMorph(const std::wstring& now, const std::wstring& was, float blend, float x, float y, float* wOut = nullptr);
-void Eyebrow(const std::wstring& label, float x, float y, const Color& c = col::gold);
+void Eyebrow(const std::wstring& label, float x, float y, const Color& c = col::goldTxt);
 void Meter(float x, float y, float w, float h, float frac);
 
 // Settings controls (value widgets). They draw at (x, y) with the given width/height and return true on change.

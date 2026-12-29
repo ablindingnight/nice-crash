@@ -121,6 +121,7 @@ const Def kDefs[] = {
     {"launcher.last_seen_version", "", 0, nullptr},
     // Which game exe PLAY starts: 32 (NiceCrashGame.exe) | 64 (NiceCrashGame64.exe, offered only when it is there).
     {"launcher.text_size", "auto", 0, nullptr},  // the launcher's small text: auto (large in a small window) | normal | large
+    {"launcher.theme", "dark", 0, nullptr},      // dark (default) | light | auto (follows Windows)
     {"launcher.ui_sounds", "0", 0, nullptr},     // 1: the launcher's own quiet sound cues (host/src/launcher/uisound.cpp)
     {"launcher.game_bits", "32", 0, nullptr},
     // When the save was backed up before the 64-bit game's first start ("" = not yet): once per save folder.

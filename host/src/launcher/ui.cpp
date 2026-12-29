@@ -12,6 +12,76 @@ namespace ui {
 
 Ctx g;
 
+// Theme palette (0 = Dark Apex Arcade default, 1 = Light).
+namespace col {
+Color skyTop(0xFF, 0x0D, 0x0D, 0x0F), skyMid(0xFF, 0x17, 0x16, 0x1B), skyLow(0xFF, 0x3B, 0x1A, 0x0C),
+    skyHorizon(0xFF, 0x99, 0x35, 0x00), mesa(0xB8, 0x09, 0x09, 0x0B), panel(0xFF, 0x1D, 0x1C, 0x22),
+    panelHi(0xFF, 0x2A, 0x28, 0x32), hill(0xFF, 0x09, 0x09, 0x0B), glow(0xFF, 0xFF, 0x7D, 0x1A),
+    fg(0xFF, 0xFF, 0xF9, 0xF2), dim(0xFF, 0xB8, 0xAF, 0xA6), faint(0xFF, 0x3A, 0x36, 0x42),
+    rule(72, 0xFF, 0x5E, 0x00), boost(0xFF, 0xFF, 0x5E, 0x00), gold(0xFF, 0xFF, 0xD0, 0x26),
+    goldTxt(0xFF, 0xFF, 0xD0, 0x26), tilt(0xFF, 0x00, 0xD4, 0xB8), ok(0xFF, 0x2E, 0xE5, 0x8D),
+    warn(0xFF, 0xFF, 0xB8, 0x1C), bad(0xFF, 0xFF, 0x3B, 0x4E), playFg(0xFF, 0x12, 0x07, 0x00),
+    chip(33, 0x00, 0xD4, 0xB8), onGold(0xFF, 0x12, 0x07, 0x00), ink(0xFF, 0x09, 0x09, 0x0B);
+}
+static int s_theme = 0;
+int Theme() { return s_theme; }
+void SetTheme(int id) {
+    id = id ? 1 : 0;
+    if (id == s_theme) return;
+    s_theme = id;
+    if (id == 0) {  // Dark ("Apex Arcade", exact shipped palette)
+        col::skyTop = Color(0xFF, 0x0D, 0x0D, 0x0F);
+        col::skyMid = Color(0xFF, 0x17, 0x16, 0x1B);
+        col::skyLow = Color(0xFF, 0x3B, 0x1A, 0x0C);
+        col::skyHorizon = Color(0xFF, 0x99, 0x35, 0x00);
+        col::mesa = Color(0xB8, 0x09, 0x09, 0x0B);
+        col::panel = Color(0xFF, 0x1D, 0x1C, 0x22);
+        col::panelHi = Color(0xFF, 0x2A, 0x28, 0x32);
+        col::hill = Color(0xFF, 0x09, 0x09, 0x0B);
+        col::glow = Color(0xFF, 0xFF, 0x7D, 0x1A);
+        col::fg = Color(0xFF, 0xFF, 0xF9, 0xF2);
+        col::dim = Color(0xFF, 0xB8, 0xAF, 0xA6);
+        col::faint = Color(0xFF, 0x3A, 0x36, 0x42);
+        col::rule = Color(72, 0xFF, 0x5E, 0x00);
+        col::boost = Color(0xFF, 0xFF, 0x5E, 0x00);
+        col::gold = Color(0xFF, 0xFF, 0xD0, 0x26);
+        col::goldTxt = Color(0xFF, 0xFF, 0xD0, 0x26);
+        col::tilt = Color(0xFF, 0x00, 0xD4, 0xB8);
+        col::ok = Color(0xFF, 0x2E, 0xE5, 0x8D);
+        col::warn = Color(0xFF, 0xFF, 0xB8, 0x1C);
+        col::bad = Color(0xFF, 0xFF, 0x6B, 0x7A);
+        col::playFg = Color(0xFF, 0x12, 0x07, 0x00);
+        col::chip = Color(33, 0x00, 0xD4, 0xB8);
+        col::onGold = Color(0xFF, 0x12, 0x07, 0x00);
+        col::ink = Color(0xFF, 0x09, 0x09, 0x0B);
+    } else {  // Light 1 ("Daylight Rally")
+        col::skyTop = Color(0xFF, 0xF7, 0xF6, 0xF3);
+        col::skyMid = Color(0xFF, 0xF3, 0xEF, 0xE9);
+        col::skyLow = Color(0xFF, 0xFB, 0xE8, 0xD6);
+        col::skyHorizon = Color(0xFF, 0xFF, 0xD9, 0xB3);
+        col::mesa = Color(150, 0xC9, 0xA8, 0x8F);
+        col::panel = Color(0xFF, 0xFF, 0xFF, 0xFF);
+        col::panelHi = Color(0xFF, 0xF1, 0xED, 0xE7);
+        col::hill = Color(0xFF, 0xE7, 0xE1, 0xD8);
+        col::glow = Color(0xFF, 0xFF, 0x98, 0x33);
+        col::fg = Color(0xFF, 0x16, 0x15, 0x1B);
+        col::dim = Color(0xFF, 0x5A, 0x55, 0x50);
+        col::faint = Color(0xFF, 0xD4, 0xCE, 0xC6);
+        col::rule = Color(70, 0xE8, 0x52, 0x00);
+        col::boost = Color(0xFF, 0xF2, 0x54, 0x00);
+        col::gold = Color(0xFF, 0xFF, 0xB8, 0x00);
+        col::goldTxt = Color(0xFF, 0x8F, 0x4B, 0x00);
+        col::tilt = Color(0xFF, 0x00, 0x6B, 0x5E);
+        col::ok = Color(0xFF, 0x0D, 0x6B, 0x3D);
+        col::warn = Color(0xFF, 0x8F, 0x4B, 0x00);
+        col::bad = Color(0xFF, 0xB8, 0x1D, 0x2D);
+        col::playFg = Color(0xFF, 0x12, 0x07, 0x00);
+        col::chip = Color(28, 0x00, 0x7E, 0x70);
+        col::onGold = Color(0xFF, 0x12, 0x07, 0x00);
+        col::ink = Color(0xFF, 0x16, 0x15, 0x1B);
+    }
+}
+
 static ULONG_PTR s_token = 0;
 static PrivateFontCollection* s_private = nullptr;
 struct FontPick {
@@ -222,10 +292,10 @@ static float Measure(const std::wstring& s, Font f, float size) {
     return r.Width;
 }
 
-// Larger text (g.textBoost, launcher.text_size): every size under 15 canvas units grows by the factor, so hints,
-// help lines and labels stay readable in a small window. Applied once, where a size comes in from the screens.
-static float Big(float size) { return g.textBoost > 1 && size < 15 ? size * g.textBoost : size; }
-static float Small(float big) { return g.textBoost > 1 && big < 15 * g.textBoost ? big / g.textBoost : big; }  // Big's inverse
+// Larger text (g.textBoost, launcher.text_size): every size up to 16 canvas units grows by the factor, so hints,
+// help lines, labels and values stay readable in a small window, and 15-unit text is never smaller than 13-unit help. Applied once, where a size comes in from the screens.
+static float Big(float size) { return g.textBoost > 1 && size <= 16 ? size * g.textBoost : size; }
+static float Small(float big) { return g.textBoost > 1 && big <= 16 * g.textBoost ? big / g.textBoost : big; }  // Big's inverse
 
 static float Width(const std::wstring& s, Font f, float size, float tracking) {
     if (s.empty()) return 0;
@@ -606,8 +676,9 @@ GraphicsPath* SvgPath(const char* d) {
 // The launcher's 16-unit stroke icons (mockups/launcher_home.html).
 struct IconDef { const char* name; const char* path; float circle[3]; float circle2[3]; float rect[5]; };
 static const IconDef kIcons[] = {
-    {"gear", "M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4",
-     {8, 8, 2.3f}, {}, {}},
+    // A cog: eight flat teeth round a ring, with the hub as a circle (the old one, a dot with eight rays, read as a sun).
+    {"gear", "M7.00 3.51 L6.81 0.90 L9.19 0.90 L9.00 3.51 L10.47 4.12 L12.18 2.14 L13.86 3.82 L11.88 5.53 L12.49 7.00 L15.10 6.81 L15.10 9.19 L12.49 9.00 L11.88 10.47 L13.86 12.18 L12.18 13.86 L10.47 11.88 L9.00 12.49 L9.19 15.10 L6.81 15.10 L7.00 12.49 L5.53 11.88 L3.82 13.86 L2.14 12.18 L4.12 10.47 L3.51 9.00 L0.90 9.19 L0.90 6.81 L3.51 7.00 L4.12 5.53 L2.14 3.82 L3.82 2.14 L5.53 4.12 Z",
+     {8, 8, 1.9f}, {}, {}},
     {"pad", "M4.5 8h2M5.5 7v2", {}, {}, {1.5f, 5, 13, 6, 3}},
     {"logs", "M3 2.5h10v11H3zM5.5 5.5h5M5.5 8h5M5.5 10.5h3", {}, {}, {}},
     {"about", "M8 7v4M8 4.8v.1", {8, 8, 6.2f}, {}, {}},
@@ -625,6 +696,10 @@ static const IconDef kIcons[] = {
     {"cross", "M4 4l8 8M12 4l-8 8", {}, {}, {}},
     {"folder", "M2 4.7h4l1.3 1.3h6.7v6.7H2z M8 11.3v-4M6 9l2-2 2 2", {}, {}, {}},
     {"back", "M11.2 1.6 L4.8 8 L11.2 14.4", {}, {}, {}},
+    {"sun", "M8 1.2v1.3M8 13.5v1.3M1.2 8h1.3M13.5 8h1.3M3.2 3.2l.9.9M11.9 11.9l.9.9M12.8 3.2l-.9.9M4.1 11.9l-.9.9",
+     {8, 8, 3.4f}, {}, {}},
+    {"moon", "M12.8 10.2C11.9 11.9 10.1 13.1 8 13.1C5 13.1 2.7 10.7 2.7 7.8C2.7 5.3 4.4 3.2 6.8 2.6C5.9 4.1 6.1 6.2 7.4 7.6C8.8 9 10.9 9.5 12.8 10.2Z",
+     {}, {}, {}},
 };
 
 void Icon(const char* name, float x, float y, float size, const Color& c, float stroke) {
@@ -709,7 +784,7 @@ bool PlayButton(const std::wstring& label, float x, float y, float w, float h, b
     if (!g.g->IsVisible(RectF(x - 40, y - 24, w + 80, h + 52))) return Activated(f, x, y, w, h);
     PushSkew(cx, cy, -16);
     // Bold racing drop-shadow plate (offset carbon + blazing orange glow).
-    FillRound(x + 6, y + 7, w, h, 4, Alpha(col::hill, 0.85f));
+    FillRound(x + 6, y + 7, w, h, 4, Alpha(col::ink, s_theme ? 0.25f : 0.85f));
     for (int i = 4; i >= 1; i--) {
         float grow = i * 2.4f;
         FillRound(x - grow, y + 4 - grow * 0.5f, w + grow * 2, h + grow * 2, 5 + grow * 0.5f, Alpha(col::boost, 0.055f));
@@ -778,7 +853,10 @@ bool Link(const std::wstring& label, float x, float y, float size, const Color& 
     Color cc = hov ? Mix(c, col::fg, 0.35f) : c;
     Text(label, F_BODY_SEMI, size, x, y + (h - size * 1.2f) / 2, cc);
     if (chev) Icon("chev", x + tw + 6, y + h / 2 - size * 0.3f, size * 0.6f, cc, 2.4f);
-    if (Focused(f) && g.focusVisible) Line(x, y + h + 1, x + w, y + h + 1, col::gold, 2);
+    if (Focused(f) && g.focusVisible) {  // the same outline as a button, around the text as drawn (larger text is taller)
+        const float top = y + (h - size * 1.2f) / 2, th = Big(size) * 1.25f;
+        StrokeRound(x - 6, top - 3, w + 12, th + 6, 5, col::tilt, 2);
+    }
     return Activated(f, x - 2, y - 2, w + 4, h + 4);
 }
 
@@ -789,9 +867,9 @@ bool NavLink(const std::wstring& label, const char* icon, float x, float y, floa
     if (wOut) *wOut = w;
     int f = TakeFocus(x - 4, y - 4, w + 8, h + 8);
     bool hov = Hover(x - 4, y - 4, w + 8, h + 8);
-    Icon(icon, x, y + 3 * k, 16 * k, col::gold, 1.8f);
+    Icon(icon, x, y + 3 * k, 16 * k, col::goldTxt, 1.8f);
     Text(label, F_BODY_SEMI, size, x + 24 * k, y + 2 * k, hov ? col::fg : Alpha(col::fg, 0.85f));
-    if (Focused(f) && g.focusVisible) Line(x, y + h + 3, x + w, y + h + 3, col::gold, 2);
+    if (Focused(f) && g.focusVisible) Line(x, y + h + 3, x + w, y + h + 3, col::goldTxt, 2);
     return Activated(f, x - 4, y - 4, w + 8, h + 8);
 }
 
@@ -941,6 +1019,7 @@ bool Slider(int* v, int lo, int hi, int step, float x, float y, float w, int idx
     g.g->RotateTransform(45);
     FillRound(-12, -12, 24, 24, 5, Alpha(col::gold, 0.5f));
     FillRound(-9, -9, 18, 18, 3, Color(255, 255, 255, 255));
+    if (s_theme) StrokeRound(-9, -9, 18, 18, 3, col::boost, 1.5f);
     g.g->Restore(st);
     wchar_t buf[32];
     swprintf(buf, 32, L"%d%ls", *v, unit ? unit : L"");
@@ -968,7 +1047,7 @@ bool Picker(const std::vector<std::wstring>& labels, int* sel, float x, float y,
     }
     FillRound(x, y, w, h, 4, Alpha(col::hill, 0.6f));
     StrokeRound(x, y, w, h, 4, Hover(x, y, w, h) ? Alpha(col::gold, 0.6f) : col::faint, 1);
-    SolidBrush gb(n > 1 ? col::gold : col::faint);
+    SolidBrush gb(n > 1 ? col::goldTxt : col::faint);
     PointF l[3] = {PointF(x + 17, y + 13), PointF(x + 11, y + 18), PointF(x + 17, y + 23)};
     PointF r[3] = {PointF(x + w - 17, y + 13), PointF(x + w - 11, y + 18), PointF(x + w - 17, y + 23)};
     g.g->FillPolygon(&gb, l, 3);
@@ -1021,12 +1100,13 @@ void Backdrop(const std::function<void(float, float)>& mid) {
     // cached bitmap (design 3.2 cost rule); each frame blits it, then draws the truck, the front hill and the rest.
     static Bitmap* stillBmp = nullptr;
     static CachedBitmap* still = nullptr;
-    static int stillW = 0, stillH = 0;
-    if (!still || stillW != g.winW || stillH != g.winH) {
+    static int stillW = 0, stillH = 0, stillTheme = -1;
+    if (!still || stillW != g.winW || stillH != g.winH || stillTheme != s_theme) {
         delete still;
         delete stillBmp;
         stillW = g.winW;
         stillH = g.winH;
+        stillTheme = s_theme;
         stillBmp = new Bitmap(stillW, stillH, PixelFormat32bppPARGB);
         Graphics bg(stillBmp);
         bg.SetSmoothingMode(SmoothingModeAntiAlias);
@@ -1082,12 +1162,12 @@ void Backdrop(const std::function<void(float, float)>& mid) {
 static void StillLayer(float L, float R, float Wd, float top, float bottom) {
     // Sky: carbon at the top, warming to orange at the horizon (four stops, no ellipse, so no banding).
     FillRect(L, top, Wd, bottom - top, col::skyMid);
-    LinearGradientBrush sky(PointF(0, std::min(0.f, top)), PointF(0, 620), col::skyTop, Color(255, 0x8A, 0x2F, 0x00));
+    LinearGradientBrush sky(PointF(0, std::min(0.f, top)), PointF(0, 620), col::skyTop, col::skyHorizon);
     Color skyCols[4] = {
         col::skyTop,
         col::skyMid,
-        Color(255, 0x3B, 0x1A, 0x0C),
-        Color(255, 0x99, 0x35, 0x00),
+        col::skyLow,
+        col::skyHorizon,
     };
     REAL skyPos[4] = {0.f, 0.50f, 0.80f, 1.f};
     sky.SetInterpolationColors(skyCols, skyPos, 4);
@@ -1098,14 +1178,14 @@ static void StillLayer(float L, float R, float Wd, float top, float bottom) {
     // Bold diagonal motorsport livery bands behind the right hero showcase.
     {
         PushSkew(980, 360, -24);
-        FillRect(840, -80, 56, 760, Alpha(col::boost, 0.06f));
-        FillRect(916, -80, 18, 760, Alpha(col::gold, 0.055f));
-        FillRect(952, -80, 108, 760, Alpha(col::fg, 0.025f));
+        FillRect(840, -80, 56, 760, Alpha(col::boost, s_theme ? 0.11f : 0.06f));
+        FillRect(916, -80, 18, 760, Alpha(col::gold, s_theme ? 0.16f : 0.055f));
+        FillRect(952, -80, 108, 760, Alpha(s_theme ? col::ink : col::fg, s_theme ? 0.06f : 0.025f));
         Pop();
     }
     // Carbon subtle horizon ticks.
     {
-        Pen stripe(Alpha(col::boost, 0.06f), 1.5f);
+        Pen stripe(Alpha(col::boost, s_theme ? 0.16f : 0.06f), 1.5f);
         g.g->DrawLine(&stripe, L, 456.f, R, 456.f);
     }
     // Ridgeline mesas + pines.
@@ -1128,7 +1208,7 @@ static void StillLayer(float L, float R, float Wd, float top, float bottom) {
         GraphicsState st = g.g->Save();
         g.g->TranslateTransform(L, 460);
         g.g->ScaleTransform(Wd / 1280, 1);
-        SolidBrush f1(Alpha(col::hill, 0.72f));
+        SolidBrush f1(col::mesa);
         g.g->FillRegion(&f1, range);
         g.g->Restore(st);
     }
@@ -1139,7 +1219,7 @@ static void StillLayer(float L, float R, float Wd, float top, float bottom) {
 static void Tread(float L, float R, float Wd) {
     const float b = g.viewB, t = b - 12;
     PushClip(L, t, Wd, 12);
-    FillRect(L, t, Wd, 12, col::hill);
+    FillRect(L, t, Wd, 12, col::ink);
     SolidBrush bo(col::boost), bg(col::gold);
     int idx = 0;
     for (float x = L - 24; x < R + 24; x += 22.f, idx++) {
@@ -1178,8 +1258,9 @@ void Truck(float x, float y, float w, float h) {
     g.g->RotateTransform(-10);
     g.g->TranslateTransform(-205, -250);
 
-    SolidBrush hill(col::hill), fgBr(col::fg), tiltBr(col::tilt), boostBr(col::boost), goldBr(col::gold);
-    Pen fgPen(col::fg, 4.5f);
+    const Color tDark(0xFF, 0x09, 0x09, 0x0B), tWhite(0xFF, 0xFF, 0xF9, 0xF2);
+    SolidBrush hill(tDark), fgBr(tWhite), tiltBr(col::tilt), boostBr(col::boost), goldBr(col::gold);
+    Pen fgPen(tWhite, 4.5f);
     fgPen.SetLineJoin(LineJoinRound);
     fgPen.SetStartCap(LineCapRound);
     fgPen.SetEndCap(LineCapRound);
@@ -1202,8 +1283,8 @@ void Truck(float x, float y, float w, float h) {
         GraphicsState sp = g.g->Save();
         g.g->TranslateTransform(132, 206);
         g.g->RotateTransform(-26);
-        FillRound(-19, -8, 38, 16, 4, col::hill);
-        StrokeRound(-19, -8, 38, 16, 4, col::fg, 2.8f);
+        FillRound(-19, -8, 38, 16, 4, tDark);
+        StrokeRound(-19, -8, 38, 16, 4, tWhite, 2.8f);
         Line(-10, -7, -10, 7, col::gold, 2.5f);
         Line(0, -7, 0, 7, col::gold, 2.5f);
         Line(10, -7, 10, 7, col::gold, 2.5f);
@@ -1212,7 +1293,7 @@ void Truck(float x, float y, float w, float h) {
 
     // 3. Tubular bed roll bar rising from bed to cab roof.
     {
-        Pen cageDark(col::hill, 8.2f), cageFg(col::fg, 3.2f);
+        Pen cageDark(tDark, 8.2f), cageFg(tWhite, 3.2f);
         cageDark.SetLineJoin(LineJoinRound); cageDark.SetStartCap(LineCapRound); cageDark.SetEndCap(LineCapRound);
         cageFg.SetLineJoin(LineJoinRound); cageFg.SetStartCap(LineCapRound); cageFg.SetEndCap(LineCapRound);
         PointF barPts[3] = {PointF(108, 210), PointF(158, 178), PointF(182, 178)};
@@ -1254,10 +1335,10 @@ void Truck(float x, float y, float w, float h) {
 
     // 7. Roof rally light pod (two bright gold lamps).
     {
-        FillRound(218, 166, 18, 9, 3, col::hill);
-        StrokeRound(218, 166, 18, 9, 3, col::fg, 2.2f);
+        FillRound(218, 166, 18, 9, 3, tDark);
+        StrokeRound(218, 166, 18, 9, 3, tWhite, 2.2f);
         Circle(235, 170.5f, 4.2f, col::gold);
-        Circle(236, 170.f, 2.f, col::fg);
+        Circle(236, 170.f, 2.f, tWhite);
     }
 
     // 8. Blazing headlight wedge + hood scoop.
@@ -1267,7 +1348,7 @@ void Truck(float x, float y, float w, float h) {
         delete hl;
         GraphicsPath* scoop = SvgPath("M264 202 L274 196 L289 203 Z");
         g.g->FillPath(&hill, scoop);
-        Pen scPen(col::fg, 2.4f);
+        Pen scPen(tWhite, 2.4f);
         scPen.SetLineJoin(LineJoinRound);
         g.g->DrawPath(&scPen, scoop);
         delete scoop;
@@ -1291,7 +1372,7 @@ void Truck(float x, float y, float w, float h) {
         GraphicsPath* winFront = SvgPath("M226 183 L234 183 L251 204 L228 205 Z");
         g.g->FillPath(&tiltBr, winFront);
         delete winFront;
-        Pen glare(Alpha(col::fg, 0.65f), 2.8f);
+        Pen glare(Alpha(tWhite, 0.65f), 2.8f);
         glare.SetStartCap(LineCapRound);
         g.g->DrawLine(&glare, 195.f, 189.f, 186.f, 202.f);
         g.g->DrawLine(&glare, 232.f, 188.f, 242.f, 200.f);
@@ -1303,7 +1384,7 @@ void Truck(float x, float y, float w, float h) {
         GraphicsPath tire;
         KnobbyTirePath(tire, cx, cy, 34.f, 29.5f, 12);
         g.g->FillPath(&hill, &tire);
-        Pen tirePen(col::fg, 3.2f);
+        Pen tirePen(tWhite, 3.2f);
         tirePen.SetLineJoin(LineJoinRound);
         g.g->DrawPath(&tirePen, &tire);
 
@@ -1356,6 +1437,11 @@ void Wordmark(float x, float y, float w) {
     {
         GraphicsPath p;
         AddTextPath(p, L"NICE", F_DISPLAY, 26, 80, 36, 13);
+        if (s_theme) {
+            Pen out(col::ink, 2.2f);
+            out.SetLineJoin(LineJoinRound);
+            g.g->DrawPath(&out, &p);
+        }
         SolidBrush b(col::gold);
         g.g->FillPath(&b, &p);
     }
@@ -1372,12 +1458,12 @@ void Wordmark(float x, float y, float w) {
             g.g->FillPath(&b, &p);
             g.g->Restore(s2);
         };
-        fillAt(6, 7, Alpha(col::hill, 0.85f));
+        fillAt(6, 7, Alpha(col::ink, s_theme ? 0.25f : 0.85f));
         fillAt(4, 4, Color(255, 0x33, 0x16, 0x05));
         fillAt(3, 3, Color(255, 0x00, 0x6E, 0x61));
         fillAt(2, 2, Color(255, 0x00, 0xA8, 0x93));
         fillAt(1, 1, col::tilt);
-        Pen outline(col::hill, 5);
+        Pen outline(col::ink, 5);
         outline.SetLineJoin(LineJoinRound);
         g.g->DrawPath(&outline, &p);
         LinearGradientBrush face(PointF(0, 36), PointF(0, 100), col::gold, col::boost);
@@ -1423,13 +1509,13 @@ static void EmblemRing(float spin) {
         g.g->TranslateTransform(200, 205);
         g.g->RotateTransform(spin);
         g.g->TranslateTransform(-200, -205);
-        Pen dots(Alpha(col::gold, 0.35f), 2);
+        Pen dots(Alpha(col::goldTxt, s_theme ? 0.55f : 0.35f), 2);
         REAL dash[2] = {1, 4.5f};
         dots.SetDashPattern(dash, 2);
         g.g->DrawEllipse(&dots, 32.f, 37.f, 336.f, 336.f);
-        Star(200, 37, 8, col::gold);
-        Star(362, 204, 6, Alpha(col::gold, 0.7f));
-        Star(40, 206, 6, Alpha(col::gold, 0.7f));
+        Star(200, 37, 8, s_theme ? col::goldTxt : col::gold);
+        Star(362, 204, 6, s_theme ? Alpha(col::goldTxt, 0.75f) : Alpha(col::gold, 0.7f));
+        Star(40, 206, 6, s_theme ? Alpha(col::goldTxt, 0.75f) : Alpha(col::gold, 0.7f));
         g.g->Restore(s2);
     }
 }
@@ -1454,7 +1540,8 @@ static void EmblemOver() {
     }
     // Speed lines.
     {
-        Pen p5(Alpha(col::fg, 0.55f), 5), p4(Alpha(col::fg, 0.55f), 4), p3(Alpha(col::fg, 0.55f), 3);
+        Color sl = s_theme ? Color(0xFF, 0xC8, 0xA2, 0x82) : col::fg;
+        Pen p5(Alpha(sl, 0.55f), 5), p4(Alpha(sl, 0.55f), 4), p3(Alpha(sl, 0.55f), 3);
         for (Pen* p : {&p5, &p4, &p3}) { p->SetStartCap(LineCapRound); p->SetEndCap(LineCapRound); }
         g.g->DrawLine(&p5, 28.f, 236.f, 92.f, 236.f);
         g.g->DrawLine(&p4, 48.f, 258.f, 108.f, 258.f);
@@ -1462,7 +1549,7 @@ static void EmblemOver() {
     }
     Truck(95, 160, 230, 140);
     // Dust.
-    Color d = Alpha(col::gold, 0.8f);
+    Color d = Alpha(s_theme ? col::goldTxt : col::gold, s_theme ? 0.65f : 0.8f);
     Circle(96, 318, 5, d);
     Circle(80, 306, 3.5f, d);
     Circle(112, 332, 3, d);
@@ -1487,7 +1574,7 @@ void Emblem(float x, float y, float s, float spin) {
     m.TransformPoints(corners, 2);
     int bx = (int)floorf(corners[0].X) - 2, by = (int)floorf(corners[0].Y) - 2;
     int bw = (int)ceilf(corners[1].X) - bx + 4, bh = (int)ceilf(corners[1].Y) - by + 4;
-    std::vector<int> key = {bx, by, bw, bh, (int)(e[0] * 1000), (int)(e[3] * 1000)};
+    std::vector<int> key = {bx, by, bw, bh, (int)(e[0] * 1000), (int)(e[3] * 1000), s_theme};
     Layers& L = cache[key];
     if (!L.under) {
         if (cache.size() > 8) {  // window resized a few times: drop the old ones

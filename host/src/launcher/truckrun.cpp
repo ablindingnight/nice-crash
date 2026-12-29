@@ -205,7 +205,7 @@ void Draw(float Lc, float sx) {
             ui::Circle(Lc + f.x * sx, 460 + f.y, f.r * (a / 0.68f), ui::Alpha(f.r > 2.4f ? ui::col::gold : ui::col::boost, a));
         } else {
             float r = f.r * (1.6f - f.life), a = f.life / 0.7f * 0.8f;
-            ui::Circle(Lc + f.x * sx, 460 + f.y, r, ui::Alpha(ui::col::hill, a));
+            ui::Circle(Lc + f.x * sx, 460 + f.y, r, ui::Alpha(ui::Theme() ? ui::col::mesa : ui::col::hill, a));
         }
     }
     if (st.mode == GAPM) return;
@@ -225,7 +225,8 @@ void Draw(float Lc, float sx) {
     gr->RotateTransform(st.rot);
     gr->ScaleTransform(K, K);
     gr->TranslateTransform(-207, -294);
-    SolidBrush dark(ui::col::hill), glass(ui::Alpha(ui::col::glow, 0.30f)),
+    SolidBrush dark(ui::Theme() ? ui::Alpha(ui::col::ink, 0.34f) : ui::col::hill),
+        glass(ui::Alpha(ui::col::glow, ui::Theme() ? 0.24f : 0.30f)),
         boostBr(ui::Alpha(ui::col::boost, 0.72f)), goldBr(ui::Alpha(ui::col::gold, 0.78f));
     GraphicsState s1 = gr->Save();
     gr->TranslateTransform(0, st.bob);
