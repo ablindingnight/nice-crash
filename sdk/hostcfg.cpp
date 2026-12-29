@@ -1,4 +1,6 @@
 #include "hostcfg.h"
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
 #include <climits>
 #include <cstdlib>
 #include <cstring>
@@ -72,6 +74,21 @@ static HostCfg& Cfg() {
     static HostCfg c = Load();
     return c;
 }
-const HostCfg& host_cfg() { return Cfg(); }
-// The in-game menu changed settings.ini: read it again (the live rows apply from the next use).
-void host_cfg_reload() { Cfg() = Load(); }
+static SRWLOCK g_cfgLock = SRWLOCK_INIT;
+
+HostCfg host_cfg() {
+    HostCfg& current = Cfg();  // finish lazy initialization outside the publication lock
+    AcquireSRWLockShared(&g_cfgLock);
+    HostCfg copy = current;
+    ReleaseSRWLockShared(&g_cfgLock);
+    return copy;
+}
+
+// Keep settings reads and file access outside the lock taken by the audio and pad workers.
+void host_cfg_reload() {
+    HostCfg& current = Cfg();
+    const HostCfg next = Load();
+    AcquireSRWLockExclusive(&g_cfgLock);
+    current = next;
+    ReleaseSRWLockExclusive(&g_cfgLock);
+}

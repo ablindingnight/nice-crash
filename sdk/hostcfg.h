@@ -1,5 +1,5 @@
 // The player's settings as the game uses them (lib/settings: %LOCALAPPDATA%\NiceCrash\settings.ini, shared with the
-// launcher; NICECRASH_<SECTION>_<KEY> environment variables override). Read once at start.
+// launcher; NICECRASH_<SECTION>_<KEY> environment variables override). Loaded at start and on menu changes.
 #pragma once
 
 struct HostCfg {
@@ -33,7 +33,7 @@ struct HostCfg {
     bool videoSharpen;    // graphics.video_sharpen: movies sharpened and upscaled bicubic, live
     bool menuOnTab;       // game.menu_on_tab: Tab opens the Nice Crash menu too (Esc always does)
 };
-const HostCfg& host_cfg();
+HostCfg host_cfg();  // a private snapshot, valid across reloads
 bool host_weak_gpu();    // Intel's built-in graphics (not Arc): the auto settings go lighter (GL thread only)
 void host_note_gpu();    // the GL context is made: keep the renderer's name, in settings.ini too (GL thread only)
 const char* host_gpu_name();  // the renderer's name the rule reads ("" before the GL context; any thread)
