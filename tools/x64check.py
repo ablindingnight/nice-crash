@@ -105,6 +105,23 @@ def apply_patch(patch, gamesrc):
     return 'applied' if r.returncode == 0 else 'FAILED: ' + r.stderr.strip().splitlines()[0]
 
 
+def unexpected_stubs(missing_tsv):
+    """The symbols the 64-bit link filled with a stub that the 32-bit build has as real code.
+
+    link64.py stubs every missing symbol so that the link finishes. The ones the 32-bit link generates as well (its own
+    stubs, name bridges, the main.dol tables) are expected, and so is the C runtime's WinMain. Any other is a function
+    the game calls and this build lacks: the 64-bit game would call a stub there, so the build doesn't count as linked.
+    (Seen when the game source was prepared from a tree that had a new port function and the commit being built didn't.)
+    """
+    bad = []
+    with open(missing_tsv, encoding='utf-8') as f:
+        for row in list(f)[1:]:
+            cols = row.rstrip('\n').split('\t')
+            if len(cols) >= 2 and cols[0] != 'link.py-generated' and cols[1] != 'WinMain':
+                bad.append(cols[1])
+    return bad
+
+
 def build64(work, patches, jobs):
     tree = os.path.join(work, 'tree')
     shutil.rmtree(tree, ignore_errors=True)
@@ -131,6 +148,11 @@ def build64(work, patches, jobs):
               log + '.link', cwd=tree)
     exe = os.path.join(meter, 'link64', 'NiceCrashGame64.exe')
     linked = rc2 == 0 and os.path.exists(exe) and '0 linker errors' in open(log + '.link', errors='replace').read()
+    missing = os.path.join(meter, 'link64', 'missing.tsv')
+    stubbed = unexpected_stubs(missing) if os.path.exists(missing) else ['(no missing.tsv)']
+    if linked and stubbed:
+        notes.append('FAILED: the 64-bit link put a stub where the 32-bit build has real code: ' + ', '.join(stubbed[:12]))
+        linked = False
     return linked, exe, notes, log
 
 
