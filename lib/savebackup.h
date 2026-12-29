@@ -220,7 +220,9 @@ inline void RemoveFolder(const std::string& dir) {
 // one of the game's, in the game's version and size (FindMemCardChunk). The chunks are those the game adds
 // (AddMemCardChunk: options.cpp, ident.cpp, stats.cpp, achieve.cpp, pathcareer.cpp, unk_8020F3B4.cpp, rep.cpp), the same
 // in the 32-bit and the 64-bit game. A change to one of them changes the game's own check too: change them here with it.
-inline bool Damaged(const Files& f) {
+// `whole`: the stricter question the banner repair asks, "is this exactly what the game writes?": the exact size, and
+// all seven chunks in the game's order.
+inline bool MainDamaged(const Files& f, bool whole) {
     auto it = f.find("foo.bar");
     if (it == f.end()) return false;
     const std::string& b = it->second;
@@ -240,10 +242,12 @@ inline bool Damaged(const Files& f) {
     memcpy(h, b.data() + 0x2040, sizeof h);
     if (h[0] != 0x4D435348 || h[1] != 4 || h[2] != HEAD || h[3] != SIZE - HEAD) return true;
     if (h[5] < 1 || h[5] > MAXCHUNKS) return true;  // none: the game loads nothing; more: not the game's table
+    if (whole && (b.size() != SIZE || h[5] != sizeof chunks / sizeof chunks[0])) return true;
     unsigned listed = 0;
     for (unsigned i = 0; i < h[5]; i++) {
         unsigned c[3];  // cookie, version, size
         memcpy(c, b.data() + TABLE + 12 * i, sizeof c);
+        if (whole && (c[0] != chunks[i].cookie || c[1] != chunks[i].version || c[2] != chunks[i].size)) return true;
         bool known = false;
         for (const Chunk& k : chunks) known = known || (c[0] == k.cookie && c[1] == k.version && c[2] == k.size);
         if (!known || (listed += c[2]) > h[3]) return true;
@@ -257,8 +261,19 @@ inline bool Damaged(const Files& f) {
     }
     return ~crc != h[4];
 }
+inline bool Damaged(const Files& f) { return MainDamaged(f, false); }
 // A backup Heal can put back: progress, and a save the check above passes.
 inline bool Good(const Files& f) { return HasSave(f) && f.count("foo.bar") && !Damaged(f); }
+
+// For the banner repair (sdk/nand.cpp). The game tests banner.bin before it reads the save, and takes a save whose
+// banner is missing or not BannerSize bytes for a broken one. WholeMain: a save exactly as the game writes it, so one
+// worth a new banner. WholePair: that, with a banner of the right size beside it.
+constexpr size_t BannerSize = 0xF0A0;
+inline bool WholeMain(const Files& f) { return f.count("foo.bar") && !MainDamaged(f, true); }
+inline bool WholePair(const Files& f) {
+    auto banner = f.find("banner.bin");
+    return WholeMain(f) && banner != f.end() && banner->second.size() == BannerSize;
+}
 
 // The newest KEEP stay, those named in `keep` (a restore's: the save it replaced, even when its timestamp sorts
 // behind the others), and the newest good one, wherever it is: a save damaged on every start (a failing disk) adds a

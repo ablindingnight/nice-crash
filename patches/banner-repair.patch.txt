@@ -1,0 +1,18 @@
+@@@ rmemcard.cpp | PORT-ONLY: the banner the game itself writes (its resident banner resource), for the repair below.
+<<<
+bool gFirstMemcardRead = true;
+===
+inline void* LoadBanner(s32* size);
+extern "C" int port_repair_banner(const char*, void* (*)(s32*), int (*)(void*), int (*)(void));
+
+bool gFirstMemcardRead = true;
+>>>
+@@@ rmemcard.cpp | PORT-ONLY: a whole save whose banner.bin is missing or the wrong size gets a new banner instead of being taken for a broken save (sdk/nand.cpp, RepairBanner).
+<<<
+    int banner = test_banner_ok();
+    int memcard = CanOpenNANDFileForRead(name);
+===
+    int banner = test_banner_ok();
+    int memcard = CanOpenNANDFileForRead(name);
+    if (!banner && memcard) banner = port_repair_banner(name, LoadBanner, ReleaseResource, test_banner_ok);
+>>>

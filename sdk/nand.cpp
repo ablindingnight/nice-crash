@@ -234,6 +234,116 @@ bool IsMain(const char* path) {
     return !_stricmp(path, "foo.bar");
 }
 
+// The main save, held open for the length of a banner repair: opened for reading and shared for reading only, so no
+// other program can write, rename or delete it meanwhile.
+struct MainPin {
+    HANDLE file;
+    explicit MainPin(const std::string& path)
+        : file(CreateFileA(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr)) {}
+    ~MainPin() {
+        if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+    }
+    bool Matches(const std::string& expected) const {
+        LARGE_INTEGER size, zero = {};
+        if (!GetFileSizeEx(file, &size) || size.QuadPart != (LONGLONG)expected.size() ||
+            !SetFilePointerEx(file, zero, nullptr, FILE_BEGIN))
+            return false;
+        std::string bytes(expected.size(), 0);
+        DWORD n;
+        return ReadFile(file, &bytes[0], (DWORD)bytes.size(), &n, nullptr) && n == bytes.size() && bytes == expected;
+    }
+};
+
+// A banner repair that can't finish: the player retries or closes the game. There is no "carry on", because the game
+// would go on to take the save for a broken one and start a new one. Where no box can be shown, the game closes.
+void RetryRepair(const char* why) {
+    const std::string message = std::string("Part of your save (the file banner.bin) is missing or damaged, and ") + why +
+                                "\n\nRetry to try again, or Cancel to close the game. Your progress isn't changed either way.";
+    const bool ask = !getenv("NICECRASH_HIDEWINDOW") && !kiosk::Active();
+    // One line, and always this beginning: the launcher looks for it to say why the game closed.
+    fprintf(stderr, "[nand] banner repair couldn't finish: %s %s\n", why,
+            ask ? "Asking to retry or cancel." : "Closing, the progress unchanged (no box in a hidden or kiosk run).");
+    fflush(stderr);
+    if (ask && MessageBoxA(nullptr, message.c_str(), PROJECT_NAME,
+                           MB_RETRYCANCEL | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND) == IDRETRY) {
+        fprintf(stderr, "[nand] retry\n");
+        return;
+    }
+    if (ask) fprintf(stderr, "[nand] cancel: closing, the progress unchanged\n");
+    fflush(stderr);
+    ExitProcess(1);
+}
+
+// The game found banner.bin missing or the wrong size, with a save beside it. A save that is exactly what the game
+// writes gets a new banner, the one the game itself would write (`load`: its banner resource, from the player's game
+// files), and loads as usual. The pair as found goes to the save backups first, and the save itself is never written.
+// 1 = the banner is right now. 0 = not a case for this (the save isn't whole): the game goes on as it did before.
+// Null `why` with -1 = a file was busy (RetrySave has asked); otherwise *why says what couldn't be done.
+int RepairBanner(const char* name, void* (*load)(s32*), int (*release)(void*), int (*bannerOK)(), const char** why) {
+    using namespace savebackup;
+    *why = nullptr;
+    const auto fail = [&](const char* what) {
+        *why = what;
+        return -1;
+    };
+    const std::string dir = Home(), path = HostPath("banner.bin");
+    MainPin main(HostPath(name));
+    Files before;
+    if (main.file == INVALID_HANDLE_VALUE || !Load(dir, before) || !before.count("foo.bar")) return -1;
+    if (!WholeMain(before)) return 0;
+    if (!main.Matches(before.at("foo.bar"))) return -1;  // changed while it was read
+    if (WholePair(before)) return bannerOK() ? 1 : 0;    // put right meanwhile (a sync program), or not about its size
+
+    s32 size = 0;
+    void* data = load(&size);
+    std::string banner;
+    if (data) {
+        if (size == (s32)BannerSize) banner.assign((const char*)data, BannerSize);
+        release(data);
+    }
+    if (banner.size() != BannerSize) return fail("the game couldn't read a new one from your game files.");
+
+    // The pair as it was found is kept with the save backups, and read back, before anything is written.
+    std::string copy;
+    Files saved;
+    if (BackUp(&copy) < 0 || copy.empty() || !Load(Dir() + "\\" + copy, saved) || saved != before)
+        return fail("the game couldn't make a backup of your save before replacing it. Check that the drive has free space.");
+    // The new banner is written whole beside the old one, read back, and moved over it in one step. (The game's own
+    // writer opens the old file for update, which would leave the end of a banner that is too long.)
+    const std::string stage = path + ".repair.nctmp";
+    const char* unwritten = "the game couldn't write a new one. Check that the drive has free space and that no other program is "
+                            "using your save. Your save as it was found is kept with your save backups (launcher, Settings > Files).";
+    if (!Put(stage, banner)) return fail(unwritten);
+    std::string bytes(BannerSize, 0);
+    FILE* f = fopen(stage.c_str(), "rb");
+    bool ok = f && fread(&bytes[0], 1, bytes.size(), f) == bytes.size() && fgetc(f) == EOF && !ferror(f) && bytes == banner;
+    if (f && fclose(f)) ok = false;
+    Files current;
+    ok = ok && Load(dir, current) && current == before && main.Matches(before.at("foo.bar"));
+    const auto prior = before.find("banner.bin");
+    const bool had = prior != before.end();
+    if (!ok || !MoveFileExA(stage.c_str(), path.c_str(), MOVEFILE_WRITE_THROUGH | (had ? MOVEFILE_REPLACE_EXISTING : 0))) {
+        DeleteFileA(stage.c_str());
+        return fail(unwritten);
+    }
+    Files after;
+    if (!Load(dir, after) || !WholePair(after) || after.at("banner.bin") != banner || after.at("foo.bar") != before.at("foo.bar") ||
+        !main.Matches(before.at("foo.bar")) || !bannerOK()) {
+        // The old banner goes back, unless something else has changed the file since: that is never written over.
+        // Either way the pair as found is in the save backups.
+        Files check;
+        if (Load(dir, check) && check.count("banner.bin") && check.at("banner.bin") == banner) {
+            if (had) Put(path, prior->second);
+            else DeleteFileA(path.c_str());
+        }
+        return fail("the new one didn't pass the game's check. Your save as it was found is kept with your save backups (launcher, "
+                    "Settings > Files).");
+    }
+    fprintf(stderr, "[nand] banner.bin was missing or the wrong size: a new one was written from the game files. The save "
+                    "itself is unchanged, and the files as found are in the save backups (%s).\n", copy.c_str());
+    return 1;
+}
+
 // Before a delete (always) or a replacement of a save this run hasn't read whole (g_saveUnread): a reset image can pass
 // the checksum, so the previous bytes are kept as a verified copy in nand_backups. BackUp ignores .nctmp and reuses an
 // identical copy. If no copy can be made, the save is not touched.
@@ -261,6 +371,18 @@ s32 Done(s32 r, NANDAsyncCallback cb, NANDCommandBlock* block, NANDFileInfo* inf
 }  // namespace
 
 extern "C" {
+
+// From the game's save check (patches/banner-repair.patch.txt), when its banner test failed and a save is there.
+// 1 = the banner is right now, 0 = go on as before.
+int port_repair_banner(const char* name, void* (*load)(s32*), int (*release)(void*), int (*bannerOK)()) {
+    for (;;) {
+        const char* why;
+        const int r = RepairBanner(name, load, release, bannerOK, &why);
+        if (r >= 0) return r;
+        if (why) RetryRepair(why);
+        else RetrySave(name, ERROR_SHARING_VIOLATION);  // 0.6.6's box and log line for a save in use
+    }
+}
 
 s32 NANDInit(void) { return NAND_RESULT_OK; }
 
