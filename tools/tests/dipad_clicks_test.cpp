@@ -52,6 +52,13 @@ int main() {
     dipad::LoadMap();
     Row("12-number map: the 13th button is RS", ds4, 12, 0x80);
     Row("12-number map: the 12th button is nothing", ds4, 11, 0);
+    // Restore the defaults first, as in a fresh process. Only LS is given, on the usual RS button.
+    _putenv("NICECRASH_DIBUTTONS=1,2,0,3,4,5,6,7,8,9,10,11");
+    dipad::LoadMap();
+    _putenv("NICECRASH_DIBUTTONS=1,2,0,3,4,5,6,7,8,9,11");
+    dipad::LoadMap();
+    Row("11-number map: LS alone owns button 11", ds4, 11, 0x40);
+    Row("11-number map: old LS button unused", ds4, 10, 0);
     printf(g_bad ? "%d BAD\n" : "all as expected\n", g_bad);
     return g_bad ? 1 : 0;
 }

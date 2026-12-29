@@ -54,10 +54,10 @@ static void LoadMap() {
         s = strchr(s, ',');
         if (s) s++;
     }
-    // A map from before the stick clicks (10 numbers) keeps them at 10 and 11 unless it gave one of those to
-    // another job: one button, one job.
+    // An omitted stick click keeps its default only if no earlier job took that button. This includes
+    // an explicit LS followed by an omitted RS. Leave explicitly assigned buttons alone.
     for (int k = given > 10 ? given : 10; given && k < kButtons; k++)
-        for (int j = 0; j < 10; j++)
+        for (int j = 0; j < k; j++)
             if (g_map[j] == g_map[k]) g_map[k] = -1;
 }
 struct Read {
