@@ -350,8 +350,9 @@ void Reader(int slot) {
                 auto bit = [&](int byte, int mask, unsigned short x) { return (buf[byte] & mask) ? x : 0; };
                 PadReport p{};
                 // controls.nintendo_layout: by the printed letters (A on the right acts as A) instead of by position.
-                static int byLabel = 0;
-                static DWORD readAt = 0;
+                // Each reader thread reads it for itself (two Switch 2 Pros: two readers).
+                thread_local int byLabel = 0;
+                thread_local DWORD readAt = 0;
                 if (!readAt || GetTickCount() - readAt > 2000) {
                     byLabel = Settings_GetInt("controls.nintendo_layout");
                     readAt = GetTickCount();
