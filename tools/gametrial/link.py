@@ -22,6 +22,14 @@ import trial  # noqa: E402
 from classify import itanium_leaf  # noqa: E402
 
 
+def version_defines(exe):
+    """/d arguments for assets/icon/nicecrash.rc's version resource: which program (NC_EXE) and lib/project.h's
+    NICECRASH_VERSION as numbers (NC_VER, e.g. 0,6,5,0)."""
+    v = re.search(r'#define NICECRASH_VERSION "([0-9.]+)', open(os.path.join(PORT, 'lib', 'project.h')).read())
+    n = (v.group(1).split('.') if v else []) + ['0'] * 3
+    return ['/d', 'NC_EXE=%d' % exe, '/d', 'NC_VER=%s,0' % ','.join(str(int(x or 0)) for x in n[:3])]
+
+
 def classify_leaf(d):
     leaf, scope = itanium_leaf(d)
     return leaf if not scope else None  # free functions only
@@ -628,7 +636,7 @@ def main():
     cmd = base + [so]
     # The program icon (assets/icon/nicecrash.rc -> a .res lld-link embeds): Explorer, window and taskbar.
     res = os.path.join(B, 'nicecrash.res')
-    rr = subprocess.run([trial.find_zig(), 'rc', '/fo', res, os.path.join(PORT, 'assets', 'icon', 'nicecrash.rc')],
+    rr = subprocess.run([trial.find_zig(), 'rc', *version_defines(5), '/fo', res, os.path.join(PORT, 'assets', 'icon', 'nicecrash.rc')],
                         cwd=os.path.join(PORT, 'assets', 'icon'), capture_output=True, text=True,
                         creationflags=0x08000000)
     if rr.returncode != 0:  # it also holds the UTF-8 manifest: without it, non-English folder names break

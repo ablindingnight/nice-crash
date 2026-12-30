@@ -12,6 +12,10 @@ Notes about problems that only older versions had are at the end, under [Older v
 **Windows says "Windows protected your PC".**
 Nice Crash isn't signed by a company, so SmartScreen doesn't know it yet. Click *More info* > *Run anyway*.
 
+**My antivirus warns about Nice Crash, or removed a file.**
+See [Why your antivirus might warn](ANTIVIRUS.md): what each program is, how to check your download, and how to put a
+file back and report the false alarm.
+
 **The launcher says my disc isn't the right one.**
 It has to be a retail Excite Truck disc: USA (game ID **REXE01**), Europe (**REXP01**) or Japan (**REXJ01**). Check the ID
 in Dolphin's game list.

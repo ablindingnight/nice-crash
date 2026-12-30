@@ -262,6 +262,93 @@ def top_files(prebuilt=False):
         shutil.copy2(f, os.path.join(PKG, 'LICENSES', 'fonts-' + os.path.basename(f)))
 
 
+# Our own programs, by where they are in a --prebuilt package: each must carry the version resource and the manifest
+# (assets/icon/nicecrash.rc). Antivirus programs and game launchers' scans weigh a program without them as more
+# suspect, and Explorer shows nothing under Properties > Details (handoff/PORT_SCAN_CLEAN.md).
+OWN_EXES = ['NiceCrash.exe', 'build/NiceCrash.exe', 'build/import.exe', 'build/enhance.exe', 'build/NiceCrashGame.exe',
+            'build/NiceCrashGame64.exe']
+# Script files never ship: a launcher's or an antivirus program's scan counts each one against us, and players never
+# need one (the top NiceCrash.exe replaced "Start Nice Crash.cmd"). autorun.cmd is Batocera's launch settings, not a
+# script: Batocera finds it by that name (top_files).
+SCRIPT_EXTS = ('.bat', '.cmd', '.ps1', '.psm1', '.vbs', '.vbe', '.js', '.jse', '.wsf', '.wsh', '.hta', '.lnk', '.scr',
+               '.pif', '.msi', '.reg')
+
+
+def pe_resource_types(path):
+    """The top-level resource types of a PE file (16 = version, 24 = manifest), or None if it isn't one."""
+    import struct
+    d = open(path, 'rb').read()
+    if d[:2] != b'MZ':
+        return None
+    pe = struct.unpack_from('<I', d, 0x3C)[0]
+    if d[pe:pe + 4] != b'PE\0\0':
+        return None
+    nsec, optsz = struct.unpack_from('<H', d, pe + 6)[0], struct.unpack_from('<H', d, pe + 20)[0]
+    opt = pe + 24
+    dd = opt + (112 if struct.unpack_from('<H', d, opt)[0] == 0x20B else 96)
+    rva = struct.unpack_from('<I', d, dd + 2 * 8)[0]  # data directory 2: resources
+    if not rva:
+        return set()
+    for i in range(nsec):
+        o = opt + optsz + 40 * i
+        vsz, va, rsz, ptr = struct.unpack_from('<IIII', d, o + 8)
+        if va <= rva < va + max(vsz, rsz):
+            base = rva - va + ptr
+            named, ids = struct.unpack_from('<HH', d, base + 12)
+            return {struct.unpack_from('<I', d, base + 16 + 8 * k)[0] for k in range(named, named + ids)}
+    return set()
+
+
+def check_hygiene(prebuilt, game64=False):
+    """What a scanner sees first: no script files, and our programs labelled (version resource and manifest)."""
+    bad = []
+    for r, _, fs in os.walk(PKG):
+        for f in fs:
+            rel = os.path.relpath(os.path.join(r, f), PKG).replace('\\', '/')
+            if prebuilt and f.lower().endswith(SCRIPT_EXTS) and rel != 'autorun.cmd':  # (zig's own files: tester package)
+                bad.append('a script file: ' + rel)
+    for rel in OWN_EXES if prebuilt else OWN_EXES[:4]:
+        p = os.path.join(PKG, *rel.split('/'))
+        if not os.path.isfile(p):
+            if rel != 'build/NiceCrashGame64.exe' or game64:
+                bad.append('missing program: ' + rel)
+            continue
+        types = pe_resource_types(p)
+        if types is None or not {16, 24} <= types:
+            bad.append('%s has no version resource or manifest (assets/icon/nicecrash.rc)' % rel)
+    if bad:
+        sys.exit('make_package: the package would look suspect to antivirus programs:\n  ' + '\n  '.join(bad))
+    log('hygiene            required programs present with version resource and manifest' +
+        ('; script check passed' if prebuilt else ''))
+
+
+def write_sums(zp):
+    """<zip name>.sha256.txt beside the zip, for the release page: the zip and every program and library in it, in
+    sha256sum's form. Anyone can look a hash up (on VirusTotal, say) without uploading the file, and a false alarm
+    can be reported with it (docs/ANTIVIRUS.md). Game launchers never take a .sha256 file for the download."""
+    import hashlib
+    rows = []
+
+    def add(stream, name):
+        digest = hashlib.sha256()
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(chunk)
+        rows.append('%s  %s' % (digest.hexdigest(), name))
+
+    # Read the finished archive. Another build may already be changing the staging directory.
+    with open(zp, 'rb') as archive:
+        add(archive, os.path.basename(zp))
+        with zipfile.ZipFile(archive) as z:
+            for info in sorted(z.infolist(), key=lambda i: i.filename):
+                if info.filename.lower().endswith(('.exe', '.dll')):
+                    with z.open(info) as member:
+                        add(member, info.filename)
+    sp = zp[:-4] + '.sha256.txt'
+    with open(sp, 'w', newline='\n') as f:
+        f.write('\n'.join(rows) + '\n')
+    log('sums               %s (%d files)' % (os.path.basename(sp), len(rows)))
+
+
 def dir_size(d):
     return sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(d) for f in fs)
 
@@ -304,6 +391,7 @@ def main():
         copy_decomp()
     copy_tools(a.python_zip, not a.no_upscaler, a.prebuilt)
     top_files(a.prebuilt)
+    check_hygiene(a.prebuilt, bool(a.game64))
     log('package            %s, %.0f MB' % (PKG, dir_size(PKG) / 1048576))
     # No one's own user folder in what we publish (tools/tests/private_paths.py: the tracked files).
     if subprocess.run([sys.executable, '-I', os.path.join(PORT, 'tools', 'tests', 'private_paths.py')]).returncode:
@@ -337,6 +425,7 @@ def main():
                     z.write(p, os.path.relpath(p, OUT))
         if a.prebuilt:  # only a ready-made game is an update the launcher installs (a source package has no game)
             check_update_rules(zp)
+        write_sums(zp)
         log('zip                %s, %.0f MB' % (zp, os.path.getsize(zp) / 1048576))
 
 
