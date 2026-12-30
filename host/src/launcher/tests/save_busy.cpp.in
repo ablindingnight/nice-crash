@@ -179,6 +179,23 @@ static const char* const START =
 static const char* const OLD_START =
     "2026-12-29 06:50:00 [launcher] starting NiceCrashGame64.exe, the 64-bit game (aspect auto)\n";
 static const char* const OLDER_ROW = "2026-12-28 20:00\t30\tc0000005\tCrashed\t1\t64\t0\n";
+static const char* const OLDER_ROWS = "2026-12-28 19:00\t40\t00000000\tOK\t1\t32\t0\n"
+                                      "2026-12-28 19:30\t50\t00000000\tOK\t1\t64\t0\n"
+                                      "2026-12-28 20:00\t30\tc0000005\tCrashed\t1\t64\t0\n";
+static std::string FileText(const std::string& path) {
+    std::ifstream f(path);
+    return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+}
+// The history files kept aside (runs.tsv.unread-<time>).
+static std::vector<std::string> Asides() {
+    std::vector<std::string> out;
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA((tasks::RunsPath() + ".unread-*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return out;
+    do out.push_back(fd.cFileName); while (FindNextFileA(h, &fd));
+    FindClose(h);
+    return out;
+}
 static const char* const DIRECT = "2026-12-29 07:10:00 [game] started directly, not by NiceCrash.exe\n";
 // The game's real lines, which save_busy.py takes from sdk/nand.cpp's RetrySave and RetryRepair into gamelines.txt:
 // 0 busy asking, 1 busy closing, 2 its retry, 3 its cancel, 4 repair asking, 5 repair closing, 6 its retry, 7 its cancel.
@@ -202,7 +219,8 @@ static std::string LogAtExit() {
     if (scenario == "other") t += "[nand] reading failed\n";
     else if (scenario == "split") t += "[nand] foo.bar\nin use by another program\n";
     else if (scenario == "unrelated") t += "[audio] device in use by another program\n";
-    else if (scenario == "cancel" || scenario == "newerlog" || scenario == "restart" || scenario == "failedwrite")
+    else if (scenario == "cancel" || scenario == "newerlog" || scenario == "restart" || scenario == "failedwrite" ||
+             scenario == "historyheld" || scenario == "historyaside")
         t += std::string(BUSY_ASK) + CANCEL;
     else if (scenario == "retryother") t += std::string(BUSY_ASK) + RETRY + other;
     else if (scenario == "retrybusy") t += std::string(BUSY_ASK) + RETRY + BUSY_ASK + CANCEL;
@@ -223,7 +241,8 @@ static void Banner() {
     const std::string marker = BUSY_CLOSE;
     const bool busy = scenario == "busy64" || scenario == "busy32" || scenario == "cancel" || scenario == "retrybusy" ||
                       scenario == "realclose" || scenario == "realcancel" || scenario == "newerlog" ||
-                      scenario == "restart" || scenario == "failedwrite";
+                      scenario == "restart" || scenario == "failedwrite" || scenario == "historyheld" ||
+                      scenario == "historyaside";
     const bool repair = scenario == "repair" || scenario == "retryrepair" || scenario == "realrepair";
     bool logged = scenario != "off";
     unsigned code = scenario == "memory" ? 98 : scenario == "different" ? 97 : scenario == "success" ? 0 : 1;
@@ -248,7 +267,27 @@ static void Banner() {
             std::ofstream(tasks::RunsPath()) << OLDER_ROW;
             CHECK(CreateDirectoryA((tasks::RunsPath() + ".tmp").c_str(), nullptr));
         }
+        // A history that can't be read: held without read sharing, so it can't be opened. "historyaside" can still
+        // be renamed (delete sharing), "historyheld" can't. Either way its rows must never be replaced by a shorter list.
+        HANDLE held = INVALID_HANDLE_VALUE;
+        if (scenario == "historyheld" || scenario == "historyaside") {
+            std::ofstream(tasks::RunsPath()) << OLDER_ROWS;
+            held = CreateFileA(tasks::RunsPath().c_str(), GENERIC_READ, scenario == "historyaside" ? FILE_SHARE_DELETE : 0,
+                               nullptr, OPEN_EXISTING, 0, nullptr);
+            CHECK(held != INVALID_HANDLE_VALUE);
+        }
         tasks::Record(r);  // as WaitThread does
+        if (held != INVALID_HANDLE_VALUE) {
+            CHECK(CloseHandle(held));
+            const std::vector<std::string> asides = Asides();
+            if (scenario == "historyheld") {
+                CHECK(asides.empty() && FileText(tasks::RunsPath()) == OLDER_ROWS);  // left as it was
+            } else {
+                CHECK(asides.size() == 1 && FileText(tasks::LogDir() + "\\" + asides[0]) == OLDER_ROWS);  // kept aside whole
+                CHECK(FileText(tasks::RunsPath()) == "2026-12-29 07:00\t0\t00000001\tStopped\t1\t64\t1\n");  // a new one
+            }
+            printf("history asides=%zu\n", asides.size());
+        }
         if (scenario == "failedwrite") {
             std::ifstream f(tasks::RunsPath());
             std::string all((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
