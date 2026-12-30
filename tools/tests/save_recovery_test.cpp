@@ -276,6 +276,26 @@ bool StaleReplaced() {
     return restored && started == 1 && Backed("played") && Backed("lost") && (int)List().size() == KEEP;
 }
 
+// As stale_replaced, but the restore can't look at <save>_replaced the first time (a scanner or a sync program holds
+// it for a moment). It must change nothing then, and say so: taken for "not there", that save went without its backup
+// and was removed a moment later. The next try backs it up and goes through.
+bool StaleLookup() {
+    const auto live = SaveDir(), old = live + "_replaced";
+    Make(old);
+    REQUIRE(Put(old + "\\progress", "lost"));
+    scenario = "stale_lookup";
+    std::string err, again;
+    const bool first = Restore(selected, err);
+    const bool kept = !first && !err.empty() && Contains(live, "active") && Contains(old, "lost");
+    std::printf("first=%d message=%d live_active=%d replaced_kept=%d\n", first, !err.empty(), Contains(live, "active"),
+                Contains(old, "lost"));
+    const bool second = Restore(selected, again);
+    const bool gone = GetFileAttributesA(old.c_str()) == INVALID_FILE_ATTRIBUTES;
+    std::printf("second=%d live_selected=%d replaced_gone=%d lost_backed=%d active_backed=%d\n", second,
+                Contains(live, "selected"), gone, Backed("lost"), Backed("active"));
+    return kept && second && Contains(live, "selected") && gone && Backed("lost") && Backed("active");
+}
+
 // The game's checksum (game/crc.cpp) of a foo.bar's data, as Damaged reads it.
 unsigned SaveCrc(const std::string& b, unsigned n) {
     const unsigned char* p = (const unsigned char*)b.data() + 0x20D0;
@@ -472,6 +492,16 @@ BOOL savebackup::TestFlush(HANDLE h) {
     return FlushFileBuffers(h);
 }
 
+DWORD savebackup::TestAttr(const char* path) {
+    static bool failed;
+    if (scenario == "stale_lookup" && !failed && path == SaveDir() + "_replaced") {
+        failed = true;
+        SetLastError(ERROR_ACCESS_DENIED);
+        return INVALID_FILE_ATTRIBUTES;
+    }
+    return GetFileAttributesA(path);
+}
+
 BOOL savebackup::TestMove(const char* from, const char* to) {
     if (from == SaveDir() + "_restoring") {
         if (scenario == "launch") launchDenied = Child(L"probe") == 3;
@@ -521,7 +551,7 @@ int main(int argc, char** argv) {
     bool transaction = test == "damaged" || test == "running" || test == "blocked_recovery" ||
                        test == "occupied" || test == "rollback" || test == "failed_rollback" || test == "launch" || test == "restore_message";
     bool locked = test == "locked_file" || test == "locked_directory";
-    if (!interrupted && !transaction && !locked && test != "flushed" && test != "busy_message" && test != "game_check" && test != "flush_refused" && test != "stale_replaced" && test != "trim_good" && test != "claimed_backup" && test.rfind("updater_recovers", 0) != 0 && test != "failed_retry" && test != "older_active" &&
+    if (!interrupted && !transaction && !locked && test != "flushed" && test != "busy_message" && test != "game_check" && test != "flush_refused" && test != "stale_replaced" && test != "stale_lookup" && test != "trim_good" && test != "claimed_backup" && test.rfind("updater_recovers", 0) != 0 && test != "failed_retry" && test != "older_active" &&
         test != "retry_old" && test != "full_success" && test != "spare_failure" && test != "full_failure") return 2;
 
     // A second invocation must never reuse anything, even when run by hand.
@@ -533,7 +563,7 @@ int main(int argc, char** argv) {
     Make(Dir() + "\\" + selected);
     REQUIRE(Put(SaveDir() + "\\progress", "active"));
     REQUIRE(Put(Dir() + "\\" + selected + "\\progress", "selected"));
-    bool ok = test == "flushed" ? Flushed() : test == "busy_message" ? BusyMessage() : test == "game_check" ? GameCheck() : test == "flush_refused" ? FlushRefused() : test == "stale_replaced" ? StaleReplaced() : test == "trim_good" ? TrimGood() : test == "claimed_backup" ? ClaimedBackup() :
+    bool ok = test == "flushed" ? Flushed() : test == "busy_message" ? BusyMessage() : test == "game_check" ? GameCheck() : test == "flush_refused" ? FlushRefused() : test == "stale_replaced" ? StaleReplaced() : test == "stale_lookup" ? StaleLookup() : test == "trim_good" ? TrimGood() : test == "claimed_backup" ? ClaimedBackup() :
               test == "updater_recovers" || test == "updater_recovers_banner" ? UpdaterRecovers(test == "updater_recovers_banner") : interrupted ? Interrupted(test) : transaction ? Transaction(test) :
               locked ? LockedTrim(test == "locked_directory") : Retention(test);
     std::puts(ok ? "PASS" : "FAIL");

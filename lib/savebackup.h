@@ -494,18 +494,33 @@ inline bool Restore(const std::string& name, std::string& err) {
     // A save still in <save>_replaced beside the save (an earlier restore cut off, and a save made since in its place)
     // may be the player's only copy of that progress: it is backed up before it goes, under the time now (BackUp), and
     // kept by this restore's trim.
+    // The two folders are looked at once, and that answer decides everything below. A lookup that fails (a scanner or a
+    // sync program holding the folder) is not "no folder": taken for that, the save in <save>_replaced went without its
+    // backup, and was removed all the same when the next lookup worked.
+    DWORD lookup = 0;
+    const auto there = [&lookup](const std::string& p) {  // 1: yes, 0: no, -1: couldn't be told
+        if (GetFileAttributesA(p.c_str()) != INVALID_FILE_ATTRIBUTES) return 1;
+        lookup = GetLastError();
+        return persist::Missing(lookup) ? 0 : -1;
+    };
+    const int current = there(dir), prior = current > 0 ? there(old) : 0;
+    if (current < 0 || prior < 0) {
+        persist::Report("restore", {"lookup", lookup});
+        err = current < 0 ? "Your current save couldn't be backed up, so nothing was changed."
+                          : "The save in nand_replaced couldn't be backed up, so nothing was changed.";
+        return false;
+    }
     std::string replaced;
-    if (GetFileAttributesA(dir.c_str()) != INVALID_FILE_ATTRIBUTES && GetFileAttributesA(old.c_str()) != INVALID_FILE_ATTRIBUTES &&
-        BackUp(&replaced, old) < 0) {
+    if (prior > 0 && BackUp(&replaced, old) < 0) {
         err = "The save in nand_replaced couldn't be backed up, so nothing was changed.";
         return false;
     }
     RemoveFolder(fresh);
-    if (GetFileAttributesA(dir.c_str()) != INVALID_FILE_ATTRIBUTES) RemoveFolder(old);
+    if (current > 0) RemoveFolder(old);
     bool ok = CreateDirectoryA(fresh.c_str(), nullptr) != 0;
     if (!ok) persist::Report("restore", {"mkdir", GetLastError()});
     for (auto& kv : f) ok = ok && Put(fresh + "\\" + kv.first, kv.second);
-    bool had = GetFileAttributesA(dir.c_str()) != INVALID_FILE_ATTRIBUTES;
+    const bool had = current > 0;
     if (ok && had && !MoveFileA(dir.c_str(), old.c_str()))
         ok = persist::Report("restore", {"set aside", GetLastError()});
     if (ok && !MoveFileA(fresh.c_str(), dir.c_str())) {

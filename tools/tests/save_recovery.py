@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CASES = ("deep_backup", "helper", "startup", "empty_home", "occupied_home", "completed", "retry",
          "spare_failure", "full_failure", "full_success", "failed_retry", "older_active", "retry_old",
          "damaged", "running", "blocked_recovery", "occupied", "rollback", "failed_rollback", "launch",
-         "locked_file", "locked_directory", "flushed", "flush_refused", "stale_replaced", "trim_good", "claimed_backup", "updater_recovers", "updater_recovers_banner", "busy_message",
+         "locked_file", "locked_directory", "flushed", "flush_refused", "stale_replaced", "stale_lookup", "trim_good", "claimed_backup", "updater_recovers", "updater_recovers_banner", "busy_message",
          "game_check", "restore_message")
 
 
@@ -59,8 +59,12 @@ def check():
         raise RuntimeError("Check the flush in Put before running")
     before = before.replace("namespace savebackup {", "namespace savebackup {\nBOOL TestFlush(HANDLE);", 1)
     before = before.replace("FlushFileBuffers(", "TestFlush(")
+    # And the lookups from Restore on go through TestAttr, which can fail one of them once (case stale_lookup).
+    if "GetFileAttributesA(" not in restore.split("inline int BackUpClaimed(")[0]:
+        raise RuntimeError("Check the restore lookups before running")
     test_header = (before.replace(marker, private) + "BOOL TestMove(const char*, const char*);\n"
-                   + "inline bool Restore(" + restore.replace("MoveFileA(", "TestMove("))
+                   + "DWORD TestAttr(const char*);\n"
+                   + "inline bool Restore(" + restore.replace("MoveFileA(", "TestMove(").replace("GetFileAttributesA(", "TestAttr("))
     (work / "savebackup.h").write_text(test_header, encoding="utf-8")
 
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("NICECRASH")}
