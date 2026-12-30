@@ -14,6 +14,7 @@
 #include "project.h"
 #include "kiosk.h"
 #include "savebackup.h"
+#include "savelog.h"
 #include "fileflush.h"
 #include "sdk.h"
 
@@ -194,12 +195,13 @@ void RetrySave(const char* path, DWORD error) {
                           "so the game can't read it yet.\n\n"
                           "Retry to try again, or Cancel to close the game. Your save isn't changed either way.";
     const bool ask = !getenv("NICECRASH_HIDEWINDOW") && !kiosk::Active();
-    fprintf(stderr, "[nand] %s is in use by another program or can't be opened (error %lu): %s\n", path, error,
+    // The launcher finds this line, the repair's and the retry line in the log (lib/savelog.h) to say why a run closed.
+    fprintf(stderr, "[nand] %s " NC_LOG_SAVE_BUSY " or can't be opened (error %lu): %s\n", path, error,
             ask ? "asking to retry or cancel" : "closing, the save unchanged (no box in a hidden or kiosk run)");
     fflush(stderr);
     if (ask && MessageBoxA(nullptr, message, PROJECT_NAME,
                            MB_RETRYCANCEL | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND) == IDRETRY) {
-        fprintf(stderr, "[nand] retry\n");
+        fprintf(stderr, NC_LOG_RETRY "\n");
         return;
     }
     if (ask) fprintf(stderr, "[nand] cancel: closing, the save unchanged\n");
@@ -260,13 +262,13 @@ void RetryRepair(const char* why) {
     const std::string message = std::string("Part of your save (the file banner.bin) is missing or damaged, and ") + why +
                                 "\n\nRetry to try again, or Cancel to close the game. Your progress isn't changed either way.";
     const bool ask = !getenv("NICECRASH_HIDEWINDOW") && !kiosk::Active();
-    // One line, and always this beginning, so that a launcher can find it and say why the game closed.
-    fprintf(stderr, "[nand] banner repair couldn't finish: %s %s\n", why,
+    // One line, and always this beginning: the launcher finds it and says why the game closed (lib/savelog.h).
+    fprintf(stderr, NC_LOG_BANNER_REPAIR "%s %s\n", why,
             ask ? "Asking to retry or cancel." : "Closing, the progress unchanged (no box in a hidden or kiosk run).");
     fflush(stderr);
     if (ask && MessageBoxA(nullptr, message.c_str(), PROJECT_NAME,
                            MB_RETRYCANCEL | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND) == IDRETRY) {
-        fprintf(stderr, "[nand] retry\n");
+        fprintf(stderr, NC_LOG_RETRY "\n");
         return;
     }
     if (ask) fprintf(stderr, "[nand] cancel: closing, the progress unchanged\n");

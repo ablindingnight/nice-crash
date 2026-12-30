@@ -5,6 +5,7 @@ Run from the patched tree with --port PATH to test a different NAND revision.
 from pathlib import Path
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -77,11 +78,19 @@ def main():
             dialog = ("dialog at denial 10 (topmost=1 foreground=1):" in log
                       and "Another program is using your save file" in log and "try again" in log)
             read = "prompts=0 loaded=7 resets=0 queued=0" in log
+            # The game's own lines, as typed here: the launcher reads them back to say why a run closed
+            # (lib/savelog.h), so a change to the game's text must fail here.
+            said = log.splitlines()
+            busy = any(re.fullmatch(r"\[nand\] \S+ is in use by another program or can't be opened \(error \d+\): "
+                                    r"asking to retry or cancel", x) for x in said)
             ok = p.returncode == 0 and read and clean
             if case in ("held", "whole"):
                 ok = p.returncode == 1 and dialog and same and clean and "real read denial" in log
+                ok = ok and busy and "[nand] cancel: closing, the save unchanged" in said and "[nand] retry" not in said
             elif case in ("pulse", "retry"):
                 ok &= same and "real read denial" in log and dialog == (case == "retry")
+                if case == "retry":
+                    ok &= busy and "[nand] retry" in said
             elif case == "access":
                 ok &= same and "denied=1" in log
             elif case in ("vanish", "vanishfirst"):  # seen, then missing at the reopen: asked, put back, loaded whole

@@ -112,11 +112,21 @@ def check(exe, case):
             ok = ok and unchanged and banner == prior and "[nand] banner repair left out: " in log and "Another program is using" not in log
         return ok, f"rc={rc} main_in_place={unchanged} prior_copy={backup} " + (re.findall(r"loaded=.*", log) or ["-"])[0]
     ok = unchanged and not list(nand.glob("*.nctmp"))
+    said = log.splitlines()
     if case in KIOSK:
         ok &= (rc == 1 and banner == prior and "question " not in log and REPAIRED not in log and
                "[nand] banner repair couldn't finish: " in log and "no box in a hidden or kiosk run" in log)
     elif case in CANCEL:
         ok &= rc == 1 and banner == prior and "question " in log and "Cancel" in log and REPAIRED not in log
+        # The game's own lines, as typed here (the launcher reads them back: lib/savelog.h). A held save file ends in
+        # the "save in use" box instead, with its own lines.
+        if case in ("main-busy", "exclusive"):
+            ok &= (any(re.fullmatch(r"\[nand\] \S+ is in use by another program or can't be opened \(error \d+\): "
+                                    r"asking to retry or cancel", x) for x in said)
+                   and "[nand] cancel: closing, the save unchanged" in said)
+        else:
+            ok &= (any(x.startswith("[nand] banner repair couldn't finish: ") and x.endswith(" Asking to retry or cancel.")
+                       for x in said) and "[nand] cancel: closing, the progress unchanged" in said)
         if case == "main-busy":
             ok &= "installed resource lookup" not in log
     elif case in CUT:
@@ -126,6 +136,8 @@ def check(exe, case):
         ok &= rc == 0 and banner == prior and not backup and "installed resource lookup" not in log
     else:
         ok &= rc == 0 and banner == good and backup and "seven loaded" in log
+        if case == "retry":
+            ok &= "[nand] retry" in said
     return ok, f"rc={rc} main_exact={unchanged} banner={len(banner) if banner is not None else '-'} prior_copy={backup}"
 
 
