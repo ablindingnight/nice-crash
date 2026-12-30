@@ -210,6 +210,14 @@ void TellDamagedSettings() {
     Toast(L"Your settings file was damaged, so your settings are back to their defaults. The old file is kept as " + ui::W(name) + L".", 10);
 }
 
+// The Updates row's line while no new version is out. Under Wine there's no Update button (selfupdate.cpp), only Get
+// it, which shows the page's address where the launcher's own picker is on (Batocera has no browser) and opens the
+// page where it's off.
+const wchar_t* UpdatesIdleHelp(bool wine, bool ownPicker) {
+    if (!wine) return L"Nothing is downloaded until a new version is out and you press Update.";
+    return ownPicker ? L"Nothing is downloaded by itself. When a new version is out, Get it shows its download page's address."
+                     : L"Nothing is downloaded by itself. When a new version is out, Get it opens its download page.";
+}
 void OpenReleasePage(const update::Result& r) {
     if (OwnPicker()) Toast(r.url);  // no browser there
     else ShellExecuteW(nullptr, L"open", r.url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
@@ -2798,7 +2806,7 @@ void PageBuilds() {
             : can             ? L"Downloads it from GitHub, backs up your save, then restarts Nice Crash. Settings and saves stay."
             : avail           ? L"Download it from its page on GitHub and unzip it over this folder. Settings and saves stay."
             : up.state == update::FAILED ? update::Describe(up.why)
-                                         : L"Nothing is downloaded until a new version is out and you press Update.";
+                                         : UpdatesIdleHelp(portcfg::UnderWine(), OwnPicker());
         const int idx = Row(L"Updates", help, nullptr, 44, &cy);
         std::wstring t = update::Managed()                  ? L"From your game launcher"
                          : ip.Busy() || ip.phase == update::HANDED_OVER ? ip.text

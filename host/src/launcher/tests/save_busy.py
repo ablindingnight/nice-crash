@@ -27,6 +27,7 @@ def assemble():
         "history": span(tasks, "static std::string RunsPath()", "static void Rotate()"),
         "backup": span(tasks, "static bool BackUpBefore64(", "bool StartGame("),
         "banner": span(ui, "    } else if (fail64", "    } else if (badDisc)"),
+        "updates": function(ui, "const wchar_t* UpdatesIdleHelp(") + "\n}",
     }
     for key, body in parts.items():
         code = code.replace("// @" + key, body.rstrip())

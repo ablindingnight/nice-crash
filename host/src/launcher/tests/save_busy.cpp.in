@@ -302,8 +302,17 @@ static void Banner() {
     else if (fail64 && !noRoom64) CHECK(description == A.start64Error);
     else if (logged && code == 1) CHECK(description.find(L"Stopped (exit code 1)") != std::wstring::npos);
 }
+// @updates
 // The approved words, pinned: a change to one of them has to change this test too.
 static void Words() {
+    // The Builds page's Updates line while nothing is out: Windows, then Wine with the launcher's own picker (the
+    // default there) and without it.
+    CHECK(!wcscmp(UpdatesIdleHelp(false, false), L"Nothing is downloaded until a new version is out and you press Update."));
+    CHECK(!wcscmp(UpdatesIdleHelp(false, true), L"Nothing is downloaded until a new version is out and you press Update."));
+    CHECK(!wcscmp(UpdatesIdleHelp(true, true),
+                  L"Nothing is downloaded by itself. When a new version is out, Get it shows its download page's address."));
+    CHECK(!wcscmp(UpdatesIdleHelp(true, false),
+                  L"Nothing is downloaded by itself. When a new version is out, Get it opens its download page."));
     CHECK(!strcmp(tasks::SAVE_BUSY_START64,
                   "Another program is using your save file (often an antivirus, or a cloud sync like OneDrive), so it "
                   "couldn't be backed up and the 64-bit game didn't start. Close that program and try again. Your save "
