@@ -5,8 +5,9 @@
 #include <cstring>
 #include <cstdlib>
 #include <string>
-static bool denyOnce;
+static bool denyOnce, denyNewer;
 static FILE* ProbeRead(const wchar_t* path, const wchar_t* mode) {
+    if (denyNewer && wcsstr(path, L"\\2002-01-01_")) return nullptr;  // every newer backup is unreadable
     if (denyOnce && wcsstr(path, L"2001-01-01_00-00-02\\banner.bin")) {
         denyOnce = false;
         return nullptr;
@@ -44,7 +45,10 @@ int main(int argc, char** argv) {
         CHECK(seed("2001-01-01_00-00-03", third, -1));
     }
     const std::string requested = "2002-01-01_00-00-10";
-    const int newer = c == "startup" ? 8 : 10;
+    // "eleven": more backups than the ten are kept by rule, because none of the eleven newer ones can be read. They
+    // all stay (a backup that can't be read is never trimmed), and so does B, the newest one Heal could put back;
+    // A, an older good one, goes.
+    const int newer = c == "startup" ? 8 : c == "eleven" ? 11 : 10;
     for (int i = 0; i < newer; ++i)
         CHECK(seed("2002-01-01_00-00-" + std::to_string(i + 10), "bad", 61600));
     if (c == "startup") {
@@ -52,7 +56,9 @@ int main(int argc, char** argv) {
         CHECK(AtGameStart() == 1);
     } else {
         denyOnce = c == "unreadable";
+        denyNewer = c == "eleven";
         TrimBackups({requested});
+        denyNewer = false;
     }
     Files x, y, z;
     bool keptA = Load(path(a), x) && x.at("foo.bar") == first && x.at("banner.bin") == std::string(61600, 'x');
@@ -60,7 +66,8 @@ int main(int argc, char** argv) {
                  (n < 0 ? !y.count("banner.bin") : y.at("banner.bin") == std::string(n, 'x'));
     bool explicitKeep = c == "startup" || (Load(path(requested), z) && z.at("foo.bar") == "bad");
     // A copy the game's check passes is one Heal would put back, so it stays even when its table is not the usual one.
-    bool wantB = c == "whole" || c == "unreadable" || c == "duplicate" || c == "six" || n != 61600;
+    bool wantB = c == "whole" || c == "eleven" || c == "unreadable" || c == "duplicate" || c == "six" || n != 61600;
+    const size_t wantCount = c == "eleven" ? 12 : KEEP;
     printf("A=%d B=%d requested=%d count=%zu\n", keptA, keptB, explicitKeep, List().size());
-    return !denyOnce && keptA == (c != "whole") && keptB == wantB && explicitKeep && List().size() == KEEP ? 0 : 1;
+    return !denyOnce && keptA == (c != "whole" && c != "eleven") && keptB == wantB && explicitKeep && List().size() == wantCount ? 0 : 1;
 }

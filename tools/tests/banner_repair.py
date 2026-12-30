@@ -11,10 +11,13 @@ LOAD: banner missing, empty, one byte, one short, one long, or right (two kinds:
 parts, nothing asked, the save byte for byte as before; where a banner was written, the pair as found is in the save
 backups. CANCEL: the repair can't finish (a file held by another program, no backup possible, the new banner can't be
 written or checked, the game's banner can't be read or is the wrong size): a Retry / Cancel box, Cancel closes with
-exit 1, the save and the old banner as before. CUT: the program ends just before or just after the new banner is moved
-into place; the next start finds a usable folder. LEFT: a save that isn't exactly what the game writes (bad checksum,
+exit 1, the save and the old banner as before. KIOSK: the same in a kiosk run: no box at all, the one log line, exit 1.
+CUT: the program ends just before or just after the new banner is moved into place; the next start runs the game's
+loader, which loads all seven parts and leaves a good banner (it finishes the repair after the first kind of cut). LEFT: a save that isn't exactly what the game writes (bad checksum,
 other version, parts missing, out of order or repeated, a byte too long or short) is not repaired: nothing is read from
-the game files and nothing is asked, and the game goes on as it does without the repair.
+the game files and nothing is asked, and the game goes on as it does without the repair. STRAY: a whole save with a
+banner of the wrong size and, beside them, a file that isn't part of the save and is held by another program: the same, with one
+log line that says so, and not the box for a save in use.
 """
 import argparse
 from pathlib import Path
@@ -36,6 +39,8 @@ CANCEL = ("blocked exclusive main-busy backup-failure stage-failure stage-short 
           "resource-missing resource-short resource-long").split()
 CUT = ["cut-before", "cut-after"]
 LEFT = "checksum version count reordered duplicate long-main short-main".split()
+STRAY = ["stray-busy"]
+KIOSK = ["kiosk-blocked"]  # the case "blocked" with NICECRASH_KIOSK=1
 REPAIRED = "a new one was written from the game files"
 
 
@@ -71,7 +76,11 @@ def check(exe, case):
     env.update(NICECRASH_NAND="nand", NICECRASH_SAVEBACKUP="1", NICECRASH_KIOSK="0",
                USERPROFILE=str(d), LOCALAPPDATA=str(d), APPDATA=str(d), TMP=str(d), TEMP=str(d))
 
+    if case in KIOSK:
+        env["NICECRASH_KIOSK"] = "1"
+
     def run(arg):
+        arg = "blocked" if arg in KIOSK else arg
         result = subprocess.run([exe, arg], cwd=d, env=env, capture_output=True, text=True, timeout=15)
         (d / (arg + ".log")).write_text(result.stderr + result.stdout, encoding="utf8")
         return result.returncode, result.stderr + result.stdout
@@ -82,9 +91,12 @@ def check(exe, case):
         # The current guard deliberately refuses disappearance after a successful open.
         (d / "nand/banner.bin").unlink()
     rc, log = run(case)
-    if case in CUT and rc in (86, 87):
-        assert run("restart")[0] == 0
     nand = d / "nand"
+    mid = (nand / "banner.bin").read_bytes() if (nand / "banner.bin").exists() else None  # as the cut left it
+    restarted = False
+    if case in CUT and rc in (86, 87):
+        rc2, log2 = run("restart")
+        restarted = rc2 == 0 and "seven loaded after the restart" in log2
     previous = (d / "before").read_bytes()
     prior = (d / "prior").read_bytes() if (d / "prior").exists() else None
     banner = (nand / "banner.bin").read_bytes() if (nand / "banner.bin").exists() else None
@@ -93,18 +105,23 @@ def check(exe, case):
     backup = any(f.read_bytes() == previous and
                  (f.with_name("banner.bin").read_bytes() if f.with_name("banner.bin").exists() else None) == prior
                  for f in (d / "nand_backups").glob("2*/foo.bar"))
-    if case in LEFT:
+    if case in LEFT + STRAY:
         ok = (rc == 0 and "left to the game: lookups=0 questions=0 " in log and "installed resource lookup" not in log and
               REPAIRED not in log and not list(nand.glob("*.repair.nctmp")))
+        if case in STRAY:
+            ok = ok and unchanged and banner == prior and "[nand] banner repair left out: " in log and "Another program is using" not in log
         return ok, f"rc={rc} main_in_place={unchanged} prior_copy={backup} " + (re.findall(r"loaded=.*", log) or ["-"])[0]
     ok = unchanged and not list(nand.glob("*.nctmp"))
-    if case in CANCEL:
+    if case in KIOSK:
+        ok &= (rc == 1 and banner == prior and "question " not in log and REPAIRED not in log and
+               "[nand] banner repair couldn't finish: " in log and "no box in a hidden or kiosk run" in log)
+    elif case in CANCEL:
         ok &= rc == 1 and banner == prior and "question " in log and "Cancel" in log and REPAIRED not in log
         if case == "main-busy":
             ok &= "installed resource lookup" not in log
     elif case in CUT:
-        ok &= backup and ((case == "cut-before" and rc == 86 and banner == prior) or
-                          (case == "cut-after" and rc == 87 and banner == good))
+        ok &= backup and restarted and banner == good and ((case == "cut-before" and rc == 86 and mid == prior) or
+                                                           (case == "cut-after" and rc == 87 and mid == good))
     elif case in ("valid", "valid-alt"):
         ok &= rc == 0 and banner == prior and not backup and "installed resource lookup" not in log
     else:
@@ -132,7 +149,7 @@ def main():
                         HERE / "banner_repair_test.cpp", "-luser32", "-o", exe], check=True, cwd=lab)
         b = exe.read_bytes()
         assert struct.unpack_from("<H", b, struct.unpack_from("<I", b, 60)[0] + 4)[0] == machine
-        for case in LOAD + CANCEL + CUT + LEFT:
+        for case in LOAD + CANCEL + KIOSK + CUT + LEFT + STRAY:
             ok, detail = check(exe, case)
             print(arch, case, "PASS" if ok else "FAIL", detail, flush=True)
             if not ok:

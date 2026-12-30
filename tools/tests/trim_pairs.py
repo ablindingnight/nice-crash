@@ -26,7 +26,7 @@ for arch, machine in (("x86", 0x14c), ("x86_64", 0x8664)):
                     "-o", exe], cwd=work, check=True)
     b = exe.read_bytes()
     assert struct.unpack_from("<H", b, struct.unpack_from("<I", b, 60)[0] + 4)[0] == machine
-    for case in "startup missing empty one short long whole crc duplicate six unreadable behind".split():
+    for case in "startup missing empty one short long whole crc duplicate six unreadable behind eleven".split():
         d = work / (arch + "-" + case)
         d.mkdir()
         (d / "scratch.only").touch()

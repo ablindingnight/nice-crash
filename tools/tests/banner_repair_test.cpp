@@ -74,14 +74,22 @@ int main(int argc, char** argv) {
     if (argc != 2 || !getenv("NICECRASH_NAND") || strcmp(getenv("NICECRASH_NAND"), "nand") ||
         !Guarded() || GetFileAttributesA("scratch.only") == INVALID_FILE_ATTRIBUTES) return 90;
     test = argv[1];
-    if (test == "restart") { sdk_claim_save(); return 0; }
+    const bool restart = test == "restart";
     const bool absent = test == "missing" || test == "missing-readback";
-    if (!absent) CHECK(GetFileAttributesA("nand") == INVALID_FILE_ATTRIBUTES);
+    if (!absent && !restart) CHECK(GetFileAttributesA("nand") == INVALID_FILE_ATTRIBUTES);
     sdk_claim_save();
     for (const auto& c : testChunks) {
         void* data = malloc(c[2]);
         memset(data, 0x57, c[2]);
         AddMemCardChunk(c[0], c[1], data, c[2], Event);
+    }
+    if (restart) {  // the start after a cut: the game's loader runs, and finishes the repair where it wasn't finished
+        memset(synthetic, 0x62, sizeof synthetic);
+        active = true;
+        MemCardSystemLoad();
+        CHECK(loaded == 7 && !prompts && !resets && gMemcardSaveTask.state == kSaveIdle && releases == lookups && !questions);
+        printf("seven loaded after the restart, no prompt, no reset, resources=%d\n", lookups);
+        return 0;
     }
     if (!absent) CHECK(MemCardSystemSave() && Drain());
     std::string before;
@@ -120,12 +128,18 @@ int main(int argc, char** argv) {
                            nullptr, OPEN_EXISTING, 0, nullptr);
         CHECK(held != INVALID_HANDLE_VALUE);
     }
+    if (test == "stray-busy") {  // a file that isn't part of the save, held by another program
+        CHECK(Put("nand\\desktop.ini", "not a save file"));
+        held = CreateFileA("nand\\desktop.ini", GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        CHECK(held != INVALID_HANDLE_VALUE);
+    }
     if (test == "backup-failure") CHECK(Put("nand_backups", "no directory here"));
     if (test == "stage-failure") CHECK(CreateDirectoryA("nand\\banner.bin.repair.nctmp.tmp", nullptr));
     memset(synthetic, 0x62, sizeof synthetic);
     active = true;
     MemCardSystemLoad();
-    if (!whole) {  // not a save the game wrote: no repair, and the game goes on as it does without one
+    if (!whole || test == "stray-busy") {  // not a save the game wrote, or a folder that can't be read through: no
+                                           // repair, and the game goes on as it does without one
         printf("left to the game: lookups=%d questions=%d loaded=%d prompts=%d resets=%d\n", lookups, questions, loaded, prompts, resets);
         return 0;
     }

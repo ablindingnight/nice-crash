@@ -260,7 +260,7 @@ void RetryRepair(const char* why) {
     const std::string message = std::string("Part of your save (the file banner.bin) is missing or damaged, and ") + why +
                                 "\n\nRetry to try again, or Cancel to close the game. Your progress isn't changed either way.";
     const bool ask = !getenv("NICECRASH_HIDEWINDOW") && !kiosk::Active();
-    // One line, and always this beginning: the launcher looks for it to say why the game closed.
+    // One line, and always this beginning, so that a launcher can find it and say why the game closed.
     fprintf(stderr, "[nand] banner repair couldn't finish: %s %s\n", why,
             ask ? "Asking to retry or cancel." : "Closing, the progress unchanged (no box in a hidden or kiosk run).");
     fflush(stderr);
@@ -278,7 +278,8 @@ void RetryRepair(const char* why) {
 // writes gets a new banner, the one the game itself would write (`load`: its banner resource, from the player's game
 // files), and loads as usual. The pair as found goes to the save backups first, and the save itself is never written.
 // 1 = the banner is right now. 0 = not a case for this (the save isn't whole): the game goes on as it did before.
-// Null `why` with -1 = a file was busy (RetrySave has asked); otherwise *why says what couldn't be done.
+// Null `why` with -1 = a file of the save was busy (the caller asks, as for any save in use); otherwise *why says what
+// couldn't be done.
 int RepairBanner(const char* name, void* (*load)(s32*), int (*release)(void*), int (*bannerOK)(), const char** why) {
     using namespace savebackup;
     *why = nullptr;
@@ -289,7 +290,22 @@ int RepairBanner(const char* name, void* (*load)(s32*), int (*release)(void*), i
     const std::string dir = Home(), path = HostPath("banner.bin");
     MainPin main(HostPath(name));
     Files before;
-    if (main.file == INVALID_HANDLE_VALUE || !Load(dir, before) || !before.count("foo.bar")) return -1;
+    if (main.file == INVALID_HANDLE_VALUE) return -1;
+    persist::Error unread;
+    std::string which;
+    if (!Load(dir, before, nullptr, nullptr, &unread, &which)) {
+        // Another file in the save folder that can't be read (held by a sync program, too big, a name this PC's code
+        // page can't hold) is not "your save is in use", and no Retry would end it: no repair then, and the game goes on
+        // as it did before there was one. With such a file no backup can be made either, so the save guard keeps the
+        // save from being replaced.
+        const bool listing = !unread || !strcmp(unread.step, "enumerate") || !strcmp(unread.step, "resolve");
+        if (listing || !_stricmp(which.c_str(), "foo.bar") || !_stricmp(which.c_str(), "banner.bin")) return -1;
+        fprintf(stderr, "[nand] banner repair left out: a file in the save folder that isn't part of the save couldn't be "
+                        "read (%s, %s=%lu). The game goes on as it does without the repair.\n",
+                unread.step, unread.domain, (unsigned long)unread.code);
+        return 0;
+    }
+    if (!before.count("foo.bar")) return -1;
     if (!WholeMain(before)) return 0;
     if (!main.Matches(before.at("foo.bar"))) return -1;  // changed while it was read
     if (WholePair(before)) return bannerOK() ? 1 : 0;    // put right meanwhile (a sync program), or not about its size

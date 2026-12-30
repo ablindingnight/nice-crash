@@ -92,8 +92,11 @@ inline std::wstring ReadFolder(const std::string& dir) {
     return full.compare(0, 2, L"\\\\") == 0 ? L"\\\\?\\UNC\\" + full.substr(2) : L"\\\\?\\" + full;
 }
 
+// which: the name of the file that couldn't be read, when the failure was one file's ("" for a name that can't be
+// held, or when the folder itself couldn't be listed).
 inline bool Load(const std::string& dir, Files& out, std::string* when = nullptr,
-                 const char* kind = nullptr, persist::Error* why = nullptr) {
+                 const char* kind = nullptr, persist::Error* why = nullptr, std::string* which = nullptr) {
+    if (which) which->clear();
     auto fail = [kind, why](persist::Error e) {
         if (why) *why = e;
         if (kind) persist::Report(kind, e);
@@ -128,12 +131,15 @@ inline bool Load(const std::string& dir, Files& out, std::string* when = nullptr
         if (!f || fd.nFileSizeHigh || fd.nFileSizeLow > (16u << 20)) {
             error = !f ? persist::Crt("open") : persist::Error{"size", ERROR_FILE_TOO_LARGE};
             if (f) fclose(f);
+            if (which) *which = n;
             break;
         }
         std::string b(fd.nFileSizeLow, 0);
         errno = 0;
-        if (fread(&b[0], 1, b.size(), f) != b.size())
+        if (fread(&b[0], 1, b.size(), f) != b.size()) {
             error = ferror(f) ? persist::Crt("read") : persist::Error{"read", ERROR_HANDLE_EOF};
+            if (which) *which = n;
+        }
         fclose(f);
         if (n != "banner.bin" && CompareFileTime(&fd.ftLastWriteTime, &newest) > 0) newest = fd.ftLastWriteTime;
         out[n] = b;
