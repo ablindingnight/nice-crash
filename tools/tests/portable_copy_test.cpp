@@ -148,7 +148,7 @@ int main() {
         g_hold = CreateFileA(h, GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
         if (g_hold == INVALID_HANDLE_VALUE) return 82;
     }
-    if (modes::Windowless(getenv("MODE"))) portcfg::Unattended();
+    if (modes::NobodyToAsk(getenv("MODE"), portcfg::UnderWine())) portcfg::Unattended();
     std::string dir = portcfg::Dir();
     if (getenv("TWICE")) dir = portcfg::Dir();
     printf("dir=%s copies=%d dialogs=%d markers=%d\n", dir.c_str(), g_copies, g_dialogs, g_markers);

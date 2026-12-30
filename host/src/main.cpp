@@ -40,9 +40,9 @@ static void AttachParentConsole() {
 
 int main(int argc, char** argv) {
     persist::sink = [](const char* line) { tasks::LogLine("%s", line); };
-    // The modes without a window: nothing may ask a question there (modes.h). The launcher's window and the viewer's
-    // can show one.
-    if (argc >= 2 && modes::Windowless(argv[1])) portcfg::Unattended();
+    // The modes without a window, and --play under Wine: nothing may ask a question there (modes.h). The launcher's
+    // window on Windows and the viewer's can show one.
+    if (argc >= 2 && modes::NobodyToAsk(argv[1], portcfg::UnderWine())) portcfg::Unattended();
     if (argc >= 4 && std::string(argv[1]) == "--ui-shot") {
         AttachParentConsole();
         int w = argc >= 6 ? atoi(argv[4]) : 1280, h = argc >= 6 ? atoi(argv[5]) : 720;

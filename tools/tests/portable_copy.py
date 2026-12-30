@@ -31,8 +31,8 @@ try, not left behind for good), a save waiting to be put back (the profile's sav
 and tries again instead of filling an older folder unguarded.
 
 Who gets no box: Batocera's own signs under Wine (a .pc folder), not a portable install under Wine by itself (a Steam
-Deck's desktop has a keyboard: asked, Cancel); the launcher's modes without a window (--prepare), not its file viewer
-(asked). Where there is no box, the reason is also left in <userdata>\\nicecrash_start_log.txt, with the time.
+Deck's desktop has a keyboard: asked, Cancel); the launcher's modes without a window (--prepare) and --play under
+Wine (a Deck's Gaming Mode), not its file viewer and not --play on Windows (asked). Where there is no box, the reason is also left in <userdata>\\nicecrash_start_log.txt, with the time.
 
 Exit 0 when every case holds, 1 for a failed case, 2 for a setup or build error.
 """
@@ -55,7 +55,7 @@ CASES = {"normal": 0, "stop_before_1": 1, "stop_before_2": 2, "stop_before_3": 3
          "hidden_held": 0, "headless_held": 0, "kiosk_fill": 0, "no_flush": 0, "flush_denied": 0, "marker_fail": 0,
          "marker_fill": 0, "from_066": 0, "acl_deny": 0, "restore_done": 0, "quiver": 0, "quiver_marker": 0,
          "src_save_denied": 0, "src_ini_denied": 0, "replaced_denied": 0, "marker_denied": 0, "no_mutex": 0,
-         "batocera_held": 0, "deck_held": 0, "viewer_held": 0}
+         "batocera_held": 0, "deck_held": 0, "viewer_held": 0, "deck_play_held": 0, "play_held": 0}
 NO_BOX = "closing (no box in a hidden, kiosk or windowless run)"
 # First copies that must end with no portable folder: (environment, a profile save is held, exit code, log line).
 NO_FOLDER = {
@@ -66,6 +66,9 @@ NO_FOLDER = {
     "batocera_held": ({"FAKE_WINE": "1", "NO_DIALOG": "1"}, True, 1, "copy failed (win32=32): " + NO_BOX),  # a .pc folder
     "deck_held": ({"FAKE_WINE": "1", "DIALOG": "cancel"}, True, 29, None),  # portable.txt under Wine: asked
     "viewer_held": ({"MODE": "--viewer", "DIALOG": "cancel"}, True, 29, None),  # the viewer has a window: asked
+    # the launcher started with --play: under Wine nobody may be there (portable.txt, as the Steam Deck guide has it)
+    "deck_play_held": ({"FAKE_WINE": "1", "MODE": "--play", "NO_DIALOG": "1"}, True, 1, "copy failed (win32=32): " + NO_BOX),
+    "play_held": ({"MODE": "--play", "DIALOG": "cancel"}, True, 29, None),  # on Windows: asked
     "flush_denied": ({"FLUSH_FAIL": "5", "DIALOG": "cancel"}, False, 29, None),  # the marker's own leftovers must go too
 }
 # A game launcher's data folder instead of <install>\userdata.

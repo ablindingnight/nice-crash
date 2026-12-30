@@ -15,4 +15,11 @@ inline bool Windowless(const char* first) {
     return false;
 }
 
+// May nobody be there to answer a box at this start? The modes without a window; and --play under Wine or Proton,
+// which is Batocera's menu or a Steam Deck's Gaming Mode, often with a pad only. The games --play starts know it from
+// the variable they are given (lib/kiosk.h, Console); the launcher itself is asked here, before anything else runs.
+inline bool NobodyToAsk(const char* first, bool underWine) {
+    return Windowless(first) || (underWine && first && !strcmp(first, "--play"));
+}
+
 }  // namespace modes
