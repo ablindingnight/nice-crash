@@ -2084,17 +2084,25 @@ static void AddRun(const Run& x) {
 
 // Why the game closed itself with exit code 1, from its log (lib/savelog.h): before each Retry/Cancel box, or before
 // closing where no box can be shown, the game logs a reason line, and "[nand] retry" when the player retried, so the
-// last of these decides. Only lines after the last "[launcher] starting " count: they belong to the latest run.
-// Home loads this once with the run history; only the latest logged exit 1 asks.
-static SaveStop SaveStopInLog() {
+// last of these decides. Only lines after the last "[launcher] starting " count, and only when that line is this run's
+// (its stamp starts with the run's `when`, StartGame takes both from one moment): a game started directly, not by the
+// launcher, replaces the log with one of its own, which has no such line. Home loads this once with the run history;
+// only the latest logged exit 1 asks.
+static SaveStop SaveStopInLog(const std::string& when) {
     std::ifstream log(LogPath());
     std::string line;
     SaveStop why = SaveStop::none;
+    bool ours = false;
     const size_t repair = strlen(NC_LOG_BANNER_REPAIR);
     while (std::getline(log, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
-        if (line.find("[launcher] starting ") != std::string::npos) why = SaveStop::none;
-        else if (line.compare(0, repair, NC_LOG_BANNER_REPAIR) == 0) why = SaveStop::bannerRepair;
+        if (line.find("[launcher] starting ") != std::string::npos) {
+            ours = when.size() == 16 && line.compare(0, 16, when) == 0;  // "YYYY-MM-DD HH:MM"
+            why = SaveStop::none;
+            continue;
+        }
+        if (!ours) continue;
+        if (line.compare(0, repair, NC_LOG_BANNER_REPAIR) == 0) why = SaveStop::bannerRepair;
         else if (line.compare(0, 7, "[nand] ") == 0 && line.find(" " NC_LOG_SAVE_BUSY, 7) != std::string::npos)
             why = SaveStop::busy;
         else if (line == NC_LOG_RETRY) why = SaveStop::none;
@@ -2107,9 +2115,16 @@ bool LastRunFailed(Run* run) {
     if (r.empty() || r[0].status == "OK") return false;
     if (run) {
         *run = r[0];
-        run->saveStop = run->code == 1 && run->logged ? SaveStopInLog() : SaveStop::none;
+        run->saveStop = run->code == 1 && run->logged ? SaveStopInLog(run->when) : SaveStop::none;
     }
     return true;
+}
+
+const char* ExitToast(unsigned code) {
+    if (!code) return nullptr;
+    Run r;
+    if (LastRunFailed(&r) && r.saveStop != SaveStop::none) return SAVE_STOP_TOAST;
+    return "The game stopped unexpectedly. See Last run.";
 }
 
 bool NoRoomFor64(const Run& r) { return r.bits == 64 && r.code == 98; }
@@ -2267,12 +2282,15 @@ bool StartGame(std::string& err) {
 
     SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
     HANDLE out = INVALID_HANDLE_VALUE;
+    // One moment for the log's "starting" line and the run's `when`, which Home uses to tell this run's log from
+    // another's (SaveStopInLog).
+    const std::string started = Stamp();
     if (logOn) {
         Rotate();
         FILE* f = fopen(LogPath().c_str(), "w");
         if (f) {
-            fprintf(f, "%s %s %s, launcher %s\n", Stamp().c_str(), PROJECT_NAME, NICECRASH_VERSION, LAUNCHER_VERSION);
-            fprintf(f, "%s [launcher] starting %s, the %s game (aspect %s)\n", Stamp().c_str(), exeName, b64 ? "64-bit" : "32-bit",
+            fprintf(f, "%s %s %s, launcher %s\n", started.c_str(), PROJECT_NAME, NICECRASH_VERSION, LAUNCHER_VERSION);
+            fprintf(f, "%s [launcher] starting %s, the %s game (aspect %s)\n", started.c_str(), exeName, b64 ? "64-bit" : "32-bit",
                     Settings_Get("display.aspect"));
             fclose(f);
         }
@@ -2317,9 +2335,7 @@ bool StartGame(std::string& err) {
         Lk lk;
         s_game = pi.hProcess;
     }
-    time_t t = time(nullptr);
-    char when[32];
-    strftime(when, sizeof when, "%Y-%m-%d %H:%M", localtime(&t));
+    const std::string when = started.substr(0, 16);  // "YYYY-MM-DD HH:MM", as runs.tsv has always kept it
     HANDLE dup;
     DuplicateHandle(GetCurrentProcess(), pi.hProcess, GetCurrentProcess(), &dup, 0, FALSE, DUPLICATE_SAME_ACCESS);
     HANDLE th = CreateThread(nullptr, 0, WaitThread, new GameWait{dup, Now(), when, logOn, b64 ? 64 : 32}, 0, nullptr);

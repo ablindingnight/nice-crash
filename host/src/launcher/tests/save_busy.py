@@ -36,7 +36,7 @@ CASES = ("new", "empty", "already", "recorded", "unlock1", "unlock10", "unlockSa
          "shared", "range", "deny",
          "changed", "stale", "busy64", "busy32", "oldlog", "other", "different", "off", "split",
          "missing", "success", "memory", "unrelated", "startbusy", "startother",
-         "cancel", "retryother", "retrybusy", "retryrepair", "repair", "repairretry", "oldrepair", "portable", "words")
+         "cancel", "retryother", "retrybusy", "retryrepair", "repair", "repairretry", "oldrepair", "portable", "direct", "otherstart", "words")
 
 
 def main():

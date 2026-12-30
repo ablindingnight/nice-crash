@@ -131,6 +131,7 @@ inline constexpr const char* BANNER_REPAIR_EXIT1 =
     "drive has free space and press PLAY again.";
 // The banner's title for both: the game closed on purpose, not a crash.
 inline constexpr const char* SAVE_STOP_TITLE = "The game closed to keep your save safe.";
+inline constexpr const char* SAVE_STOP_TOAST = "The game closed to keep your save safe. See Last run.";
 
 struct Run {
     std::string when;          // local time, "2026-11-15 20:31"
@@ -143,6 +144,9 @@ struct Run {
 };
 std::vector<Run> Runs();       // newest first, at most 10
 bool LastRunFailed(Run* run);
+// The toast when the game returns to Home with exit code `code`, from the run just recorded: null for 0; a save stop
+// keeps its banner's title, anything else is "stopped unexpectedly".
+const char* ExitToast(unsigned code);
 // The 64-bit game stopped at start-up because Windows wouldn't give it the fixed memory addresses it needs (exit 98).
 bool NoRoomFor64(const Run& r);
 std::wstring DescribeExit(unsigned code);

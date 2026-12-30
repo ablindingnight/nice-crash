@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 #include "tasks.h"
+#include "savelog.h"  // the history code's log beginnings (tasks.cpp includes it at its top)
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "failed line %d: %s\n", __LINE__, #x); exit(2); } } while (0)
 
@@ -113,7 +114,7 @@ static void Backup() {
     const int expected = busy ? 10 : scenario == "changed" ? 1 : releaseAt;
     CHECK(ok == (!busy && !generic));
     CHECK(waits == expected && attempts == (scenario == "recorded" ? 0 : expected + 1));
-    if (busy) CHECK(err == "MSG_SAVE_BUSY_LAUNCHER");
+    if (busy) CHECK(err == tasks::SAVE_BUSY_START64);
     if (generic) CHECK(err == "Your save couldn't be backed up, so the 64-bit game didn't start. Try again, or use the 32-bit game.");
     bool saved = ok && scenario != "empty" && scenario != "recorded";
     CHECK(stamps == (int)saved && flushes == stamps);
@@ -127,7 +128,7 @@ static void Backup() {
 
 // Record the strings and links the real Home branch sends to the renderer. No window or game.
 namespace ui { std::wstring W(const std::string& s) { return {s.begin(), s.end()}; } }
-namespace col { enum {bad, gold, tilt}; }
+namespace col { enum {bad, gold, goldTxt, tilt}; }
 enum { F_BODY_SEMI, RIGHT };
 static std::wstring description, title;
 static std::vector<std::wstring> links;
@@ -154,8 +155,17 @@ static const char* const REPAIR_ASK =
     "[nand] banner repair couldn't finish: the backup of the save couldn't be made. Asking to retry or cancel.\n";
 static const char* const REPAIR_CLOSE = "[nand] banner repair couldn't finish: the backup of the save couldn't be made. "
                                         "Closing, the progress unchanged (no box in a hidden or kiosk run).\n";
+// This run's "starting" line (its minute is the run's `when`), and other runs'.
+static const char* const START =
+    "2026-12-29 07:00:01 [launcher] starting NiceCrashGame64.exe, the 64-bit game (aspect auto)\n";
+static const char* const OLD_START =
+    "2026-12-29 06:50:00 [launcher] starting NiceCrashGame64.exe, the 64-bit game (aspect auto)\n";
+static const char* const OTHER_START =
+    "2026-12-29 07:03:10 [launcher] starting NiceCrashGame64.exe, the 64-bit game (aspect auto)\n";
 static void Banner() {
     const std::string marker = BUSY_CLOSE;
+    const bool busy = scenario == "busy64" || scenario == "busy32" || scenario == "cancel" || scenario == "retrybusy";
+    const bool repair = scenario == "repair" || scenario == "retryrepair";
     bool logged = scenario != "off";
     unsigned code = scenario == "memory" ? 98 : scenario == "different" ? 97 : scenario == "success" ? 0 : 1;
     int bits = scenario == "busy32" ? 32 : 64;
@@ -169,25 +179,39 @@ static void Banner() {
     std::ofstream("nicecrash_log.txt.1") << marker;
     if (scenario != "missing") {
         std::ofstream f(tasks::LogPath());
-        if (scenario == "oldlog") f << marker << "now [launcher] starting NiceCrashGame64.exe\n";
-        else if (scenario == "other") f << "[nand] reading failed\n";
-        else if (scenario == "split") f << "[nand] foo.bar\nin use by another program\n";
-        else if (scenario == "unrelated") f << "[audio] device in use by another program\n";
-        else if (scenario == "cancel") f << BUSY_ASK << CANCEL;
-        else if (scenario == "retryother") f << BUSY_ASK << RETRY << "[gfx] something unrelated went wrong\n";
-        else if (scenario == "retrybusy") f << BUSY_ASK << RETRY << BUSY_ASK << CANCEL;
-        else if (scenario == "retryrepair") f << BUSY_ASK << RETRY << REPAIR_ASK << CANCEL;
-        else if (scenario == "repair") f << REPAIR_CLOSE;
-        else if (scenario == "repairretry") f << REPAIR_ASK << RETRY << "[gfx] something unrelated went wrong\n";
-        else if (scenario == "oldrepair") f << REPAIR_CLOSE << "now [launcher] starting NiceCrashGame64.exe\n";
-        // A portable copy that can't be made closes with exit 1 and no [nand] line: today's text stays.
-        else if (scenario == "portable") f << "now [launcher] starting NiceCrashGame64.exe\n"
-                                            << "[portable copy] copy failed (win32=5): closing\n";
-        else f << marker;
+        // Logs that aren't this run's say nothing about why it closed: a game started directly, not by the launcher,
+        // writes its own log with no "starting" line; a log started at another minute belongs to another start; an
+        // older run's lines come before this run's "starting" line.
+        if (scenario == "direct") f << "2026-12-29 07:05:00 [game] started directly, not by NiceCrash.exe\n" << marker;
+        else if (scenario == "otherstart") f << OTHER_START << marker;
+        else if (scenario == "oldlog") f << OLD_START << marker << START;
+        else if (scenario == "oldrepair") f << OLD_START << REPAIR_CLOSE << START;
+        else {
+            f << START;
+            if (scenario == "other") f << "[nand] reading failed\n";
+            else if (scenario == "split") f << "[nand] foo.bar\nin use by another program\n";
+            else if (scenario == "unrelated") f << "[audio] device in use by another program\n";
+            else if (scenario == "cancel") f << BUSY_ASK << CANCEL;
+            else if (scenario == "retryother") f << BUSY_ASK << RETRY << "[gfx] something unrelated went wrong\n";
+            else if (scenario == "retrybusy") f << BUSY_ASK << RETRY << BUSY_ASK << CANCEL;
+            else if (scenario == "retryrepair") f << BUSY_ASK << RETRY << REPAIR_ASK << CANCEL;
+            else if (scenario == "repair") f << REPAIR_CLOSE;
+            else if (scenario == "repairretry") f << REPAIR_ASK << RETRY << "[gfx] something unrelated went wrong\n";
+            // A portable copy that can't be made closes with exit 1 and no [nand] line: today's text stays.
+            else if (scenario == "portable") f << "[portable copy] copy failed (win32=5): closing\n";
+            else f << marker;
+        }
     }
     riskyOn = scenario == "cancel" || scenario == "retryother";
     tasks::Run lastRun;
     bool crashed = tasks::LastRunFailed(&lastRun);
+    // The toast when the game comes back to Home (WM_GAME_EXIT). The 64-bit start cases never ran the game.
+    const char* toast = tasks::ExitToast(code);
+    printf("toast=%s\n", toast ? toast : "-");
+    if (!code) CHECK(!toast);
+    else if (scenario != "startbusy" && scenario != "startother")
+        CHECK(toast && !strcmp(toast, busy || repair ? "The game closed to keep your save safe. See Last run."
+                                                     : "The game stopped unexpectedly. See Last run."));
     if (!code) { CHECK(!crashed); return; }
     CHECK(crashed);
     struct State { std::wstring start64Error; bool lastFailed, runsLoaded; void* hwnd; } A{};
@@ -203,8 +227,6 @@ static void Banner() {
     }
     bool use32 = std::find(links.begin(), links.end(), L"Use 32-bit") != links.end();
     bool safe = std::find(links.begin(), links.end(), L"Use safe settings") != links.end();
-    bool busy = scenario == "busy64" || scenario == "busy32" || scenario == "cancel" || scenario == "retrybusy";
-    bool repair = scenario == "repair" || scenario == "retryrepair";
     bool saidBusy = description.find(ui::W(tasks::SAVE_BUSY_EXIT1)) != std::wstring::npos;
     bool saidRepair = description.find(ui::W(tasks::BANNER_REPAIR_EXIT1)) != std::wstring::npos;
     printf("busy_text=%d repair_text=%d use32=%d safe=%d links=%zu\n", saidBusy, saidRepair, use32, safe, links.size());

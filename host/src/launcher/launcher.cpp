@@ -4970,7 +4970,7 @@ LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
         Go(HOME);
         A.raiseTries = 0;
         ShowLauncher();
-        if (wp != 0) Toast(L"The game stopped unexpectedly. See Last run.");
+        if (const char* t = tasks::ExitToast((unsigned)wp)) Toast(ui::W(t));
         return 0;
     }
     case WM_UPDATED:
