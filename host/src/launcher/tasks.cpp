@@ -7,6 +7,8 @@
 #include <shlobj.h>
 #include <objidl.h>
 #include <cstdarg>
+#include <cerrno>
+#include <fstream>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -17,6 +19,7 @@
 #include "project.h"
 #include "configpath.h"
 #include "savebackup.h"
+#include "savelog.h"
 #include "settings.h"
 
 namespace tasks {
@@ -2079,10 +2082,33 @@ static void AddRun(const Run& x) {
     MoveFileExA(tmp.c_str(), RunsPath().c_str(), MOVEFILE_REPLACE_EXISTING);
 }
 
+// Why the game closed itself with exit code 1, from its log (lib/savelog.h): before each Retry/Cancel box, or before
+// closing where no box can be shown, the game logs a reason line, and "[nand] retry" when the player retried, so the
+// last of these decides. Only lines after the last "[launcher] starting " count: they belong to the latest run.
+// Home loads this once with the run history; only the latest logged exit 1 asks.
+static SaveStop SaveStopInLog() {
+    std::ifstream log(LogPath());
+    std::string line;
+    SaveStop why = SaveStop::none;
+    const size_t repair = strlen(NC_LOG_BANNER_REPAIR);
+    while (std::getline(log, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.find("[launcher] starting ") != std::string::npos) why = SaveStop::none;
+        else if (line.compare(0, repair, NC_LOG_BANNER_REPAIR) == 0) why = SaveStop::bannerRepair;
+        else if (line.compare(0, 7, "[nand] ") == 0 && line.find(" " NC_LOG_SAVE_BUSY, 7) != std::string::npos)
+            why = SaveStop::busy;
+        else if (line == NC_LOG_RETRY) why = SaveStop::none;
+    }
+    return why;
+}
+
 bool LastRunFailed(Run* run) {
     std::vector<Run> r = Runs();
     if (r.empty() || r[0].status == "OK") return false;
-    if (run) *run = r[0];
+    if (run) {
+        *run = r[0];
+        run->saveStop = run->code == 1 && run->logged ? SaveStopInLog() : SaveStop::none;
+    }
     return true;
 }
 
@@ -2191,12 +2217,28 @@ static bool BackUpBefore64(std::string& err) {
         err = "Your save couldn't be checked, so the 64-bit game didn't start. Try again, or use the 32-bit game.";
         return false;
     }
-    savebackup::Files now;
-    const bool have = savebackup::Load(savebackup::SaveDir(), now) && savebackup::HasSave(now);
-    const int r = savebackup::BackUp();
-    if (r < 0) {
-        err = "Your save couldn't be backed up, so the 64-bit game didn't start. Try again, or use the 32-bit game.";
-        return false;
+    bool have;
+    int r;
+    for (int retry = 0;; ++retry) {
+        savebackup::Files now;
+        have = savebackup::Load(savebackup::SaveDir(), now) && savebackup::HasSave(now);
+        // The CRT keeps the file error even when closing the directory search changed GetLastError.
+        // Discard errors from the presence check and any earlier attempt.
+        _doserrno = 0;
+        SetLastError(ERROR_SUCCESS);
+        r = savebackup::BackUp();
+        if (r >= 0) break;
+        const DWORD win = GetLastError(), crt = _doserrno;
+        const auto locked = [](DWORD e) { return e == ERROR_SHARING_VIOLATION || e == ERROR_LOCK_VIOLATION; };
+        const bool busy = locked(win) || locked(crt);
+        if (!busy || retry == 10) {
+            err = busy ? SAVE_BUSY_START64
+                       : "Your save couldn't be backed up, so the 64-bit game didn't start. Try again, or use the 32-bit game.";
+            // The failed step has logged its own line each time (lib/persist.h). Say once why the start stopped.
+            if (busy) LogLine("[launcher] the save is in use by another program: the 64-bit game wasn't started (%d tries)", retry + 1);
+            return false;
+        }
+        Sleep(100);
     }
     if (r > 0 || have) {  // 0 with a save: an identical backup is there already
         Settings_Set("launcher.game64_backup", Stamp().c_str());

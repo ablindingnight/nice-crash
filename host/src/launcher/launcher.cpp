@@ -899,6 +899,9 @@ void HomeScreen() {
                                              L"there, or get Nice Crash again. Your saves and settings stay.",
                          TextWidth(L"Windows Security", F_BODY_SEMI, 15) + 24, 2,
                          [](float rx, float ly, float) { MissingGameLinks(rx, ly, RIGHT); });
+    } else if (fail64 && A.start64Error == ui::W(tasks::SAVE_BUSY_START64)) {
+        // Another program holds the save: the 32-bit game would meet the same program, so no "Use 32-bit".
+        py += HomeBanner(x, py, bannerW, col::bad, L"The 64-bit game didn't start.", A.start64Error, 0, 0, nullptr);
     } else if (fail64) {
         py += HomeBanner(x, py, bannerW, col::bad,
                          noRoom64 ? L"The 64-bit game couldn't start on this PC." : L"The 64-bit game didn't start.",
@@ -918,10 +921,17 @@ void HomeScreen() {
     } else if (crashed) {
         // Safe settings after a crash: the heaviest graphics options off (anti-aliasing, high render resolution,
         // enhanced files, and the experimental drawing thread). Offered only while one of them is on.
-        const bool risky = Settings_GetInt("graphics.msaa") > 1 || std::string(Settings_Get("graphics.internal_scale")) != "1" ||
-                           Settings_GetInt("graphics.enhanced_assets") != 0 || Settings_GetInt("graphics.draw_thread") != 0;
-        const bool was64 = lastRun.bits == 64 && tasks::Use64();
-        std::wstring d = lastRun.logged ? tasks::DescribeExit(lastRun.code) + L" \u00B7 " + ui::W(lastRun.when)
+        // A save stop (the game closed to keep the save safe, its log says why) is neither the graphics nor the 64-bit
+        // game: it gets its reason and the log, without those two offers.
+        const bool saveStop = lastRun.saveStop != tasks::SaveStop::none;
+        const bool risky = !saveStop &&
+                           (Settings_GetInt("graphics.msaa") > 1 || std::string(Settings_Get("graphics.internal_scale")) != "1" ||
+                            Settings_GetInt("graphics.enhanced_assets") != 0 || Settings_GetInt("graphics.draw_thread") != 0);
+        const bool was64 = !saveStop && lastRun.bits == 64 && tasks::Use64();
+        const std::wstring reason = lastRun.saveStop == tasks::SaveStop::busy           ? ui::W(tasks::SAVE_BUSY_EXIT1)
+                                    : lastRun.saveStop == tasks::SaveStop::bannerRepair ? ui::W(tasks::BANNER_REPAIR_EXIT1)
+                                                                                        : tasks::DescribeExit(lastRun.code);
+        std::wstring d = lastRun.logged ? reason + L" \u00B7 " + ui::W(lastRun.when)
                                         : L"Turn on error logs to keep details next time.";
         const int n = (lastRun.logged ? 2 : 1) + (risky ? 1 : 0) + (was64 ? 1 : 0);
         py += HomeBanner(x, py, bannerW, col::bad, L"Last run stopped unexpectedly.", d,

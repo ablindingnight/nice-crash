@@ -1,0 +1,226 @@
+// Filled by save_busy.py with the launcher's history, backup and Home banner code.
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <algorithm>
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <functional>
+#include <string>
+#include <vector>
+#include "tasks.h"
+
+#define CHECK(x) do { if (!(x)) { fprintf(stderr, "failed line %d: %s\n", __LINE__, #x); exit(2); } } while (0)
+
+static std::string scenario, stamp;
+static HANDLE locked = INVALID_HANDLE_VALUE;
+static int attempts, waits, releaseAt, stamps, flushes;
+static bool privateClaim;
+static HANDLE PrivateClaim(LPSECURITY_ATTRIBUTES a, BOOL b, LPCSTR) {
+    // Don't take the real launcher's named claim, even briefly.
+    HANDLE h = CreateMutexA(a, b, nullptr);
+    privateClaim = h != nullptr;
+    SetLastError(ERROR_SUCCESS);
+    return h;
+}
+#define CreateMutexA PrivateClaim
+#include "savebackup.h"
+#undef CreateMutexA
+namespace portcfg { std::string Dir() { return "."; } }
+
+static void Unlock() {
+    if (locked == INVALID_HANDLE_VALUE) return;
+    if (scenario == "range" || scenario == "unlockRange") CHECK(UnlockFile(locked, 0, 0, 16, 0));
+    CHECK(CloseHandle(locked));
+    locked = INVALID_HANDLE_VALUE;
+}
+static void Delay(DWORD ms) {
+    CHECK(ms == 100 && waits == attempts - 1 && privateClaim);
+    ++waits;
+    Sleep(ms);
+    if (releaseAt == waits) Unlock();
+}
+namespace savebackup {
+static int CountedBackup() {
+    CHECK(privateClaim);
+    ++attempts;
+    if (scenario == "deny" || scenario == "changed" || scenario == "stale") {
+        SetLastError(scenario == "changed" && attempts == 1 ? ERROR_LOCK_VIOLATION : ERROR_ACCESS_DENIED);
+        return -1;
+    }
+    return BackUp();
+}
+}
+
+static const char* Settings_Get(const char* key) {
+    return !strcmp(key, "launcher.game64_backup") ? stamp.c_str() : "1";
+}
+static bool riskyOn;  // a heavy graphics setting, so the crash banner would offer safe settings
+static int Settings_GetInt(const char* key) { return riskyOn && !strcmp(key, "graphics.msaa") ? 2 : 0; }
+static void Settings_Set(const char* key, const char* value) {
+    CHECK(!strcmp(key, "launcher.game64_backup"));
+    stamp = value;
+    ++stamps;
+}
+static void Settings_Flush() { ++flushes; }
+
+namespace tasks {
+std::string LogDir() { return "."; }
+std::string LogPath() { return "nicecrash_log.txt"; }
+void LogLine(const char*, ...) {}
+static std::string Stamp() { return "saved"; }
+bool Use64() { return true; }
+std::string BugReport() { return ""; }
+bool CopyToClipboard(void*, const std::string&) { return false; }
+// @history
+#define Sleep Delay
+#define BackUp CountedBackup
+// @backup
+#undef BackUp
+#undef Sleep
+}
+
+static void Backup() {
+    CHECK(CreateDirectoryA("nand", nullptr));
+    const std::string main(4096, 's'), banner(64, 'b');
+    if (scenario != "empty") {
+        std::ofstream("nand\\foo.bar", std::ios::binary) << main;
+        std::ofstream("nand\\banner.bin", std::ios::binary) << banner;
+    }
+    if (scenario == "recorded") stamp = "earlier";
+    if (scenario == "already" || scenario == "unlockSame") CHECK(savebackup::BackUp() == 1);
+    if (scenario == "unlock1" || scenario == "unlockSame" || scenario == "unlockRange") releaseAt = 1;
+    if (scenario == "unlock10") releaseAt = 10;
+    const bool range = scenario == "range" || scenario == "unlockRange";
+    const bool busy = scenario == "range" || scenario == "shared";
+    if (busy || releaseAt) {
+        locked = CreateFileA("nand\\foo.bar", GENERIC_READ | GENERIC_WRITE,
+                             range ? FILE_SHARE_READ | FILE_SHARE_WRITE : 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        CHECK(locked != INVALID_HANDLE_VALUE);
+        if (range) CHECK(LockFile(locked, 0, 0, 16, 0));
+    }
+    if (scenario == "stale") _doserrno = ERROR_SHARING_VIOLATION;
+    std::string err;
+    ULONGLONG start = GetTickCount64();
+    bool ok = tasks::BackUpBefore64(err);
+    ULONGLONG elapsed = GetTickCount64() - start;
+    Unlock();
+    printf("ok=%d attempts=%d waits=%d elapsed=%llu stamp=%d err=%s\n",
+           ok, attempts, waits, elapsed, stamps, err.c_str());
+    const bool generic = scenario == "deny" || scenario == "changed" || scenario == "stale";
+    const int expected = busy ? 10 : scenario == "changed" ? 1 : releaseAt;
+    CHECK(ok == (!busy && !generic));
+    CHECK(waits == expected && attempts == (scenario == "recorded" ? 0 : expected + 1));
+    if (busy) CHECK(err == "MSG_SAVE_BUSY_LAUNCHER");
+    if (generic) CHECK(err == "Your save couldn't be backed up, so the 64-bit game didn't start. Try again, or use the 32-bit game.");
+    bool saved = ok && scenario != "empty" && scenario != "recorded";
+    CHECK(stamps == (int)saved && flushes == stamps);
+    auto backups = savebackup::List();
+    CHECK(backups.size() == (size_t)saved);
+    savebackup::Files src, copy;
+    CHECK(savebackup::Load("nand", src));
+    if (scenario != "empty") CHECK(src["foo.bar"] == main && src["banner.bin"] == banner);
+    if (saved) CHECK(savebackup::Load(savebackup::Dir() + "\\" + backups[0], copy) && src == copy);
+}
+
+// Record the strings and links the real Home branch sends to the renderer. No window or game.
+namespace ui { std::wstring W(const std::string& s) { return {s.begin(), s.end()}; } }
+namespace col { enum {bad, gold, tilt}; }
+enum { F_BODY_SEMI, RIGHT };
+static std::wstring description;
+static std::vector<std::wstring> links;
+static bool Link(const wchar_t* label, ...) { links.push_back(label); return false; }
+static void Toast(const wchar_t*) {}
+static void Reveal(const std::string&) {}
+static int TextWidth(const wchar_t*, ...) { return 0; }
+static int HomeBanner(float, float, float, int, const wchar_t*, const std::wstring& d, float, int n,
+                      std::function<void(float,float,float)> draw) {
+    description = d;
+    if (draw) draw(0, 0, 1);
+    CHECK(links.size() == (size_t)n);
+    return 1;
+}
+// The game's own lines (sdk/nand.cpp, RetrySave and RetryRepair).
+static const char* const BUSY_ASK =
+    "[nand] foo.bar is in use by another program or can't be opened (error 32): asking to retry or cancel\n";
+static const char* const BUSY_CLOSE = "[nand] foo.bar is in use by another program or can't be opened (error 32): closing, "
+                                      "the save unchanged (no box in a hidden or kiosk run)\n";
+static const char* const CANCEL = "[nand] cancel: closing, the save unchanged\n";
+static const char* const RETRY = "[nand] retry\r\n";  // a CRLF line too
+static const char* const REPAIR_ASK =
+    "[nand] banner repair couldn't finish: the backup of the save couldn't be made. Asking to retry or cancel.\n";
+static const char* const REPAIR_CLOSE = "[nand] banner repair couldn't finish: the backup of the save couldn't be made. "
+                                        "Closing, the progress unchanged (no box in a hidden or kiosk run).\n";
+static void Banner() {
+    const std::string marker = BUSY_CLOSE;
+    bool logged = scenario != "off";
+    unsigned code = scenario == "memory" ? 98 : scenario == "different" ? 97 : scenario == "success" ? 0 : 1;
+    int bits = scenario == "busy32" ? 32 : 64;
+    tasks::Run r;
+    r.when = "2026-12-29 07:00";
+    r.status = code ? "Stopped" : "OK";
+    r.code = code;
+    r.bits = bits;
+    r.logged = logged;
+    tasks::AddRun(r);
+    std::ofstream("nicecrash_log.txt.1") << marker;
+    if (scenario != "missing") {
+        std::ofstream f(tasks::LogPath());
+        if (scenario == "oldlog") f << marker << "now [launcher] starting NiceCrashGame64.exe\n";
+        else if (scenario == "other") f << "[nand] reading failed\n";
+        else if (scenario == "split") f << "[nand] foo.bar\nin use by another program\n";
+        else if (scenario == "unrelated") f << "[audio] device in use by another program\n";
+        else if (scenario == "cancel") f << BUSY_ASK << CANCEL;
+        else if (scenario == "retryother") f << BUSY_ASK << RETRY << "[gfx] something unrelated went wrong\n";
+        else if (scenario == "retrybusy") f << BUSY_ASK << RETRY << BUSY_ASK << CANCEL;
+        else if (scenario == "retryrepair") f << BUSY_ASK << RETRY << REPAIR_ASK << CANCEL;
+        else if (scenario == "repair") f << REPAIR_CLOSE;
+        else if (scenario == "repairretry") f << REPAIR_ASK << RETRY << "[gfx] something unrelated went wrong\n";
+        else if (scenario == "oldrepair") f << REPAIR_CLOSE << "now [launcher] starting NiceCrashGame64.exe\n";
+        // A portable copy that can't be made closes with exit 1 and no [nand] line: today's text stays.
+        else if (scenario == "portable") f << "now [launcher] starting NiceCrashGame64.exe\n"
+                                            << "[portable copy] copy failed (win32=5): closing\n";
+        else f << marker;
+    }
+    riskyOn = scenario == "cancel" || scenario == "retryother";
+    tasks::Run lastRun;
+    bool crashed = tasks::LastRunFailed(&lastRun);
+    if (!code) { CHECK(!crashed); return; }
+    CHECK(crashed);
+    struct State { std::wstring start64Error; bool lastFailed, runsLoaded; void* hwnd; } A{};
+    if (scenario == "startbusy") A.start64Error = ui::W(tasks::SAVE_BUSY_START64);
+    if (scenario == "startother") A.start64Error = L"other launch failure";
+    const bool noRoom64 = crashed && tasks::NoRoomFor64(lastRun) && tasks::Use64();
+    const bool fail64 = !A.start64Error.empty() || noRoom64;
+    if (fail64) crashed = false;
+    int py = 0, x = 0, bannerW = 640;
+    auto safeSettings = [] {};
+    if (false) {
+// @banner
+    }
+    bool use32 = std::find(links.begin(), links.end(), L"Use 32-bit") != links.end();
+    bool safe = std::find(links.begin(), links.end(), L"Use safe settings") != links.end();
+    bool busy = scenario == "busy64" || scenario == "busy32" || scenario == "cancel" || scenario == "retrybusy";
+    bool repair = scenario == "repair" || scenario == "retryrepair";
+    bool saidBusy = description.find(ui::W(tasks::SAVE_BUSY_EXIT1)) != std::wstring::npos;
+    bool saidRepair = description.find(ui::W(tasks::BANNER_REPAIR_EXIT1)) != std::wstring::npos;
+    printf("busy_text=%d repair_text=%d use32=%d safe=%d links=%zu\n", saidBusy, saidRepair, use32, safe, links.size());
+    CHECK(saidBusy == busy && saidRepair == repair);
+    CHECK(description.find(ui::W(tasks::SAVE_BUSY_START64)) == std::wstring::npos || scenario == "startbusy");
+    CHECK(use32 == (!busy && !repair && scenario != "startbusy" && bits == 64));
+    CHECK(safe == (riskyOn && !busy && !repair));
+    if (busy || repair) CHECK(description.find(L"Stopped (exit code 1)") == std::wstring::npos);
+    else if (fail64 && !noRoom64) CHECK(description == A.start64Error);
+    else if (logged && code == 1) CHECK(description.find(L"Stopped (exit code 1)") != std::wstring::npos);
+}
+int main(int argc, char** argv) {
+    CHECK(argc == 2 && getenv("NICECRASH_NAND") && !strcmp(getenv("NICECRASH_NAND"), "nand"));
+    scenario = argv[1];
+    if (scenario == "shared" || scenario == "range" || scenario == "new" || scenario == "empty" ||
+        scenario == "already" || scenario == "recorded" || scenario == "deny" || scenario == "changed" ||
+        scenario == "stale" || scenario.find("unlock") == 0) Backup();
+    else Banner();
+    return 0;
+}
