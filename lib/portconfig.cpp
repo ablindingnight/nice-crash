@@ -202,8 +202,6 @@ bool WriteDone(const std::wstring& folder) {
     return ok;
 }
 
-bool PathExists(const std::wstring& p) { return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
-
 // This run has looked through an older folder, found nothing missing, and couldn't write the marker (FillMissing).
 std::atomic<bool> g_checked;
 // Unattended(): nobody is there to answer a question.
@@ -256,7 +254,15 @@ bool FillMissing(const std::wstring& dest, const std::wstring& src, persist::Err
         whole = false;
     };
     const std::wstring settings = dest + L"\\settings.ini", nand = dest + L"\\nand";
-    if (!PathExists(settings) && PathExists(src + L"\\settings.ini")) {
+    // A path that couldn't be looked at (a scanner or a sync program holding it, a drive that answers late) is not a
+    // missing one. Taken for missing, the profile's settings or saves were left behind and the marker written, so
+    // no later start brought them; or a save waiting to be put back, or the marker itself, went unseen.
+    DWORD e = 0;
+    const int iniHere = Present(settings, &e);
+    const int iniThere = iniHere == 0 ? Present(src + L"\\settings.ini", &e) : 0;
+    if (iniHere < 0) fail("settings lookup", e);
+    else if (iniThere < 0) fail("profile lookup", e);
+    else if (iniThere > 0) {
         const std::wstring tmp = settings + L".filling";
         if (CopyFileW((src + L"\\settings.ini").c_str(), tmp.c_str(), FALSE) && MoveFileExW(tmp.c_str(), settings.c_str(), MOVEFILE_WRITE_THROUGH))
             filled++;
@@ -270,14 +276,27 @@ bool FillMissing(const std::wstring& dest, const std::wstring& src, persist::Err
     // taken for the save, and the player's own stays hidden. So no saves are brought here, and no marker is written yet.
     // Only while there is no save folder: with one beside it, such a folder is a leftover of a restore that finished
     // (the game keeps it when the save already has progress), and counting it kept the marker away for good.
-    DWORD e = 0;
     const int here = Present(nand, &e);
-    const bool restoring = here == 0 && (PathExists(dest + L"\\nand_replaced") || PathExists(dest + L"\\nand_restoring"));
-    const DWORD a = GetFileAttributesW((src + L"\\nand").c_str());
-    const bool srcDir = a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) && !(a & FILE_ATTRIBUTE_REPARSE_POINT);
-    const int there = here == 0 && !restoring && srcDir ? HasFiles(src + L"\\nand", &e) : 0;
-    if (here < 0) fail("save lookup", e);
-    else if (there < 0) fail("enumerate", e);
+    int restoring = 0, there = 0;  // 1: yes, 0: no, -1: couldn't be told
+    const char* step = "save lookup";
+    if (here == 0) {
+        step = "restore lookup";
+        const int replaced = Present(dest + L"\\nand_replaced", &e);
+        const int half = replaced < 0 ? replaced : Present(dest + L"\\nand_restoring", &e);
+        restoring = replaced > 0 || half > 0 ? 1 : half;
+        if (restoring == 0) {
+            step = "profile lookup";
+            const DWORD a = GetFileAttributesW((src + L"\\nand").c_str());
+            if (a == INVALID_FILE_ATTRIBUTES) {
+                e = GetLastError();
+                there = persist::Missing(e) ? 0 : -1;
+            } else if ((a & FILE_ATTRIBUTE_DIRECTORY) && !(a & FILE_ATTRIBUTE_REPARSE_POINT)) {
+                step = "enumerate";
+                there = HasFiles(src + L"\\nand", &e);
+            }
+        }
+    }
+    if (here < 0 || restoring < 0 || there < 0) fail(step, e);
     else if (there > 0) {
         const std::wstring tmp = nand + L".filling";
         RemoveTree(tmp);
@@ -294,7 +313,7 @@ bool FillMissing(const std::wstring& dest, const std::wstring& src, persist::Err
         }
     }
     if (whole && filled) fprintf(stderr, "[portable] filled %d missing files from the profile\n", filled);
-    if (whole && !restoring && !WriteDone(dest)) {
+    if (whole && restoring == 0 && !WriteDone(dest)) {
         // A folder that can take no new file (write-protected, a full drive, a protected Documents folder): when nothing
         // was missing it is as complete as it gets, and it started before there was a marker. Said once in the log (why),
         // and not looked through again in this run. After a fill the caller tries once more, and ends up here.
@@ -317,7 +336,14 @@ bool FillMissing(const std::wstring& dest, const std::wstring& src, persist::Err
 bool MakePortableDir(const std::string& data, const std::string& dir, persist::Error& why) {
     const auto dest = Wide(dir);
     if (dest.empty()) return false;
-    if (IsDir(dest) && (g_checked || PathExists(dest + kDoneName))) return true;
+    // A marker that couldn't be looked at is not a missing one either: a folder that has it is never filled again.
+    DWORD markerError = 0;
+    const int marked = !IsDir(dest) ? 0 : g_checked ? 1 : Present(dest + kDoneName, &markerError);
+    if (marked > 0) return true;
+    if (marked < 0) {
+        why = {"marker lookup", markerError};
+        return false;
+    }
     const auto parent = Wide(data), src = Wide(ProfileDir());
     if (src.empty() || parent.empty()) return false;
     if (!CreateDirectoryW(parent.c_str(), nullptr) && !IsDir(parent)) return false;
@@ -334,9 +360,14 @@ bool MakePortableDir(const std::string& data, const std::string& dir, persist::E
     bool ok = IsDir(dest);  // the other one may have finished while we waited
     if (ok) {
         // An older folder is only completed by the one that holds the mutex; the one that waited in vain tries again.
-        // (No mutex could be made at all: there is nothing to wait for, and it goes ahead.)
-        if (PathExists(dest + kDoneName)) {
-        } else if (mutex && !mine) {
+        // So does one that got no mutex at all (another copy's, started under another account, can't be opened): the
+        // other one may be filling the folder right now.
+        const int now = Present(dest + kDoneName, &markerError);
+        if (now > 0) {
+        } else if (now < 0) {
+            why = {"marker lookup", markerError};
+            ok = false;
+        } else if (!mine) {
             why = {"wait", waitError};
             ok = false;
         } else {

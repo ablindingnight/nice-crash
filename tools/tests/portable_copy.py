@@ -25,6 +25,11 @@ the folder, skipped where the drive has no permissions); one that needed a fill 
 left by a finished restore beside the save folder doesn't keep the marker away. A game launcher's data folder
 (RECOMPLAUNCHER_DATA) gets the first copy like a portable one. A save folder that can't be looked at once is tried again.
 
+A lookup that fails is never taken for "not there": the profile's saves or settings (they are brought at the next
+try, not left behind for good), a save waiting to be put back (the profile's saves don't get in first), and the marker
+(a folder that has it is not filled again, so saves deleted on purpose stay deleted). A copy that gets no mutex waits
+and tries again instead of filling an older folder unguarded.
+
 Exit 0 when every case holds, 1 for a failed case, 2 for a setup or build error.
 """
 import ctypes
@@ -44,7 +49,8 @@ CASES = {"normal": 0, "stop_before_1": 1, "stop_before_2": 2, "stop_before_3": 3
          "deleted_save": 0, "fill_cut_1": 1, "fill_cut_2": 2, "enum_dest": 0, "enum_src": 0, "peer": 0, "lock_ini": 0,
          "lock_save": 0, "timeout": 0, "restore": 0, "older_copy": 0, "accent": 0, "empty_nand": 0, "kiosk_held": 0,
          "hidden_held": 0, "headless_held": 0, "kiosk_fill": 0, "no_flush": 0, "flush_denied": 0, "marker_fail": 0,
-         "marker_fill": 0, "from_066": 0, "acl_deny": 0, "restore_done": 0, "quiver": 0, "quiver_marker": 0}
+         "marker_fill": 0, "from_066": 0, "acl_deny": 0, "restore_done": 0, "quiver": 0, "quiver_marker": 0,
+         "src_save_denied": 0, "src_ini_denied": 0, "replaced_denied": 0, "marker_denied": 0, "no_mutex": 0}
 NO_BOX = "closing (no box in a hidden, kiosk or windowless run)"
 # First copies that must end with no portable folder: (environment, a profile save is held, exit code, log line).
 NO_FOLDER = {
@@ -88,6 +94,11 @@ OLD = {  # case: (before, after)
     "from_066": (AS_066, AS_066),
     "acl_deny": (COMPLETE, COMPLETE),
     "quiver_marker": (COMPLETE, COMPLETE),
+    "src_save_denied": ({"settings.ini": CUSTOM}, dict(FILES, **{"settings.ini": CUSTOM})),
+    "src_ini_denied": ({"nand/foo.bar": SAVE}, {"settings.ini": FILES["settings.ini"], "nand/foo.bar": SAVE}),
+    "replaced_denied": ({"settings.ini": CUSTOM, "nand_replaced/foo.bar": SAVE, "nand_replaced/banner.bin": b"own banner"},
+                        {"settings.ini": CUSTOM, "nand_replaced/foo.bar": SAVE, "nand_replaced/banner.bin": b"own banner"}),
+    "no_mutex": ({"settings.ini": CUSTOM}, dict(FILES, **{"settings.ini": CUSTOM})),
     "restore_done": (dict(COMPLETE, **{"nand_replaced/foo.bar": b"older save"}),
                      dict(COMPLETE, **{"nand_replaced/foo.bar": b"older save"})),
 }
@@ -109,10 +120,17 @@ MEET = {  # case: (environment, questions, log line)
     "from_066": ({"MARKER_FAIL": "1", "DIALOG": "cancel"}, 0, "marker failed (win32=5)"),
     "acl_deny": ({"DIALOG": "cancel"}, 0, "marker failed (win32=5)"),
     "quiver_marker": ({"MARKER_FAIL": "1", "DIALOG": "cancel"}, 0, "marker failed (win32=5)"),
+    # One lookup fails once (the marker's twice: it is looked at before and after the wait); the next try sees it.
+    "src_save_denied": ({"ATTR_FAIL": "profile\\NiceCrash\\nand"}, 0, "profile lookup failed (win32=5)"),
+    "src_ini_denied": ({"ATTR_FAIL": "profile\\NiceCrash\\settings.ini"}, 0, "profile lookup failed (win32=5)"),
+    "replaced_denied": ({"ATTR_FAIL": "userdata\\NiceCrash\\nand_replaced"}, 0, "restore lookup failed (win32=5)"),
+    "marker_denied": ({"ATTR_FAIL": DONE, "ATTR_TIMES": "2"}, 0, "marker lookup failed (win32=5)"),
+    "no_mutex": ({"MUTEX_FAIL": "1"}, 0, "wait failed (win32=5)"),
 }
 # Cases that end with another exit code, or without the marker, or must print something more.
 EXIT = {"kiosk_fill": 1}
-NO_MARKER = ("restore", "kiosk_fill", "marker_fail", "marker_fill", "from_066", "acl_deny", "quiver_marker")
+NO_MARKER = ("restore", "kiosk_fill", "marker_fail", "marker_fill", "from_066", "acl_deny", "quiver_marker", "replaced_denied")
+MARKED = ("has_marker", "marker_denied")  # a folder with the marker and nothing else: saves deleted on purpose
 PRINTS = {"marker_fail": "markers=1"}  # one try in the run, though the folder was asked for twice
 
 
@@ -226,7 +244,7 @@ def main():
                 part = holder / "NiceCrash.migrating-1-1"
                 (part / "nand").mkdir(parents=True)
                 (part / "settings.ini").write_bytes(b"old half copy")
-            if case in OLD or case == "has_marker":
+            if case in OLD or case in MARKED:
                 before, want_files = OLD[case] if case in OLD else ({DONE: b"1"}, {})
                 for rel, payload in before.items():
                     (data / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -283,7 +301,7 @@ def main():
                     bad.append("%s missing or different" % rel)
             if data.exists():
                 present = sorted(str(x.relative_to(data)).replace("\\", "/") for x in data.rglob("*") if x.is_file())
-                if case == "has_marker":
+                if case in MARKED:
                     want_done = True
                     if present != [DONE]:
                         bad.append("a folder with the marker was touched: %s" % present)

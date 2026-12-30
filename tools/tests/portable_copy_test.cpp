@@ -8,7 +8,9 @@
 // the n-th file copy another program's save appears in that folder. MUTEX_TIMEOUT=1: the first wait for the copy's mutex
 // times out, as when another copy of the program is still busy. MARKER_FAIL=1: the marker file can't be made (access denied),
 // as in a folder that takes no new file; markers= counts the tries. FLUSH_FAIL=<n>: flushing a file fails with error n (1: a
-// drive that can't flush). ATTR_FAIL=<text>: the first lookup of a path that ends with it fails once (access denied).
+// drive that can't flush). ATTR_FAIL=<text>: the first lookup of a path that ends with it fails once (access denied), or
+// ATTR_TIMES=<n> times. MUTEX_FAIL=1: the copy's mutex can't be made or opened once (access denied), as when another
+// copy of the program, started under another account, holds it.
 // NO_DIALOG=1: a dialog ends the test with exit 83 (the kiosk, hidden and windowless cases, where none may be shown).
 // UNATTENDED=1: the program says it runs without a window (portcfg::Unattended). TWICE=1: the folder is asked for twice.
 #define WIN32_LEAN_AND_MEAN
@@ -59,15 +61,25 @@ static BOOL WINAPI FlushCounted(HANDLE h) {
     return FlushFileBuffers(h);
 }
 static DWORD WINAPI AttrCounted(LPCWSTR path) {
-    static bool failed;
+    static int failed;
     if (const char* e = getenv("ATTR_FAIL")) {
-        if (!failed && EndsWith(path, std::wstring(e, e + strlen(e)))) {
-            failed = true;
+        const int times = getenv("ATTR_TIMES") ? atoi(getenv("ATTR_TIMES")) : 1;
+        if (failed < times && EndsWith(path, std::wstring(e, e + strlen(e)))) {
+            failed++;
             SetLastError(ERROR_ACCESS_DENIED);
             return INVALID_FILE_ATTRIBUTES;
         }
     }
     return GetFileAttributesW(path);
+}
+static HANDLE WINAPI MutexCounted(LPSECURITY_ATTRIBUTES sa, BOOL owned, LPCWSTR name) {
+    static bool failed;
+    if (getenv("MUTEX_FAIL") && !failed) {
+        failed = true;
+        SetLastError(ERROR_ACCESS_DENIED);
+        return nullptr;
+    }
+    return CreateMutexW(sa, owned, name);
 }
 static DWORD WINAPI WaitCounted(HANDLE h, DWORD ms) {
     static bool timedOut;
@@ -112,10 +124,12 @@ static int WINAPI AskCounted(HWND, LPCWSTR, LPCWSTR, UINT type) {
 #define CreateFileW CreateCounted
 #define FlushFileBuffers FlushCounted
 #define GetFileAttributesW AttrCounted
+#define CreateMutexW MutexCounted
 #include "../../lib/portconfig.cpp"
 #undef CreateFileW
 #undef FlushFileBuffers
 #undef GetFileAttributesW
+#undef CreateMutexW
 #undef CopyFileW
 #undef MessageBoxW
 #undef FindFirstFileW
