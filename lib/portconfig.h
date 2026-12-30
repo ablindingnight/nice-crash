@@ -17,6 +17,10 @@ const std::string& UserDataDir();
 bool UnderWine();
 // "Is this a Batocera run" for the Wine focus workarounds: lib/kiosk.h (kiosk::Active), the one test.
 std::string Dir();                 // %LOCALAPPDATA%\<PROJECT_DIRNAME>, or the portable one; created on demand
+// A run nobody watches (a launcher mode without a window, which another program may be waiting for): when the portable
+// folder can't be made, Dir() then says so on stderr and ends the program with exit code 1 instead of asking. Kiosk
+// and hidden runs do the same without this call.
+void Unattended();
 std::string DumpIniPath();         // Dir() + "\dump.ini"
 std::string SetIndexPath();        // Dir() + "\sets.tsv"
 

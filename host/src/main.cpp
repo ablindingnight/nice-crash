@@ -22,6 +22,7 @@
 #include "launcher/launcher.h"
 #include "launcher/tasks.h"
 #include "persist.h"
+#include "portconfig.h"
 #include "launcher/uisound.h"
 #include <algorithm>
 
@@ -38,6 +39,9 @@ static void AttachParentConsole() {
 
 int main(int argc, char** argv) {
     persist::sink = [](const char* line) { tasks::LogLine("%s", line); };
+    // Every mode but the window's own (a plain start, --play, --after-update) has no window, and a program may be
+    // waiting for its lines: nothing may ask a question there.
+    if (argc >= 2 && std::string(argv[1]) != "--play" && std::string(argv[1]) != "--after-update") portcfg::Unattended();
     if (argc >= 4 && std::string(argv[1]) == "--ui-shot") {
         AttachParentConsole();
         int w = argc >= 6 ? atoi(argv[4]) : 1280, h = argc >= 6 ? atoi(argv[5]) : 720;

@@ -62,6 +62,9 @@ def case(d, exe, key):
     env.update(NICECRASH_NAND='private_nand', NICECRASH_SETTINGS_FILE='private.ini', NICECRASH_HIDEWINDOW='1', NICECRASH_PORTABLE='0', LOCALAPPDATA=str(d / 'profile'), APPDATA=str(d / 'profile'))
     if 'portable' in key:
         env['RECOMPLAUNCHER_DATA'] = str(d / 'portable')
+        # A hidden run closes without asking (tools/tests/portable_copy.py covers that). These cases are about the
+        # question and the report after it, and the test counts the question without showing it.
+        del env['NICECRASH_HIDEWINDOW']
     if 'off' in key:
         env['NICECRASH_ERROR_LOG'] = '0'
     log = d / 'stderr.txt'

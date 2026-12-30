@@ -13,6 +13,7 @@
 #include "persist.h"
 #include "configpath.h"
 #include "inilines.h"
+#include "kiosk.h"
 #include "winraise.h"
 
 namespace portcfg {
@@ -181,15 +182,32 @@ void RemoveOldPartials(const std::wstring& dest) {
 const wchar_t kDoneName[] = L"\\.copy-complete";
 
 bool WriteDone(const std::wstring& folder) {
-    const HANDLE h = CreateFileW((folder + kDoneName).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    const std::wstring path = folder + kDoneName;
+    const HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) return false;
     DWORD n = 0;
-    const bool ok = WriteFile(h, "1", 1, &n, nullptr) && n == 1 && FlushFileBuffers(h);
+    bool ok = WriteFile(h, "1", 1, &n, nullptr) && n == 1;
+    DWORD code = ok ? ERROR_SUCCESS : GetLastError();
+    // Some virtual drives cannot flush. The save and settings writers go on there (lib/fileflush.h), and so does this:
+    // otherwise a first copy on such a drive could never finish.
+    if (ok && !FlushFileBuffers(h)) {
+        code = GetLastError();
+        ok = code == ERROR_INVALID_FUNCTION || code == ERROR_NOT_SUPPORTED;
+    }
     CloseHandle(h);
+    if (!ok) {
+        DeleteFileW(path.c_str());  // never a marker that may not be whole; and a first copy's folder can then be removed
+        SetLastError(code);
+    }
     return ok;
 }
 
 bool PathExists(const std::wstring& p) { return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
+
+// This run has looked through an older folder, found nothing missing, and couldn't write the marker (FillMissing).
+std::atomic<bool> g_checked;
+// Unattended(): nobody is there to answer a question.
+std::atomic<bool> g_unattended;
 
 // Is there a file anywhere in this folder? 1: yes. 0: no (a missing folder, or one holding only empty folders). -1: it
 // couldn't be listed (*error says why): then nobody may act as if it were empty.
@@ -250,12 +268,14 @@ bool FillMissing(const std::wstring& dest, const std::wstring& src, persist::Err
     // A restore that was cut off (lib/savebackup.h) leaves the player's save in nand_replaced or nand_restoring with no nand
     // beside it, and puts it back at the next start. Saves from the profile must not get in first: that one is then
     // taken for the save, and the player's own stays hidden. So no saves are brought here, and no marker is written yet.
-    const bool restoring = PathExists(dest + L"\\nand_replaced") || PathExists(dest + L"\\nand_restoring");
-    const DWORD a = GetFileAttributesW((src + L"\\nand").c_str());
+    // Only while there is no save folder: with one beside it, such a folder is a leftover of a restore that finished
+    // (the game keeps it when the save already has progress), and counting it kept the marker away for good.
     DWORD e = 0;
-    const int here = restoring ? 1 : Present(nand, &e);
+    const int here = Present(nand, &e);
+    const bool restoring = here == 0 && (PathExists(dest + L"\\nand_replaced") || PathExists(dest + L"\\nand_restoring"));
+    const DWORD a = GetFileAttributesW((src + L"\\nand").c_str());
     const bool srcDir = a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) && !(a & FILE_ATTRIBUTE_REPARSE_POINT);
-    const int there = here == 0 && srcDir ? HasFiles(src + L"\\nand", &e) : 0;
+    const int there = here == 0 && !restoring && srcDir ? HasFiles(src + L"\\nand", &e) : 0;
     if (here < 0) fail("save lookup", e);
     else if (there < 0) fail("enumerate", e);
     else if (there > 0) {
@@ -274,7 +294,17 @@ bool FillMissing(const std::wstring& dest, const std::wstring& src, persist::Err
         }
     }
     if (whole && filled) fprintf(stderr, "[portable] filled %d missing files from the profile\n", filled);
-    if (whole && !restoring && !WriteDone(dest)) fail("marker", GetLastError());
+    if (whole && !restoring && !WriteDone(dest)) {
+        // A folder that can take no new file (write-protected, a full drive, a protected Documents folder): when nothing
+        // was missing it is as complete as it gets, and it started before there was a marker. Said once in the log (why),
+        // and not looked through again in this run. After a fill the caller tries once more, and ends up here.
+        const DWORD code = GetLastError();
+        if (filled) fail("marker", code);
+        else {
+            if (!why) why = {"marker", code};
+            g_checked = true;
+        }
+    }
     return whole;
 }
 
@@ -287,7 +317,7 @@ bool FillMissing(const std::wstring& dest, const std::wstring& src, persist::Err
 bool MakePortableDir(const std::string& data, const std::string& dir, persist::Error& why) {
     const auto dest = Wide(dir);
     if (dest.empty()) return false;
-    if (IsDir(dest) && PathExists(dest + kDoneName)) return true;
+    if (IsDir(dest) && (g_checked || PathExists(dest + kDoneName))) return true;
     const auto parent = Wide(data), src = Wide(ProfileDir());
     if (src.empty() || parent.empty()) return false;
     if (!CreateDirectoryW(parent.c_str(), nullptr) && !IsDir(parent)) return false;
@@ -363,6 +393,8 @@ const std::string& UserDataDir() {
 }
 
 
+void Unattended() { g_unattended = true; }
+
 std::string Dir() {
     const std::string& data = UserDataDir();
     if (data.empty()) {
@@ -379,6 +411,16 @@ std::string Dir() {
         if (tries < 3) {
             Sleep(400);
             continue;
+        }
+        // Nobody can answer a box in a kiosk run (Batocera, often with a pad only), a hidden one, or a mode without a
+        // window that another program waits for: say which step failed and close, as the save code does. Straight to
+        // stderr: the launcher's log lives in the folder that isn't there.
+        if (g_unattended || kiosk::Active() || getenv("NICECRASH_HIDEWINDOW")) {
+            const persist::Error& e = first ? first : why;
+            fprintf(stderr, "[portable copy] %s failed (%s=%lu): closing (no box in a hidden, kiosk or windowless run)\n",
+                    e.step ? e.step : "copy", e.domain, (unsigned long)e.code);
+            fflush(stderr);
+            ExitProcess(1);
         }
         if (MessageBoxW(nullptr, L"Nice Crash couldn't copy your settings and saves into its own folder. Close any program "
                                   L"that is using them and make sure the drive has room, then choose Retry. Cancel closes "
