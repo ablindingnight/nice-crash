@@ -2053,12 +2053,14 @@ std::vector<Run> Runs() {
     while (fgets(line, sizeof line, f)) {
         Run x;
         char when[64] = {}, status[64] = {};
-        int logged = 0, bits = 32;  // older lists have no bits column: those runs were all 32-bit
-        if (sscanf(line, "%63[^\t]\t%d\t%x\t%63[^\t]\t%d\t%d", when, &x.seconds, &x.code, status, &logged, &bits) >= 4) {
+        int logged = 0, bits = 32, stop = 0;  // older lists have no bits column (those runs were all 32-bit), no stop column
+        if (sscanf(line, "%63[^\t]\t%d\t%x\t%63[^\t]\t%d\t%d\t%d", when, &x.seconds, &x.code, status, &logged, &bits,
+                   &stop) >= 4) {
             x.when = when;
             x.status = status;
             x.logged = logged != 0;
             x.bits = bits == 64 ? 64 : 32;
+            x.saveStop = stop == 1 ? SaveStop::busy : stop == 2 ? SaveStop::bannerRepair : SaveStop::none;
             r.push_back(x);
         }
     }
@@ -2077,46 +2079,49 @@ static void AddRun(const Run& x) {
     FILE* f = fopen(tmp.c_str(), "w");
     if (!f) return;
     for (auto& e : r)
-        fprintf(f, "%s\t%d\t%08x\t%s\t%d\t%d\n", e.when.c_str(), e.seconds, e.code, e.status.c_str(), e.logged ? 1 : 0, e.bits);
+        fprintf(f, "%s\t%d\t%08x\t%s\t%d\t%d\t%d\n", e.when.c_str(), e.seconds, e.code, e.status.c_str(), e.logged ? 1 : 0,
+                e.bits, (int)e.saveStop);  // the 7th column, older launchers read the first 6
     fclose(f);
     MoveFileExA(tmp.c_str(), RunsPath().c_str(), MOVEFILE_REPLACE_EXISTING);
 }
 
 // Why the game closed itself with exit code 1, from its log (lib/savelog.h): before each Retry/Cancel box, or before
 // closing where no box can be shown, the game logs a reason line, and "[nand] retry" when the player retried, so the
-// last of these decides. Only lines after the last "[launcher] starting " count, and only when that line is this run's
-// (its stamp starts with the run's `when`, StartGame takes both from one moment): a game started directly, not by the
-// launcher, replaces the log with one of its own, which has no such line. Home loads this once with the run history;
-// only the latest logged exit 1 asks.
-static SaveStop SaveStopInLog(const std::string& when) {
+// last of these decides. Read once, when the game has just ended (WaitThread), so the log is that run's: only lines
+// after the last "[launcher] starting " count, and a log without one says nothing. The reason is kept with the run in
+// runs.tsv, and Home shows what was kept, never a newer log's.
+static SaveStop SaveStopInLog() {
     std::ifstream log(LogPath());
     std::string line;
     SaveStop why = SaveStop::none;
-    bool ours = false;
+    bool started = false;
     const size_t repair = strlen(NC_LOG_BANNER_REPAIR);
     while (std::getline(log, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         if (line.find("[launcher] starting ") != std::string::npos) {
-            ours = when.size() == 16 && line.compare(0, 16, when) == 0;  // "YYYY-MM-DD HH:MM"
+            started = true;
             why = SaveStop::none;
+        } else if (!started) {
             continue;
-        }
-        if (!ours) continue;
-        if (line.compare(0, repair, NC_LOG_BANNER_REPAIR) == 0) why = SaveStop::bannerRepair;
-        else if (line.compare(0, 7, "[nand] ") == 0 && line.find(" " NC_LOG_SAVE_BUSY, 7) != std::string::npos)
+        } else if (line.compare(0, repair, NC_LOG_BANNER_REPAIR) == 0) {
+            why = SaveStop::bannerRepair;
+        } else if (line.compare(0, 7, "[nand] ") == 0 && line.find(" " NC_LOG_SAVE_BUSY, 7) != std::string::npos) {
             why = SaveStop::busy;
-        else if (line == NC_LOG_RETRY) why = SaveStop::none;
+        } else if (line == NC_LOG_RETRY) {
+            why = SaveStop::none;
+        }
     }
     return why;
+}
+// The reason kept for a run that has just ended.
+static SaveStop StopOf(unsigned code, bool logged) {
+    return code == 1 && logged ? SaveStopInLog() : SaveStop::none;
 }
 
 bool LastRunFailed(Run* run) {
     std::vector<Run> r = Runs();
     if (r.empty() || r[0].status == "OK") return false;
-    if (run) {
-        *run = r[0];
-        run->saveStop = run->code == 1 && run->logged ? SaveStopInLog(run->when) : SaveStop::none;
-    }
+    if (run) *run = r[0];
     return true;
 }
 
@@ -2203,6 +2208,7 @@ static DWORD WINAPI WaitThread(void* p) {
     r.status = code == 0 ? "OK" : code >= 0xC0000000 ? "Crashed" : "Stopped";
     r.logged = w.logged;
     r.bits = w.bits;
+    r.saveStop = StopOf(code, w.logged);  // the log is this run's now: the game has ended and nothing else has started
     AddRun(r);
     if (w.logged) LogLine("[launcher] %d-bit game exited after %d s: %s", r.bits, r.seconds, A(DescribeExit(code)).c_str());
     {
@@ -2232,28 +2238,36 @@ static bool BackUpBefore64(std::string& err) {
         err = "Your save couldn't be checked, so the 64-bit game didn't start. Try again, or use the 32-bit game.";
         return false;
     }
-    bool have;
-    int r;
-    for (int retry = 0;; ++retry) {
+    // Read the save first, without logging: a save another program holds fails here, at its open (no sharing) or its
+    // read (a locked range), and is waited for, up to ten times 100 ms. Only this read decides "held", so an error a
+    // later backup step leaves behind (an older backup it couldn't open, then a full drive) can't look like one.
+    const auto locked = [](DWORD e) { return e == ERROR_SHARING_VIOLATION || e == ERROR_LOCK_VIOLATION; };
+    bool have = false;
+    for (int tries = 1;; ++tries) {
         savebackup::Files now;
-        have = savebackup::Load(savebackup::SaveDir(), now) && savebackup::HasSave(now);
-        // The CRT keeps the file error even when closing the directory search changed GetLastError.
-        // Discard errors from the presence check and any earlier attempt.
+        persist::Error why;
         _doserrno = 0;
         SetLastError(ERROR_SUCCESS);
-        r = savebackup::BackUp();
-        if (r >= 0) break;
+        const bool read = savebackup::Load(savebackup::SaveDir(), now, nullptr, nullptr, &why);
+        // The CRT keeps the file's error even when closing the directory search changed GetLastError.
         const DWORD win = GetLastError(), crt = _doserrno;
-        const auto locked = [](DWORD e) { return e == ERROR_SHARING_VIOLATION || e == ERROR_LOCK_VIOLATION; };
-        const bool busy = locked(win) || locked(crt);
-        if (!busy || retry == 10) {
-            err = busy ? SAVE_BUSY_START64
-                       : "Your save couldn't be backed up, so the 64-bit game didn't start. Try again, or use the 32-bit game.";
-            // The failed step has logged its own line each time (lib/persist.h). Say once why the start stopped.
-            if (busy) LogLine("[launcher] the save is in use by another program: the 64-bit game wasn't started (%d tries)", retry + 1);
+        const bool held = !read && why && (!strcmp(why.step, "open") || !strcmp(why.step, "read")) &&
+                          (locked(win) || locked(crt));
+        if (!held) {
+            have = read && savebackup::HasSave(now);
+            break;
+        }
+        if (tries == 11) {
+            err = SAVE_BUSY_START64;
+            LogLine("[launcher] the save is in use by another program: the 64-bit game wasn't started (%d tries)", tries);
             return false;
         }
         Sleep(100);
+    }
+    const int r = savebackup::BackUp();
+    if (r < 0) {  // the failed step has logged its own line (lib/persist.h)
+        err = "Your save couldn't be backed up, so the 64-bit game didn't start. Try again, or use the 32-bit game.";
+        return false;
     }
     if (r > 0 || have) {  // 0 with a save: an identical backup is there already
         Settings_Set("launcher.game64_backup", Stamp().c_str());
@@ -2282,15 +2296,12 @@ bool StartGame(std::string& err) {
 
     SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
     HANDLE out = INVALID_HANDLE_VALUE;
-    // One moment for the log's "starting" line and the run's `when`, which Home uses to tell this run's log from
-    // another's (SaveStopInLog).
-    const std::string started = Stamp();
     if (logOn) {
         Rotate();
         FILE* f = fopen(LogPath().c_str(), "w");
         if (f) {
-            fprintf(f, "%s %s %s, launcher %s\n", started.c_str(), PROJECT_NAME, NICECRASH_VERSION, LAUNCHER_VERSION);
-            fprintf(f, "%s [launcher] starting %s, the %s game (aspect %s)\n", started.c_str(), exeName, b64 ? "64-bit" : "32-bit",
+            fprintf(f, "%s %s %s, launcher %s\n", Stamp().c_str(), PROJECT_NAME, NICECRASH_VERSION, LAUNCHER_VERSION);
+            fprintf(f, "%s [launcher] starting %s, the %s game (aspect %s)\n", Stamp().c_str(), exeName, b64 ? "64-bit" : "32-bit",
                     Settings_Get("display.aspect"));
             fclose(f);
         }
@@ -2335,7 +2346,9 @@ bool StartGame(std::string& err) {
         Lk lk;
         s_game = pi.hProcess;
     }
-    const std::string when = started.substr(0, 16);  // "YYYY-MM-DD HH:MM", as runs.tsv has always kept it
+    time_t t = time(nullptr);
+    char when[32];
+    strftime(when, sizeof when, "%Y-%m-%d %H:%M", localtime(&t));
     HANDLE dup;
     DuplicateHandle(GetCurrentProcess(), pi.hProcess, GetCurrentProcess(), &dup, 0, FALSE, DUPLICATE_SAME_ACCESS);
     HANDLE th = CreateThread(nullptr, 0, WaitThread, new GameWait{dup, Now(), when, logOn, b64 ? 64 : 32}, 0, nullptr);

@@ -17,7 +17,7 @@
 
 static std::string scenario, stamp;
 static HANDLE locked = INVALID_HANDLE_VALUE;
-static int attempts, waits, releaseAt, stamps, flushes;
+static int reads, attempts, waits, releaseAt, stamps, flushes;  // reads of the save, backups, waits
 static bool privateClaim;
 static HANDLE PrivateClaim(LPSECURITY_ATTRIBUTES a, BOOL b, LPCSTR) {
     // Don't take the real launcher's named claim, even briefly.
@@ -38,17 +38,30 @@ static void Unlock() {
     locked = INVALID_HANDLE_VALUE;
 }
 static void Delay(DWORD ms) {
-    CHECK(ms == 100 && waits == attempts - 1 && privateClaim);
+    CHECK(ms == 100 && waits == reads - 1 && attempts == 0 && privateClaim);
     ++waits;
     Sleep(ms);
     if (releaseAt == waits) Unlock();
 }
 namespace savebackup {
+// The read that decides "held".
+static bool CountedLoad(const std::string& dir, Files& out, std::string* when, const char* kind, persist::Error* why) {
+    CHECK(privateClaim && dir == SaveDir() && !kind && why);
+    ++reads;
+    return Load(dir, out, when, kind, why);
+}
 static int CountedBackup() {
     CHECK(privateClaim);
     ++attempts;
+    // A backup that fails after the save was read whole: whatever error code it leaves, even a sharing violation
+    // ("changed"; "laterbusy": an older backup it couldn't open, then a full drive), the start isn't called busy.
     if (scenario == "deny" || scenario == "changed" || scenario == "stale") {
-        SetLastError(scenario == "changed" && attempts == 1 ? ERROR_LOCK_VIOLATION : ERROR_ACCESS_DENIED);
+        SetLastError(scenario == "changed" ? ERROR_LOCK_VIOLATION : ERROR_ACCESS_DENIED);
+        return -1;
+    }
+    if (scenario == "laterbusy") {
+        _doserrno = ERROR_SHARING_VIOLATION;
+        SetLastError(ERROR_DISK_FULL);
         return -1;
     }
     return BackUp();
@@ -78,7 +91,9 @@ bool CopyToClipboard(void*, const std::string&) { return false; }
 // @history
 #define Sleep Delay
 #define BackUp CountedBackup
+#define Load CountedLoad
 // @backup
+#undef Load
 #undef BackUp
 #undef Sleep
 }
@@ -108,12 +123,14 @@ static void Backup() {
     bool ok = tasks::BackUpBefore64(err);
     ULONGLONG elapsed = GetTickCount64() - start;
     Unlock();
-    printf("ok=%d attempts=%d waits=%d elapsed=%llu stamp=%d err=%s\n",
-           ok, attempts, waits, elapsed, stamps, err.c_str());
-    const bool generic = scenario == "deny" || scenario == "changed" || scenario == "stale";
-    const int expected = busy ? 10 : scenario == "changed" ? 1 : releaseAt;
+    printf("ok=%d reads=%d attempts=%d waits=%d elapsed=%llu stamp=%d err=%s\n",
+           ok, reads, attempts, waits, elapsed, stamps, err.c_str());
+    const bool generic = scenario == "deny" || scenario == "changed" || scenario == "stale" || scenario == "laterbusy";
+    const int expected = busy ? 10 : releaseAt;
     CHECK(ok == (!busy && !generic));
-    CHECK(waits == expected && attempts == (scenario == "recorded" ? 0 : expected + 1));
+    // A held save: read 11 times, 10 waits, never backed up. Otherwise one backup, after the read that found it free.
+    CHECK(waits == expected && reads == (scenario == "recorded" ? 0 : expected + 1) &&
+          attempts == (scenario == "recorded" || busy ? 0 : 1));
     if (busy) CHECK(err == tasks::SAVE_BUSY_START64);
     if (generic) CHECK(err == "Your save couldn't be backed up, so the 64-bit game didn't start. Try again, or use the 32-bit game.");
     bool saved = ok && scenario != "empty" && scenario != "recorded";
@@ -155,53 +172,82 @@ static const char* const REPAIR_ASK =
     "[nand] banner repair couldn't finish: the backup of the save couldn't be made. Asking to retry or cancel.\n";
 static const char* const REPAIR_CLOSE = "[nand] banner repair couldn't finish: the backup of the save couldn't be made. "
                                         "Closing, the progress unchanged (no box in a hidden or kiosk run).\n";
-// This run's "starting" line (its minute is the run's `when`), and other runs'.
+// This run's "starting" line, and an older run's.
 static const char* const START =
     "2026-12-29 07:00:01 [launcher] starting NiceCrashGame64.exe, the 64-bit game (aspect auto)\n";
 static const char* const OLD_START =
     "2026-12-29 06:50:00 [launcher] starting NiceCrashGame64.exe, the 64-bit game (aspect auto)\n";
-static const char* const OTHER_START =
-    "2026-12-29 07:03:10 [launcher] starting NiceCrashGame64.exe, the 64-bit game (aspect auto)\n";
+static const char* const DIRECT = "2026-12-29 07:10:00 [game] started directly, not by NiceCrash.exe\n";
+// The game's real lines, which save_busy.py takes from sdk/nand.cpp's RetrySave and RetryRepair into gamelines.txt:
+// 0 busy asking, 1 busy closing, 2 its retry, 3 its cancel, 4 repair asking, 5 repair closing, 6 its retry, 7 its cancel.
+static std::string GameLine(int i) {
+    std::ifstream f("gamelines.txt");
+    std::string line;
+    for (int n = 0; std::getline(f, line); ++n)
+        if (n == i) return line + "\n";
+    CHECK(!"gamelines.txt is short");
+    return "";
+}
+// The log as it stands when the run ends.
+static std::string LogAtExit() {
+    // Lines that aren't this run's say nothing about why it closed: a log without the launcher's "starting" line,
+    // an older run's lines before this run's "starting" line.
+    if (scenario == "nostart") return std::string(DIRECT) + BUSY_CLOSE;
+    if (scenario == "oldlog") return std::string(OLD_START) + BUSY_CLOSE + START;
+    if (scenario == "oldrepair") return std::string(OLD_START) + REPAIR_CLOSE + START;
+    std::string t = START;
+    const std::string other = "[gfx] something unrelated went wrong\n";
+    if (scenario == "other") t += "[nand] reading failed\n";
+    else if (scenario == "split") t += "[nand] foo.bar\nin use by another program\n";
+    else if (scenario == "unrelated") t += "[audio] device in use by another program\n";
+    else if (scenario == "cancel" || scenario == "newerlog") t += std::string(BUSY_ASK) + CANCEL;
+    else if (scenario == "retryother") t += std::string(BUSY_ASK) + RETRY + other;
+    else if (scenario == "retrybusy") t += std::string(BUSY_ASK) + RETRY + BUSY_ASK + CANCEL;
+    else if (scenario == "retryrepair") t += std::string(BUSY_ASK) + RETRY + REPAIR_ASK + CANCEL;
+    else if (scenario == "repair") t += REPAIR_CLOSE;
+    else if (scenario == "repairretry") t += std::string(REPAIR_ASK) + RETRY + other;
+    // A portable copy that can't be made closes with exit 1 and no [nand] line: today's text stays.
+    else if (scenario == "portable") t += "[portable copy] copy failed (win32=5): closing\n";
+    else if (scenario == "newerbusy") t += other;
+    else if (scenario == "realclose") t += GameLine(1);
+    else if (scenario == "realcancel") t += GameLine(0) + GameLine(3);
+    else if (scenario == "realretry") t += GameLine(0) + GameLine(2) + other;
+    else if (scenario == "realrepair") t += GameLine(0) + GameLine(2) + GameLine(4) + GameLine(7);
+    else t += BUSY_CLOSE;
+    return t;
+}
 static void Banner() {
     const std::string marker = BUSY_CLOSE;
-    const bool busy = scenario == "busy64" || scenario == "busy32" || scenario == "cancel" || scenario == "retrybusy";
-    const bool repair = scenario == "repair" || scenario == "retryrepair";
+    const bool busy = scenario == "busy64" || scenario == "busy32" || scenario == "cancel" || scenario == "retrybusy" ||
+                      scenario == "realclose" || scenario == "realcancel" || scenario == "newerlog";
+    const bool repair = scenario == "repair" || scenario == "retryrepair" || scenario == "realrepair";
     bool logged = scenario != "off";
     unsigned code = scenario == "memory" ? 98 : scenario == "different" ? 97 : scenario == "success" ? 0 : 1;
     int bits = scenario == "busy32" ? 32 : 64;
+    std::ofstream("nicecrash_log.txt.1") << marker;
+    if (scenario != "missing") std::ofstream(tasks::LogPath()) << LogAtExit();
     tasks::Run r;
     r.when = "2026-12-29 07:00";
     r.status = code ? "Stopped" : "OK";
     r.code = code;
     r.bits = bits;
     r.logged = logged;
-    tasks::AddRun(r);
-    std::ofstream("nicecrash_log.txt.1") << marker;
-    if (scenario != "missing") {
-        std::ofstream f(tasks::LogPath());
-        // Logs that aren't this run's say nothing about why it closed: a game started directly, not by the launcher,
-        // writes its own log with no "starting" line; a log started at another minute belongs to another start; an
-        // older run's lines come before this run's "starting" line.
-        if (scenario == "direct") f << "2026-12-29 07:05:00 [game] started directly, not by NiceCrash.exe\n" << marker;
-        else if (scenario == "otherstart") f << OTHER_START << marker;
-        else if (scenario == "oldlog") f << OLD_START << marker << START;
-        else if (scenario == "oldrepair") f << OLD_START << REPAIR_CLOSE << START;
-        else {
-            f << START;
-            if (scenario == "other") f << "[nand] reading failed\n";
-            else if (scenario == "split") f << "[nand] foo.bar\nin use by another program\n";
-            else if (scenario == "unrelated") f << "[audio] device in use by another program\n";
-            else if (scenario == "cancel") f << BUSY_ASK << CANCEL;
-            else if (scenario == "retryother") f << BUSY_ASK << RETRY << "[gfx] something unrelated went wrong\n";
-            else if (scenario == "retrybusy") f << BUSY_ASK << RETRY << BUSY_ASK << CANCEL;
-            else if (scenario == "retryrepair") f << BUSY_ASK << RETRY << REPAIR_ASK << CANCEL;
-            else if (scenario == "repair") f << REPAIR_CLOSE;
-            else if (scenario == "repairretry") f << REPAIR_ASK << RETRY << "[gfx] something unrelated went wrong\n";
-            // A portable copy that can't be made closes with exit 1 and no [nand] line: today's text stays.
-            else if (scenario == "portable") f << "[portable copy] copy failed (win32=5): closing\n";
-            else f << marker;
-        }
+    r.saveStop = tasks::StopOf(code, logged);  // as WaitThread does when the game has ended
+    if (scenario == "oldrow") {
+        // A row an older launcher wrote: six columns, no reason kept. Home doesn't read the log for it.
+        std::ofstream(tasks::RunsPath()) << "2026-12-29 07:00\t5\t00000001\tStopped\t1\t64\n";
+    } else {
+        tasks::AddRun(r);
     }
+    if (scenario == "cancel") {  // the reason's column, after the six older launchers read
+        std::ifstream f(tasks::RunsPath());
+        std::string row;
+        CHECK(std::getline(f, row) && row == "2026-12-29 07:00\t0\t00000001\tStopped\t1\t64\t1");
+    }
+    // A newer log after the run was recorded: a game started without the launcher (Quiver, a shortcut) writes its own
+    // log and records no run. Home keeps showing the recorded run's own reason.
+    if (scenario == "newerlog") std::ofstream(tasks::LogPath()) << DIRECT;
+    if (scenario == "newerbusy") std::ofstream(tasks::LogPath()) << DIRECT << BUSY_CLOSE;
     riskyOn = scenario == "cancel" || scenario == "retryother";
     tasks::Run lastRun;
     bool crashed = tasks::LastRunFailed(&lastRun);
@@ -260,7 +306,7 @@ int main(int argc, char** argv) {
     if (scenario == "words") { Words(); return 0; }
     if (scenario == "shared" || scenario == "range" || scenario == "new" || scenario == "empty" ||
         scenario == "already" || scenario == "recorded" || scenario == "deny" || scenario == "changed" ||
-        scenario == "stale" || scenario.find("unlock") == 0) Backup();
+        scenario == "stale" || scenario == "laterbusy" || scenario.find("unlock") == 0) Backup();
     else Banner();
     return 0;
 }

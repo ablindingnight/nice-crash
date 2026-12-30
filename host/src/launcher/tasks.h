@@ -118,7 +118,7 @@ void StopGame(unsigned code = 1);   // ends the game process (debugging, or one 
 void SetGameExitWindow(void* hwnd, unsigned msg);  // posted when the game exits
 
 // Why a run closed itself with exit code 1 to keep the save safe (the game's log says, lib/savelog.h).
-enum class SaveStop { none, busy, bannerRepair };
+enum class SaveStop { none = 0, busy = 1, bannerRepair = 2 };  // as kept in runs.tsv
 // Home's texts for those, and for the first 64-bit start when another program holds the save.
 inline constexpr const char* SAVE_BUSY_START64 =
     "Another program is using your save file (often an antivirus, or a cloud sync like OneDrive), so it couldn't be "
@@ -139,7 +139,7 @@ struct Run {
     unsigned code = 0;
     std::string status;        // "OK", "Crashed", "Stopped"
     bool logged = false;
-    SaveStop saveStop = SaveStop::none;  // Home only, from the latest log. Not stored in runs.tsv.
+    SaveStop saveStop = SaveStop::none;  // read from the run's log when it ended (exit 1 only), kept in runs.tsv
     int bits = 32;             // which game ran: 32 (NiceCrashGame.exe) or 64 (NiceCrashGame64.exe)
 };
 std::vector<Run> Runs();       // newest first, at most 10
