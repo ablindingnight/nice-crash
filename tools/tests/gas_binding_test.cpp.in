@@ -1,0 +1,48 @@
+// Filled by gas_binding.py with the launcher's BindButton and ClearBinding (host/src/launcher/launcher.cpp), linked
+// with the real lib/settings.cpp. One fresh process per case: settings.ini is held at the first read, so the
+// launcher's view starts from the defaults (the pad's A on Accelerate), then let go before the click.
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+#include "bindings.h"
+#include "settings.h"
+
+static std::wstring g_toast;
+static void Toast(const std::wstring& s) { g_toast = s; }
+
+// @bind
+
+int main(int argc, char** argv) {
+    const char* path = getenv("NICECRASH_SETTINGS_FILE");
+    if (argc != 2 || !path || strcmp(path, "synthetic.ini") ||
+        GetFileAttributesA("scratch.only") == INVALID_FILE_ATTRIBUTES) return 2;
+    const std::string test = argv[1];
+    HANDLE h = CreateFileA(path, GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return 3;
+    // The first read fails: the view has the defaults, so the pad seems to have A on Accelerate.
+    if (strcmp(Settings_Get("controls.pad_gas"), "A")) return 4;
+    if (!CloseHandle(h)) return 5;
+    bool ok;
+    if (test == "clear" || test == "clearok") {
+        ok = ClearBinding(false, bind::GAS);  // a right-click, or the x, on the keyboard's Accelerate
+    } else if (test == "steal") {
+        // The keyboard's Wii A has no key, and gets Accelerate's only one: Accelerate would be left with nothing.
+        g_cap.on = true;
+        g_cap.pad = false;
+        g_cap.action = bind::RA;
+        BindButton(bind::Code(false, "Num2"));
+        ok = g_toast.empty();
+    } else {
+        return 6;
+    }
+    Settings_FlushWithRetry();
+    const bool refused = g_toast.find(L"Accelerate, OK needs a button") != std::wstring::npos;
+    printf("%s ok=%d refused=%d unsaved=%d\n", test.c_str(), ok, refused, Settings_Unsaved());
+    // Only "clearok" (the pad really has Accelerate) may go ahead.
+    const bool want = test == "clearok";
+    ExitProcess(ok == want && refused == !want && !Settings_Unsaved() ? 0 : 7);
+}
