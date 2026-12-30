@@ -346,6 +346,16 @@ Make an empty file named `portable.txt` next to `NiceCrash.exe`. Nice Crash then
 user folder. The first time, it copies your settings and saves over from this PC, and unpacks your disc again (about
 0.7 GB). On Batocera, a game folder whose name ends in `.pc` is portable by itself.
 
+**"Nice Crash couldn't copy your settings and saves into its own folder."**
+In portable mode, the first start copies your settings and saves from this PC into the `userdata` folder, and a
+`userdata` folder that an older version left half-filled gets its missing part. That copy couldn't be made this time:
+another program had one of the files open, or the drive is full or can't be written to. Close that program or free
+some space, then press **Retry**. **Cancel** closes Nice Crash. Nothing is lost either way: the copy is made whole or
+not at all, and your settings and saves on this PC stay where they are. Answer the box with **Enter** (Retry) or
+**Esc** (Cancel). On Batocera, and on a Steam Deck set up as in [its guide](STEAM_DECK.md), no box appears: Nice Crash
+closes, and `userdata\nicecrash_start_log.txt` says which step failed. If there is no such file, the drive is most
+likely full or can't be written to.
+
 ## Older versions
 
 Problems that only older versions had. If one of these is yours, the fix is to update.

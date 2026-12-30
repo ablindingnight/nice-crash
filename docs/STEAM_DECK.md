@@ -74,6 +74,12 @@ Leave Nice Crash's *Steer with* setting on **Stick**: to the game, the gyro now 
 
 - **Black screen, or nothing happens on start:** make sure the Steam entry points to `NiceCrash.exe` at the top of the
   folder, then try another Proton version in Properties > Compatibility (Proton 9.0 is a good second choice).
+- **Nice Crash closes as soon as it starts, before the launcher opens:** it couldn't set up its `userdata` folder or
+  copy your settings and saves into it, because the card or drive is full or can't be written to, or another program
+  had a file open. Started with `--play`, it can't ask you about it, so it closes, and nothing is lost.
+  `userdata/nicecrash_start_log.txt` says which step failed, in one line with the time. Free some space, then start it
+  again. If there is no such file, the drive is most likely full or can't be written to. (Started from the desktop
+  without `--play`, it asks **Retry** or **Cancel** instead.)
 - **The game runs slowly or stutters:** try **Proton 9.0** instead of Proton Experimental. Newer Proton versions can be
   slow with how this 32-bit game hands its pictures to the graphics card. Please tell us which version worked.
 - **The pad does nothing in the launcher or the game:** check the launch options say `--play`. If it still doesn't

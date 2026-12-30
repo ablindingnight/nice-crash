@@ -66,6 +66,11 @@ own exit hotkey does not reach the game. (Select on its own is the Wii HOME butt
 
 ## If something is wrong
 
+- **Nice Crash closes as soon as it starts, and Batocera's menu comes back:** it couldn't set up
+  `NiceCrash.pc/userdata/` or copy your settings and saves into it, because the drive is full or can't be written to,
+  or another program had a file open. Nobody could answer a question there, so it closes instead of asking, and
+  nothing is lost. `NiceCrash.pc/userdata/nicecrash_start_log.txt` says which step failed, in one line with the time.
+  Free some space, then start it again. If there is no such file, the drive is most likely full or can't be written to.
 - **No sound, or the pad does nothing:** note your Batocera version and Wine runner, then add `ignore_focus=1` under
   `[game]` in `userdata/NiceCrash/settings.ini` and try again.
 - **Sending a log:** in the launcher, Logs > **Save report**; the folder is under `userdata/NiceCrash/reports/`. To get

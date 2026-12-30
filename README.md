@@ -186,16 +186,19 @@ Fonts: Barlow, Barlow Condensed and JetBrains Mono under the SIL Open Font Licen
 
 ### Use
 `build/NiceCrash.exe` is the launcher: it finds your disc dump (or lets you pick it), checks it, indexes it with
-the importer, builds the game when needed, holds the settings, and PLAY starts `build/NiceCrashGame.exe`.
+the importer, builds the game when needed, holds the settings, and PLAY starts `build/NiceCrashGame.exe`. The
+`NiceCrash.exe` at the top of a release starts it with the same options and passes on only its exit code, not what it
+prints: to read the lines of `--prepare`, `--update` and the other modes below, run them as `build/NiceCrash.exe`.
 
 - Settings: `%LOCALAPPDATA%\NiceCrash\settings.ini` (only values you changed; `lib/settings.cpp`).
   `NICECRASH_<SECTION>_<KEY>` environment variables override it (also `NICECRASH_ASPECT`, `NICECRASH_ERROR_LOG`).
 - Logs: `%LOCALAPPDATA%\NiceCrash\logs\` (`nicecrash_log.txt` + 4 older runs when "Save error logs" is on, and
   `runs.tsv`, the last 10 runs).
 - Game launchers (Quiver Launcher, RecompLauncher): `recomplauncher.json` at the top of the release says what to
-  start (`build/NiceCrash.exe --play`) and the setup step, `NiceCrash --prepare --game <disc image>` (no window,
-  `progress <0..1> <step>` lines, exit 0 when ready to play). With `RECOMPLAUNCHER_DATA` set, settings, saves, logs and
-  the unpacked disc go in that folder; with `RECOMPLAUNCHER=1` the launcher leaves updates to the game launcher.
+  start (`build/NiceCrash.exe --play`) and the setup step, `build/NiceCrash.exe --prepare --game <disc image>`
+  (no window, `progress <0..1> <step>` lines, exit 0 when ready to play). With `RECOMPLAUNCHER_DATA` set, settings,
+  saves, logs and the unpacked disc go in that folder; with `RECOMPLAUNCHER=1` the launcher leaves updates to the
+  game launcher.
 - Updates: the launcher asks GitHub for the newest release and, when the player presses Update, installs it
   (`host/src/launcher/update.h`). It needs the release's zip to be named `NiceCrash-<tag>-windows-x64.zip`, with everything in
   one `NiceCrash` folder, as `tools/package/make_package.py` makes it. `NiceCrash --update` does the same without the window.
