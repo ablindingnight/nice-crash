@@ -26,6 +26,7 @@ def assemble():
     parts = {
         "history": span(tasks, "static std::string RunsPath()", "static void Rotate()"),
         "backup": span(tasks, "static bool BackUpBefore64(", "bool StartGame("),
+        "badge": span(ui, "    const bool saveStop = crashed", "    Color badgeCol"),
         "banner": span(ui, "    } else if (fail64", "    } else if (badDisc)"),
         "updates": function(ui, "const wchar_t* UpdatesIdleHelp(") + "\n}",
     }

@@ -321,6 +321,13 @@ static void Banner() {
     const bool noRoom64 = crashed && tasks::NoRoomFor64(lastRun) && tasks::Use64();
     const bool fail64 = !A.start64Error.empty() || noRoom64;
     if (fail64) crashed = false;
+    // Home's status badge, the real lines: a disc that plays, in a folder with nothing missing.
+    const bool longPath = false, gameGone = false;
+    enum PlayAction { ACT_PLAY, ACT_SELECT_DISC } act = ACT_PLAY;
+    struct { bool haveDump; } s{true};
+// @badge
+    printf("badge=%ls\n", badge.c_str());
+    CHECK(badge == (busy || repair ? L"SAVE KEPT SAFE" : L"LAST RUN STOPPED"));  // crashes and the 64-bit start keep theirs
     int py = 0, x = 0, bannerW = 640;
     auto safeSettings = [] {};
     if (false) {

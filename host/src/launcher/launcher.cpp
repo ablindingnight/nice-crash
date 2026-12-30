@@ -863,8 +863,11 @@ void HomeScreen() {
 
     // Left column: status badge and headline.
     float x = 76, y = 80;
+    // A save stop (the game closed to keep the save safe, its log says why) isn't a crash: its badge says so.
+    const bool saveStop = crashed && lastRun.saveStop != tasks::SaveStop::none;
     std::wstring badge = longPath ? L"MOVE THIS FOLDER"
                        : gameGone ? L"FILE MISSING"
+                       : saveStop ? L"SAVE KEPT SAFE"
                        : fail64 || crashed ? L"LAST RUN STOPPED"
                        : act == ACT_PLAY ? L"ALL SYSTEMS GO"
                        : !s.haveDump ? L"PIT STOP \u00B7 FIRST RUN"
@@ -929,9 +932,8 @@ void HomeScreen() {
     } else if (crashed) {
         // Safe settings after a crash: the heaviest graphics options off (anti-aliasing, high render resolution,
         // enhanced files, and the experimental drawing thread). Offered only while one of them is on.
-        // A save stop (the game closed to keep the save safe, its log says why) is neither the graphics nor the 64-bit
-        // game: it gets its reason and the log, without those two offers.
-        const bool saveStop = lastRun.saveStop != tasks::SaveStop::none;
+        // A save stop (saveStop, above) is neither the graphics nor the 64-bit game: it gets its reason and the log,
+        // without those two offers.
         const bool risky = !saveStop &&
                            (Settings_GetInt("graphics.msaa") > 1 || std::string(Settings_Get("graphics.internal_scale")) != "1" ||
                             Settings_GetInt("graphics.enhanced_assets") != 0 || Settings_GetInt("graphics.draw_thread") != 0);
