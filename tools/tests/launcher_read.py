@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -47,6 +48,8 @@ def main():
     base_env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("NICECRASH", "RECOMPLAUNCHER", "FAKE_"))}
     failures = []
 
+    GAME_DATE = time.mktime((2026, 3, 4, 5, 6, 30, 0, 0, -1))  # 4 Mar 2026, 05:06, local time
+
     def install(tag, build_line=None):
         """A ready-made install: <dir>\\build\\{test exe, NiceCrashGame.exe, build_info.txt}."""
         root = work / tag
@@ -54,6 +57,9 @@ def main():
         b.mkdir(parents=True)
         shutil.copy(exe_src, b / "t.exe")
         (b / "NiceCrashGame.exe").write_bytes(b"MZ game")
+        # One fixed date for every copy's game file: the cases below compare the date shown for one copy with the date
+        # shown for another, and copies made either side of a minute's end once differed.
+        os.utime(b / "NiceCrashGame.exe", (GAME_DATE, GAME_DATE))
         info = "decomp=abcdef0123\n" + (build_line + "\n" if build_line is not None else "")
         (b / "build_info.txt").write_text(info)
         return root, b
@@ -95,7 +101,7 @@ def main():
     # build date
     root, b = install("built_none")
     rc, fallback = run(root, b, ["built"])
-    verdict("built: no line (file date)", rc == 0 and fallback.startswith("built=") and len(fallback) > 10, fallback)
+    verdict("built: no line (file date)", rc == 0 and fallback == "built=4 Mar 2026, 05:06", fallback)
     for i, (line, want) in enumerate([
             ("built=2026-02-28 13:45", "built=28 Feb 2026, 13:45"), ("built=2028-02-29 00:00", "built=29 Feb 2028, 00:00"),
             ("built=2026-12-31 23:59", "built=31 Dec 2026, 23:59"),

@@ -145,6 +145,13 @@ def main():
     marker = '"NiceCrashSaveInUse"'
     assert header.count(marker) == 1 and not (root / "sdk/savebackup.h").exists()
     (work / "savebackup.h").write_text(header.replace(marker, '"QTest_' + uuid.uuid4().hex + '"'), encoding="utf8")
+    # The settings writer lock is named after the path as given, here always the relative "private.ini": two runs of
+    # this test on one PC shared it, and one saw the other's lock ("writer lock failed", case ini-locked). This run's
+    # copy of the settings code gets a lock name of its own.
+    settings = (root / "lib/settings.cpp").read_text(encoding="utf8")
+    lock = '"Local\\\\NiceCrashSettings_%08X"'
+    assert settings.count(lock) == 1 and not (root / "tools/tests/settings.cpp").exists()
+    (work / "settings.cpp").write_text(settings.replace(lock, '"Local\\\\QTest_' + uuid.uuid4().hex + '_%08X"'), encoding="utf8")
     # Use the real debug gate and launcher log routines without linking either application.
     sdk = (root / "sdk/sys.cpp").read_text(encoding="utf8")
     (work / "sdklog.inc").write_text(sdk[sdk.index("void sdk_log("):sdk.index("// display.aspect")], encoding="utf8")
