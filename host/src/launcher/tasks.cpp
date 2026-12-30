@@ -2045,10 +2045,16 @@ void StopGame(unsigned code) {
 
 static std::string RunsPath() { return LogDir() + "\\runs.tsv"; }
 
-std::vector<Run> Runs() {
-    std::vector<Run> r;
+// The history as read. False when runs.tsv is there but couldn't be read whole (another program holds it, a read
+// error): what came back may be short. A missing file is fine: no runs yet.
+static bool ReadRuns(std::vector<Run>& r) {
+    r.clear();
     FILE* f = fopen(RunsPath().c_str(), "r");
-    if (!f) return r;
+    if (!f) {
+        const bool gone = GetFileAttributesA(RunsPath().c_str()) == INVALID_FILE_ATTRIBUTES;
+        const DWORD e = GetLastError();
+        return gone && (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND);
+    }
     char line[512];
     while (fgets(line, sizeof line, f)) {
         Run x;
@@ -2064,24 +2070,52 @@ std::vector<Run> Runs() {
             r.push_back(x);
         }
     }
+    const bool whole = !ferror(f);
     fclose(f);
     std::reverse(r.begin(), r.end());
     if (r.size() > 10) r.resize(10);
+    return whole;
+}
+
+std::vector<Run> Runs() {
+    std::vector<Run> r;
+    ReadRuns(r);
     return r;
 }
 
 static void AddRun(const Run& x) {
-    std::vector<Run> r = Runs();
+    std::vector<Run> r;
+    if (!ReadRuns(r)) {
+        // A history that couldn't be read is never replaced by a shorter one: it's kept aside under its own name and a
+        // new one started. If it can't be moved either (held by another program), it's left as it is and this row
+        // isn't written; Home still shows this session's run (Record).
+        time_t t = time(nullptr);
+        char stamp[32];
+        strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", localtime(&t));
+        const std::string aside = RunsPath() + ".unread-" + stamp;
+        if (!MoveFileExA(RunsPath().c_str(), aside.c_str(), 0)) {
+            LogLine("[launcher] runs.tsv couldn't be read or moved aside: this run isn't added to the history");
+            return;
+        }
+        LogLine("[launcher] runs.tsv couldn't be read: kept as %s, a new history started", aside.substr(LogDir().size() + 1).c_str());
+        r.clear();
+    }
     std::reverse(r.begin(), r.end());
     r.push_back(x);
     while (r.size() > 10) r.erase(r.begin());
     std::string tmp = RunsPath() + ".tmp";
     FILE* f = fopen(tmp.c_str(), "w");
     if (!f) return;
+    bool ok = true;
     for (auto& e : r)
-        fprintf(f, "%s\t%d\t%08x\t%s\t%d\t%d\t%d\n", e.when.c_str(), e.seconds, e.code, e.status.c_str(), e.logged ? 1 : 0,
-                e.bits, (int)e.saveStop);  // the 7th column, older launchers read the first 6
-    fclose(f);
+        ok = fprintf(f, "%s\t%d\t%08x\t%s\t%d\t%d\t%d\n", e.when.c_str(), e.seconds, e.code, e.status.c_str(),
+                     e.logged ? 1 : 0, e.bits, (int)e.saveStop) > 0 && ok;  // the 7th column, older launchers read the first 6
+    ok = !ferror(f) && ok;
+    ok = fclose(f) == 0 && ok;
+    if (!ok) {  // a short or failed write never replaces the history
+        DeleteFileA(tmp.c_str());
+        return;
+    }
     MoveFileExA(tmp.c_str(), RunsPath().c_str(), MOVEFILE_REPLACE_EXISTING);
 }
 

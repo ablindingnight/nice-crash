@@ -2560,6 +2560,9 @@ struct Capture {
 int g_bindCol = 0;  // the column the keyboard / pad focus is in: 0 keyboard, 1 pad
 
 void BindButton(unsigned code) {
+    // Its checks read both columns: from a good read, so a view still holding the defaults after a failed first read
+    // (the pad's A on Accelerate) can't let Accelerate lose its last button, or write defaults over the player's.
+    Settings_PrepareEdit();
     const bool pad = g_cap.pad;
     const int a = g_cap.action;
     if (!bind::Fits(pad, a, code)) {
@@ -2588,6 +2591,7 @@ void BindButton(unsigned code) {
 // "None": the box lets go of everything it had. Accelerate / OK must stay on at least one of the two, or the menus
 // can't be used (the Nice Crash menu on Esc and holding Start would still open, but nothing else would OK).
 bool ClearBinding(bool pad, int a) {
+    Settings_PrepareEdit();  // as BindButton: check the other column against a good read
     if (a == bind::GAS) {
         const bool otherHas = !bind::Load(!pad, Settings_Get)[a].empty();
         if (!otherHas) {
