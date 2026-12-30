@@ -301,19 +301,20 @@ Custom soundtrack names are shown in the game's own font, which has plain letter
 ## Saves
 
 **Where are my saves? Can I get an old one back?**
-Saves live in `%LOCALAPPDATA%\NiceCrash\nand`, outside the download folder, so a new version keeps them. The game
+Saves live in `%LOCALAPPDATA%\NiceCrash\nand`, outside the download folder, so a new version keeps them. In portable
+mode they are inside the game's folder, in `userdata\NiceCrash\nand` (see *Moving to a new version* below). The game
 keeps your last 10 saves: *Save backups* in the launcher's Settings > **Files** can restore one. A save is written in
 full before it replaces the old one, so a crash or power cut while saving can't damage it.
 
 **"Another program is using your save file (often an antivirus, or a cloud sync like OneDrive), so the game can't read it yet."**
 Something else had your save file open when the game went to read it: an antivirus scanning it, or OneDrive or
 another cloud sync copying it. Close that program, or leave the save folder (`%LOCALAPPDATA%\NiceCrash\nand`, or
-`userdata\nand` in portable mode) out of its syncing, then press **Retry**. If a cloud sync program puts back or
-replaces your save while the game is running, the game can't tell, so keep the save folder out of syncing while you
-play. **Cancel** closes the game. Your save isn't changed either way. Answer the box with the keyboard or the mouse:
-**Enter** is Retry and **Esc** is Cancel; a controller can't press its buttons. On Batocera, and on a Steam Deck set
-up as in [its guide](STEAM_DECK.md), no box appears: the game closes and your save is kept. Start it again once the
-other program has let go of the file. (A second copy of the game says something else: "Nice Crash is already
+`userdata\NiceCrash\nand` in portable mode) out of its syncing, then press **Retry**. If a cloud sync program puts
+back or replaces your save while the game is running, the game can't tell, so keep the save folder out of syncing
+while you play. **Cancel** closes the game. Your save isn't changed either way. Answer the box with the keyboard or
+the mouse: **Enter** is Retry and **Esc** is Cancel; a controller can't press its buttons. On Batocera, and on a Steam
+Deck set up as in [its guide](STEAM_DECK.md), no box appears: the game closes and your save is kept. Start it again
+once the other program has let go of the file. (A second copy of the game says something else: "Nice Crash is already
 running.")
 
 **"Your progress wasn't saved, to keep your previous save safe: the game couldn't make a backup of it first."**
@@ -337,8 +338,13 @@ you want from the old file into settings.ini (the launcher's **About** page > **
 closed. Your saves are not in that file.
 
 **Moving to a new version.**
-Unzip the new version into a new folder and start it. Saves, settings and your unpacked disc carry over; the old
-folder can be deleted.
+Press **Update** in the launcher, or unzip the new version over the old folder (see [Updating](#updating)). Saves,
+settings and your unpacked disc carry over. Without portable mode they are kept outside the game's folder, so you can
+also unzip it into a new folder and delete the old one. In portable mode (a `portable.txt` next to `NiceCrash.exe`, or
+on Batocera a folder whose name ends in `.pc`) they are inside the game's folder, in `userdata`: update in that
+folder, keep `userdata` and `portable.txt`, and don't delete the folder, or your settings and saves go with it. If
+Quiver Launcher or RecompLauncher installed Nice Crash, update it there, not by hand: it keeps your settings and saves
+in a folder of its own.
 
 **Portable mode: everything in the game's folder** (for a USB stick, or to keep several copies apart).
 Make an empty file named `portable.txt` next to `NiceCrash.exe`. Nice Crash then keeps its settings and saves in a
