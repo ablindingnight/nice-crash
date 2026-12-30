@@ -129,14 +129,15 @@ static void Backup() {
 namespace ui { std::wstring W(const std::string& s) { return {s.begin(), s.end()}; } }
 namespace col { enum {bad, gold, tilt}; }
 enum { F_BODY_SEMI, RIGHT };
-static std::wstring description;
+static std::wstring description, title;
 static std::vector<std::wstring> links;
 static bool Link(const wchar_t* label, ...) { links.push_back(label); return false; }
 static void Toast(const wchar_t*) {}
 static void Reveal(const std::string&) {}
 static int TextWidth(const wchar_t*, ...) { return 0; }
-static int HomeBanner(float, float, float, int, const wchar_t*, const std::wstring& d, float, int n,
+static int HomeBanner(float, float, float, int, const std::wstring& t, const std::wstring& d, float, int n,
                       std::function<void(float,float,float)> draw) {
+    title = t;
     description = d;
     if (draw) draw(0, 0, 1);
     CHECK(links.size() == (size_t)n);
@@ -208,6 +209,8 @@ static void Banner() {
     bool saidRepair = description.find(ui::W(tasks::BANNER_REPAIR_EXIT1)) != std::wstring::npos;
     printf("busy_text=%d repair_text=%d use32=%d safe=%d links=%zu\n", saidBusy, saidRepair, use32, safe, links.size());
     CHECK(saidBusy == busy && saidRepair == repair);
+    if (busy || repair) CHECK(title == ui::W(tasks::SAVE_STOP_TITLE));
+    else if (crashed) CHECK(title == L"Last run stopped unexpectedly.");
     CHECK(description.find(ui::W(tasks::SAVE_BUSY_START64)) == std::wstring::npos || scenario == "startbusy");
     CHECK(use32 == (!busy && !repair && scenario != "startbusy" && bits == 64));
     CHECK(safe == (riskyOn && !busy && !repair));
@@ -215,9 +218,24 @@ static void Banner() {
     else if (fail64 && !noRoom64) CHECK(description == A.start64Error);
     else if (logged && code == 1) CHECK(description.find(L"Stopped (exit code 1)") != std::wstring::npos);
 }
+// The approved words, pinned: a change to one of them has to change this test too.
+static void Words() {
+    CHECK(!strcmp(tasks::SAVE_BUSY_START64,
+                  "Another program is using your save file (often an antivirus, or a cloud sync like OneDrive), so it "
+                  "couldn't be backed up and the 64-bit game didn't start. Close that program and try again. Your save "
+                  "isn't changed."));
+    CHECK(!strcmp(tasks::SAVE_BUSY_EXIT1, "Another program was using your save file, so the game closed without "
+                                          "changing it. Close that program and press PLAY again."));
+    CHECK(!strcmp(tasks::BANNER_REPAIR_EXIT1, "Part of your save file couldn't be repaired, so the game closed without "
+                                              "changing your progress. Check that the drive has free space and press "
+                                              "PLAY again."));
+    CHECK(!strcmp(tasks::SAVE_STOP_TITLE, "The game closed to keep your save safe."));
+    printf("words ok\n");
+}
 int main(int argc, char** argv) {
     CHECK(argc == 2 && getenv("NICECRASH_NAND") && !strcmp(getenv("NICECRASH_NAND"), "nand"));
     scenario = argv[1];
+    if (scenario == "words") { Words(); return 0; }
     if (scenario == "shared" || scenario == "range" || scenario == "new" || scenario == "empty" ||
         scenario == "already" || scenario == "recorded" || scenario == "deny" || scenario == "changed" ||
         scenario == "stale" || scenario.find("unlock") == 0) Backup();

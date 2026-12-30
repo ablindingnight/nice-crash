@@ -126,7 +126,11 @@ inline constexpr const char* SAVE_BUSY_START64 =
 inline constexpr const char* SAVE_BUSY_EXIT1 =
     "Another program was using your save file, so the game closed without changing it. Close that program and press "
     "PLAY again.";
-inline constexpr const char* BANNER_REPAIR_EXIT1 = "MSG_BANNER_REPAIR_EXIT1";  // placeholder: the words aren't approved yet
+inline constexpr const char* BANNER_REPAIR_EXIT1 =
+    "Part of your save file couldn't be repaired, so the game closed without changing your progress. Check that the "
+    "drive has free space and press PLAY again.";
+// The banner's title for both: the game closed on purpose, not a crash.
+inline constexpr const char* SAVE_STOP_TITLE = "The game closed to keep your save safe.";
 
 struct Run {
     std::string when;          // local time, "2026-11-15 20:31"

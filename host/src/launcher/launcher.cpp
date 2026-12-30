@@ -934,7 +934,8 @@ void HomeScreen() {
         std::wstring d = lastRun.logged ? reason + L" \u00B7 " + ui::W(lastRun.when)
                                         : L"Turn on error logs to keep details next time.";
         const int n = (lastRun.logged ? 2 : 1) + (risky ? 1 : 0) + (was64 ? 1 : 0);
-        py += HomeBanner(x, py, bannerW, col::bad, L"Last run stopped unexpectedly.", d,
+        const std::wstring title = saveStop ? ui::W(tasks::SAVE_STOP_TITLE) : L"Last run stopped unexpectedly.";
+        py += HomeBanner(x, py, bannerW, col::bad, title, d,
                          TextWidth(L"Use safe settings", F_BODY_SEMI, 13.5f) + 24, n, [&](float rx, float ly, float step) {
             if (lastRun.logged) {
                 if (Link(L"View log", rx, ly, 13.5f, col::tilt, true, nullptr, RIGHT)) Reveal(tasks::LogPath());
