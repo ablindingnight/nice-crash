@@ -28,7 +28,11 @@ left by a finished restore beside the save folder doesn't keep the marker away. 
 A lookup that fails is never taken for "not there": the profile's saves or settings (they are brought at the next
 try, not left behind for good), a save waiting to be put back (the profile's saves don't get in first), and the marker
 (a folder that has it is not filled again, so saves deleted on purpose stay deleted). A copy that gets no mutex waits
-and tries again instead of filling an older folder unguarded.
+and tries again instead of filling an older folder unguarded. The same for portable.txt itself: looked at again, not
+taken for an install that keeps its files in the profile.
+
+A profile whose last restore was cut off has its save in nand_replaced and no save folder: the first copy brings that
+folder along as it is, and the game puts it back at its start, as it would have in the profile.
 
 Who gets no box: Batocera's own signs under Wine (a .pc folder), not a portable install under Wine by itself (a Steam
 Deck's desktop has a keyboard: asked, Cancel); the launcher's modes without a window (--prepare) and --play under
@@ -55,7 +59,8 @@ CASES = {"normal": 0, "stop_before_1": 1, "stop_before_2": 2, "stop_before_3": 3
          "hidden_held": 0, "headless_held": 0, "kiosk_fill": 0, "no_flush": 0, "flush_denied": 0, "marker_fail": 0,
          "marker_fill": 0, "from_066": 0, "acl_deny": 0, "restore_done": 0, "quiver": 0, "quiver_marker": 0,
          "src_save_denied": 0, "src_ini_denied": 0, "replaced_denied": 0, "marker_denied": 0, "no_mutex": 0,
-         "batocera_held": 0, "deck_held": 0, "viewer_held": 0, "deck_play_held": 0, "play_held": 0}
+         "batocera_held": 0, "deck_held": 0, "viewer_held": 0, "deck_play_held": 0, "play_held": 0,
+         "root_denied": 0, "src_restore_cut": 0}
 NO_BOX = "closing (no box in a hidden, kiosk or windowless run)"
 # First copies that must end with no portable folder: (environment, a profile save is held, exit code, log line).
 NO_FOLDER = {
@@ -138,6 +143,8 @@ MEET = {  # case: (environment, questions, log line)
     "replaced_denied": ({"ATTR_FAIL": "userdata\\NiceCrash\\nand_replaced"}, 0, "restore lookup failed (win32=5)"),
     "marker_denied": ({"ATTR_FAIL": DONE, "ATTR_TIMES": "2"}, 0, "marker lookup failed (win32=5)"),
     "no_mutex": ({"MUTEX_FAIL": "1"}, 0, "wait failed (win32=5)"),
+    # portable.txt can't be looked at once: a normal first copy all the same, and nothing to say
+    "root_denied": ({"ATTR_FAIL": "\\portable.txt"}, 0, None),
 }
 # Cases that end with another exit code, or without the marker, or must print something more.
 EXIT = {"kiosk_fill": 1}
@@ -206,6 +213,10 @@ def main():
                 f = profile / "NiceCrash" / rel
                 f.parent.mkdir(parents=True, exist_ok=True)
                 f.write_bytes(data)
+            profile_files = dict(FILES)
+            if case == "src_restore_cut":  # the profile's last restore was cut off between its two renames
+                (profile / "NiceCrash/nand").rename(profile / "NiceCrash/nand_replaced")
+                profile_files = {k.replace("nand/", "nand_replaced/"): v for k, v in FILES.items()}
             test = install / "build" / "test.exe"
             shutil.copy(exe, test)
             e = {k: v for k, v in os.environ.items() if not k.upper().startswith(("NICECRASH", "RECOMPLAUNCHER"))}
@@ -224,7 +235,7 @@ def main():
                 p.kill()
                 p.wait()
             data = holder / "NiceCrash"
-            want_files = dict(FILES)
+            want_files = dict(profile_files)
             want_dialogs, want_exit, want_done = 0, 0, True
             want_said = ["[portable copy] copy failed (win32=32)"] if case == "held_then_free" else []
             if case == "held_then_free":
@@ -341,7 +352,7 @@ def main():
             extra = [x for x in extra if x not in keep_beside]
             if extra:
                 bad.append("left beside it: %s" % ", ".join(extra))
-            for rel, want in FILES.items():
+            for rel, want in profile_files.items():
                 if (profile / "NiceCrash" / rel).read_bytes() != want:
                     bad.append("profile %s changed" % rel)
             print("%-7s %-14s %-4s%s" % (arch, case, "ok" if not bad else "FAIL", ("   WRONG: " + "; ".join(bad)) if bad else ""),

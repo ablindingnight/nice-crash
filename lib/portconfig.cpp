@@ -43,7 +43,12 @@ std::wstring Wide(const std::string& p) {
     full.resize(got);
     return full.compare(0, 2, L"\\\\") == 0 ? L"\\\\?\\UNC\\" + full.substr(2) : L"\\\\?\\" + full;
 }
-bool Exists(const std::string& p) { return GetFileAttributesW(Wide(p).c_str()) != INVALID_FILE_ATTRIBUTES; }
+// Is this path there? 1: yes. 0: no. -1: it couldn't be told (*error says why).
+int Present(const std::wstring& path, DWORD* error) {
+    if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) return 1;
+    *error = GetLastError();
+    return persist::Missing(*error) ? 0 : -1;
+}
 
 // The folder the game was unzipped into: the exe's folder, or its parent for <install>\build\*.exe.
 std::string InstallDir() {
@@ -65,7 +70,17 @@ std::string FindPortableRoot() {
     std::string d = InstallDir();
     if (d.empty()) return "";
     if (e && !strcmp(e, "1")) return d;
-    if (Exists(d + "\\portable.txt")) return d;
+    // portable.txt that couldn't be looked at (a scanner or a sync program holding it, a drive that answers late) is not
+    // a missing one: taken for missing, this run kept its settings and saves in the profile while the next one, or the
+    // launcher beside it, used the folder here. Looked at again for a moment; if it still can't be told, the log says so.
+    DWORD code = 0;
+    int marked = Present(Wide(d + "\\portable.txt"), &code);
+    for (int tries = 0; marked < 0 && tries < 3; tries++) {
+        Sleep(400);
+        marked = Present(Wide(d + "\\portable.txt"), &code);
+    }
+    if (marked > 0) return d;
+    if (marked < 0) persist::Report("portable", {"portable.txt lookup", code});
     // Batocera's Windows games are folders named <name>.pc. Its Wine profile (where %LOCALAPPDATA% lives) can change
     // with the Wine runner, so saves kept there would seem to vanish.
     if (UnderWine() && d.size() > 3 && !_stricmp(d.c_str() + d.size() - 3, ".pc")) return d;
@@ -231,13 +246,6 @@ int HasFiles(const std::wstring& dir, DWORD* error) {
     return any;
 }
 
-// Is this path there? 1: yes. 0: no. -1: it couldn't be told (*error says why).
-int Present(const std::wstring& path, DWORD* error) {
-    if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) return 1;
-    *error = GetLastError();
-    return persist::Missing(*error) ? 0 : -1;
-}
-
 // A folder from an older version, without the marker: a whole kind of file that is missing (no settings.ini, or no save
 // folder) is copied in from the profile, never over or into anything. A save folder that is there, even an empty one, is
 // the player's: the profile's saves are never put into it, so the two are never mixed and saves deleted on purpose stay
@@ -379,7 +387,11 @@ bool MakePortableDir(const std::string& data, const std::string& dir, persist::E
         const auto tmp = dest + L".migrating-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64());
         FirstCopy copy;
         if (copy.Folder(tmp) && copy.Optional(src + L"\\settings.ini", tmp + L"\\settings.ini", false) &&
-            copy.Optional(src + L"\\nand", tmp + L"\\nand", true) && (WriteDone(tmp) || copy.Fail("marker", GetLastError())) &&
+            copy.Optional(src + L"\\nand", tmp + L"\\nand", true) &&
+            // A restore cut off in the profile left the player's save in nand_replaced (lib/savebackup.h): it comes along as
+            // it is, and the game puts it back at its start. Left behind, this copy began with no progress at all.
+            copy.Optional(src + L"\\nand_replaced", tmp + L"\\nand_replaced", true) &&
+            (WriteDone(tmp) || copy.Fail("marker", GetLastError())) &&
             (MoveFileExW(tmp.c_str(), dest.c_str(), MOVEFILE_WRITE_THROUGH) || copy.Fail("move", GetLastError())))
             ok = true;
         else {
