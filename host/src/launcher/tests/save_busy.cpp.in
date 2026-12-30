@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <functional>
 #include <string>
 #include <vector>
@@ -177,6 +178,7 @@ static const char* const START =
     "2026-12-29 07:00:01 [launcher] starting NiceCrashGame64.exe, the 64-bit game (aspect auto)\n";
 static const char* const OLD_START =
     "2026-12-29 06:50:00 [launcher] starting NiceCrashGame64.exe, the 64-bit game (aspect auto)\n";
+static const char* const OLDER_ROW = "2026-12-28 20:00\t30\tc0000005\tCrashed\t1\t64\t0\n";
 static const char* const DIRECT = "2026-12-29 07:10:00 [game] started directly, not by NiceCrash.exe\n";
 // The game's real lines, which save_busy.py takes from sdk/nand.cpp's RetrySave and RetryRepair into gamelines.txt:
 // 0 busy asking, 1 busy closing, 2 its retry, 3 its cancel, 4 repair asking, 5 repair closing, 6 its retry, 7 its cancel.
@@ -200,7 +202,8 @@ static std::string LogAtExit() {
     if (scenario == "other") t += "[nand] reading failed\n";
     else if (scenario == "split") t += "[nand] foo.bar\nin use by another program\n";
     else if (scenario == "unrelated") t += "[audio] device in use by another program\n";
-    else if (scenario == "cancel" || scenario == "newerlog") t += std::string(BUSY_ASK) + CANCEL;
+    else if (scenario == "cancel" || scenario == "newerlog" || scenario == "restart" || scenario == "failedwrite")
+        t += std::string(BUSY_ASK) + CANCEL;
     else if (scenario == "retryother") t += std::string(BUSY_ASK) + RETRY + other;
     else if (scenario == "retrybusy") t += std::string(BUSY_ASK) + RETRY + BUSY_ASK + CANCEL;
     else if (scenario == "retryrepair") t += std::string(BUSY_ASK) + RETRY + REPAIR_ASK + CANCEL;
@@ -219,7 +222,8 @@ static std::string LogAtExit() {
 static void Banner() {
     const std::string marker = BUSY_CLOSE;
     const bool busy = scenario == "busy64" || scenario == "busy32" || scenario == "cancel" || scenario == "retrybusy" ||
-                      scenario == "realclose" || scenario == "realcancel" || scenario == "newerlog";
+                      scenario == "realclose" || scenario == "realcancel" || scenario == "newerlog" ||
+                      scenario == "restart" || scenario == "failedwrite";
     const bool repair = scenario == "repair" || scenario == "retryrepair" || scenario == "realrepair";
     bool logged = scenario != "off";
     unsigned code = scenario == "memory" ? 98 : scenario == "different" ? 97 : scenario == "success" ? 0 : 1;
@@ -236,8 +240,20 @@ static void Banner() {
     if (scenario == "oldrow") {
         // A row an older launcher wrote: six columns, no reason kept. Home doesn't read the log for it.
         std::ofstream(tasks::RunsPath()) << "2026-12-29 07:00\t5\t00000001\tStopped\t1\t64\n";
+    } else if (scenario == "restart") {
+        tasks::AddRun(r);  // recorded by an earlier launcher session: Home reads it from runs.tsv, reason and all
     } else {
-        tasks::AddRun(r);
+        if (scenario == "failedwrite") {
+            // runs.tsv can't be written (here its temporary file can't be made), and an older crash is the last row.
+            std::ofstream(tasks::RunsPath()) << OLDER_ROW;
+            CHECK(CreateDirectoryA((tasks::RunsPath() + ".tmp").c_str(), nullptr));
+        }
+        tasks::Record(r);  // as WaitThread does
+        if (scenario == "failedwrite") {
+            std::ifstream f(tasks::RunsPath());
+            std::string all((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            CHECK(all == OLDER_ROW);  // the write really failed
+        }
     }
     if (scenario == "cancel") {  // the reason's column, after the six older launchers read
         std::ifstream f(tasks::RunsPath());

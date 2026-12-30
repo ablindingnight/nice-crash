@@ -2085,6 +2085,19 @@ static void AddRun(const Run& x) {
     MoveFileExA(tmp.c_str(), RunsPath().c_str(), MOVEFILE_REPLACE_EXISTING);
 }
 
+// The run this launcher recorded last, kept in memory too: if runs.tsv can't be written (a full disk), Home and the
+// toast still say how this session's run ended, its save-stop reason included.
+static SRWLOCK s_lastLock = SRWLOCK_INIT;
+static Run s_last;
+static bool s_haveLast;
+static void Record(const Run& x) {
+    AcquireSRWLockExclusive(&s_lastLock);
+    s_last = x;
+    s_haveLast = true;
+    ReleaseSRWLockExclusive(&s_lastLock);
+    AddRun(x);
+}
+
 // Why the game closed itself with exit code 1, from its log (lib/savelog.h): before each Retry/Cancel box, or before
 // closing where no box can be shown, the game logs a reason line, and "[nand] retry" when the player retried, so the
 // last of these decides. Read once, when the game has just ended (WaitThread), so the log is that run's: only lines
@@ -2119,9 +2132,18 @@ static SaveStop StopOf(unsigned code, bool logged) {
 }
 
 bool LastRunFailed(Run* run) {
-    std::vector<Run> r = Runs();
-    if (r.empty() || r[0].status == "OK") return false;
-    if (run) *run = r[0];
+    Run latest;
+    AcquireSRWLockShared(&s_lastLock);
+    const bool mine = s_haveLast;
+    if (mine) latest = s_last;
+    ReleaseSRWLockShared(&s_lastLock);
+    if (!mine) {  // nothing ran in this session: the history says
+        std::vector<Run> r = Runs();
+        if (r.empty()) return false;
+        latest = r[0];
+    }
+    if (latest.status == "OK") return false;
+    if (run) *run = latest;
     return true;
 }
 
@@ -2209,7 +2231,7 @@ static DWORD WINAPI WaitThread(void* p) {
     r.logged = w.logged;
     r.bits = w.bits;
     r.saveStop = StopOf(code, w.logged);  // the log is this run's now: the game has ended and nothing else has started
-    AddRun(r);
+    Record(r);
     if (w.logged) LogLine("[launcher] %d-bit game exited after %d s: %s", r.bits, r.seconds, A(DescribeExit(code)).c_str());
     {
         Lk lk;
