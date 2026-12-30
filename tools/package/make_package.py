@@ -10,7 +10,7 @@ from the decomp source at the pinned commit plus the port source. What goes in:
     NiceCrash.exe             opens build\\NiceCrash.exe (host/src/starter.cpp)
     README.txt                 the tester's steps
     LICENSES/                  every third-party licence
-    build/NiceCrash.exe        launcher (+ import.exe, enhance.exe), compiled now from this checkout
+    build/NiceCrash.exe        launcher (+ import.exe, enhance.exe), compiled now from this checkout (committed)
     build/tools/dtk/           decomp-toolkit (disc image reader), our own runtime-free build (DTK_SHA256 below)
     build/tools/zig/           zig toolchain (this PC's install, verbatim)
     build/tools/python/        Python embeddable package (from --python-zip; python.org)
@@ -27,10 +27,15 @@ from the decomp source at the pinned commit plus the port source. What goes in:
     build/tools/dtk/, build/tools/realesrgan/   as above; no zig, no Python, no source
 
   --game64 PATH adds a ready-made 64-bit game as build/NiceCrashGame64.exe (made from this same commit by its own
-  64-bit link); the launcher offers it under Builds > Game version. It is scanned like everything else.
+  64-bit link); the launcher offers it under Builds > Game version. It is scanned like everything else, and only a
+  program whose version resource names it NiceCrashGame64.exe is taken (not the launcher or the starter).
 
   NiceCrashGame.exe holds no game data: the decomp's data tables are read from the player's main.dol at start-up
   (tools/gametrial/dumptables.py). The build needs this PC's main.dol (--dol), and so does the scan.
+
+Nothing is built while the launcher's inputs (RELEASE_INPUTS: host, lib, tools/import, tools/enhance, assets/icon,
+build.sh) have uncommitted changes or new files: the script stops first, so another session's half-done edit never
+ships. The game's own sources are checked the same way before --prebuilt links it.
 
 After assembling, tools/package/scan_package.py checks the folder for anything from the disc or main.dol; the
 script fails if it finds any. --dol/--disc give it the developer's own dump to compare against (read only).
@@ -77,10 +82,6 @@ def copy_tracked():
         t.extractall(PKG, filter='data')
     head = subprocess.run(['git', '-C', PORT, 'rev-parse', '--short', 'HEAD'], capture_output=True, text=True).stdout
     log('port source        %d files at %s' % (n, head.strip()))
-    dirty = subprocess.run(['git', '-C', PORT, 'status', '--porcelain', '--', 'host', 'lib', 'build.sh',
-                            'tools/import', 'tools/enhance', 'assets/icon'], capture_output=True, text=True).stdout
-    if dirty.strip():
-        log('WARNING: the launcher is compiled from the working tree, which has uncommitted changes:\n' + dirty)
 
 
 def copy_decomp():
@@ -103,6 +104,24 @@ def copy_decomp():
     if os.path.exists(lic):  # CC0 1.0: the decomp's own licence
         shutil.copy2(lic, os.path.join(PKG, 'LICENSES', 'decomp-CC0.txt'))
     log('decomp %s   %d files (without %s)' % (ref[:12], n, ', '.join(DECOMP_EXCLUDE)))
+
+
+# What build.sh compiles from this working folder into the launcher, importer, enhancer and starter (lib: its .cpp
+# files and the version in project.h; assets/icon: every program's icon, manifest and version resource). The game's
+# own sources are checked by build_game.
+RELEASE_INPUTS = ['host', 'lib', 'tools/import', 'tools/enhance', 'assets/icon', 'build.sh']
+
+
+def check_clean_inputs():
+    """Stop before anything is built (or the last package removed) when a release input has uncommitted changes or new
+    files: with several people editing this folder, a half-done change must never ship in a package."""
+    r = subprocess.run(['git', '-C', PORT, 'status', '--porcelain', '--untracked-files=all', '--', *RELEASE_INPUTS],
+                       capture_output=True, text=True)
+    if r.returncode:
+        sys.exit('make_package: git status failed, so the release inputs can\'t be checked:\n' + r.stderr)
+    if r.stdout.strip():
+        sys.exit('make_package: uncommitted changes in what the launcher is built from (commit or remove them first, '
+                 'or build from a clean checkout):\n' + r.stdout)
 
 
 def build_launcher():
@@ -240,14 +259,26 @@ def build_game(dol):
     log('game               NiceCrashGame.exe at %s; %s' % (head[:7], tables))
 
 
-def add_game64(path):
-    """--game64: the 64-bit game, built elsewhere from this commit (it has its own link step). Checked to be a 64-bit
-    Windows program, so a 32-bit exe given by mistake never ships under its name."""
+def check_game64(path):
+    """--game64 must be the 64-bit game: a 64-bit Windows program (not a 32-bit exe given by mistake) whose version
+    resource names it NiceCrashGame64.exe (not the launcher or the starter, 64-bit programs too). Checked before
+    anything is built."""
     with open(path, 'rb') as f:
         head = f.read(4096)
     pe = int.from_bytes(head[0x3C:0x40], 'little') if head[:2] == b'MZ' else -1
     if pe < 0 or pe + 6 > len(head) or head[pe:pe + 4] != b'PE\0\0' or int.from_bytes(head[pe + 4:pe + 6], 'little') != 0x8664:
         sys.exit('make_package: --game64 %s is not a 64-bit Windows program' % path)
+    # The launcher and the starter are 64-bit programs too: only the game's own version resource names it
+    # NiceCrashGame64.exe (assets/icon/nicecrash.rc, NC_EXE 6).
+    name = pe_original_filename(path)
+    if name != 'NiceCrashGame64.exe':
+        sys.exit('make_package: --game64 %s is not the 64-bit game (its version resource says %s)' %
+                 (path, repr(name) if name else 'nothing'))
+
+
+def add_game64(path):
+    """--game64: the 64-bit game, built elsewhere from this commit (it has its own link step)."""
+    check_game64(path)
     shutil.copy2(path, os.path.join(PKG, 'build', 'NiceCrashGame64.exe'))
     import hashlib
     with open(path, 'rb') as f:
@@ -333,6 +364,24 @@ def pe_resource_types(path):
     return set()
 
 
+def pe_original_filename(path):
+    """The OriginalFilename in a program's version resource (VS_VERSIONINFO, UTF-16), or None."""
+    d = open(path, 'rb').read()
+    key = 'OriginalFilename'.encode('utf-16-le') + b'\0\0'
+    at = d.find(key)
+    if at < 0:
+        return None
+    at += len(key)
+    at += (-at) % 4  # the value starts on a 32-bit boundary (from the String block's start, itself aligned)
+    end = at
+    while end + 1 < len(d) and d[end:end + 2] != b'\0\0':
+        end += 2
+    try:
+        return d[at:end].decode('utf-16-le')
+    except UnicodeDecodeError:
+        return None
+
+
 def check_hygiene(prebuilt, game64=False):
     """What a scanner sees first: no script files, and our programs labelled (version resource and manifest)."""
     bad = []
@@ -402,11 +451,14 @@ def main():
         sys.exit('make_package: --game64 goes with --prebuilt')
     if a.game64 and not os.path.isfile(a.game64):
         sys.exit('make_package: --game64 %s: no such file' % a.game64)
+    if a.game64:
+        check_game64(a.game64)
     if a.prebuilt and not a.dol:
         sys.exit('make_package: --prebuilt ships an exe, so the scan needs your main.dol: add --dol')
     if not a.python_zip and not a.prebuilt:
         c = sorted(glob.glob(os.path.join(OUT, '..', 'package-cache', 'python-*-embed-amd64.zip')))
         a.python_zip = c[-1] if c else None
+    check_clean_inputs()
     if os.path.exists(PKG):
         shutil.rmtree(PKG)
     os.makedirs(os.path.join(PKG, 'LICENSES'))
