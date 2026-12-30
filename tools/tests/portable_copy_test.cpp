@@ -12,7 +12,8 @@
 // ATTR_TIMES=<n> times. MUTEX_FAIL=1: the copy's mutex can't be made or opened once (access denied), as when another
 // copy of the program, started under another account, holds it.
 // NO_DIALOG=1: a dialog ends the test with exit 83 (the kiosk, hidden and windowless cases, where none may be shown).
-// UNATTENDED=1: the program says it runs without a window (portcfg::Unattended). TWICE=1: the folder is asked for twice.
+// MODE=<argument>: the program was started as NiceCrash.exe is with that first argument (host/src/modes.h decides whether
+// it has a window). TWICE=1: the folder is asked for twice. FAKE_WINE=1: the program takes itself to run under Wine.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <cstdio>
@@ -81,6 +82,10 @@ static HANDLE WINAPI MutexCounted(LPSECURITY_ATTRIBUTES sa, BOOL owned, LPCWSTR 
     }
     return CreateMutexW(sa, owned, name);
 }
+static FARPROC WINAPI ProcCounted(HMODULE m, LPCSTR name) {
+    if (getenv("FAKE_WINE") && !strcmp(name, "wine_get_version")) return (FARPROC)&Sleep;  // only tested for being there
+    return GetProcAddress(m, name);
+}
 static DWORD WINAPI WaitCounted(HANDLE h, DWORD ms) {
     static bool timedOut;
     if (getenv("MUTEX_TIMEOUT") && !timedOut) {
@@ -125,11 +130,14 @@ static int WINAPI AskCounted(HWND, LPCWSTR, LPCWSTR, UINT type) {
 #define FlushFileBuffers FlushCounted
 #define GetFileAttributesW AttrCounted
 #define CreateMutexW MutexCounted
+#define GetProcAddress ProcCounted
 #include "../../lib/portconfig.cpp"
 #undef CreateFileW
 #undef FlushFileBuffers
 #undef GetFileAttributesW
 #undef CreateMutexW
+#undef GetProcAddress
+#include "../../host/src/modes.h"
 #undef CopyFileW
 #undef MessageBoxW
 #undef FindFirstFileW
@@ -140,7 +148,7 @@ int main() {
         g_hold = CreateFileA(h, GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
         if (g_hold == INVALID_HANDLE_VALUE) return 82;
     }
-    if (getenv("UNATTENDED")) portcfg::Unattended();
+    if (modes::Windowless(getenv("MODE"))) portcfg::Unattended();
     std::string dir = portcfg::Dir();
     if (getenv("TWICE")) dir = portcfg::Dir();
     printf("dir=%s copies=%d dialogs=%d markers=%d\n", dir.c_str(), g_copies, g_dialogs, g_markers);

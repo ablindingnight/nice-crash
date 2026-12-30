@@ -426,6 +426,24 @@ const std::string& UserDataDir() {
 
 void Unattended() { g_unattended = true; }
 
+// <userdata>\nicecrash_start_log.txt: why the last start that couldn't get its folder closed, with the time. Written
+// whole each time (one line), and only if the folder for everything the game writes is there to take it.
+const char kStartLog[] = "\\nicecrash_start_log.txt";
+static void WriteStartLog(const std::string& data, const char* line) {
+    const std::wstring path = Wide(data + kStartLog);
+    if (path.empty()) return;
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    char text[320];
+    const int n = snprintf(text, sizeof text, "%04d-%02d-%02d %02d:%02d:%02d %s\r\n", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute,
+                           t.wSecond, line);
+    const HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return;
+    DWORD wrote = 0;
+    if (n > 0) WriteFile(h, text, (DWORD)(n < (int)sizeof text ? n : (int)sizeof text - 1), &wrote, nullptr);
+    CloseHandle(h);
+}
+
 std::string Dir() {
     const std::string& data = UserDataDir();
     if (data.empty()) {
@@ -443,14 +461,18 @@ std::string Dir() {
             Sleep(400);
             continue;
         }
-        // Nobody can answer a box in a kiosk run (Batocera, often with a pad only), a hidden one, or a mode without a
-        // window that another program waits for: say which step failed and close, as the save code does. Straight to
-        // stderr: the launcher's log lives in the folder that isn't there.
-        if (g_unattended || kiosk::Active() || getenv("NICECRASH_HIDEWINDOW")) {
+        // Nobody can answer a box in a Batocera run (often with a pad only), a hidden one, or a mode without a window
+        // that another program waits for: say which step failed and close, as the save code does. Straight to
+        // stderr, and into a small file beside the folder (kStartLog): the launcher's log lives in the folder that
+        // isn't there, and on Batocera nobody sees stderr.
+        if (g_unattended || kiosk::Console() || getenv("NICECRASH_HIDEWINDOW")) {
             const persist::Error& e = first ? first : why;
-            fprintf(stderr, "[portable copy] %s failed (%s=%lu): closing (no box in a hidden, kiosk or windowless run)\n",
-                    e.step ? e.step : "copy", e.domain, (unsigned long)e.code);
+            char line[256];
+            snprintf(line, sizeof line, "[portable copy] %s failed (%s=%lu): closing (no box in a hidden, kiosk or windowless run)",
+                     e.step ? e.step : "copy", e.domain, (unsigned long)e.code);
+            fprintf(stderr, "%s\n", line);
             fflush(stderr);
+            WriteStartLog(data, line);
             ExitProcess(1);
         }
         if (MessageBoxW(nullptr, L"Nice Crash couldn't copy your settings and saves into its own folder. Close any program "

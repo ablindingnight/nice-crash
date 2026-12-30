@@ -22,16 +22,20 @@ inline bool UnderWine() {
 struct Answer {
     bool on;
     const char* why;  // for the log
+    // Batocera's own signs (or the override): a start from its menu, often with a pad only, where nobody may be able
+    // to answer a box. A portable install under Wine is not one by itself: a Steam Deck's desktop, Lutris and plain
+    // Wine have a keyboard and a pointer.
+    bool console;
 };
 
 inline Answer Decide() {
     const char* force = getenv("NICECRASH_KIOSK");
-    if (force && !strcmp(force, "1")) return {true, "NICECRASH_KIOSK=1"};
-    if (force && !strcmp(force, "0")) return {false, "NICECRASH_KIOSK=0"};
-    if (!UnderWine()) return {false, "not under Wine"};
+    if (force && !strcmp(force, "1")) return {true, "NICECRASH_KIOSK=1", true};
+    if (force && !strcmp(force, "0")) return {false, "NICECRASH_KIOSK=0", false};
+    if (!UnderWine()) return {false, "not under Wine", false};
     // Batocera's autorun starts the launcher with --play, which sets this for itself and its games (feat/batocera-m1).
     const char* play = getenv("NICECRASH_STARTED_BY_PLAY");
-    if (play && play[0] && strcmp(play, "0")) return {true, "started with --play"};
+    if (play && play[0] && strcmp(play, "0")) return {true, "started with --play", true};
     // The install folder: the exe's, or its parent for <install>\build\*.exe.
     char exe[MAX_PATH * 2];
     DWORD n = GetModuleFileNameA(nullptr, exe, sizeof exe);
@@ -43,12 +47,12 @@ inline Answer Decide() {
             cut = d.find_last_of("\\/");
             if (cut != std::string::npos && !_stricmp(d.c_str() + cut + 1, "build")) d.resize(cut);
             // Batocera's Windows games are folders named <name>.pc.
-            if (d.size() > 3 && !_stricmp(d.c_str() + d.size() - 3, ".pc")) return {true, "a Batocera .pc folder"};
+            if (d.size() > 3 && !_stricmp(d.c_str() + d.size() - 3, ".pc")) return {true, "a Batocera .pc folder", true};
             if (GetFileAttributesA((d + "\\portable.txt").c_str()) != INVALID_FILE_ATTRIBUTES)
-                return {true, "a portable install (portable.txt)"};
+                return {true, "a portable install (portable.txt)", false};
         }
     }
-    return {false, "a Wine desktop run (no --play, no .pc folder, no portable.txt)"};
+    return {false, "a Wine desktop run (no --play, no .pc folder, no portable.txt)", false};
 }
 
 // Decided once per process (thread-safe).
@@ -61,5 +65,7 @@ inline bool Active(const char** why = nullptr) {
     if (why) *why = a.why;
     return a.on;
 }
+// May nobody be there to answer a box? (Not the same question as Active: see Answer::console.)
+inline bool Console() { return Get().console; }
 
 }  // namespace kiosk

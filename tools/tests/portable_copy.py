@@ -30,6 +30,10 @@ try, not left behind for good), a save waiting to be put back (the profile's sav
 (a folder that has it is not filled again, so saves deleted on purpose stay deleted). A copy that gets no mutex waits
 and tries again instead of filling an older folder unguarded.
 
+Who gets no box: Batocera's own signs under Wine (a .pc folder), not a portable install under Wine by itself (a Steam
+Deck's desktop has a keyboard: asked, Cancel); the launcher's modes without a window (--prepare), not its file viewer
+(asked). Where there is no box, the reason is also left in <userdata>\\nicecrash_start_log.txt, with the time.
+
 Exit 0 when every case holds, 1 for a failed case, 2 for a setup or build error.
 """
 import ctypes
@@ -50,14 +54,18 @@ CASES = {"normal": 0, "stop_before_1": 1, "stop_before_2": 2, "stop_before_3": 3
          "lock_save": 0, "timeout": 0, "restore": 0, "older_copy": 0, "accent": 0, "empty_nand": 0, "kiosk_held": 0,
          "hidden_held": 0, "headless_held": 0, "kiosk_fill": 0, "no_flush": 0, "flush_denied": 0, "marker_fail": 0,
          "marker_fill": 0, "from_066": 0, "acl_deny": 0, "restore_done": 0, "quiver": 0, "quiver_marker": 0,
-         "src_save_denied": 0, "src_ini_denied": 0, "replaced_denied": 0, "marker_denied": 0, "no_mutex": 0}
+         "src_save_denied": 0, "src_ini_denied": 0, "replaced_denied": 0, "marker_denied": 0, "no_mutex": 0,
+         "batocera_held": 0, "deck_held": 0, "viewer_held": 0}
 NO_BOX = "closing (no box in a hidden, kiosk or windowless run)"
 # First copies that must end with no portable folder: (environment, a profile save is held, exit code, log line).
 NO_FOLDER = {
     "held_cancel": ({"DIALOG": "cancel"}, True, 29, None),  # 29: ERROR_WRITE_FAULT, the player's Cancel
     "kiosk_held": ({"NICECRASH_KIOSK": "1", "NO_DIALOG": "1"}, True, 1, "copy failed (win32=32): " + NO_BOX),
     "hidden_held": ({"NICECRASH_HIDEWINDOW": "1", "NO_DIALOG": "1"}, True, 1, "copy failed (win32=32): " + NO_BOX),
-    "headless_held": ({"UNATTENDED": "1", "NO_DIALOG": "1"}, True, 1, "copy failed (win32=32): " + NO_BOX),
+    "headless_held": ({"MODE": "--prepare", "NO_DIALOG": "1"}, True, 1, "copy failed (win32=32): " + NO_BOX),
+    "batocera_held": ({"FAKE_WINE": "1", "NO_DIALOG": "1"}, True, 1, "copy failed (win32=32): " + NO_BOX),  # a .pc folder
+    "deck_held": ({"FAKE_WINE": "1", "DIALOG": "cancel"}, True, 29, None),  # portable.txt under Wine: asked
+    "viewer_held": ({"MODE": "--viewer", "DIALOG": "cancel"}, True, 29, None),  # the viewer has a window: asked
     "flush_denied": ({"FLUSH_FAIL": "5", "DIALOG": "cancel"}, False, 29, None),  # the marker's own leftovers must go too
 }
 # A game launcher's data folder instead of <install>\userdata.
@@ -65,6 +73,7 @@ QUIVER = ("quiver", "quiver_marker")
 CUSTOM = b"[audio]\nmaster = 50\n"
 SAVE = b"player save"
 DONE = ".copy-complete"
+START_LOG = "nicecrash_start_log.txt"  # beside the folder: why a start with no box closed
 COMPLETE = {"settings.ini": CUSTOM, "nand/foo.bar": SAVE}  # an older folder with nothing missing
 # A portable folder as 0.6.6 leaves it, which the first start after an update meets.
 AS_066 = {"settings.ini": CUSTOM, "nand/foo.bar": SAVE, "nand/banner.bin": b"own banner", "dump.ini": b"[dump]\n",
@@ -173,6 +182,8 @@ def main():
         for case, stop in CASES.items():
             base = work / arch / case
             install, profile = base / "install", base / "profile"
+            if case == "batocera_held":
+                install = base / "nice.pc"  # Batocera's name for a Windows game's folder
             if case == "accent":
                 page = ctypes.windll.kernel32.GetACP()
                 try:
@@ -184,7 +195,7 @@ def main():
                     continue
                 install = base / "caf\u00e9"
             (install / "build").mkdir(parents=True)
-            if case not in QUIVER:
+            if case not in QUIVER and case != "batocera_held":
                 (install / "portable.txt").write_bytes(b"")
             holder = base / "recompdata" if case in QUIVER else install / "userdata"
             (install / "scratch.only").write_bytes(b"")
@@ -318,6 +329,12 @@ def main():
                 bad.append("the empty save folder was filled or removed")
             if case == "accent" and "userdata" not in r.stdout.decode(errors="replace"):
                 bad.append("not taken for a portable copy: %s" % r.stdout.decode(errors="replace").strip()[:80])
+            closed = [x for x in want_said if x.endswith(NO_BOX)]
+            if closed:  # the reason is left where a player can find it, with the time before it
+                note = (holder / START_LOG).read_bytes().decode(errors="replace") if (holder / START_LOG).is_file() else ""
+                if not (note.endswith(closed[0] + "\r\n") and note[:2] == "20" and note.count("\n") == 1):
+                    bad.append("%s: %r" % (START_LOG, note[:120]))
+                keep_beside = keep_beside + [START_LOG]
             extra = [x for x in extra if x not in keep_beside]
             if extra:
                 bad.append("left beside it: %s" % ", ".join(extra))
