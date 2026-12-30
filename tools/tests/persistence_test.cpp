@@ -158,11 +158,19 @@ int main(int argc,char**argv) {
             printf("open=%d",r);
             if(!r) {
                 if(Is("load")) {
-                    if(Is("length")) {u32 length;printf(" lengthrc=%d",NANDGetLength(&i,&length));}
+                    // Today's NANDGetLength keeps the SDK's result after a failed seek (audit row 19, for later):
+                    // read one byte first, so the read after it shows whether the position came back.
+                    if(Is("length")) {
+                        char first=0;
+                        printf(" pre=%d",NANDRead(&i,&first,1));
+                        u32 length=0xDEADBEEF;
+                        printf(" lengthrc=%d length=%u",NANDGetLength(&i,&length),length);
+                    }
                     if(Is("seek")) {printf(" seek=%d",NANDSeek(&i,-1,0));}
                     if(Is("readerr")) {HANDLE h=Hold(save,FILE_SHARE_READ|FILE_SHARE_WRITE);if(!LockFile(h,0,0,1,0))return 85;}
                     char b[32]={}; int n=NANDRead(&i,b,sizeof b);
                     printf(" read=%d",n);
+                    if(Is("length")) printf(" rest=%.*s",n>0?n:0,b);
                     if(Is("readerr")) printf(" retry=%d",NANDRead(&i,b,sizeof b));
                 } else {
                     if(Is("replace")) Hold(save,FILE_SHARE_READ|FILE_SHARE_WRITE);

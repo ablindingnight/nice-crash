@@ -124,6 +124,12 @@ def case(d, exe, key):
         assert (made / '.copy-complete').exists() and len(list((d / 'portable').iterdir())) == 1, key
     if key == 'nand-load-ok':
         assert 'open=0 read=3 close=0' in msg
+    if key == 'nand-load-length':
+        # Pins today's behaviour (row 19 may change it later): the failed seek still answers 0 (the SDK's result),
+        # the error is logged once, and the reading position comes back, so the rest of the file reads as before.
+        # The length it gives is not checked here.
+        assert re.fullmatch(r'open=0 pre=1 lengthrc=0 length=[0-9]+ read=2 rest=ld close=0', msg), msg
+        assert lines == ['[nand] seek end failed (errno=5)'], lines
     assert all((re.fullmatch('\\[[a-z ]+\\] [a-z (),]+ failed \\((win32|errno)=[1-9][0-9]*\\)', x) for x in lines)), lines
     if 'launcher' in key:
         assert log.stat().st_size == 0

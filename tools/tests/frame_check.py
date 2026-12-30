@@ -1,6 +1,6 @@
 """Release check: single black frames and sound gaps, from a game log.
 
-    python -I tools/tests/frame_check.py <nicecrash_log.txt> [...]
+    python -I tools/tests/frame_check.py [--min-frames N] <nicecrash_log.txt> [...]
 
 Run the game with NICECRASH_LUMLOG=300:9000 (each presented frame's brightness) and a scripted input, e.g. on Batocera
 the autorun.cmd ENV line:
@@ -15,13 +15,17 @@ to black between screens last several frames and are not counted. v0.4.5 showed 
 AMD Radeon 660M under Batocera (the culling bug fixed in v0.4.5.1); hidden test windows on Windows never did, so run
 it on a real screen.
 
-Exit code 1 when any log has a black frame.
+Exit codes: 1 when any log has a black frame. Otherwise 3, "not enough samples", when any log has fewer [lum] lines
+than --min-frames (5 by default and at the least: one frame and the two on each side of it), so a run that logged
+nothing never reads as a clean one. 0 when every log was checked and has none; 2 for the usage message.
 """
 import re
 import sys
 
+NEED = 5  # one frame and the two on each side of it
 
-def check(path):
+
+def check(path, need=NEED):
     text = open(path, encoding='utf-8', errors='replace').read()
     rows = [(int(r), int(m)) for r, m in re.findall(r'^\[lum\] retrace (\d+) mean (\d+)', text, re.M)]
     dips = []
@@ -37,15 +41,32 @@ def check(path):
             late[r] = late.get(r, 0) + n
     audible = sorted((r, n) for r, n in late.items() if n * 1000 // 32000 >= 10)
     print(f'{path}: {len(rows)} frames, {len(dips)} black frame(s){" at retrace " + ", ".join(map(str, dips)) if dips else ""}')
-    if not rows:
-        print('  no [lum] lines: was NICECRASH_LUMLOG set?')
+    if len(rows) < need:
+        print(f'  NOT ENOUGH SAMPLES: {len(rows)} [lum] line(s), {need} needed'
+              + (': was NICECRASH_LUMLOG set?' if not rows else ''))
     if audible:
         print('  sound gaps of 10 ms or more: ' + ', '.join(f'retrace {r} {n * 1000 // 32000} ms' for r, n in audible))
-    return len(dips)
+    return len(dips), len(rows) >= need
+
+
+def main(argv):
+    need = NEED
+    if argv[:1] == ['--min-frames']:
+        if len(argv) < 2 or not argv[1].isdigit() or int(argv[1]) < NEED:
+            print(f'--min-frames needs a whole number, {NEED} or more')
+            return 2
+        need, argv = int(argv[1]), argv[2:]
+    if not argv:
+        print(__doc__)
+        return 2
+    results = [check(p, need) for p in argv]
+    if any(dips for dips, _ in results):
+        return 1
+    if not all(enough for _, enough in results):
+        print('Not checked: too few samples (exit 3)')
+        return 3
+    return 0
 
 
 if __name__ == '__main__':
-    if len(sys.argv) < 2:
-        print(__doc__)
-        sys.exit(2)
-    sys.exit(1 if sum(check(p) for p in sys.argv[1:]) else 0)
+    sys.exit(main(sys.argv[1:]))
