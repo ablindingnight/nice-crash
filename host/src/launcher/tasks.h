@@ -117,16 +117,36 @@ bool GameRunning();
 void StopGame(unsigned code = 1);   // ends the game process (debugging, or one that hangs while quitting)
 void SetGameExitWindow(void* hwnd, unsigned msg);  // posted when the game exits
 
+// Why a run closed itself with exit code 1 to keep the save safe (the game's log says, lib/savelog.h).
+enum class SaveStop { none = 0, busy = 1, bannerRepair = 2 };  // as kept in runs.tsv
+// Home's texts for those, and for the first 64-bit start when another program holds the save.
+inline constexpr const char* SAVE_BUSY_START64 =
+    "Another program is using your save file (often an antivirus, or a cloud sync like OneDrive), so it couldn't be "
+    "backed up and the 64-bit game didn't start. Close that program and try again. Your save isn't changed.";
+inline constexpr const char* SAVE_BUSY_EXIT1 =
+    "Another program was using your save file, so the game closed without changing it. Close that program and press "
+    "PLAY again.";
+inline constexpr const char* BANNER_REPAIR_EXIT1 =
+    "Part of your save file couldn't be repaired, so the game closed without changing your progress. Check that the "
+    "drive has free space and press PLAY again.";
+// The banner's title for both: the game closed on purpose, not a crash.
+inline constexpr const char* SAVE_STOP_TITLE = "The game closed to keep your save safe.";
+inline constexpr const char* SAVE_STOP_TOAST = "The game closed to keep your save safe. See Last run.";
+
 struct Run {
     std::string when;          // local time, "2026-11-15 20:31"
     int seconds = 0;
     unsigned code = 0;
     std::string status;        // "OK", "Crashed", "Stopped"
     bool logged = false;
+    SaveStop saveStop = SaveStop::none;  // read from the run's log when it ended (exit 1 only), kept in runs.tsv
     int bits = 32;             // which game ran: 32 (NiceCrashGame.exe) or 64 (NiceCrashGame64.exe)
 };
 std::vector<Run> Runs();       // newest first, at most 10
 bool LastRunFailed(Run* run);
+// The toast when the game returns to Home with exit code `code`, from the run just recorded: null for 0; a save stop
+// keeps its banner's title, anything else is "stopped unexpectedly".
+const char* ExitToast(unsigned code);
 // The 64-bit game stopped at start-up because Windows wouldn't give it the fixed memory addresses it needs (exit 98).
 bool NoRoomFor64(const Run& r);
 std::wstring DescribeExit(unsigned code);

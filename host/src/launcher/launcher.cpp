@@ -210,6 +210,14 @@ void TellDamagedSettings() {
     Toast(L"Your settings file was damaged, so your settings are back to their defaults. The old file is kept as " + ui::W(name) + L".", 10);
 }
 
+// The Updates row's line while no new version is out. Under Wine there's no Update button (selfupdate.cpp), only Get
+// it, which shows the page's address where the launcher's own picker is on (Batocera has no browser) and opens the
+// page where it's off.
+const wchar_t* UpdatesIdleHelp(bool wine, bool ownPicker) {
+    if (!wine) return L"Nothing is downloaded until a new version is out and you press Update.";
+    return ownPicker ? L"Nothing is downloaded by itself. When a new version is out, Get it shows its download page's address."
+                     : L"Nothing is downloaded by itself. When a new version is out, Get it opens its download page.";
+}
 void OpenReleasePage(const update::Result& r) {
     if (OwnPicker()) Toast(r.url);  // no browser there
     else ShellExecuteW(nullptr, L"open", r.url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
@@ -899,6 +907,9 @@ void HomeScreen() {
                                              L"there, or get Nice Crash again. Your saves and settings stay.",
                          TextWidth(L"Windows Security", F_BODY_SEMI, 15) + 24, 2,
                          [](float rx, float ly, float) { MissingGameLinks(rx, ly, RIGHT); });
+    } else if (fail64 && A.start64Error == ui::W(tasks::SAVE_BUSY_START64)) {
+        // Another program holds the save: the 32-bit game would meet the same program, so no "Use 32-bit".
+        py += HomeBanner(x, py, bannerW, col::bad, L"The 64-bit game didn't start.", A.start64Error, 0, 0, nullptr);
     } else if (fail64) {
         py += HomeBanner(x, py, bannerW, col::bad,
                          noRoom64 ? L"The 64-bit game couldn't start on this PC." : L"The 64-bit game didn't start.",
@@ -918,13 +929,21 @@ void HomeScreen() {
     } else if (crashed) {
         // Safe settings after a crash: the heaviest graphics options off (anti-aliasing, high render resolution,
         // enhanced files, and the experimental drawing thread). Offered only while one of them is on.
-        const bool risky = Settings_GetInt("graphics.msaa") > 1 || std::string(Settings_Get("graphics.internal_scale")) != "1" ||
-                           Settings_GetInt("graphics.enhanced_assets") != 0 || Settings_GetInt("graphics.draw_thread") != 0;
-        const bool was64 = lastRun.bits == 64 && tasks::Use64();
-        std::wstring d = lastRun.logged ? tasks::DescribeExit(lastRun.code) + L" \u00B7 " + ui::W(lastRun.when)
+        // A save stop (the game closed to keep the save safe, its log says why) is neither the graphics nor the 64-bit
+        // game: it gets its reason and the log, without those two offers.
+        const bool saveStop = lastRun.saveStop != tasks::SaveStop::none;
+        const bool risky = !saveStop &&
+                           (Settings_GetInt("graphics.msaa") > 1 || std::string(Settings_Get("graphics.internal_scale")) != "1" ||
+                            Settings_GetInt("graphics.enhanced_assets") != 0 || Settings_GetInt("graphics.draw_thread") != 0);
+        const bool was64 = !saveStop && lastRun.bits == 64 && tasks::Use64();
+        const std::wstring reason = lastRun.saveStop == tasks::SaveStop::busy           ? ui::W(tasks::SAVE_BUSY_EXIT1)
+                                    : lastRun.saveStop == tasks::SaveStop::bannerRepair ? ui::W(tasks::BANNER_REPAIR_EXIT1)
+                                                                                        : tasks::DescribeExit(lastRun.code);
+        std::wstring d = lastRun.logged ? reason + L" \u00B7 " + ui::W(lastRun.when)
                                         : L"Turn on error logs to keep details next time.";
         const int n = (lastRun.logged ? 2 : 1) + (risky ? 1 : 0) + (was64 ? 1 : 0);
-        py += HomeBanner(x, py, bannerW, col::bad, L"Last run stopped unexpectedly.", d,
+        const std::wstring title = saveStop ? ui::W(tasks::SAVE_STOP_TITLE) : L"Last run stopped unexpectedly.";
+        py += HomeBanner(x, py, bannerW, col::bad, title, d,
                          TextWidth(L"Use safe settings", F_BODY_SEMI, 13.5f) + 24, n, [&](float rx, float ly, float step) {
             if (lastRun.logged) {
                 if (Link(L"View log", rx, ly, 13.5f, col::tilt, true, nullptr, RIGHT)) Reveal(tasks::LogPath());
@@ -2787,7 +2806,7 @@ void PageBuilds() {
             : can             ? L"Downloads it from GitHub, backs up your save, then restarts Nice Crash. Settings and saves stay."
             : avail           ? L"Download it from its page on GitHub and unzip it over this folder. Settings and saves stay."
             : up.state == update::FAILED ? update::Describe(up.why)
-                                         : L"Nothing is downloaded until a new version is out and you press Update.";
+                                         : UpdatesIdleHelp(portcfg::UnderWine(), OwnPicker());
         const int idx = Row(L"Updates", help, nullptr, 44, &cy);
         std::wstring t = update::Managed()                  ? L"From your game launcher"
                          : ip.Busy() || ip.phase == update::HANDED_OVER ? ip.text
@@ -4959,7 +4978,7 @@ LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
         Go(HOME);
         A.raiseTries = 0;
         ShowLauncher();
-        if (wp != 0) Toast(L"The game stopped unexpectedly. See Last run.");
+        if (const char* t = tasks::ExitToast((unsigned)wp)) Toast(ui::W(t));
         return 0;
     }
     case WM_UPDATED:
