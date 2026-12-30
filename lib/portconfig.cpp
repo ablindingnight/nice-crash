@@ -64,6 +64,9 @@ std::string InstallDir() {
     return d;
 }
 
+// FindPortableRoot(): portable.txt still couldn't be looked at after its tries (the error), for Dir() to say.
+std::atomic<DWORD> g_rootUnread;
+
 std::string FindPortableRoot() {
     const char* e = getenv("NICECRASH_PORTABLE");  // 1 or 0 overrides the two tests below
     if (e && !strcmp(e, "0")) return "";
@@ -72,7 +75,8 @@ std::string FindPortableRoot() {
     if (e && !strcmp(e, "1")) return d;
     // portable.txt that couldn't be looked at (a scanner or a sync program holding it, a drive that answers late) is not
     // a missing one: taken for missing, this run kept its settings and saves in the profile while the next one, or the
-    // launcher beside it, used the folder here. Looked at again for a moment; if it still can't be told, the log says so.
+    // launcher beside it, used the folder here. Looked at again for a moment; if it still can't be told, the log says so
+    // (in Dir, not here: the launcher's log asks for this very folder before it writes).
     DWORD code = 0;
     int marked = Present(Wide(d + "\\portable.txt"), &code);
     for (int tries = 0; marked < 0 && tries < 3; tries++) {
@@ -80,7 +84,7 @@ std::string FindPortableRoot() {
         marked = Present(Wide(d + "\\portable.txt"), &code);
     }
     if (marked > 0) return d;
-    if (marked < 0) persist::Report("portable", {"portable.txt lookup", code});
+    if (marked < 0) g_rootUnread = code ? code : ERROR_ACCESS_DENIED;
     // Batocera's Windows games are folders named <name>.pc. Its Wine profile (where %LOCALAPPDATA% lives) can change
     // with the Wine runner, so saves kept there would seem to vanish.
     if (UnderWine() && d.size() > 3 && !_stricmp(d.c_str() + d.size() - 3, ".pc")) return d;
@@ -458,6 +462,10 @@ static void WriteStartLog(const std::string& data, const char* line) {
 
 std::string Dir() {
     const std::string& data = UserDataDir();
+    // portable.txt that stayed unreadable is said once, and only here, where both answers stand: the launcher's log
+    // asks for this folder before it writes, and asking while PortableRoot or UserDataDir was still being worked out
+    // never came back.
+    if (const DWORD code = g_rootUnread.exchange(0)) persist::Report("portable", {"portable.txt lookup", code});
     if (data.empty()) {
         std::string d = ProfileDir();
         EnsureDir(d);

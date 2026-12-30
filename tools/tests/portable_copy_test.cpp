@@ -148,6 +148,11 @@ int main() {
         g_hold = CreateFileA(h, GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
         if (g_hold == INVALID_HANDLE_VALUE) return 82;
     }
+    // SINK=1: reports go where the launcher sends them, to a log that first asks where its folder is.
+    if (getenv("SINK")) persist::sink = [](const char* line) {
+        portcfg::Dir();
+        fprintf(stderr, "%s\n", line);
+    };
     if (modes::NobodyToAsk(getenv("MODE"), portcfg::UnderWine())) portcfg::Unattended();
     std::string dir = portcfg::Dir();
     if (getenv("TWICE")) dir = portcfg::Dir();

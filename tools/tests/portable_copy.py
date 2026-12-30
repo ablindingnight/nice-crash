@@ -29,7 +29,8 @@ A lookup that fails is never taken for "not there": the profile's saves or setti
 try, not left behind for good), a save waiting to be put back (the profile's saves don't get in first), and the marker
 (a folder that has it is not filled again, so saves deleted on purpose stay deleted). A copy that gets no mutex waits
 and tries again instead of filling an older folder unguarded. The same for portable.txt itself: looked at again, not
-taken for an install that keeps its files in the profile.
+taken for an install that keeps its files in the profile. If it stays unreadable, the run goes on in the profile as
+before and says so once, also through the launcher's log, which asks for the folder itself (that once hung).
 
 A profile whose last restore was cut off has its save in nand_replaced and no save folder: the first copy brings that
 folder along as it is, and the game puts it back at its start, as it would have in the profile.
@@ -60,11 +61,12 @@ CASES = {"normal": 0, "stop_before_1": 1, "stop_before_2": 2, "stop_before_3": 3
          "marker_fill": 0, "from_066": 0, "acl_deny": 0, "restore_done": 0, "quiver": 0, "quiver_marker": 0,
          "src_save_denied": 0, "src_ini_denied": 0, "replaced_denied": 0, "marker_denied": 0, "no_mutex": 0,
          "batocera_held": 0, "deck_held": 0, "viewer_held": 0, "deck_play_held": 0, "play_held": 0,
-         "root_denied": 0, "src_restore_cut": 0}
+         "root_denied": 0, "src_restore_cut": 0, "root_stays_denied": 0}
 NO_BOX = "closing (no box in a hidden, kiosk or windowless run)"
 # First copies that must end with no portable folder: (environment, a profile save is held, exit code, log line).
 NO_FOLDER = {
     "held_cancel": ({"DIALOG": "cancel"}, True, 29, None),  # 29: ERROR_WRITE_FAULT, the player's Cancel
+    "root_stays_denied": ({"ATTR_FAIL": "\\portable.txt", "ATTR_TIMES": "99", "SINK": "1"}, False, 0, None),
     "kiosk_held": ({"NICECRASH_KIOSK": "1", "NO_DIALOG": "1"}, True, 1, "copy failed (win32=32): " + NO_BOX),
     "hidden_held": ({"NICECRASH_HIDEWINDOW": "1", "NO_DIALOG": "1"}, True, 1, "copy failed (win32=32): " + NO_BOX),
     "headless_held": ({"MODE": "--prepare", "NO_DIALOG": "1"}, True, 1, "copy failed (win32=32): " + NO_BOX),
@@ -302,10 +304,21 @@ def main():
                 deny_new_files(data, False)
                 print("%-7s %-14s skipped: this drive doesn't hold a 'no new files' permission" % (arch, case), flush=True)
                 continue
-            r = subprocess.run([str(test)], cwd=install / "build", env=e, capture_output=True, timeout=60,
-                               creationflags=subprocess.CREATE_NO_WINDOW)
+            try:
+                r = subprocess.run([str(test)], cwd=install / "build", env=e, capture_output=True, timeout=60,
+                                   creationflags=subprocess.CREATE_NO_WINDOW)
+            except subprocess.TimeoutExpired:
+                print("%-7s %-14s FAIL   WRONG: still running after 60 s" % (arch, case), flush=True)
+                failures.append(arch + " " + case)
+                if case == "acl_deny":
+                    deny_new_files(data, False)
+                continue
             if case == "acl_deny":
                 deny_new_files(data, False)
+            if case == "root_stays_denied":  # the profile as before, and said once
+                told = r.stderr.decode(errors="replace").count("[portable] portable.txt lookup failed (win32=5)")
+                if told != 1 or "profile\\NiceCrash copies=0" not in r.stdout.decode(errors="replace"):
+                    bad.append("said %d time(s), printed %s" % (told, r.stdout.decode(errors="replace").strip()[-60:]))
             if r.returncode != want_exit:
                 bad.append("exit %s, wanted %s" % (r.returncode, want_exit))
             if want_exit == 0 and "dialogs=%d" % want_dialogs not in r.stdout.decode(errors="replace"):
@@ -334,7 +347,7 @@ def main():
                     bad.append("files in the folder: %s" % present)
                 if (data / DONE).exists() != want_done:
                     bad.append("marker %s" % ("missing" if want_done else "present"))
-            if not holder.is_dir():
+            if not holder.is_dir() and case != "root_stays_denied":
                 bad.append("no portable folder was made")
             extra = sorted(x.name for x in holder.iterdir() if x.name != "NiceCrash") if holder.is_dir() else []
             if case == "older_copy" and (not (own / "nand" / "foo.bar").is_file() or (own / "nand" / "foo.bar").read_bytes() != SAVE):
