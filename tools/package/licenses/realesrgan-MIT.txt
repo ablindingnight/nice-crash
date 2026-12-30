@@ -1,4 +1,4 @@
-Real-ESRGAN ncnn Vulkan, toolsealesrganealesrgan-ncnn-vulkan.exe
+Real-ESRGAN ncnn Vulkan, tools\realesrgan\realesrgan-ncnn-vulkan.exe
 https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan
 
 The MIT License (MIT)
@@ -50,6 +50,6 @@ SOFTWARE.
 
 ------------------------
 The executable statically links ncnn (https://github.com/Tencent/ncnn, BSD 3-Clause, Copyright (C) 2017 THL A29
-Limited, a Tencent company). The models in toolsealesrgan\models come from Real-ESRGAN
+Limited, a Tencent company). The models in tools\realesrgan\models come from Real-ESRGAN
 (https://github.com/xinntao/Real-ESRGAN, BSD 3-Clause License, Copyright (c) 2021, Xintao Wang).
 vcomp140.dll is the Microsoft Visual C++ OpenMP runtime, a redistributable file of the Visual C++ Redistributable.
