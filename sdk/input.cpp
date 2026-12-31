@@ -1405,8 +1405,10 @@ static bool AutopilotTurboNow() {
 // Remote 1 drives a truck now (patches/keys-steer, each physics tick of a race: a few retraces apart in slow motion, none
 // while the race is paused).
 static volatile u32 g_driveWhen = 0;
+static volatile u32 g_driveWhenChan[4];  // the same for every remote (a Wii Remote's held level, KPADRead)
 void port_driving(int chan) {
     if (chan == 0) g_driveWhen = sdk_vi_retrace_count();
+    if (chan >= 0 && chan < 4) g_driveWhenChan[chan] = sdk_vi_retrace_count() | 1;
 }
 static bool Driving() { return g_driveWhen && sdk_vi_retrace_count() - g_driveWhen <= 20; }
 
@@ -1803,12 +1805,33 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
     k->accZ = -roll;
     k->accX = sinf(pitch);
     k->accY = -sqrtf(fmaxf(0.0f, 1.0f - roll * roll)) * cosf(pitch);
-    // A real Wii Remote: its own acc, as KPAD gave it to the game on the Wii (sdk/wiiproto.h), unless a stick, key or
+    // A real Wii Remote: its own acc, as KPAD gave it to the game on the Wii (lib/wiiproto.h), unless a stick, key or
     // the autopilot is steering or leaning just now (any of those still wins, as over a pad's tilt). Its tilt is no
     // menu arrow (retail menus ignore tilt). controls.invert_steer and controls.tilt_sensitivity act on its roll.
-    if (wii && wm.haveAcc && steer == 0 && lean == 0) {
-        k->accX = wm.acc[0];
-        k->accY = wm.acc[1];
+    if (wii && wm.haveAcc && host_cfg().wiimoteTilt && steer == 0 && lean == 0) {
+        f32 ax = wm.acc[0], ay = wm.acc[1];
+        // controls.wiimote_level = held: the forward/back angle the remote is held at when a drive starts (after 2 s
+        // of not driving) counts as level for that drive. Only forward/back: a side-to-side offset would steer.
+        static f32 levelPitch[4];
+        static bool wasDriving[4];
+        const u32 dw = g_driveWhenChan[chan];
+        const bool driving = dw && sdk_vi_retrace_count() - dw <= 120;
+        if (driving && !wasDriving[chan]) {
+            levelPitch[chan] = 0;
+            if (host_cfg().wiimoteLevelHeld) {
+                levelPitch[chan] = fmaxf(-0.785f, fminf(0.785f, atan2f(ax, -ay)));  // at most 45 degrees
+                fprintf(stderr, "[wiimote] remote %d: level set to how it is held (%.0f degrees)\n", chan + 1, levelPitch[chan] * 57.29578f);
+            }
+        }
+        wasDriving[chan] = driving;
+        if (host_cfg().wiimoteLevelHeld && levelPitch[chan] != 0) {
+            // Turn gravity back by that angle in the remote's forward/back plane (acc.x against -acc.y).
+            const f32 c = cosf(levelPitch[chan]), s = sinf(levelPitch[chan]), x = wm.acc[0], u = -wm.acc[1];
+            ax = x * c - u * s;
+            ay = -(x * s + u * c);
+        }
+        k->accX = ax;
+        k->accY = ay;
         k->accZ = fmaxf(-3.4f, fminf(3.4f, wm.acc[2] * host_cfg().tiltSens * (host_cfg().invertSteer ? -1.0f : 1.0f)));
         if (chan >= 0 && chan < 4) g_tiltMotionAxes[chan] = 3;
     }

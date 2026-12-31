@@ -1,4 +1,4 @@
-// See wiimote.h. The bytes are moved here; what they mean is sdk/wiiproto.h.
+// See wiimote.h. The bytes are moved here; what they mean is lib/wiiproto.h.
 //
 // Finding remotes: every HID device with Nintendo's vendor id and the remote's product id (0306, or 0330 for a
 // Wii Remote Plus with MotionPlus inside), opened shared with hid.dll's calls loaded at run time (nothing to
@@ -11,7 +11,8 @@
 // Writing: WriteFile (the Microsoft Bluetooth stack and the DolphinBar take output reports that way; it is the only
 // way a Wii Remote Plus takes them over the Microsoft stack, which sends HidD_SetOutputReport's on the control
 // channel), padded to the length Windows gives for the device's output reports. Where the first WriteFile fails and
-// HidD_SetOutputReport works (other Bluetooth stacks), that one is used for the device from then on.
+// HidD_SetOutputReport works (other Bluetooth stacks), that one is used for the device from then on; never for a
+// Wii Remote Plus over Bluetooth, which that call switches off.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -175,6 +176,9 @@ bool WriteReal(Dev& d, const Report& r, bool probe = false) {
     if (!probe) return d.setOutput ? pSetOutput && pSetOutput(d.h, buf, n) : WriteFileTimed(d, buf, n);
     d.setOutput = false;
     if (WriteFileTimed(d, buf, n)) return true;
+    // Never for a Wii Remote Plus over Bluetooth: HidD_SetOutputReport goes by the control channel, which switches
+    // it off on the Microsoft stack (WiiBrew; jloehr/Wiimote-HIDAPI). Through a DolphinBar it is safe.
+    if (d.plus && !d.dolphinBar) return false;
     if (pSetOutput && pSetOutput(d.h, buf, n)) {
         d.setOutput = true;
         fprintf(stderr, "[wiimote] a remote %s takes output reports by HidD_SetOutputReport (WriteFile failed)\n",

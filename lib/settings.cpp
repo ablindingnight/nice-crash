@@ -76,6 +76,8 @@ const Def kDefs[] = {
     {"controls.nintendo_layout", "0", 0, nullptr},
     {"controls.hide_doubles", "0", 0, nullptr},  // with an Xbox-type pad connected, ignore other pads (DS4Windows, Steam)  // Switch 2 Pro: buttons by their letters, not position
     {"controls.keyboard_versus", "0", 0, nullptr},  // Versus: 0 beside the first pad | 1, 2: the keyboard is that player, the pad the other
+    {"controls.wiimote_tilt", "1", 0, nullptr},     // a real Wii Remote steers and leans by its tilt (sdk/wiimote.cpp); 0: its buttons only
+    {"controls.wiimote_level", "wii", 0, nullptr},  // wii: level is level, as on the Wii | held: forward/back as held when each drive starts
     // Button mappings (lib/bindings.h). No restart: a running game reads them again within half a second of a change
     // (sdk/input.cpp).
     {"controls.wheel_lock", "30", 0, nullptr},       // a steering wheel: full steering at this percent of its turn

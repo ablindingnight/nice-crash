@@ -24,6 +24,8 @@ struct HostCfg {
     float wheelLock;      // controls.wheel_lock: 0.1..1, the part of a steering wheel's turn that steers fully
     int wheelPedals;      // controls.wheel_pedals: 0 auto, 1 swapped, 2 both on one axis
     int keyboardVersus;   // controls.keyboard_versus: in Versus the keyboard is player 1 or 2 against the controller; 0 off
+    bool wiimoteTilt;     // controls.wiimote_tilt: a real Wii Remote's tilt steers and leans (else its buttons only)
+    bool wiimoteLevelHeld;  // controls.wiimote_level = held: its forward/back level is how it is held when a drive starts
     bool launched;        // started by the launcher (NICECRASH_LAUNCHED=1)
     int msaa;             // graphics.msaa: 0/1 off, 2, 4, 8 samples
     int internalLines;    // graphics.internal_scale: 0 = the window's size, -1 = auto, else lines (1-4 = 480 x n, 1.5 = 720)

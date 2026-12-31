@@ -32,6 +32,7 @@
 #include "bindings.h"
 #include "dijoy.h"
 #include "wheel.h"
+#include "wiistatus.h"
 #include "presets.h"
 #include "kiosk.h"
 #include "language.h"
@@ -2669,6 +2670,52 @@ void BindRow(int a) {
     }
 }
 
+// Settings > Controls' Wii Remote part: what Windows has (wiistatus.cpp looks every 3 s while this page is up), the
+// tilt and level choices the game reads (sdk/input.cpp), and how the buttons fall for the sideways hold.
+// Battery words from the status reply's level byte: a full set of batteries reads about 0xC0-0xD0.
+void WiiRemoteRows() {
+    SubHead(L"Wii Remote");
+    wiistatus_wanted();
+    const std::vector<WiiRemoteSeen> seen = wiistatus_get();
+    std::vector<std::wstring> lines;
+    std::wstring help;
+    if (!wiistatus_looked() && seen.empty()) {
+        lines.push_back(L"Looking\u2026");
+    } else if (seen.empty()) {
+        lines.push_back(L"None found");
+        help = L"Pair it in Windows: Settings > Bluetooth & devices > Add device > Bluetooth, then press the red Sync "
+               L"button under the remote's battery cover (on an older remote, 1 and 2 together also work). Leave the PIN "
+               L"empty. A Mayflash DolphinBar works too, in mode 4.";
+    } else {
+        bool silent = false;
+        for (auto& r : seen) {
+            std::wstring l = r.name + L": ";
+            if (!r.answers) {
+                l += L"paired, but not answering";
+                silent = true;
+            } else {
+                l += L"connected, battery ";
+                l += r.low || (r.battery >= 0 && r.battery < 0x30) ? L"low" : r.battery >= 0 && r.battery < 0x80 ? L"half" : L"good";
+            }
+            lines.push_back(l);
+        }
+        if (silent) help = L"Press a button on it (or 1 + 2) to wake it.";
+    }
+    float cy;
+    const float lh = 22;
+    Row(L"Wii Remote", help, nullptr, lh * lines.size(), &cy, false, false);
+    for (size_t i = 0; i < lines.size(); i++) Text(lines[i], F_BODY, 15, kCtlX, cy + 2 + lh * i, col::fg);
+    ToggleRow(L"Tilt to steer", "controls.wiimote_tilt",
+              L"On: tilt the remote like a wheel to steer; tip it back or forward to lean in the air. Off: only its buttons count.");
+    SegRow(L"Level", "controls.wiimote_level", {{"wii", L"As on the Wii"}, {"held", L"As I hold it"}},
+           Settings_Get("controls.wiimote_level") == std::string("held")
+               ? L"The forward/back angle you hold it at when a race starts counts as level. Side to side stays true."
+               : L"Level is level, as on the Wii: the remote knows which way is down.");
+    Row(L"Held sideways", L"Hold it sideways, the D-pad on your left. 2: accelerate, OK. 1: brake, back. D-pad: turbo "
+                          L"(any way) and menus. A: Reset. +: Pause. HOME: Wii HOME menu. Hold 1 and the D-pad and swing "
+                          L"it: air spin.", nullptr, 0, &cy, false, false);
+}
+
 void PageControls() {
     {
         float cy;
@@ -2701,6 +2748,7 @@ void PageControls() {
               L"One pad drives two players? (DS4Windows, Steam.) On: other pads are ignored while an Xbox-type pad is connected.");
     SegRow(L"Keyboard in Versus", "controls.keyboard_versus", {{"0", L"Off"}, {"1", L"Player 1"}, {"2", L"Player 2"}},
            L"Two players with one controller: which one the keyboard is. The controller is the other. Outside Versus both drive the same truck, as always.");
+    WiiRemoteRows();
     SubHead(L"Steering wheel");
     SliderRow(L"Full steering at", "controls.wheel_lock", 10, 100, 5, L"%",
               L"How much of the wheel's turn steers fully. Lower: smaller movements turn more.");

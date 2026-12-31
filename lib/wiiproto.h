@@ -1,7 +1,8 @@
-// Host SDK: the Wii Remote's Bluetooth HID protocol, without Windows: the host side (Remote: what to send, and what the
-// replies mean) and a pretend remote (FakeRemote: the device side, for tests and NICECRASH_WIIMOTE_FAKE). sdk/wiimote.cpp
-// moves the bytes between Remote and a real remote; tools/tests/wiimote_test.cpp moves them between Remote and
-// FakeRemote. The protocol facts are from WiiBrew's Wiimote page (handoff/PORT_WIIMOTE.md has the write-up and
+// The Wii Remote's Bluetooth HID protocol, without Windows: the host side (Remote: what to send, and what the replies
+// mean) and a pretend remote (FakeRemote: the device side, for tests and NICECRASH_WIIMOTE_FAKE). The game's
+// sdk/wiimote.cpp moves the bytes between Remote and a real remote; the launcher's status row
+// (host/src/launcher/wiistatus.cpp) and tools/wiiprobe use it too; tools/tests/wiimote_test.cpp moves the bytes between
+// Remote and FakeRemote. The protocol facts are from WiiBrew's Wiimote page (handoff/PORT_WIIMOTE.md has the write-up and
 // sources); SDL's HIDAPI Wii driver (zlib) was read as a second set of notes. No code was taken from Dolphin (GPL).
 //
 // A report here is what Windows' HID calls pass: byte 0 is the report id (Bluetooth's 0xA1 / 0xA2 prefix is not part

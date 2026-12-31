@@ -1,10 +1,10 @@
-// The Wii Remote layer without a Wii Remote (sdk/wiiproto.h, sdk/wiimote.cpp): the host side talks to a pretend
+// The Wii Remote layer without a Wii Remote (lib/wiiproto.h, sdk/wiimote.cpp): the host side talks to a pretend
 // remote that speaks the protocol (FakeRemote), and the game's steering and leaning are worked out from what comes
 // back, with rjoy.cpp's own formulas. Then the whole of sdk/wiimote.cpp runs on its fake (NICECRASH_WIIMOTE_FAKE), logs
 // the reports (NICECRASH_WIIMOTE_LOG) and reads that log back (NICECRASH_WIIMOTE_REPLAY, in a second run of itself).
 // From the port root, for each target:
-//   zig c++ -target x86-windows-gnu -std=c++17 -I sdk tools/tests/wiimote_test.cpp sdk/wiimote.cpp -o build/wiimote_test32.exe
-//   zig c++ -target x86_64-windows-gnu -std=c++17 -I sdk tools/tests/wiimote_test.cpp sdk/wiimote.cpp -o build/wiimote_test64.exe
+//   zig c++ -target x86-windows-gnu -std=c++17 -I lib -I sdk tools/tests/wiimote_test.cpp sdk/wiimote.cpp -o build/wiimote_test32.exe
+//   zig c++ -target x86_64-windows-gnu -std=c++17 -I lib -I sdk tools/tests/wiimote_test.cpp sdk/wiimote.cpp -o build/wiimote_test64.exe
 //   build\wiimote_test32.exe   (prints each check; exit 0 = all as expected)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>

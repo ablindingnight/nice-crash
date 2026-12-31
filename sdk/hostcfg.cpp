@@ -53,6 +53,8 @@ static HostCfg Load() {
     if (c.wheelLock > 1) c.wheelLock = 1;
     c.keyboardVersus = Settings_GetInt("controls.keyboard_versus");
     if (c.keyboardVersus != 1 && c.keyboardVersus != 2) c.keyboardVersus = 0;
+    c.wiimoteTilt = Settings_GetInt("controls.wiimote_tilt") != 0;
+    c.wiimoteLevelHeld = !strcmp(Settings_Get("controls.wiimote_level"), "held");
     const char* wp = Settings_Get("controls.wheel_pedals");
     c.wheelPedals = !strcmp(wp, "swap") ? 1 : !strcmp(wp, "one") ? 2 : 0;
     c.msaa = Settings_GetInt("graphics.msaa");
