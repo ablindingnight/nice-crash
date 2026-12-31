@@ -83,6 +83,7 @@ const Def kDefs[] = {
     {"controls.wiimote_lock", "30", 0, nullptr},      // degrees of turn for full steering (the Wii's: 30)
     {"controls.wiimote_deadzone", "0", 0, nullptr},   // extra dead zone, in tenths of a degree, on top of the Wii's own
     {"controls.wiimote_invert", "0", 0, nullptr},     // 1: the remote steers the other way
+    {"controls.wiimote_seen", "0", 0, nullptr},       // 1: a real Wii Remote has been used in the game: its in-game tab shows from then on (Theo 12-31: "Only once used"; the launcher's Wii Remote page resets it)
     // Button mappings (lib/bindings.h). No restart: a running game reads them again within half a second of a change
     // (sdk/input.cpp).
     {"controls.wheel_lock", "30", 0, nullptr},       // a steering wheel: full steering at this percent of its turn

@@ -388,6 +388,17 @@ BOOL CALLBACK CountMon(HMONITOR, HDC, LPRECT, LPARAM p) {
     return TRUE;
 }
 
+// Theo, 12-31 ("Only once used"): the Wii Remote tab shows once a Wii Remote has been used in the game, and stays
+// from then on (controls.wiimote_seen, set by sdk/input.cpp; the launcher's Wii Remote page resets it), or while one
+// is connected now (a pretend one in tests too, which never sets the setting).
+bool WiiTabWanted() {
+    if (Settings_Get("controls.wiimote_seen")[0] == '1') return true;
+    for (int c = 0; c < 4; c++)
+        if (sdk_wiimote_name(c)) return true;
+    return false;
+}
+bool g_tabsHaveWii;
+
 void BuildRows() {
     g_tabs.clear();
     g_monitors = 0;
@@ -582,7 +593,9 @@ void BuildRows() {
     if (l && l[0] == '1')
         sys.rows.push_back({"Quit to launcher", "", kAction, "Close the game and go back to the Nice Crash launcher.", {}, 0, 0, 0, aQuitLauncher, true});
     sys.rows.push_back({"Quit game", "", kAction, "Close Nice Crash. Progress since the game last saved is lost.", {}, 0, 0, 0, aQuitGame, true});
-    g_tabs = {display, graphics, audio, controls, wii, game, sys};
+    g_tabsHaveWii = WiiTabWanted();
+    if (g_tabsHaveWii) g_tabs = {display, graphics, audio, controls, wii, game, sys};
+    else g_tabs = {display, graphics, audio, controls, game, sys};
 }
 
 // ---- values ----
@@ -1239,7 +1252,15 @@ bool sdk_menu_test_wants_open() {
 
 void sdk_menu_begin() {
     rt_run([] { LoadGL(); });
-    if (g_tabs.empty()) BuildRows();
+    if (g_tabs.empty() || g_tabsHaveWii != WiiTabWanted()) {  // the Wii Remote tab came (or went, after a reset)
+        const char* cur = g_tabs.empty() ? nullptr : g_tabs[g_tab].name;
+        BuildRows();
+        g_tab = 0;
+        for (int i = 0; cur && i < (int)g_tabs.size(); i++)
+            if (!strcmp(g_tabs[i].name, cur)) g_tab = i;
+        memset(g_sel, 0, sizeof g_sel);
+        memset(g_scroll, 0, sizeof g_scroll);
+    }
     g_open = true;
     g_armed = false;
     g_frames = 0;

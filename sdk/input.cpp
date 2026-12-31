@@ -1737,6 +1737,13 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
     const bool wii = (sdk_vi_has_focus() || chan != 0 || sdk_wiimote_pretend()) && sdk_wiimote_read(chan, &wm);
     if (chan == 0 && (keyBits != 0 || padBits != 0 || ps != 0 || pl != 0)) g_r1OtherUsed = true, g_r1OtherAt = GetTickCount();  // Remote1Lost
     if (chan == 0 && wii && wm.buttons) g_r1WiiAt = GetTickCount();
+    // A real Wii Remote used in the game: its tab in the Nice Crash menu shows from now on (sdk/menu.cpp). A pretend
+    // or replayed one (tests) leaves the setting alone.
+    static bool seenSaid;
+    if (wii && !seenSaid && !sdk_wiimote_pretend()) {
+        seenSaid = true;
+        if (Settings_Get("controls.wiimote_seen")[0] != '1') Settings_Set("controls.wiimote_seen", "1");
+    }
     // + held 0.5 s opens the Nice Crash menu, as the pad's Start does; a short press is the game's + (pause),
     // given when it is let go. Buttons still held when the menu closes stay away from the game until let go.
     // The half second counts only fresh reports (a stall repeats the last buttons for up to 1 s, and a tap must

@@ -3870,9 +3870,18 @@ void SettingsScreen() {
         }
         resetIdx = g.focusCount;
         if (Link(resetLbl, doneX - 24, fy + 10, linkFs, col::tilt, false, nullptr, RIGHT)) {
-            Settings_ResetSection(kPageSection[A.page]);
-            if (A.page == P_LANGUAGE) Settings_Reset("game.language");
-            if (A.page == P_DISPLAY) Settings_Reset("launcher.theme");  // the Launcher theme row is on this page too
+            if (A.page == P_WIIMOTE) {
+                // Its own keys only: the page shares the controls section with the Controls page (whose bindings a
+                // section reset would wipe). controls.wiimote_seen too: the game's Wii Remote tab hides again until
+                // a remote is used (Theo 12-31).
+                static const char* const kWiiKeys[] = {"controls.wiimote_tilt", "controls.wiimote_lock", "controls.wiimote_level",
+                                                       "controls.wiimote_deadzone", "controls.wiimote_invert", "controls.wiimote_seen"};
+                for (const char* k : kWiiKeys) Settings_Reset(k);
+            } else {
+                Settings_ResetSection(kPageSection[A.page]);
+                if (A.page == P_LANGUAGE) Settings_Reset("game.language");
+                if (A.page == P_DISPLAY) Settings_Reset("launcher.theme");  // the Launcher theme row is on this page too
+            }
             Toast(L"Back to the defaults for this page.");
         }
         if (presetIdx >= 0 && resetIdx >= 0) SideNav(presetIdx, resetIdx);
