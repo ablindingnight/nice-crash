@@ -42,12 +42,13 @@ static std::string F(const char* fmt, ...) {
     return b;
 }
 
-// rjoy.cpp UpdateJoystickInput: the steering before its response curve, and the lean (status.y).
-static float GameSteer(const float acc[3]) {
+// rjoy.cpp UpdateJoystickInput: the steering before its response curve, and the lean (status.y). Named Raw* so they
+// stay apart from lib/wiiproto.h's GameSteer (after the response curve) and GameLean.
+static float RawSteer(const float acc[3]) {
     float v = -2.0f * acc[2];
     return v < -1 ? -1 : v > 1 ? 1 : v;
 }
-static float GameLean(const float acc[3]) {
+static float RawLean(const float acc[3]) {
     float ang = -(float)atan2(acc[0], -acc[1]);
     float y = (1.0f / 6.0f) * (-8.0f * ang / 3.14159265f);
     return y < -1 ? -1 : y > 1 ? 1 : y;
@@ -122,7 +123,7 @@ static void ProtocolChecks() {
             SidewaysAcc(p.roll, p.pitch, l.dev.grav);
             l.Run(30);
             const float* a = l.host.acc;
-            float s = GameSteer(a), ln = GameLean(a);
+            float s = RawSteer(a), ln = RawLean(a);
             // rjoy.cpp: angle = -atan2(acc.x, -acc.y) = -pitch (rolled or not), lean = -8 * angle / pi / 6
             float wantLean = 8.0f * (p.pitch / 57.29578f) / 3.14159265f / 6.0f;
             wantLean = fmaxf(-1, fminf(1, wantLean));
@@ -136,7 +137,7 @@ static void ProtocolChecks() {
             float roll = asinf(0.5f * st) * 57.29578f;
             SidewaysAcc(roll, 0, l.dev.grav);
             l.Run(30);
-            Check(fabsf(GameSteer(l.host.acc) - GameSteer(pa)) < 0.03f && fabsf(l.host.acc[1] - pa[1]) < 0.03f,
+            Check(fabsf(RawSteer(l.host.acc) - RawSteer(pa)) < 0.03f && fabsf(l.host.acc[1] - pa[1]) < 0.03f,
                   F("a remote rolled %.1f degrees steers as a stick at %.1f", roll, st).c_str(),
                   F("remote acc z %.3f, stick acc z %.3f", l.host.acc[2], pa[2]));
         }
@@ -146,8 +147,8 @@ static void ProtocolChecks() {
             PortAcc(0, 1, pa);
             SidewaysAcc(0, 67.5f, l.dev.grav);
             l.Run(30);
-            Check(fabsf(GameLean(l.host.acc) - GameLean(pa)) < 0.03f, "a remote tipped 67.5 degrees leans as the stick pushed fully",
-                  F("remote %.3f stick %.3f", GameLean(l.host.acc), GameLean(pa)));
+            Check(fabsf(RawLean(l.host.acc) - RawLean(pa)) < 0.03f, "a remote tipped 67.5 degrees leans as the stick pushed fully",
+                  F("remote %.3f stick %.3f", RawLean(l.host.acc), RawLean(pa)));
         }
     }
     // 3. Buttons: every one, alone, with the accelerometer's low bits set in the same bytes.
@@ -197,9 +198,9 @@ static void ProtocolChecks() {
         const unsigned reads = m.dev.writes;
         m.Run(5000);
         Check(m.host.calibDone && !m.host.calibFromRemote && m.host.calib.zero[1] == 530 && m.host.calib.one[1] == 636 &&
-                  GameSteer(m.host.acc) > 0.3f && m.dev.writes == reads,
+                  RawSteer(m.host.acc) > 0.3f && m.dev.writes == reads,
               "both blocks damaged: the Wii's defaults (530 / 636), steering the right way, not asked again",
-              F("steer %.3f, %u writes after", GameSteer(m.host.acc), m.dev.writes - reads));
+              F("steer %.3f, %u writes after", RawSteer(m.host.acc), m.dev.writes - reads));
     }
     // 4b. A remote slow to wake: no reply to the first three reads, the defaults, then a later read is taken.
     {
@@ -233,7 +234,7 @@ static void ProtocolChecks() {
     {
         float a[3];
         SidewaysAcc(90, 0, a);
-        Check(fabsf(a[2] + 1) < 1e-4f && GameSteer(a) == 1.0f, "pose 2: D-pad end up reads acc.z -1, steer full right", F("acc.z %.3f", a[2]));
+        Check(fabsf(a[2] + 1) < 1e-4f && RawSteer(a) == 1.0f, "pose 2: D-pad end up reads acc.z -1, steer full right", F("acc.z %.3f", a[2]));
     }
     // 4c. Battery steps as WPAD counted them (WPADHIDParser.c): >= 0x55 full, 0x44, 0x33, 0x03.
     {
@@ -296,8 +297,8 @@ static void ProtocolChecks() {
         l.dev.mode = 0x30;  // continuous, buttons only
         SidewaysAcc(0, 0, l.dev.grav);
         l.Run(1000);
-        Check(l.dev.mode == 0x31 && fabsf(GameSteer(l.host.acc)) < 0.05f, "button-only reports: the mode is sent again and the tilt is live",
-              F("mode %02x steer %.3f", l.dev.mode, GameSteer(l.host.acc)));
+        Check(l.dev.mode == 0x31 && fabsf(RawSteer(l.host.acc)) < 0.05f, "button-only reports: the mode is sent again and the tilt is live",
+              F("mode %02x steer %.3f", l.dev.mode, RawSteer(l.host.acc)));
     }
     // 8. Rumble: on and off, and every later report keeps the motor's bit.
     {
@@ -375,19 +376,19 @@ static int FakeRun(const char* logPath) {
     WiimoteState s{};
     bool talk = WaitFor([](WiimoteState& w) { return w.haveAcc; }, &s, 2000);
     Check(talk, "the layer: the pretend remote talks within 2 s", sdk_wiimote_name(0) ? sdk_wiimote_name(0) : "(no name)");
-    Check(talk && fabsf(GameSteer(s.acc)) < 0.03f && s.buttons == 0, "the layer: level, nothing held",
-          F("steer %.3f buttons %04x", GameSteer(s.acc), s.buttons));
+    Check(talk && fabsf(RawSteer(s.acc)) < 0.03f && s.buttons == 0, "the layer: level, nothing held",
+          F("steer %.3f buttons %04x", RawSteer(s.acc), s.buttons));
     Sleep(300);
     g_retrace = 150;
     bool right = WaitFor([](WiimoteState& w) { return w.buttons == 0x0100; }, &s, 1000);
-    Check(right && fabsf(GameSteer(s.acc) - 0.684f) < 0.03f, "the layer: retrace 150, rolled 20 right holding 2",
-          F("steer %.3f buttons %04x", GameSteer(s.acc), s.buttons));
+    Check(right && fabsf(RawSteer(s.acc) - 0.684f) < 0.03f, "the layer: retrace 150, rolled 20 right holding 2",
+          F("steer %.3f buttons %04x", RawSteer(s.acc), s.buttons));
     Sleep(300);  // each pose lasts a while in the log, so the replay's 10 ms reads can't pass it by
     g_retrace = 250;
     bool left = WaitFor([](WiimoteState& w) { return w.buttons == 0x0102; }, &s, 1000);
-    Check(left && fabsf(GameSteer(s.acc) + 0.684f) < 0.03f && GameLean(s.acc) > 0.2f,
+    Check(left && fabsf(RawSteer(s.acc) + 0.684f) < 0.03f && RawLean(s.acc) > 0.2f,
           "the layer: retrace 250, rolled 20 left, tipped back 30, holding 2 + Right",
-          F("steer %.3f lean %.3f buttons %04x", GameSteer(s.acc), GameLean(s.acc), s.buttons));
+          F("steer %.3f lean %.3f buttons %04x", RawSteer(s.acc), RawLean(s.acc), s.buttons));
     Sleep(300);
     sdk_wiimote_rumble(0, true);
     Sleep(100);
@@ -428,9 +429,9 @@ static int ReplayRun() {
     bool level = WaitFor([](WiimoteState& w) { return w.haveAcc; }, &s, 2000);
     Check(level && sdk_wiimote_name(0) && strstr(sdk_wiimote_name(0), "replay"), "replay: remote 1 is the replay");
     bool right = WaitFor([](WiimoteState& w) { return w.buttons == 0x0100; }, &s, 3000);
-    Check(right && fabsf(GameSteer(s.acc) - 0.684f) < 0.03f, "replay: the right turn holding 2 comes back", F("steer %.3f", GameSteer(s.acc)));
+    Check(right && fabsf(RawSteer(s.acc) - 0.684f) < 0.03f, "replay: the right turn holding 2 comes back", F("steer %.3f", RawSteer(s.acc)));
     bool left = WaitFor([](WiimoteState& w) { return w.buttons == 0x0102; }, &s, 3000);
-    Check(left && fabsf(GameSteer(s.acc) + 0.684f) < 0.03f, "replay: then the left turn holding 2 + Right", F("steer %.3f", GameSteer(s.acc)));
+    Check(left && fabsf(RawSteer(s.acc) + 0.684f) < 0.03f, "replay: then the left turn holding 2 + Right", F("steer %.3f", RawSteer(s.acc)));
     printf("%s: %d ok, %d bad\n", g_bad ? "FAILED" : "PASSED", g_ok, g_bad);
     return g_bad ? 1 : 0;
 }
@@ -441,7 +442,7 @@ static float GameDead(float x, float dead) {
     const float k = 1 / (1 - dead);
     return x >= 0 ? std::min(1.5f, std::max(0.f, k * (x - dead))) : std::max(-1.5f, std::min(0.f, k * (x + dead)));
 }
-static float GameSteer(float accZ) {
+static float RawSteer(float accZ) {
     float x = -2 * accZ;
     x = x < -1 ? -1 : x > 1 ? 1 : x;
     return 0.5f * (GameDead(x - 0.05f, 0.1f) + GameDead(x + 0.05f, 0.1f));
@@ -449,7 +450,7 @@ static float GameSteer(float accZ) {
 static float SteerAt(float turnDeg, float lock, float dead, bool inv) {
     float acc[3];
     wiiproto::SidewaysAcc(turnDeg, 10, acc);
-    return GameSteer(wiiproto::SteerZ(acc[2], lock, dead, inv));
+    return RawSteer(wiiproto::SteerZ(acc[2], lock, dead, inv));
 }
 static void SteeringSettingChecks() {
     bool same = true;
