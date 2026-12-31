@@ -48,15 +48,29 @@ bool WaitStatus(HANDLE h, HANDLE ev, USHORT inLen, WiiRemoteSeen* r) {
 }
 
 // One status request, down the game's ladder (lib/wiihid.h) until the remote answers: the report's own size, padded,
-// then HidD_SetOutputReport (never on a 0330, which that call switches off). The motor bit is off: the launcher looks
+// then HidD_SetOutputReport (never on a 0330, which that call switches off; and, having no time limit, only once per
+// path, as in the game). The way that answered is tried first next time. The motor bit is off: the launcher looks
 // only while no game is running, so it cuts no game's rumble.
-void Ask(HANDLE h, USHORT outLen, USHORT inLen, bool plus, WiiRemoteSeen* r) {
+std::vector<std::wstring> g_setTried;
+int g_goodWay = -1;
+void Ask(const std::wstring& path, HANDLE h, USHORT outLen, USHORT inLen, bool plus, WiiRemoteSeen* r) {
     HANDLE ev = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     const wiiproto::Report q = wiiproto::Out(wiiproto::OUT_STATUS, false, {0x00});
-    for (int w = 0; w < wiihid::kWays && !r->answers; w++) {
+    int order[wiihid::kWays + 1], n = 0;
+    if (wiihid::WayAllowed(g_goodWay, plus)) order[n++] = g_goodWay;
+    for (int w = 0; w < wiihid::kWays; w++)
+        if (w != g_goodWay) order[n++] = w;
+    for (int k = 0; k < n && !r->answers; k++) {
+        const int w = order[k];
         DWORD err = 0;
         if (!wiihid::WayAllowed(w, plus)) continue;
-        if (wiihid::WriteWay(h, ev, q, outLen, w, plus, &err, 300)) WaitStatus(h, ev, inLen, r);
+        if (w == wiihid::SET) {
+            bool tried = false;
+            for (auto& p : g_setTried) tried |= _wcsicmp(p.c_str(), path.c_str()) == 0;
+            if (tried && g_goodWay != wiihid::SET) continue;
+            if (!tried) g_setTried.push_back(path);
+        }
+        if (wiihid::WriteWay(h, ev, q, outLen, w, plus, &err, 300) && WaitStatus(h, ev, inLen, r)) g_goodWay = w;
     }
     CloseHandle(ev);
 }
@@ -78,13 +92,13 @@ void Look() {
             if (h == INVALID_HANDLE_VALUE) continue;
             wiihid::Attributes a{};
             a.Size = sizeof a;
-            if (wiihid::Hid().GetAttributes(h, &a) && wiiproto::IsRemote(a.VendorID, a.ProductID)) {
+            if (wiihid::Hid().GetAttributes(h, &a) && wiiproto::IsRemote(a.VendorID, a.ProductID) && !wiihid::NotARemote(h)) {
                 const bool bt = wiihid::IsBluetoothPath(low);  // the game's test (sdk/wiimote.cpp)
                 // "Wii Remote" for every kind (0306 is also an early Wii Remote Plus, and any remote on a DolphinBar).
                 WiiRemoteSeen r{bt ? L"Wii Remote" : L"Wii Remote (DolphinBar)", false, -1, false};
                 USHORT inLen = 0, outLen = 0;
                 wiihid::ReportSizes(h, &inLen, &outLen);
-                Ask(h, outLen ? outLen : 22, inLen ? inLen : 22, a.ProductID == wiiproto::kRemotePlus, &r);
+                Ask(path, h, outLen ? outLen : 22, inLen ? inLen : 22, a.ProductID == wiiproto::kRemotePlus, &r);
                 // A DolphinBar lists its 4 slots with or without a remote: an empty slot (no answer) is not a remote.
                 if (bt || r.answers) seen.push_back(r);
             }

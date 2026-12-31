@@ -13,6 +13,7 @@
 //                           remote answered to; the raw status reply, battery, calibration and memory; and a summary of
 //                           report timing (longest gap, gaps over 25 ms, slowest write)
 //   wiiprobe --poses        --talk, then a guided check of six poses (one line each: pass or fail with the numbers)
+//                           (a Balance Board or Wii U Pro Controller, which share a remote's ids, is named and skipped)
 //   --write exact|padded|set  only that way of sending (lib/wiihid.h); without it, the game's ladder
 //   --raw                   with --listen or --talk: every report in hex
 //   --log <file>            with --talk or --poses: a NICECRASH_WIIMOTE_LOG file, for NICECRASH_WIIMOTE_REPLAY
@@ -111,13 +112,9 @@ struct Io {
 
 // --fake: the pose for the time since the start (3 s each, the six poses of --poses in order).
 void FakePoseAt(FakeRemote* f, DWORD ms) {
-    static const float roll[] = {0, 0, 0, 30, -30, 0}, pitch[] = {0, 0, 0, 0, 0, 30};
+    static const float rollOf[] = {0, 90, 0, 30, -30, 0}, pitch[] = {0, 0, 0, 0, 0, 30};  // pose 2: turned right to 90 degrees
     const unsigned k = (ms / 3000) % 6;
-    if (k == 1) {  // standing on its end, front up
-        f->grav[0] = 0, f->grav[1] = 0, f->grav[2] = 1;
-        return;
-    }
-    SidewaysAcc(roll[k], pitch[k], f->grav);
+    SidewaysAcc(rollOf[k], pitch[k], f->grav);
 }
 
 int Read(Io& io, uint8_t* buf, int cap, DWORD wait) {
@@ -184,8 +181,10 @@ struct Pose {
 };
 Pose kPoses[] = {
     {"flat on the table, buttons up", {0, -1, 0}, 20, "acc near (0, -1, 0)"},
-    {"standing on its bottom end, the pointer end (front) up", {0, 0, 1}, 25,
-     "acc.z near +1: front up is a left turn (steer full left); -1 means the steering sign is backwards (one sign in ToKpad)"},
+    {"from the sideways hold, turn it right like a wheel all the way, until it stands on its bottom end with the D-pad end on top",
+     {0, 0, -1}, 25,
+     "acc.z near -1: a full right turn (steer full right). +1 would mean the steering sign is backwards, but change no code on "
+     "that alone: poses 4 and 5 and a race decide"},
     {"held sideways, D-pad on your left, level", {0, -1, 0}, 15, "steer 0, lean 0"},
     {"held sideways, rolled right about 30 degrees, like a wheel", {0, -0.866f, -0.5f}, 15, "steer near +1 (right)"},
     {"held sideways, rolled left about 30 degrees", {0, -0.866f, 0.5f}, 15, "steer near -1 (left)"},
@@ -250,13 +249,14 @@ void Session(const Found& f, bool talk, bool poses, int secs, bool raw, const ch
     while (poses ? !posesDone && GetTickCount() - start < 240000u : GetTickCount() - start < (DWORD)secs * 1000) {
         DWORD now = GetTickCount();
         if (talk) {
-            // No status reply within 1 s by this way: the next way down the ladder, from the start.
-            if (!proto.statusSeen && !io.forced && now - wayAt > 1000) {
+            // No reply of any kind within 1.5 s by this way (the status request goes twice): the next way down the
+            // ladder, from the start.
+            if (!proto.answered && !io.forced && now - wayAt > 1500) {
                 int next = -1;
                 for (int w = io.way + 1; w < wiihid::kWays && next < 0; w++)
                     if (wiihid::WayAllowed(w, io.plus)) next = w;
                 if (next >= 0) {
-                    printf("  no answer in 1 s to writes by %s; trying %s\n", wiihid::WayName(io.way), wiihid::WayName(next));
+                    printf("  no reply in 1.5 s to writes by %s; trying %s\n", wiihid::WayName(io.way), wiihid::WayName(next));
                     io.way = next;
                     proto = Remote();
                     proto.Start(0, now);
@@ -266,7 +266,7 @@ void Session(const Found& f, bool talk, bool poses, int secs, bool raw, const ch
             }
             proto.Tick(now);
             while (proto.Pending() && writesOk) writesOk = Write(io, proto.Pop(), raw, log);
-            if (!writesOk && (io.forced || proto.statusSeen)) {
+            if (!writesOk && (io.forced || proto.answered)) {
                 printf("  stopping: writes fail\n");
                 break;
             }
@@ -360,7 +360,7 @@ void Session(const Found& f, bool talk, bool poses, int secs, bool raw, const ch
     printf("\n");
     if (talk) {
         printf("  writes: by %s%s; slowest %.1f ms; first errors: exact %lu, padded %lu, set %lu\n", wiihid::WayName(io.way),
-               proto.statusSeen ? " (the remote answered)" : " (NO ANSWER by any way)", io.slowest, (unsigned long)io.err[0], (unsigned long)io.err[1],
+               proto.answered ? " (the remote answered)" : " (NO ANSWER by any way)", io.slowest, (unsigned long)io.err[0], (unsigned long)io.err[1],
                (unsigned long)io.err[2]);
         printf("  status reply: %s; battery level %u (0x%02X, the Wii's step %d of 4)%s; extension %s; nearly-empty bit %s\n",
                proto.statusSeen ? "yes" : "NO", proto.battery, proto.battery, BatteryLevel(proto.battery), proto.lowBattery ? " (LOW flag)" : "",
@@ -435,7 +435,11 @@ int main(int argc, char** argv) {
     }
     if (!remotes) printf("No Wii Remote is paired or plugged in (pair it in Windows' Bluetooth settings first).\n");
     if (!listen && !talk) return 0;
-    for (const Found& f : all)
-        if (IsRemote(f.vid, f.pid)) Session(f, talk, poses, secs, raw, logPath, forced);
+    for (const Found& f : all) {
+        const std::wstring low = wiihid::Lower(f.product);
+        const bool other = low.find(L"wbc") != std::wstring::npos || (low.size() >= 3 && low.compare(low.size() - 3, 3, L"-uc") == 0);
+        if (IsRemote(f.vid, f.pid) && other) printf("\n== %ls: a Balance Board or Wii U Pro Controller, not a remote: skipped\n", f.product.c_str());
+        else if (IsRemote(f.vid, f.pid)) Session(f, talk, poses, secs, raw, logPath, forced);
+    }
     return 0;
 }

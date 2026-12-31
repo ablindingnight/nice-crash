@@ -78,6 +78,7 @@ std::vector<std::wstring> g_resting;  // paths that failed the last probe (an em
 std::vector<std::wstring> g_said;     // paths whose failed probe was already reported (once each)
 std::vector<std::wstring> g_setTried; // paths HidD_SetOutputReport was tried on at a probe (once each: no time limit)
 int g_forcedWay = -1;                 // NICECRASH_WIIMOTE_WRITE
+std::atomic<int> g_goodWay{-1};       // the way a remote last answered to: a reconnect starts there
 
 // ---- NICECRASH_WIIMOTE_LOG: every report to and from every device, and what happened to it ----
 // Report lines: "<ms> in<device> <hex bytes>" or "out<device>", ms from the high-resolution clock, taken as the read
@@ -242,7 +243,8 @@ void Drop(Dev& d, int i, const char* why, DWORD err = 0) {
         if (chan >= 0) g_chanDev[chan] = -1;
         d.chan = -1;
     }
-    if (chan >= 0) fprintf(stderr, "[wiimote] remote %d: gone (%s%s%lu)\n", chan + 1, why, err ? ", error " : "", err ? (unsigned long)err : 0ul);
+    if (chan >= 0 && err) fprintf(stderr, "[wiimote] remote %d: gone (%s, error %lu)\n", chan + 1, why, (unsigned long)err);
+    else if (chan >= 0) fprintf(stderr, "[wiimote] remote %d: gone (%s)\n", chan + 1, why);
     else fprintf(stderr, "[wiimote] device %d: given up (%s)\n", i, why);
     LogEvent(i, "gone: %s, error %lu (remote %d)", why, (unsigned long)err, chan + 1);
     if (d.h != INVALID_HANDLE_VALUE) CloseHandle(d.h);
@@ -276,13 +278,13 @@ void Run(int i) {
     uint8_t buf[256];
     for (;;) {
         DWORD now = GetTickCount();
-        // No answer to this way's writes within 1 s: the next way down the ladder, from the start (status request,
-        // calibration, mode), unless a way was forced.
-        if (d.source == REAL && !proto.statusSeen && !d.wayForced && now - wayAt > 1000) {
+        // No reply of any kind to this way's writes within 1.5 s (the status request goes twice in that time): the
+        // next way down the ladder, from the start (status request, calibration, mode), unless a way was forced.
+        if (d.source == REAL && !proto.answered && !d.wayForced && now - wayAt > 1500) {
             const int next = NextWay(d);
             if (next >= 0) {
-                fprintf(stderr, "[wiimote] device %d: no answer in 1 s to writes by %s; trying %s\n", i, wiihid::WayName(d.way), wiihid::WayName(next));
-                LogEvent(i, "no answer in 1 s by %s; now %s", wiihid::WayWord(d.way), wiihid::WayWord(next));
+                fprintf(stderr, "[wiimote] device %d: no reply in 1.5 s to writes by %s; trying %s\n", i, wiihid::WayName(d.way), wiihid::WayName(next));
+                LogEvent(i, "no reply in 1.5 s by %s; now %s", wiihid::WayWord(d.way), wiihid::WayWord(next));
                 d.way = next;
                 proto = wiiproto::Remote();
                 proto.Start(-1, now);
@@ -309,6 +311,7 @@ void Run(int i) {
                 d.rumbleSent = r.b[1] & 1;  // what the remote's motor was last told
             } else {
                 LogEvent(i, "write %02x failed by %s, error %lu", r.b[0], wiihid::WayWord(d.way), (unsigned long)err);
+                if (wiihid::GoneError(err)) return Drop(d, i, "write cut off", err);  // gone: no need for three
                 if (++writeFails >= 3) return Drop(d, i, "writes fail", err);
             }
         }
@@ -366,6 +369,7 @@ void Run(int i) {
                 fprintf(stderr, "[wiimote] remote %d: %s, battery %u (step %d of 4)%s\n", chan + 1, NameOf(d), proto.battery,
                         wiiproto::BatteryLevel(proto.battery), proto.lowBattery ? ", LOW" : "");
                 if (d.source == REAL) {
+                    g_goodWay = d.way.load();
                     fprintf(stderr, "[wiimote] remote %d: writes by %s%s\n", chan + 1, wiihid::WayName(d.way), d.wayForced ? " (NICECRASH_WIIMOTE_WRITE)" : "");
                     LogEvent(i, "remote %d answered; writes by %s; first-write errors exact %lu padded %lu set %lu", chan + 1,
                              wiihid::WayWord(d.way), (unsigned long)d.wayErr[0], (unsigned long)d.wayErr[1], (unsigned long)d.wayErr[2]);
@@ -444,6 +448,16 @@ bool Scan() {
             CloseHandle(h);
             continue;
         }
+        std::wstring product;
+        if (wiihid::NotARemote(h, &product)) {  // a Balance Board or a Wii U Pro Controller: not used as a remote
+            CloseHandle(h);
+            std::lock_guard<std::mutex> l(g_pathMu);
+            if (!Listed(g_said, path)) {
+                g_said.push_back(path);
+                fprintf(stderr, "[wiimote] %04X:%04X \"%ls\" is not a Wii Remote: not used\n", a.VendorID, a.ProductID, product.c_str());
+            }
+            continue;
+        }
         const int i = FreeDev();
         Dev& d = g_dev[i];
         d.source = REAL;
@@ -465,7 +479,9 @@ bool Scan() {
         bool through = false;
         DWORD setMs = 0;
         for (int w = 0; w < wiihid::kWays; w++) d.wayErr[w] = 0;
-        for (int w = d.wayForced ? g_forcedWay : 0; w < wiihid::kWays && !through; w++) {
+        // A reconnect starts at the way a remote last answered to (no second wasted on a way that is taken and ignored).
+        const int first = d.wayForced ? g_forcedWay : wiihid::WayAllowed(g_goodWay, d.plus) ? (int)g_goodWay : 0;
+        for (int w = first; w < wiihid::kWays && !through; w++) {
             if (!wiihid::WayAllowed(w, d.plus)) continue;
             if (w == wiihid::SET) {
                 std::lock_guard<std::mutex> l(g_pathMu);

@@ -211,6 +211,29 @@ static void ProtocolChecks() {
         Check(defaults && l.host.calibFromRemote && l.host.calib.zero[1] == l.dev.calib.zero[1],
               "no calibration reply for 1.5 s: the defaults, then the remote's from a later read", F("defaults at 2 s %d", defaults));
     }
+    // 4b2. Slow to wake and its first block damaged: a late damaged reply from 0x16 asks the copy, which is taken.
+    {
+        Link l;
+        l.dev.dropReads = 3;
+        l.dev.damageCalib = true;
+        l.host.Start(0, l.now);
+        l.Run(8000);
+        Check(l.host.calibFromRemote && l.host.calib.one[1] == l.dev.calib.one[1], "slow to wake, first block damaged: the copy is read later");
+    }
+    // 4b3. The write ladder's test: a reply of any kind counts (the first status reply lost, the read reply comes).
+    {
+        Link l;
+        l.dev.missFirstStatus = true;
+        l.host.Start(0, l.now);
+        l.Run(100);
+        Check(l.host.answered && !l.host.statusSeen, "first status reply lost: other replies still show the writes get through");
+    }
+    // 4b4. The day-one pose 2 (the sideways hold turned right to 90 degrees, D-pad end up) is acc.z -1, full right.
+    {
+        float a[3];
+        SidewaysAcc(90, 0, a);
+        Check(fabsf(a[2] + 1) < 1e-4f && GameSteer(a) == 1.0f, "pose 2: D-pad end up reads acc.z -1, steer full right", F("acc.z %.3f", a[2]));
+    }
     // 4c. Battery steps as WPAD counted them (WPADHIDParser.c): >= 0x55 full, 0x44, 0x33, 0x03.
     {
         Check(BatteryLevel(0xC8) == 4 && BatteryLevel(0x60) == 4 && BatteryLevel(0x55) == 4 && BatteryLevel(0x54) == 3 && BatteryLevel(0x44) == 3 &&

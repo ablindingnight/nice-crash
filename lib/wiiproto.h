@@ -49,7 +49,7 @@ struct Calib {
     int zero[3], one[3];
 };
 // The defaults when a remote's block is missing or damaged: the Wii's own (WPAD sets 0 g = 530 and 1 g = 636 on every
-// axis before the block is read; decomp libs/msc/src/RVL_SDK/wpad/WPADHIDParser.c).
+// axis before the block is read; decomp libs/revolution/src/wpad/WPADHIDParser.c, the copy the game links).
 inline Calib DefaultCalib() { return Calib{{530, 530, 530}, {636, 636, 636}}; }
 
 // The status report's battery byte in WPAD's five steps, as the Wii counted them (WPADHIDParser.c): 4 full, 3, 2, 1,
@@ -141,6 +141,9 @@ public:
     // Calibration: from the remote once read (calibFromRemote), the defaults until then.
     Calib calib = DefaultCalib();
     bool calibDone = false, calibFromRemote = false;
+    // Any reply a write caused (a status reply, a read reply, an ack, or a data report of the kind asked for): the way
+    // the host writes gets through (the write ladder in lib/wiihid.h moves on only without one).
+    bool answered = false;
     // Counters, for the log and the tests.
     unsigned dataReports = 0, statusReports = 0, modeSends = 0, wrongMode = 0, ackErrors = 0;
 
@@ -179,6 +182,7 @@ public:
         if (n < 1) return;
         const uint8_t id = r[0];
         if (HasButtons(id) && n >= 3) buttons = Buttons(r);
+        if (id == IN_STATUS || id == IN_READ || id == IN_ACK || id == kMode) answered = true;
         if (id == IN_STATUS && n >= 7) {
             // Buttons, flags (battery low, extension, speaker, IR, LEDs 1-4), two zero bytes, the battery level.
             // A status report also turns data reporting off until the mode is sent again (it comes on its own when
@@ -200,8 +204,8 @@ public:
                     calib = c;
                     calibFromRemote = true;
                     calibDone = true;
-                } else if (addr == kCalibAddr && !calibDone) {
-                    AskCalib(kCalibMirror, ms);  // damaged: the copy
+                } else if (addr == kCalibAddr) {
+                    AskCalib(kCalibMirror, ms);  // damaged: the copy (also when the reply came late)
                 } else if (addr == kCalibMirror) {
                     calibDone = true;  // both damaged: the defaults, and no more asking (it did answer)
                     calibAnswered_ = true;

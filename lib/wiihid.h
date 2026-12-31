@@ -133,6 +133,21 @@ inline std::vector<std::wstring> ListPaths() {
     return out;
 }
 
+// Other Nintendo devices with a remote's ids: a Wii Balance Board is 057E:0306 ("Nintendo RVL-WBC-01") and a Wii U
+// Pro Controller 057E:0330 ("Nintendo RVL-CNT-01-UC"). Told apart by the name Windows gives (true: skip it).
+inline bool NotARemote(HANDLE h, std::wstring* name = nullptr) {
+    const Api& a = Hid();
+    wchar_t s[128] = {};
+    if (!a.GetProduct || !a.GetProduct(h, s, sizeof s)) return false;
+    if (name) *name = s;
+    const std::wstring low = Lower(s);
+    return low.find(L"wbc") != std::wstring::npos || (low.size() >= 3 && low.compare(low.size() - 3, 3, L"-uc") == 0);
+}
+
+// A write error that means the remote is gone (the device left): one is enough. Not ERROR_OPERATION_ABORTED (995):
+// WriteWay's own time limit cancels a slow write with that code, and a passing stall shouldn't drop a remote mid-race.
+inline bool GoneError(DWORD e) { return e == ERROR_DEVICE_NOT_CONNECTED; }
+
 // The report sizes Windows gives for an open device (0 when it doesn't say).
 inline void ReportSizes(HANDLE h, USHORT* in, USHORT* out) {
     const Api& a = Hid();
