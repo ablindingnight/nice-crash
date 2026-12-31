@@ -33,6 +33,7 @@
 #include "dijoy.h"
 #include "wheel.h"
 #include "wiistatus.h"
+#include "wiipairui.h"
 #include "wiiproto.h"
 #include "presets.h"
 #include "kiosk.h"
@@ -2673,6 +2674,55 @@ void BindRow(int a) {
 
 // Settings > Controls' Wii Remote part: what Windows has (wiistatus.cpp looks every 3 s while this page is up), the
 // tilt and level choices the game reads (sdk/input.cpp), and how the buttons fall for the sideways hold.
+// "Pair a Wii Remote" (wiipairui.h; handoff/PORT_WIIMOTE.md section 16), behind NICECRASH_WIIPAIR until Theo's yes:
+// the button, then where the pairing is, then how it ended. All words are drafts.
+void WiiPairRow() {
+    const WiiPairView v = wiipair_view();
+    std::wstring line, help;
+    if (v.running) {
+        switch (v.stage) {
+            case 1:  // cleaning
+            case 2:  // searching
+                line = L"Searching\u2026 (" + std::to_wstring(v.round > 0 ? v.round : 1) + L" of 3)";
+                help = L"Open the battery cover and press the small red Sync button. The four lights blink while it looks for the PC.";
+                break;
+            case 3:
+                line = L"Found a Wii Remote. Pairing\u2026";
+                break;
+            default:
+                line = L"Paired. Setting it up\u2026";
+                break;
+        }
+    } else if (v.finished) {
+        static const wchar_t* says[][2] = {
+            {L"Paired for good", L"Any button wakes it from now on. You may need to sync it to your Wii again to use it there."},
+            {L"No Bluetooth", L"This PC has no Bluetooth, or it is switched off. Switch it on in Windows' Bluetooth settings."},
+            {L"No Wii Remote answered", L"Press the red Sync button (not 1 and 2) and keep it close to the PC, then try again."},
+            {L"It didn't accept the pairing", L"Take a battery out for a few seconds, put it back and try again."},
+            {L"That isn't a Wii Remote", L"That's a Wii U Pro Controller or a Balance Board: Nice Crash uses Wii Remotes."},
+            {L"Not set up yet", L"Windows paired it but didn't finish setting it up. Press a button on the remote; if it stays dark, pair it again."},
+            {L"Bluetooth didn't answer", L"Try again; if it keeps happening, restart the PC."},
+            {L"Stopped", L""},
+        };
+        const int r = v.result >= 0 && v.result < 8 ? v.result : 6;
+        line = says[r][0];
+        help = says[r][1];
+    } else {
+        help = L"Pairs it for good, so any button wakes it later. Close Steam, Dolphin and other Wii Remote tools first.";
+    }
+    float cy;
+    int idx = Row(L"Pair", help, nullptr, line.empty() ? 36 : 68, &cy);
+    const std::wstring lbl = v.running ? L"Cancel" : L"Pair a Wii Remote";
+    float bw = TextWidth(Up(lbl), F_DISPLAY, 17, 0.12f) + 52;
+    g.focusCount--;  // the button shares the row's focus slot
+    if (Button2(lbl, kCtlX, cy - 4, &bw) || (Focused(idx) && g.in.accept && !g.consumed)) {
+        g.consumed = true;
+        if (v.running) wiipair_cancel();
+        else wiipair_start();
+    }
+    if (!line.empty()) Text(line, F_BODY, 15, kCtlX, cy + 46, col::fg);
+}
+
 // Battery words from the status reply's level byte in the Wii's own steps (wiiproto::BatteryLevel): 4 good, 3 or 2
 // half, 1 or 0 or the remote's low flag low. No look while a game is running: the game has the remotes.
 void WiiRemoteRows() {
@@ -2714,6 +2764,7 @@ void WiiRemoteRows() {
     const float lh = 22;
     Row(L"Status", help, nullptr, lh * lines.size(), &cy, false, false);
     for (size_t i = 0; i < lines.size(); i++) Text(lines[i], F_BODY, 15, kCtlX, cy + 2 + lh * i, col::fg);
+    if (wiipair_enabled()) WiiPairRow();
     ToggleRow(L"Tilt to steer", "controls.wiimote_tilt",
               L"On: tilt the remote like a wheel to steer; tip it back or forward to lean in the air. Off: its buttons only. "
               L"Steer with the keyboard or a controller.");
