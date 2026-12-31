@@ -44,8 +44,8 @@ The launcher reads one disc at a time. Wait until it has finished the one it is 
 drop your disc again.
 
 **"The disc reader (tools\dtk\dtk.exe) needs Microsoft's Visual C++ Redistributable".**
-The program that reads .iso, .rvz and other disc images needs Microsoft's Visual C++ runtime, which most PCs already
-have. Install the x64 version from
+Nice Crash 0.6.x only: its program that reads .iso, .rvz and other disc images needs Microsoft's Visual C++ runtime,
+which most PCs already have (from 0.7 the disc reader needs no runtime). Install the x64 version from
 [Microsoft's download page](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist), then choose your disc
 again. Or extract the disc with Dolphin (right-click the game > *Properties* > *Filesystem*, right-click the disc >
 *Extract Entire Disc*) and choose that folder: an extracted disc doesn't need the disc reader.

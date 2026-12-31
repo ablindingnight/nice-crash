@@ -8,8 +8,8 @@ Without --dol/--disc only the name rules run. With them (the developer's own dum
   3. bytes: no 32-byte run of main.dol's sections (4-byte aligned, at least 12 distinct byte values, so padding and
      simple patterns don't count) appears anywhere in a package file we made. Printable-ASCII runs inside source
      files are the code's own string literals (format strings, names) and are counted, not failed. The third-party toolchains
-     (tools/zig, tools/python, tools/realesrgan, tools/dtk) are copied verbatim from their publishers and only get
-     checks 1 and 2;
+     (tools/zig, tools/python, tools/realesrgan, tools/dtk) are copied verbatim from their publishers, or for dtk built
+     by us from its unchanged source (tools/package/dtk/build_dtk.sh), and only get checks 1 and 2;
   4. source tables: initializers whose literals equal 8+ consecutive big-endian words of a main.dol data section
      with 4+ distinct values >= 0x10000 (floats as bits; string characters don't count). 64+ values fail (a data
      table pasted into source); shorter ones (vtables, SDK constant tables, tuning-float structs: code constants

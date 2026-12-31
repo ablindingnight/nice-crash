@@ -60,7 +60,7 @@ driven by hand, an `.rvz` image, another PC.
 | `sdk/ runtime/ shim/ lib/ patches/ assets/ tools/gametrial/` | the port source the build needs, as committed at HEAD (other sessions' uncommitted edits never ship) | this repo | ours |
 | `assets/fonts/` | Barlow, Barlow Condensed, JetBrains Mono | Google Fonts | SIL OFL 1.1 |
 | `build/decomp/<pin>/` | the decomp source at `tools/gametrial/decomp_ref.txt` (src, include, config, libs, configure.py, tools/datagen.py), without `src/sdk_mp3` | `git archive` of the matching repo | CC0 1.0 (the decomp's LICENSE) |
-| `build/tools/dtk/dtk.exe` | decomp-toolkit 1.8.0: reads the tester's disc image (.iso .rvz .wbfs .wia .gcz .ciso) | copied from the matching repo's `build/tools` | MIT OR Apache-2.0 (MIT text shipped) |
+| `build/tools/dtk/dtk.exe` | decomp-toolkit 1.8.0: reads the tester's disc image (.iso .rvz .wbfs .wia .gcz .ciso) | our build of the unchanged v1.8.0 source for x86_64-pc-windows-gnu (`tools/package/dtk/build_dtk.sh`), taken from `build/tools/dtk-gnu` only if its sha256 is `DTK_SHA256` | MIT OR Apache-2.0 (MIT text shipped), plus `dtk-third-party.txt` for the C libraries inside it (zstd, bzip2, liblzma, the MinGW-w64 runtime) |
 | `build/tools/zig/` | zig 0.17.1: compiles and links the game | this PC's install (the official ziglang.org build, verbatim) | MIT (+ bundled libc headers under their own permissive licences, inside `lib/`) |
 | `build/tools/python/` | Python 3.14.10 embeddable package: runs the build scripts | python.org (`build/package-cache/`) | PSF License |
 | `build/tools/realesrgan/` | Real-ESRGAN ncnn Vulkan exe, `vcomp140.dll`, 4 models (x4plus, animevideov3 x2/x3/x4) for "Enhance my game" | this PC's copy (`build/tools/realesrgan`) | MIT (exe), BSD-3-Clause (ncnn, models); `vcomp140.dll` is a Visual C++ redistributable file |
@@ -109,8 +109,8 @@ Revisit an installer when there's code signing or an update host.
 | CPU time | The one-time build: about 7 minutes here at below-normal priority on a busy desktop; longer on a laptop. |
 | Vulkan (optional) | Only for "Enhance my game" with the AI upscaler (Real-ESRGAN). Without Vulkan the launcher falls back to Windows' scaler. |
 | Media Foundation (optional) | Plays enhanced videos. Present on normal Windows; Windows "N" editions need the Media Feature Pack. |
-| Visual C++ runtime (x64) | Only for the disc reader (dtk), which reads disc images: it needs `VCRUNTIME140.dll`, which most PCs have. Without it the launcher says to install Microsoft's Visual C++ Redistributable (x64). An extracted disc folder doesn't need dtk. |
-| Nothing else | The launcher, importer and game need no Visual C++ runtime: they link only Windows system DLLs (zig/MinGW, static). The bundled Python carries its own `vcruntime140.dll`; Real-ESRGAN's `vcomp140.dll` ships beside it. No Python, zig, git or dtk install: all bundled. No network. |
+| Visual C++ runtime (x64) | Not needed (from 0.7). Up to 0.6.x the disc reader (dtk, decomp-toolkit's own release) needed `VCRUNTIME140.dll`, and without it the launcher said to install Microsoft's Visual C++ Redistributable (x64). Our own build of dtk links only Windows system DLLs. |
+| Nothing else | The launcher, importer, game and disc reader need no Visual C++ runtime: they link only Windows system DLLs (zig/MinGW, or MinGW for dtk, static). The bundled Python carries its own `vcruntime140.dll`; Real-ESRGAN's `vcomp140.dll` ships beside it. No Python, zig, git or dtk install: all bundled. No network. |
 
 Disc image formats: dtk (nod) reads `.iso`, `.rvz`, `.wia`, `.wbfs`, `.gcz`, `.ciso` (and `.nfs`), so an `.rvz` from
 Dolphin works the same as an `.iso`. Tested here with an `.iso`; `.rvz` goes through the same `dtk vfs cp` path.

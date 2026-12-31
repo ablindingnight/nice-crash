@@ -16,7 +16,7 @@ guess wrong, they often show general names such as `Wacatac` or `Sabsik`. On Mic
 | `build\import.exe` | Indexes the files of your own disc. |
 | `build\enhance.exe` | *Enhance my game*: makes a sharpened copy of your intro video, or of the menu, HUD and font art. It runs when you press *Enhance…* in Settings > Graphics (or *Try again* after it fails), never on its own. |
 | `build\NiceCrashGame.exe`, `build\NiceCrashGame64.exe` | The game, 32-bit and 64-bit. |
-| `build\tools\dtk\dtk.exe` | [decomp-toolkit](https://github.com/encounter/decomp-toolkit)'s disc reader, unchanged. It opens your .iso, .rvz or .wbfs. |
+| `build\tools\dtk\dtk.exe` | [decomp-toolkit](https://github.com/encounter/decomp-toolkit)'s disc reader, built by us from its unchanged source (v1.8.0) so it needs no Microsoft runtime. It opens your .iso, .rvz or .wbfs. |
 | `build\tools\realesrgan\` | [Real-ESRGAN ncnn Vulkan](https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan)'s upscaler, unchanged, with Microsoft's own `vcomp140.dll`. It uses your graphics card only while *Enhance my game* runs, and never on its own. |
 | `autorun.cmd` | Launch settings for Batocera (Linux). Windows doesn't use it. |
 

@@ -1,5 +1,7 @@
 decomp-toolkit (dtk) 1.8.0, tools\dtk\dtk.exe
 https://github.com/encounter/decomp-toolkit
+Built by Nice Crash from the unchanged v1.8.0 tag (commit af19c92) for x86_64-pc-windows-gnu, so it needs no
+Microsoft Visual C++ runtime; the C libraries compiled into it are in dtk-third-party.txt.
 Dual-licensed MIT OR Apache-2.0; distributed here under the MIT licence:
 
 MIT License
