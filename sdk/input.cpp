@@ -1735,8 +1735,8 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
     // The pointer (the HOME menu points and presses A). Each pad's right stick moves its remote's pointer; on
     // remote 1 the mouse does too, and whichever moved last wins. A left click is A; in the HOME menu the pad's A
     // is the remote's A as well (elsewhere it stays button 2).
-    static f32 padX[4], padY[4];
-    static bool padPointing[4], mouseLast;
+    static f32 padX[4], padY[4], wiiX[4], wiiY[4];
+    static bool padPointing[4], mouseLast, wiiPointing[4], wiiLast[4];
     static float lastMouseX = -9, lastMouseY = -9;
     f32 px = 0, py = 0;
     bool pointing = false;
@@ -1769,6 +1769,24 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
             if (chan == 0) mouseLast = false;
         }
         if (IsHomeButtonActive() && (pad.buttons & 0x1000)) hold |= BTN_A;  // XINPUT_GAMEPAD_A
+        if (rx != 0 || ry != 0) wiiLast[chan] = false;
+    }
+    // A real Wii Remote alone (it has no pointer without the Wii's sensor bar): in the HOME menu its D-pad moves the
+    // pointer, held sideways as the game wants it (the D-pad on the left: its Right is up, Left down, Up left, Down
+    // right, as rjoy.cpp turns them). Its own A presses, as always. Whichever of it, a pad or the mouse moved last wins.
+    if (wii && IsHomeButtonActive()) {
+        f32 wx = 0, wy = 0;
+        if (wm.buttons & BTN_UP) wx = -1;
+        if (wm.buttons & BTN_DOWN) wx = 1;
+        if (wm.buttons & BTN_RIGHT) wy = 1;
+        if (wm.buttons & BTN_LEFT) wy = -1;
+        if (wx != 0 || wy != 0) {
+            const f32 speed = 0.025f;  // a held button crosses the screen in about 1.3 s
+            wiiX[chan] = fminf(1.0f, fmaxf(-1.0f, wiiX[chan] + wx * speed));
+            wiiY[chan] = fminf(1.0f, fmaxf(-1.0f, wiiY[chan] - wy * speed));
+            wiiPointing[chan] = wiiLast[chan] = true;
+            if (chan == 0) mouseLast = false;
+        }
     }
     if (chan == 0) {
         f32 mx, my;
@@ -1776,13 +1794,18 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
             if (mx != lastMouseX || my != lastMouseY) mouseLast = true;
             lastMouseX = mx;
             lastMouseY = my;
-            if (mouseLast || !padPointing[0]) {
+            if (mouseLast || (!padPointing[0] && !wiiPointing[0])) {
                 px = mx;
                 py = my;
                 pointing = true;
             }
         }
         if (sdk_vi_mouse_button()) hold |= BTN_A;
+    }
+    if (!pointing && wiiPointing[chan] && wii && (wiiLast[chan] || !padPointing[chan] || !havePad)) {
+        px = wiiX[chan];
+        py = wiiY[chan];
+        pointing = true;
     }
     if (!pointing && padPointing[chan] && havePad) {
         px = padX[chan];
