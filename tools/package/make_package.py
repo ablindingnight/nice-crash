@@ -43,6 +43,8 @@ OUT = os.path.join(PORT, 'build', 'package')
 PKG = os.path.join(OUT, 'NiceCrash')
 sys.path.insert(0, os.path.join(PORT, 'tools', 'gametrial'))
 import decomp  # noqa: E402
+sys.path.insert(0, HERE)  # -I leaves the script's own folder off the path
+import peimports  # noqa: E402
 
 PORT_DIRS = ['sdk', 'runtime', 'shim', 'lib', 'patches', 'assets', 'tools/gametrial']
 # The decomp export minus what the port never builds. src/sdk_mp3's tables were generated from main.dol
@@ -51,9 +53,11 @@ DECOMP_EXCLUDE = ['src/sdk_mp3']
 # The disc reader. decomp-toolkit's own Windows releases need Microsoft's VCRUNTIME140.dll, which a fresh Windows
 # doesn't have, so a new player couldn't set up from an .iso or .rvz (2026-12-31). We ship our own build of the
 # unchanged source instead, which needs only Windows' own DLLs: tools/package/dtk/build_dtk.sh makes it into
-# build/tools/dtk-gnu/dtk.exe, and handoff/PORT_DTK_GNU.md has the checks a new build passes before its hash goes here.
+# build/tools/dtk-gnu/dtk.exe. DTK_SHA256 is the exact exe proven on a Windows without the runtime (laptop, 12-31:
+# .rvz to READY to "Ready to race"); that PC has the runtime now, so a new build can't be proven the same way, and
+# handoff/PORT_DTK_GNU.md says what a new hash needs. peimports.py's rule checks the imports of the packaged copy too.
 DTK_SOURCE = 'decomp-toolkit v1.8.0 (commit af19c923835d5f054619252b8afce6eac29ee7c7), x86_64-pc-windows-gnu'
-DTK_SHA256 = '8a380ce6f9a57bcf6bb11b86a022969c691a5eff4ba5c05650069a77ffdf3e63'
+DTK_SHA256 = '7c4ac64c096772769441494cfb771cda050033eb0564e7cfd76784f4be468268'
 DTK_LICENSES = ['dtk-MIT.txt', 'dtk-third-party.txt']
 UPSCALER_FILES = ['realesrgan-ncnn-vulkan.exe', 'vcomp140.dll']
 UPSCALER_MODELS = ['realesrgan-x4plus', 'realesr-animevideov3-x2', 'realesr-animevideov3-x3', 'realesr-animevideov3-x4']
@@ -172,6 +176,9 @@ def copy_tools(python_zip, upscaler, prebuilt=False):
     t = os.path.join(PKG, 'build', 'tools')
     os.makedirs(os.path.join(t, 'dtk'), exist_ok=True)
     shutil.copy2(find_dtk(), os.path.join(t, 'dtk', 'dtk.exe'))
+    bad = peimports.dtk_problems(os.path.join(t, 'dtk', 'dtk.exe'))
+    if bad:  # a fresh Windows would stop at CAN'T READ (handoff/PORT_KNOWN_ISSUES_07.md, 12-31)
+        sys.exit('make_package: the disc reader imports DLLs a fresh Windows may lack: ' + ', '.join(bad))
     for f in DTK_LICENSES:
         shutil.copy2(os.path.join(HERE, 'licenses', f), os.path.join(PKG, 'LICENSES', f))
     log('dtk                %s, sha256 %s' % (DTK_SOURCE, DTK_SHA256[:12]))

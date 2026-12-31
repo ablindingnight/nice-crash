@@ -16,10 +16,16 @@
 # self-contained mingw gcc only links, and its libraries point at the old msvcrt.dll, so gcc here both compiles
 # the C code and links (-C link-self-contained=no), static (+crt-static): one C runtime, the UCRT.
 #
-# Paths of this PC are mapped to neutral names (/cargo, /decomp-toolkit) so the exe holds no folder names of ours.
-# Output: WORKDIR/out/dtk.exe, its link map WORKDIR/out/dtk.map, and its sha256 printed. With PORT_CHECKOUT the exe
-# is also copied to PORT_CHECKOUT/build/tools/dtk-gnu/dtk.exe, where make_package.py looks for it. A new build gets
-# a new sha256 (DTK_SHA256 in make_package.py is updated by hand, after the checks in handoff/PORT_DTK_GNU.md).
+# The package ships ONE exact exe, the one proven on a Windows without the runtime (DTK_SHA256 in make_package.py,
+# 7c4ac64c..., built 12-31 with WORKDIR = L:\NiceCrash-tests\dtkbuild). The exe holds WORKDIR's path (crate source
+# paths in panic texts, import-library names), so the same flags and the same WORKDIR rebuild it with the same code;
+# only the PE header's link time and checksum differ (GNU ld stamps the time). PROVEN=path compares a new build with
+# the proven exe, those two fields masked.
+# CLEAN=1 maps this PC's paths to /cargo and /decomp-toolkit, strips the symbol table and writes a link map
+# (WORKDIR/out/dtk.map): a tidier exe, but a different one, which would need its own proof before DTK_SHA256 changes
+# (handoff/PORT_DTK_GNU.md).
+# Output: WORKDIR/out/dtk.exe and its sha256. With PORT_CHECKOUT it is also copied to
+# PORT_CHECKOUT/build/tools/dtk-gnu/dtk.exe, where make_package.py looks for it (and takes it only by DTK_SHA256).
 set -e
 [ -n "$1" ] || { echo "usage: build_dtk.sh WORKDIR [PORT_CHECKOUT]"; exit 2; }
 mkdir -p "$1"
@@ -52,20 +58,33 @@ fi
 export PATH="$W/cargo/bin:$GCC:$PATH"
 export CARGO_TARGET_DIR="$(cygpath -w "$W/target")"
 export CC_x86_64_pc_windows_gnu=gcc AR_x86_64_pc_windows_gnu=ar CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=gcc
-CH=$(cygpath -m "$W/cargo"); CHB=$(cygpath -w "$W/cargo"); SR=$(cygpath -m "$W/src"); SRB=$(cygpath -w "$W/src")
-export CFLAGS_x86_64_pc_windows_gnu="-ffile-prefix-map=$CH=/cargo -ffile-prefix-map=$CHB=/cargo"
 mkdir -p "$W/out"
-export RUSTFLAGS="-C target-feature=+crt-static -C link-self-contained=no \
---remap-path-prefix=$CHB=/cargo --remap-path-prefix=$CH=/cargo \
---remap-path-prefix=$SRB=/decomp-toolkit --remap-path-prefix=$SR=/decomp-toolkit \
--C link-arg=-Wl,-Map=$WW/out/dtk.map"
-# The cargo line strips the symbol table too: its import-library names spell out the target folder (upstream's MSVC
-# exe has none).
+export RUSTFLAGS="-C target-feature=+crt-static -C link-self-contained=no"
+STRIP=
+if [ "$CLEAN" = 1 ]; then
+    CH=$(cygpath -m "$W/cargo"); CHB=$(cygpath -w "$W/cargo"); SR=$(cygpath -m "$W/src"); SRB=$(cygpath -w "$W/src")
+    export CFLAGS_x86_64_pc_windows_gnu="-ffile-prefix-map=$CH=/cargo -ffile-prefix-map=$CHB=/cargo"
+    RUSTFLAGS="$RUSTFLAGS --remap-path-prefix=$CHB=/cargo --remap-path-prefix=$CH=/cargo \
+--remap-path-prefix=$SRB=/decomp-toolkit --remap-path-prefix=$SR=/decomp-toolkit -C link-arg=-Wl,-Map=$WW/out/dtk.map"
+    STRIP='profile.release-lto.strip="symbols"'  # the symbol table's import-library names spell out the target folder
+fi
 cd "$W/src"
-nice -n 19 cargo build --locked --profile release-lto --config 'profile.release-lto.strip="symbols"' --target x86_64-pc-windows-gnu -j "${NICECRASH_JOBS:-2}"
+nice -n 19 cargo build --locked --profile release-lto ${STRIP:+--config "$STRIP"} --target x86_64-pc-windows-gnu \
+    -j "${NICECRASH_JOBS:-2}"
 cp "$W/target/x86_64-pc-windows-gnu/release-lto/dtk.exe" "$W/out/dtk.exe"
 "$W/out/dtk.exe" --version
 sha256sum "$W/out/dtk.exe"
+if [ -n "$PROVEN" ]; then  # the same code as the proven exe? (PE TimeDateStamp and CheckSum masked)
+    python -I -c '
+import struct, sys
+def body(p):
+    b = bytearray(open(p, "rb").read()); pe = struct.unpack_from("<I", b, 0x3c)[0]
+    b[pe + 8:pe + 12] = bytes(4); b[pe + 24 + 64:pe + 24 + 68] = bytes(4)
+    return bytes(b)
+same = body(sys.argv[1]) == body(sys.argv[2])
+print("same as the proven exe apart from the link time" if same else "DIFFERENT from the proven exe")
+sys.exit(0 if same else 1)' "$(cygpath -w "$W/out/dtk.exe")" "$(cygpath -w "$PROVEN")"
+fi
 if [ -n "$2" ]; then
     mkdir -p "$2/build/tools/dtk-gnu"
     cp "$W/out/dtk.exe" "$2/build/tools/dtk-gnu/dtk.exe"
