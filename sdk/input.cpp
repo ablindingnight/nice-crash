@@ -27,6 +27,7 @@
 #include "settings.h"
 #include "winraise.h"
 #include "motion.h"
+#include "wiimote.h"
 #include "dijoy.h"
 #include "wheel.h"
 #include "prompts.h"
@@ -1526,13 +1527,15 @@ WPADConnectCallback WPADSetConnectCallback(s32 chan, WPADConnectCallback cb) {
 
 s32 WPADProbe(s32 chan, s32* type) {
     XState s;
-    bool on = chan == 0 || (chan == 1 && Remote2Stands()) || (chan > 0 && chan < 4 && PadState(PadOf(chan), &s));
+    WiimoteState wm;
+    bool on = chan == 0 || (chan == 1 && Remote2Stands()) || (chan > 0 && chan < 4 && PadState(PadOf(chan), &s)) ||
+              (chan > 0 && chan < 4 && sdk_wiimote_read(chan, &wm));
     // Remotes 2-4 come and go with pads: tell the game, as the Wii's connect callback does (rjoy.cpp marks a remote
     // present only from that callback, so without it a second pad never counted and Versus stayed greyed out).
     // rjoy probes every remote each frame on the game thread, so the callback runs where the game expects it.
     if (chan > 0 && chan < 4 && on != g_announced[chan] && g_connectCb[chan]) {
         g_announced[chan] = on;
-        sdk_log("remote %d %s", chan + 1, on ? "connected (a pad)" : "disconnected");
+        sdk_log("remote %d %s", chan + 1, on ? (sdk_wiimote_name(chan) ? "connected (a Wii Remote)" : "connected (a pad)") : "disconnected");
         g_connectCb[chan](chan, on ? WPAD_ERR_NONE : WPAD_ERR_NO_CONTROLLER);
     }
     if (on) {  // remote 1 always (keyboard); 2-4 with a pad
@@ -1545,11 +1548,18 @@ s32 WPADProbe(s32 chan, s32* type) {
 
 s32 WPADGetInfoAsync(s32 chan, void* info, WPADInfoCallback cb) {
     XState s;
-    if (chan != 0 && !(chan == 1 && Remote2Stands()) && !(chan > 0 && chan < 4 && PadState(PadOf(chan), &s))) return WPAD_ERR_NO_CONTROLLER;
+    WiimoteState wm;
+    const bool wii = sdk_wiimote_read(chan, &wm);
+    if (chan != 0 && !(chan == 1 && Remote2Stands()) && !(chan > 0 && chan < 4 && PadState(PadOf(chan), &s)) && !wii)
+        return WPAD_ERR_NO_CONTROLLER;
     if (info) memset(info, 0, 0x18);  // WPADInfo: no extension, battery etc. zero
-    if (info) {  // WPADInfo: battery level 0x14 (4 = full), player LED 0x15
+    if (info) {  // WPADInfo: lowBat 0x0C (the game's low battery notice, rjoy.cpp), battery level 0x14 (4 = full), player LED 0x15
         ((u8*)info)[0x14] = 4;
         ((u8*)info)[0x15] = (u8)(1 << chan);
+        if (wii) {  // a real remote's: the status report's level in WPAD's five steps (approximate), its low-battery flag
+            ((u8*)info)[0x14] = wm.battery >= 0xA0 ? 4 : wm.battery >= 0x78 ? 3 : wm.battery >= 0x50 ? 2 : wm.battery >= 0x28 ? 1 : 0;
+            ((u8*)info)[0x0C] = wm.lowBattery ? 1 : 0;
+        }
     }
     if (cb) cb(chan, WPAD_ERR_NONE);
     return WPAD_ERR_NONE;
@@ -1651,16 +1661,22 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
     u32 padBits = 0;
     if (sdk_vi_has_focus() || chan != 0 || g_scriptPad || fakeWheel) padBits = PadHold(chan, &ps, &pl, &spinPad, &isWheel);
     else ps = pl = 0;
+    // A real Wii Remote on this remote (sdk/wiimote.cpp): its buttons as they come, as one more pad. Its tilt goes
+    // to the game's acc as it is, below.
+    WiimoteState wm;
+    const bool wii = sdk_wiimote_read(chan, &wm);
+    if (wii) padBits |= wm.buttons;
     hold |= padBits;
     NoteDrive(chan, padBits, keyBits);
     // display.button_prompts (sdk/prompts.cpp): the prompts show the device used last (any pad button counts, below).
     const bool keyUsed = chan == KeysChan() && (keyBits != 0 || g_keyAny);
-    bool padUsed = padBits != 0 || ps != 0 || pl != 0;
+    const bool wiiUsed = wii && (wm.buttons != 0 || (wm.haveAcc && fabsf(wm.acc[2]) > 0.1f));
+    bool padUsed = (padBits & ~(wii ? (u32)wm.buttons : 0u)) != 0 || ps != 0 || pl != 0;
     if (ps != 0) steer = ps;
     // controls.steer_source = motion: the pad's own tilt (sdk/motion.cpp), as the remote's. A deflected stick or a
     // steering key still wins, so a player can always fall back to them.
     f32 ms, ml;
-    bool motion = sdk_motion_tilt(PadOf(chan), &ms, &ml);
+    bool motion = !wii && sdk_motion_tilt(PadOf(chan), &ms, &ml);  // a real remote's tilt comes first
     if (motion && host_cfg().invertSteer) ms = -ms;  // controls.invert_steer: also for a pad read the other way round
     bool motionSteer = motion && ps == 0 && steer == 0;
     if (motionSteer) steer = ms;
@@ -1708,7 +1724,7 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
     if (havePad)
         padUsed |= pad.buttons || pad.lt > 64 || pad.rt > 64 || abs(pad.lx) > 16000 || abs(pad.ly) > 16000 ||
                    abs(pad.rx) > 16000 || abs(pad.ry) > 16000;
-    if (chan == KeysChan()) prompts_note_input(keyUsed, padUsed);
+    if (chan == KeysChan()) prompts_note_input(keyUsed, padUsed, wiiUsed);
     if (havePad) {
         // The right stick is the pointer in the HOME menu only (elsewhere it leans the truck, PadHold).
         f32 rx = 0, ry = 0;
@@ -1762,7 +1778,7 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
             }
     }
     XState probe;
-    if (chan != 0 && !(chan == 1 && Remote2Stands()) && !PadState(PadOf(chan), &probe)) return 0;  // no pad: no remote
+    if (chan != 0 && !(chan == 1 && Remote2Stands()) && !PadState(PadOf(chan), &probe) && !wii) return 0;  // no pad or Wii Remote: no remote
     static u32 prev[4];
     KStatus* k = (KStatus*)buf;
     memset(k, 0, sizeof *k);
@@ -1779,6 +1795,15 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
     k->accZ = -roll;
     k->accX = sinf(pitch);
     k->accY = -sqrtf(fmaxf(0.0f, 1.0f - roll * roll)) * cosf(pitch);
+    // A real Wii Remote: its own acc, as KPAD gave it to the game on the Wii (sdk/wiiproto.h), unless a stick, key or
+    // the autopilot is steering or leaning just now (any of those still wins, as over a pad's tilt). Its tilt is no
+    // menu arrow (retail menus ignore tilt). controls.invert_steer and controls.tilt_sensitivity act on its roll.
+    if (wii && wm.haveAcc && steer == 0 && lean == 0) {
+        k->accX = wm.acc[0];
+        k->accY = wm.acc[1];
+        k->accZ = fmaxf(-3.4f, fminf(3.4f, wm.acc[2] * host_cfg().tiltSens * (host_cfg().invertSteer ? -1.0f : 1.0f)));
+        if (chan >= 0 && chan < 4) g_tiltMotionAxes[chan] = 3;
+    }
     k->devType = 0;  // WPAD_DEV_CORE
     k->err = 0;      // WPAD_ERR_NONE
     k->posX = px;
@@ -1811,9 +1836,11 @@ void sdk_input_shutdown() {
     InterlockedExchange(&g_motorsHeld, 1);
     StopAllMotors();
     sdk_motion_shutdown();
+    sdk_wiimote_shutdown();
 }
 
 static void SetMotor(s32 chan, bool on) {
+    sdk_wiimote_rumble(chan, on);  // a real Wii Remote on this remote: its own motor
     chan = PadOf(chan);
     if (chan < 0) return;
     PadLockInit();

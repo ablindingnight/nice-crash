@@ -47,6 +47,7 @@ std::string sdk_pad_name(int chan);  // sdk/input.cpp
 int sdk_keys_player();               // the player the keyboard belongs to, from 0
 void prompts_device(bool* keys, bool* ps, bool* psLayout);  // sdk/prompts.cpp: the device the prompts show
 const char* sdk_hid_pad_name(int i);  // sdk/motionhid.cpp
+const char* sdk_wiimote_name(int chan);  // sdk/wiimote.cpp
 
 namespace {
 
@@ -986,6 +987,7 @@ void DrawValue(Row& r, float x, float y, float w, float h, bool sel) {
         Text(fRow, fit.c_str(), x + (w - tw) / 2, cy, kFg);
     } else if (r.kind == kInfo) {
         std::string n = sdk_pad_name(0);
+        if (n.empty() && sdk_wiimote_name(0)) n = sdk_wiimote_name(0);
         if (n.empty()) n = "Keyboard";
         if (n.find(" (") != std::string::npos) n = n.substr(0, n.find(" ("));  // "(USB)" etc. in the panel
         if (n.size() > 28) n = n.substr(0, 27) + "...";
@@ -1095,6 +1097,7 @@ void Draw() {
     if (r.kind == kInfo) {  // the Controllers list
         for (int c = 0; c < 4; c++) {
             std::string n = sdk_pad_name(c);
+            if (const char* wm = sdk_wiimote_name(c)) n = n.empty() ? std::string(wm) : std::string(wm) + " + " + n;  // sdk/wiimote.cpp
             if (c == sdk_keys_player()) n = n.empty() ? "Keyboard" : n + " + keyboard";
             else if (n.empty()) n = "-";
             yy += TextWrap(fHelp, "Player " + std::to_string(c + 1) + ": " + n, px + 22, yy, pw - 44, n != "-" ? kTilt : kDim) + 4;

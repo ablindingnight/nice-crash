@@ -31,6 +31,7 @@
 
 std::string sdk_pad_name(int chan);  // sdk/input.cpp
 bool sdk_pad_ps_layout(int chan);     // sdk/input.cpp
+const char* sdk_wiimote_name(int chan);  // sdk/wiimote.cpp
 
 using namespace canvas;
 
@@ -65,6 +66,7 @@ int WiiOfEsc(const char* name) {
 // ---- which button ----
 bool g_keysLast;      // the keyboard was used last (else a pad)
 bool g_haveInput;     // something was used at all
+bool g_wiiLast;       // a real Wii Remote was used last (sdk/wiimote.cpp): the original pictures
 const char* Forced() {
     static const char* f = getenv("NICECRASH_PROMPTS");
     return f && *f ? f : nullptr;
@@ -117,7 +119,9 @@ std::atomic<bool> g_devKeys{true}, g_devPs{false}, g_devPsLayout{false};
 
 void Refresh() {
     const char* mode = Settings_Get("display.button_prompts");
-    const bool wii = mode && !_stricmp(mode, "wii");
+    // A real Wii Remote used last (or the only device on remote 1 so far) shows the original pictures, as on the Wii.
+    const bool wiiRemote = !Forced() && (g_wiiLast || (!g_haveInput && sdk_wiimote_name(0) && sdk_pad_name(0).empty()));
+    const bool wii = (mode && !_stricmp(mode, "wii")) || wiiRemote;
     const auto keys = bind::Load(false, Settings_Get), pads = bind::Load(true, Settings_Get);
     const bool backMenu = Settings_GetInt("controls.back_menu") != 0;
     bool keysNow = g_keysLast, ps = false;
@@ -322,15 +326,20 @@ void Draw(Canvas& c, const Look& l, float x0, float y0, float W, float H, bool l
 }  // namespace
 
 // ---- input side ----
-void prompts_note_input(bool keys, bool pad) {
+void prompts_note_input(bool keys, bool pad, bool wiimote) {
     if (keys != pad) {
         g_haveInput = true;
         g_keysLast = keys;
+        g_wiiLast = false;
+    } else if (wiimote && !keys) {
+        g_haveInput = true;
+        g_wiiLast = true;
     }
     static int n;
-    static bool was = g_keysLast;
-    if (n++ % 30 == 0 || was != g_keysLast) Refresh();  // settings and pads twice a second; a device switch at once
+    static bool was = g_keysLast, wasWii = g_wiiLast;
+    if (n++ % 30 == 0 || was != g_keysLast || wasWii != g_wiiLast) Refresh();  // settings and pads twice a second; a device switch at once
     was = g_keysLast;
+    wasWii = g_wiiLast;
 }
 
 void prompts_arc_file(const char* name, const void* start, u32 length) {

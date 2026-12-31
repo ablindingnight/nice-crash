@@ -6,8 +6,9 @@
 #include <vector>
 #include "sdk.h"
 
-// sdk/input.cpp, each read of the keyboard's remote: was a key, or a pad, used just now?
-void prompts_note_input(bool keys, bool pad);
+// sdk/input.cpp, each read of the keyboard's remote: was a key, a pad, or a real Wii Remote (its buttons or its
+// tilt) used just now? A Wii Remote used last gets the game's own Wii pictures.
+void prompts_note_input(bool keys, bool pad, bool wiimote = false);
 // sdk/arc.cpp: a file of a HOME menu archive (its pictures of the HOME, + and - buttons are drawn again too).
 void prompts_arc_file(const char* name, const void* start, u32 length);
 
