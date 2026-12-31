@@ -3011,7 +3011,7 @@ void PageWiimote() {
                             L"won't come back by itself: remove it there and pair it again. Up to four remotes, P1 to P4, by their lights.",
                       F_BODY, 13, kAsideX, y, kAsideW, col::dim, 1.5f) + 14;
         y += TextWrap(L"Not answering? Check the batteries, and close Steam, Dolphin and other Wii Remote tools: they take "
-                      L"the remote for themselves.
+                      L"the remote for themselves.",
                       F_BODY, 13, kAsideX, y, kAsideW, col::dim, 1.5f) + 18;
         Note(L"These settings are shared with the game's own Wii Remote page.", y, true);
     }
