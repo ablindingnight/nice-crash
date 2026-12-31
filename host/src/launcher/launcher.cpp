@@ -2931,8 +2931,9 @@ void PageWiimote() {
     }
     SubHead(L"Buttons");
     float cy;
-    Row(L"Held sideways", L"The D-pad on your left. 2: accelerate, OK. 1: brake, back. D-pad: turbo (any way) and menus. A: Reset. "
-                          L"+: Pause. HOME: Wii HOME menu. In the air, hold 1 and the D-pad and swing it: air spin.",
+    Row(L"Held sideways", L"The D-pad on your left. 2: accelerate, OK. 1: brake, back. D-pad: turbo (any way) and menus. A: back "
+                          L"onto the track. +: Pause. HOME: the game's own HOME menu, from the Wii. In the air, hold 1 and the "
+                          L"D-pad and swing it: air spin.",
         nullptr, 0, &cy, false, false);
     EndRows();
     if (!g_compact) {
@@ -3670,8 +3671,15 @@ void SettingsScreen() {
         float tx = bx + i * tabW;
         bool hov = Hover(tx, barY, tabW - 4, barH);
         const bool onPlate = fabsf(tx - plateX) < tabW / 2;  // dark ink on the orange
-        const float fs = 13.f;
-        Text(Up(shortLabels[i]), F_DISPLAY_CAPS, fs, tx + (tabW - 4) / 2, barY + 13,
+        // One size for every tab: 13 px, smaller while any label would touch its tab's slanted edges (11 tabs).
+        static float fs = 0;
+        static float fsFor = -1;
+        if (fsFor != tabW) {
+            fs = 13.f, fsFor = tabW;
+            for (int k = 0; k < P_COUNT; k++)
+                while (fs > 10.5f && TextWidth(Up(shortLabels[k]), F_DISPLAY_CAPS, fs, 0.12f) > tabW - 30) fs -= 0.5f;
+        }
+        Text(Up(shortLabels[i]), F_DISPLAY_CAPS, fs, tx + (tabW - 4) / 2, barY + 13 + (13.f - fs) / 2,
              onPlate ? col::playFg : hov ? col::fg : col::dim, CENTER, 0.12f);
         if (hov) g.hotCursor = 1;
         if (Clicked(tx, barY, tabW - 4, barH) && !g.consumed) { g.consumed = true; GoPage(i); }
