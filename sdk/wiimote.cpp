@@ -12,7 +12,7 @@
 // way a Wii Remote Plus takes them over the Microsoft stack, which sends HidD_SetOutputReport's on the control
 // channel), padded to the length Windows gives for the device's output reports. Where the first WriteFile fails and
 // HidD_SetOutputReport works (other Bluetooth stacks), that one is used for the device from then on; never for a
-// Wii Remote Plus over Bluetooth, which that call switches off.
+// Wii Remote Plus (0330), which that call switches off.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -176,9 +176,10 @@ bool WriteReal(Dev& d, const Report& r, bool probe = false) {
     if (!probe) return d.setOutput ? pSetOutput && pSetOutput(d.h, buf, n) : WriteFileTimed(d, buf, n);
     d.setOutput = false;
     if (WriteFileTimed(d, buf, n)) return true;
-    // Never for a Wii Remote Plus over Bluetooth: HidD_SetOutputReport goes by the control channel, which switches
-    // it off on the Microsoft stack (WiiBrew; jloehr/Wiimote-HIDAPI). Through a DolphinBar it is safe.
-    if (d.plus && !d.dolphinBar) return false;
+    // Never for a Wii Remote Plus (0330): HidD_SetOutputReport goes by the control channel, which switches it off on
+    // the Microsoft stack (WiiBrew; jloehr/Wiimote-HIDAPI). A DolphinBar shows every remote as 0306, so a 0330 is
+    // always a remote over Bluetooth, whatever its path looks like.
+    if (d.plus) return false;
     if (pSetOutput && pSetOutput(d.h, buf, n)) {
         d.setOutput = true;
         fprintf(stderr, "[wiimote] a remote %s takes output reports by HidD_SetOutputReport (WriteFile failed)\n",

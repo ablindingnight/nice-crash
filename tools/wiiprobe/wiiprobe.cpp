@@ -157,7 +157,7 @@ struct Io {
     HANDLE rev, wev;
     USHORT inLen, outLen;
     bool viaSet = false;
-    bool noSet = false;  // a Wii Remote Plus over Bluetooth: HidD_SetOutputReport would switch it off
+    bool noSet = false;  // a Wii Remote Plus: HidD_SetOutputReport would switch it off
 };
 
 int Read(Io& io, uint8_t* buf, int cap, DWORD wait) {
@@ -235,12 +235,7 @@ void Session(const Found& f, bool talk, int secs, bool raw, const char* logPath)
     }
     Io io{h, CreateEventW(nullptr, TRUE, FALSE, nullptr), CreateEventW(nullptr, TRUE, FALSE, nullptr), f.inLen ? f.inLen : (USHORT)22,
           f.outLen ? f.outLen : (USHORT)22};
-    {
-        std::wstring lp = f.path;
-        for (auto& c : lp) c = (wchar_t)towlower(c);
-        const bool bt = lp.find(L"00001124-0000-1000-8000-00805f9b34fb") != std::wstring::npos || lp.find(L"&0002057e") != std::wstring::npos;
-        io.noSet = f.pid == wiiproto::kRemotePlus && bt;
-    }
+    io.noSet = f.pid == wiiproto::kRemotePlus;  // a 0330 is always over Bluetooth: a DolphinBar shows every remote as 0306
     FILE* log = talk && logPath ? fopen(logPath, "w") : nullptr;
     DWORD t0 = GetTickCount(), lastShow = 0;
     Remote proto;

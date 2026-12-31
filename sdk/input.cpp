@@ -1406,6 +1406,15 @@ static bool AutopilotTurboNow() {
 // while the race is paused).
 static volatile u32 g_driveWhen = 0;
 static volatile u32 g_driveWhenChan[4];  // the same for every remote (a Wii Remote's held level, KPADRead)
+// A Wii Remote's held level (KPADRead): the angle taken as level, and the drive and pause tracking that says when.
+struct WiiHeldLevel {
+    f32 pitch = 0, sx = 0, sy = 0;
+    int n = 0, still = 0;
+    bool want = false, driving = false, pausedOff = false, everSet = false;
+};
+static WiiHeldLevel g_wiiLevel[4];
+int IsEscapeMenuActive(void);         // game/escape.cpp: the game's pause menu
+extern volatile LONG g_homeShowing;   // sdk/gxtev.cpp: the HOME menu
 void port_driving(int chan) {
     if (chan == 0) g_driveWhen = sdk_vi_retrace_count();
     if (chan >= 0 && chan < 4) g_driveWhenChan[chan] = sdk_vi_retrace_count() | 1;
@@ -1808,27 +1817,46 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
     // A real Wii Remote: its own acc, as KPAD gave it to the game on the Wii (lib/wiiproto.h), unless a stick, key or
     // the autopilot is steering or leaning just now (any of those still wins, as over a pad's tilt). Its tilt is no
     // menu arrow (retail menus ignore tilt). controls.invert_steer and controls.tilt_sensitivity act on its roll.
+    // controls.wiimote_level = held: the forward/back angle the remote is held at when a drive starts counts as level for
+    // that drive (only forward/back: a side-to-side offset would steer). A drive starts after 2 s without one, unless a
+    // pause menu (the game's, the HOME menu or the Nice Crash menu) was up in between: a pause keeps the level. Kept
+    // here for every remote, present or not, so a remote that comes back mid-race keeps its drive's level.
+    {
+        WiiHeldLevel& L = g_wiiLevel[chan];
+        const u32 dw = g_driveWhenChan[chan];
+        const bool driving = dw && (s32)(sdk_vi_retrace_count() - dw) <= 120;
+        if (!driving && (IsEscapeMenuActive() || g_homeShowing || sdk_menu_open())) L.pausedOff = true;
+        if (driving && !L.driving) {
+            if (!L.pausedOff || !L.everSet) L.want = true, L.n = L.still = 0, L.sx = L.sy = 0, L.everSet = true;
+            L.pausedOff = false;
+        }
+        L.driving = driving;
+    }
     if (wii && wm.haveAcc && host_cfg().wiimoteTilt && steer == 0 && lean == 0) {
         f32 ax = wm.acc[0], ay = wm.acc[1];
-        // controls.wiimote_level = held: the forward/back angle the remote is held at when a drive starts (after 2 s
-        // of not driving) counts as level for that drive. Only forward/back: a side-to-side offset would steer.
-        static f32 levelPitch[4];
-        static bool wasDriving[4];
-        const u32 dw = g_driveWhenChan[chan];
-        const bool driving = dw && sdk_vi_retrace_count() - dw <= 120;
-        if (driving && !wasDriving[chan]) {
-            levelPitch[chan] = 0;
-            if (host_cfg().wiimoteLevelHeld) {
-                levelPitch[chan] = fmaxf(-0.785f, fminf(0.785f, atan2f(ax, -ay)));  // at most 45 degrees
-                fprintf(stderr, "[wiimote] remote %d: level set to how it is held (%.0f degrees)\n", chan + 1, levelPitch[chan] * 57.29578f);
+        if (host_cfg().wiimoteLevelHeld) {
+            WiiHeldLevel& L = g_wiiLevel[chan];
+            if (L.want && L.n < 180) {  // half a second of steady readings, within the first 3 s of the drive
+                const f32 g = sqrtf(ax * ax + ay * ay + wm.acc[2] * wm.acc[2]);
+                if (g < 0.85f || g > 1.15f) L.sx = L.sy = 0, L.still = 0;  // moving: start the half second again
+                else L.sx += ax, L.sy += ay, L.still++;
+                L.n++;
+                if (L.still >= 30) {
+                    L.pitch = fmaxf(-0.785f, fminf(0.785f, atan2f(L.sx, -L.sy)));  // at most 45 degrees
+                    L.want = false;
+                    fprintf(stderr, "[wiimote] remote %d: level set to how it is held (%.0f degrees)\n", chan + 1, L.pitch * 57.29578f);
+                } else if (L.n >= 180) {
+                    L.want = false;
+                    fprintf(stderr, "[wiimote] remote %d: not held still at the start; level kept at %.0f degrees\n", chan + 1,
+                            L.pitch * 57.29578f);
+                }
             }
-        }
-        wasDriving[chan] = driving;
-        if (host_cfg().wiimoteLevelHeld && levelPitch[chan] != 0) {
-            // Turn gravity back by that angle in the remote's forward/back plane (acc.x against -acc.y).
-            const f32 c = cosf(levelPitch[chan]), s = sinf(levelPitch[chan]), x = wm.acc[0], u = -wm.acc[1];
-            ax = x * c - u * s;
-            ay = -(x * s + u * c);
+            if (L.pitch != 0) {
+                // Turn gravity back by that angle in the remote's forward/back plane (acc.x against -acc.y).
+                const f32 c = cosf(L.pitch), sn = sinf(L.pitch), x = wm.acc[0], u = -wm.acc[1];
+                ax = x * c - u * sn;
+                ay = -(x * sn + u * c);
+            }
         }
         k->accX = ax;
         k->accY = ay;

@@ -94,7 +94,7 @@ void Ask(HANDLE h, USHORT outLen, USHORT inLen, bool noSet, WiiRemoteSeen* r) {
         if (WaitForSingleObject(ev, 300) != WAIT_OBJECT_0) CancelIo(h);
         ok = GetOverlappedResult(h, &ov, &put, TRUE) && put > 0;
     }
-    // Other Bluetooth stacks; never a Wii Remote Plus over Bluetooth, which that call (the control channel) switches off.
+    // Other Bluetooth stacks; never a Wii Remote Plus, which that call (the control channel) switches off.
     if (!ok && !noSet) ok = pSetOutput && pSetOutput(h, buf, n);
     const ULONGLONG until = GetTickCount64() + 400;
     while (ok && GetTickCount64() < until) {
@@ -106,7 +106,9 @@ void Ask(HANDLE h, USHORT outLen, USHORT inLen, bool noSet, WiiRemoteSeen* r) {
         const DWORD cap = inLen && inLen <= sizeof in ? inLen : sizeof in;
         if (!ReadFile(h, in, cap, &got, &ro)) {
             if (GetLastError() != ERROR_IO_PENDING) break;
-            if (WaitForSingleObject(ev, (DWORD)(until - GetTickCount64() + 1)) != WAIT_OBJECT_0) CancelIo(h);
+            const ULONGLONG now = GetTickCount64();
+            const DWORD left = now < until ? (DWORD)(until - now) : 0;  // worked out once: never a wrapped wait
+            if (WaitForSingleObject(ev, left) != WAIT_OBJECT_0) CancelIo(h);
             if (!GetOverlappedResult(h, &ro, &got, TRUE)) break;
         }
         if (got >= 7 && in[0] == wiiproto::IN_STATUS) {
@@ -152,7 +154,8 @@ void Look() {
             HiddAttributes a{};
             a.Size = sizeof a;
             if (pGetAttributes(h, &a) && wiiproto::IsRemote(a.VendorID, a.ProductID)) {
-                const bool bt = low.find(L"00001124-0000-1000-8000-00805f9b34fb") != std::wstring::npos || low.find(L"&0002057e") != std::wstring::npos;
+                const bool bt = low.find(L"00001124-0000-1000-8000-00805f9b34fb") != std::wstring::npos || low.find(L"bthenum") != std::wstring::npos ||
+                                low.find(L"&0002057e") != std::wstring::npos;  // the game's test (sdk/wiimote.cpp)
                 WiiRemoteSeen r{a.ProductID == wiiproto::kRemotePlus ? L"Wii Remote Plus" : L"Wii Remote", false, -1, false};
                 if (!bt) r.name += L" (DolphinBar)";
                 USHORT inLen = 22, outLen = 22;
@@ -162,7 +165,7 @@ void Look() {
                     if (pGetCaps(pp, &c) == 0x110000) inLen = c.InputReportByteLength, outLen = c.OutputReportByteLength;
                     pFreePreparsed(pp);
                 }
-                Ask(h, outLen, inLen, bt && a.ProductID == wiiproto::kRemotePlus, &r);
+                Ask(h, outLen, inLen, a.ProductID == wiiproto::kRemotePlus, &r);  // a 0330 is never on a DolphinBar (it shows 0306)
                 // A DolphinBar lists its 4 slots with or without a remote: an empty slot (no answer) is not a remote.
                 if (bt || r.answers) seen.push_back(r);
             }
@@ -179,14 +182,22 @@ void Look() {
 
 void wiistatus_wanted() {
     const ULONGLONG now = GetTickCount64();
-    if (now - g_wantedAt > 2000) g_looked = false;  // the page came up again: the row says "looking" until a new look
+    // An idle page repaints only every 2 s, so "away" means well over that: 6 s without a frame of the page. Coming back
+    // after that, the row says "looking" until a new look.
+    if (now - g_wantedAt > 6000) g_looked = false;
     g_wantedAt = now;
     static std::once_flag started;
     std::call_once(started, [] {
         std::thread([] {
+            ULONGLONG last = 0;
             for (;;) {
-                if (GetTickCount64() - g_wantedAt < 1500) Look();
-                Sleep(3000);
+                const ULONGLONG t = GetTickCount64();
+                // A look every 3 s while the page was drawn in the last 5 s, and at once when it comes back.
+                if (t - g_wantedAt < 5000 && (!g_looked || t - last >= 3000)) {
+                    Look();
+                    last = GetTickCount64();
+                }
+                Sleep(200);
             }
         }).detach();
     });
