@@ -304,6 +304,27 @@ private:
              wrongAt_ = 0;
 };
 
+// The Wii Remote page's steering settings on a remote's acc.z, before the game sees it (sdk/input.cpp; the launcher's
+// gauge shows the same). The game steers fully at acc.z = -0.5, a turn of 30 degrees (acc.z = -sin(turn)):
+// - lockDeg: the turn that steers fully instead (controls.wiimote_lock), by scaling sin(turn) by sin(30)/sin(lock);
+// - deadDeg: degrees taken off the turn before that (controls.wiimote_deadzone, in tenths), on top of the game's own
+//   dead zone (about 1.4 degrees, rjoy.cpp CalculateSteerResponse);
+// - invert: the remote steers the other way (controls.wiimote_invert).
+// The Wii's settings (30, 0, false) give acc.z back unchanged.
+inline float SteerZ(float accZ, float lockDeg, float deadDeg, bool invert) {
+    float z = accZ;
+    if (deadDeg > 0 || lockDeg != 30) {
+        const float s = z < -1 ? -1 : z > 1 ? 1 : z;
+        float turn = asinf(-s) * 57.2957795f;  // degrees, right +
+        const float a = fabsf(turn) - (deadDeg > 0 ? deadDeg : 0);
+        turn = a > 0 ? (turn < 0 ? -a : a) : 0;
+        const float lock = lockDeg < 5 ? 5 : lockDeg > 90 ? 90 : lockDeg;
+        z = -sinf(turn / 57.2957795f) * 0.5f / sinf(lock / 57.2957795f);
+        if (fabsf(accZ) > 1) z *= fabsf(accZ);  // a shake past 1 g keeps its size
+    }
+    return invert ? -z : z;
+}
+
 // The gravity a remote held sideways (the D-pad on the left, as the game wants it) reads in KPAD's frame, rolled
 // `roll` degrees like a steering wheel (right +) and tipped `pitch` degrees (its top edge back toward the player +,
 // which leans the truck back). Level: (0, -1, 0). Full right lock at 30 degrees (acc.z = -0.5).

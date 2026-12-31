@@ -55,6 +55,13 @@ static HostCfg Load() {
     if (c.keyboardVersus != 1 && c.keyboardVersus != 2) c.keyboardVersus = 0;
     c.wiimoteTilt = Settings_GetInt("controls.wiimote_tilt") != 0;
     c.wiimoteLevelHeld = !strcmp(Settings_Get("controls.wiimote_level"), "held");
+    c.wiimoteLock = (float)Settings_GetInt("controls.wiimote_lock");
+    if (c.wiimoteLock < 15) c.wiimoteLock = 15;
+    if (c.wiimoteLock > 60) c.wiimoteLock = 60;
+    c.wiimoteDead = Settings_GetInt("controls.wiimote_deadzone") / 10.0f;
+    if (c.wiimoteDead < 0) c.wiimoteDead = 0;
+    if (c.wiimoteDead > 5) c.wiimoteDead = 5;
+    c.wiimoteInvert = Settings_GetInt("controls.wiimote_invert") != 0;
     const char* wp = Settings_Get("controls.wheel_pedals");
     c.wheelPedals = !strcmp(wp, "swap") ? 1 : !strcmp(wp, "one") ? 2 : 0;
     c.msaa = Settings_GetInt("graphics.msaa");

@@ -11,6 +11,7 @@
 
 #include <cmath>
 #include <cstdarg>
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -429,10 +430,45 @@ static int ReplayRun() {
     return g_bad ? 1 : 0;
 }
 
+// The Wii Remote page's steering settings (lib/wiiproto.h SteerZ) through the game's own steering
+// (build/gamesrc/game/rjoy.cpp: Clamp1(-2 acc.z), then CalculateSteerResponse).
+static float GameDead(float x, float dead) {
+    const float k = 1 / (1 - dead);
+    return x >= 0 ? std::min(1.5f, std::max(0.f, k * (x - dead))) : std::max(-1.5f, std::min(0.f, k * (x + dead)));
+}
+static float GameSteer(float accZ) {
+    float x = -2 * accZ;
+    x = x < -1 ? -1 : x > 1 ? 1 : x;
+    return 0.5f * (GameDead(x - 0.05f, 0.1f) + GameDead(x + 0.05f, 0.1f));
+}
+static float SteerAt(float turnDeg, float lock, float dead, bool inv) {
+    float acc[3];
+    wiiproto::SidewaysAcc(turnDeg, 10, acc);
+    return GameSteer(wiiproto::SteerZ(acc[2], lock, dead, inv));
+}
+static void SteeringSettingChecks() {
+    bool same = true;
+    for (float z = -1.5f; z <= 1.5f; z += 0.01f) same &= wiiproto::SteerZ(z, 30, 0, false) == z;
+    Check(same, "steering settings: the Wii's (30, no extra dead zone, not inverted) leave acc.z exactly as it is");
+    Check(fabsf(SteerAt(30, 30, 0, false) - 1) < 0.01f && SteerAt(20, 30, 0, false) < 0.8f, "steering: full at 30 degrees, as on the Wii",
+          F("%.3f at 30, %.3f at 20", SteerAt(30, 30, 0, false), SteerAt(20, 30, 0, false)));
+    Check(fabsf(SteerAt(45, 45, 0, false) - 1) < 0.01f && SteerAt(30, 45, 0, false) < 0.8f && SteerAt(30, 45, 0, false) > 0.5f,
+          "full steering at 45: full at 45 degrees, about two thirds at 30", F("%.3f at 45, %.3f at 30", SteerAt(45, 45, 0, false), SteerAt(30, 45, 0, false)));
+    Check(fabsf(SteerAt(20, 20, 0, false) - 1) < 0.01f && fabsf(SteerAt(-20, 20, 0, false) + 1) < 0.01f, "full steering at 20: full both ways at 20");
+    Check(SteerAt(3, 30, 2.5f, false) == 0 && SteerAt(3, 30, 0, false) > 0 && SteerAt(-3, 30, 2.5f, false) == 0,
+          "an extra dead zone of 2.5 degrees: 3 degrees does nothing (it steered without)",
+          F("%.3f with, %.3f without", SteerAt(3, 30, 2.5f, false), SteerAt(3, 30, 0, false)));
+    Check(fabsf(SteerAt(32.5f, 30, 2.5f, false) - 1) < 0.01f, "with that dead zone, full lock moves out by the same 2.5 degrees");
+    Check(fabsf(SteerAt(15, 30, 0, true) + SteerAt(15, 30, 0, false)) < 1e-5f && SteerAt(15, 30, 0, true) < 0,
+          "invert: the same turn steers the other way");
+    Check(fabsf(wiiproto::SteerZ(-2.0f, 30, 1, false)) > 1.5f, "a shake past 1 g keeps its size (the air spin's swing)");
+}
+
 int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc > 1 && !strcmp(argv[1], "--replay")) return ReplayRun();
     ProtocolChecks();
+    SteeringSettingChecks();
     char tmp[MAX_PATH], logPath[MAX_PATH];
     GetTempPathA(sizeof tmp, tmp);
     snprintf(logPath, sizeof logPath, "%swiimote_test_%lu.log", tmp, GetCurrentProcessId());

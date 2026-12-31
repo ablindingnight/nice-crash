@@ -1819,7 +1819,8 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
     k->accY = -sqrtf(fmaxf(0.0f, 1.0f - roll * roll)) * cosf(pitch);
     // A real Wii Remote: its own acc, as KPAD gave it to the game on the Wii (lib/wiiproto.h), unless a stick, key or
     // the autopilot is steering or leaning just now (any of those still wins, as over a pad's tilt). Its tilt is no
-    // menu arrow (retail menus ignore tilt). controls.invert_steer and controls.tilt_sensitivity act on its roll.
+    // menu arrow (retail menus ignore tilt). controls.wiimote_lock, _deadzone and _invert, then controls.invert_steer and
+// controls.tilt_sensitivity act on its roll.
     // controls.wiimote_level = held: the forward/back angle the remote is held at when a drive starts counts as level for
     // that drive (only forward/back: a side-to-side offset would steer). A drive starts after 2 s without one, unless a
     // pause menu (the game's, the HOME menu or the Nice Crash menu) was up in between: a pause keeps the level. Kept
@@ -1863,7 +1864,10 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
         }
         k->accX = ax;
         k->accY = ay;
-        k->accZ = fmaxf(-3.4f, fminf(3.4f, wm.acc[2] * host_cfg().tiltSens * (host_cfg().invertSteer ? -1.0f : 1.0f)));
+        // The Wii Remote page's full-steering angle, extra dead zone and invert, then the sensitivity and invert every
+        // controller shares.
+        const f32 z = wiiproto::SteerZ(wm.acc[2], host_cfg().wiimoteLock, host_cfg().wiimoteDead, host_cfg().wiimoteInvert);
+        k->accZ = fmaxf(-3.4f, fminf(3.4f, z * host_cfg().tiltSens * (host_cfg().invertSteer ? -1.0f : 1.0f)));
         if (chan >= 0 && chan < 4) g_tiltMotionAxes[chan] = 3;
     }
     // NICECRASH_WIIMOTE_TRACE=1: once a second, what a Wii Remote gave this remote and what the game gets (bring-up).

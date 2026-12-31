@@ -2810,8 +2810,15 @@ float DeadClamp(float x, float dead) {
     const float k = 1 / (1 - dead);
     return x >= 0 ? std::min(1.5f, std::max(0.f, k * (x - dead))) : std::max(-1.5f, std::min(0.f, k * (x + dead)));
 }
+// With the page's settings first (lib/wiiproto.h SteerZ), then the sensitivity and invert all controllers share, as
+// sdk/input.cpp hands it to the game.
 float Steer(float turnDeg) {
-    const float x = Clamp1f(2 * sinf(turnDeg * 3.14159265f / 180));
+    const float lock = (float)Settings_GetInt("controls.wiimote_lock"), dead = Settings_GetInt("controls.wiimote_deadzone") / 10.f;
+    float z = wiiproto::SteerZ(-sinf(turnDeg * 3.14159265f / 180), lock < 15 ? 15 : lock > 60 ? 60 : lock, dead,
+                               Settings_GetInt("controls.wiimote_invert") != 0);
+    z *= std::max(0, std::min(200, Settings_GetInt("controls.tilt_sensitivity"))) / 100.f;
+    if (Settings_GetInt("controls.invert_steer")) z = -z;
+    const float x = Clamp1f(-2 * z);
     return 0.5f * (DeadClamp(x - 0.05f, 0.1f) + DeadClamp(x + 0.05f, 0.1f));
 }
 // Lean: angle = -atan2(acc.x, -acc.y), y = Clamp1(-4 angle / 3 pi); + is the nose up (controls.cpp: "Joy Down" is
@@ -2885,7 +2892,11 @@ void WiiTryRow() {
     Text(t, F_BODY, 15, bx, cy + 4, col::fg);
     Bar(bx, cy + 30, bw, s, L"left", L"right");
     // Full lock at 30 degrees either way; the dead zone in the middle (about 1.4 degrees).
-    swprintf(t, 96, L"Turned %.0f\u00B0: nothing under 1.4\u00B0, full at 30\u00B0", fabsf(p.turn));
+    {
+        const int lock = std::max(15, std::min(60, Settings_GetInt("controls.wiimote_lock")));
+        const float dead = 1.4f + Settings_GetInt("controls.wiimote_deadzone") / 10.f;
+        swprintf(t, 96, L"Turned %.0f\u00B0: nothing under %.1f\u00B0, full at %d\u00B0", fabsf(p.turn), dead, lock + (int)lroundf(dead - 1.4f));
+    }
     Text(t, F_BODY, 12, bx, cy + 62, col::dim);
     swprintf(t, 96, L"Lean: %d%% %ls", (int)lroundf(fabsf(l) * 100), l > 0.005f ? L"nose up" : l < -0.005f ? L"nose down" : L"");
     Text(t, F_BODY, 15, bx, cy + 90, col::fg);
