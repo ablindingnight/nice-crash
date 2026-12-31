@@ -72,6 +72,7 @@ struct Dev {
 const int kDevs = 8;  // 4 players, and room for listings being tried (a DolphinBar lists 4)
 Dev g_dev[kDevs];
 int g_chanDev[4] = {-1, -1, -1, -1};  // remote -> device (g_mu)
+unsigned g_drops[4];  // how many times each remote's Wii Remote has gone (g_mu); sdk/input.cpp pauses the game on one
 std::mutex g_mu;            // g_dev[].pub, .chan, g_chanDev
 std::mutex g_pathMu;        // the paths open, the ones resting, the ones already reported
 std::vector<std::wstring> g_resting;  // paths that failed the last probe (an empty DolphinBar slot, a stale remote)
@@ -240,7 +241,7 @@ void Drop(Dev& d, int i, const char* why, DWORD err = 0) {
     {
         std::lock_guard<std::mutex> l(g_mu);
         chan = d.chan;
-        if (chan >= 0) g_chanDev[chan] = -1;
+        if (chan >= 0) g_chanDev[chan] = -1, g_drops[chan]++;
         d.chan = -1;
     }
     if (chan >= 0 && err) fprintf(stderr, "[wiimote] remote %d: gone (%s, error %lu)\n", chan + 1, why, (unsigned long)err);
@@ -335,6 +336,14 @@ void Run(int i) {
             // "|silent@<retrace>": from then on it sends nothing, as a remote whose batteries came out (tests).
             static const char* silentAt = strstr(fakeSpec, "|silent@");
             const bool mute = silentAt && sdk_vi_retrace_count() >= (u32)atoi(silentAt + 8);
+            // "|gone@<retrace>": then Windows says it has gone (switched off with Power); "|back@<retrace>": it is
+            // found again (paired again), as remote 1 (tests of the game's missing-controller pause).
+            static const char* goneAt = strstr(fakeSpec, "|gone@");
+            static bool wentOnce = false;
+            if (goneAt && !wentOnce && sdk_vi_retrace_count() >= (u32)atoi(goneAt + 6)) {
+                wentOnce = true;
+                return Drop(d, i, "a write says it has gone", ERROR_OPERATION_ABORTED);  // 995, as Power gave
+            }
             got = !mute && d.fake.Read(now, &r) ? 1 : 0;
             if (got) memcpy(buf, r.b, n = r.len);
             else Sleep(2);
@@ -553,6 +562,23 @@ void sdk_wiimote_start() {
             g_dev[0].used = true;
             fprintf(stderr, "[wiimote] a pretend remote (NICECRASH_WIIMOTE_FAKE)\n");
             std::thread(Run, 0).detach();
+            if (const char* back = strstr(fake, "|back@")) {
+                const u32 at = (u32)atoi(back + 6);
+                std::thread([at] {
+                    for (;;) {
+                        Sleep(20);
+                        if (sdk_vi_retrace_count() < at) continue;
+                        {
+                            std::lock_guard<std::mutex> l(g_mu);
+                            if (g_dev[0].used) continue;
+                            g_dev[0].used = true;
+                        }
+                        fprintf(stderr, "[wiimote] the pretend remote is back\n");
+                        std::thread(Run, 0).detach();
+                        return;
+                    }
+                }).detach();
+            }
         } else if (replay && *replay) {
             if (LoadReplay(replay, &g_dev[0].replay)) {
                 g_dev[0].source = REPLAY;
@@ -598,6 +624,12 @@ void sdk_wiimote_ask_status(int chan) {
     std::lock_guard<std::mutex> l(g_mu);
     const int i = DevOf(chan);
     if (i >= 0) g_dev[i].statusWant = true;
+}
+
+unsigned sdk_wiimote_drops(int chan) {
+    if (chan < 0 || chan > 3) return 0;
+    std::lock_guard<std::mutex> l(g_mu);
+    return g_drops[chan];
 }
 
 bool sdk_wiimote_pretend() {

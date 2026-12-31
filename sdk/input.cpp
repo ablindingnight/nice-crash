@@ -1537,20 +1537,42 @@ WPADConnectCallback WPADSetConnectCallback(s32 chan, WPADConnectCallback cb) {
     return o;
 }
 
+// Remote 1's Wii Remote went: Windows said so (switched off with Power, batteries out, out of range), which a stall
+// never does. The game is then told remote 1 is disconnected, so it pauses a race with its own "A controller has been
+// disconnected!" (escape.cpp, gameloop.cpp), as on the Wii, instead of driving on with nobody steering. Remote 1 is
+// connected again once a Wii Remote is back on it (paired again) or the keyboard or pad 1 is used: a player who goes
+// on without the remote is never stuck behind the message.
+static bool g_r1Lost;
+static unsigned g_r1Drops;
+static volatile bool g_r1OtherUsed;  // KPADRead: the keyboard or pad 1 gave remote 1 something
+static bool Remote1Lost() {
+    const unsigned d = sdk_wiimote_drops(0);
+    if (d != g_r1Drops) {
+        g_r1Drops = d;
+        g_r1Lost = true;
+        g_r1OtherUsed = false;
+    }
+    if (g_r1Lost) {
+        WiimoteState wm;
+        if (sdk_wiimote_read(0, &wm) || g_r1OtherUsed) g_r1Lost = false;
+    }
+    return g_r1Lost;
+}
+
 s32 WPADProbe(s32 chan, s32* type) {
     XState s;
     WiimoteState wm;
-    bool on = chan == 0 || (chan == 1 && Remote2Stands()) || (chan > 0 && chan < 4 && PadState(PadOf(chan), &s)) ||
+    bool on = (chan == 0 && !Remote1Lost()) || (chan == 1 && Remote2Stands()) || (chan > 0 && chan < 4 && PadState(PadOf(chan), &s)) ||
               (chan > 0 && chan < 4 && sdk_wiimote_read(chan, &wm));
     // Remotes 2-4 come and go with pads: tell the game, as the Wii's connect callback does (rjoy.cpp marks a remote
     // present only from that callback, so without it a second pad never counted and Versus stayed greyed out).
     // rjoy probes every remote each frame on the game thread, so the callback runs where the game expects it.
-    if (chan > 0 && chan < 4 && on != g_announced[chan] && g_connectCb[chan]) {
+    if (chan >= 0 && chan < 4 && on != g_announced[chan] && g_connectCb[chan]) {
         g_announced[chan] = on;
-        sdk_log("remote %d %s", chan + 1, on ? (sdk_wiimote_name(chan) ? "connected (a Wii Remote)" : "connected (a pad)") : "disconnected");
+        sdk_log("remote %d %s", chan + 1, on ? (sdk_wiimote_name(chan) ? "connected (a Wii Remote)" : chan == 0 ? "connected (the keyboard or pad 1)" : "connected (a pad)") : "disconnected");
         g_connectCb[chan](chan, on ? WPAD_ERR_NONE : WPAD_ERR_NO_CONTROLLER);
     }
-    if (on) {  // remote 1 always (keyboard); 2-4 with a pad
+    if (on) {  // remote 1 always (keyboard) but for a Wii Remote that went; 2-4 with a pad
         if (type) *type = 0;  // WPAD_DEV_CORE
         return WPAD_ERR_NONE;
     }
@@ -1679,6 +1701,7 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
     // pretend or replayed one always: hidden test runs have no focus).
     WiimoteState wm;
     const bool wii = (sdk_vi_has_focus() || chan != 0 || sdk_wiimote_pretend()) && sdk_wiimote_read(chan, &wm);
+    if (chan == 0 && (keyBits != 0 || padBits != 0 || ps != 0 || pl != 0)) g_r1OtherUsed = true;  // Remote1Lost
     if (wii) padBits |= wm.buttons;
     hold |= padBits;
     NoteDrive(chan, padBits, keyBits);

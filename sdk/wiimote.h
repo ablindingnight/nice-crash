@@ -8,6 +8,7 @@
 //     protocol (lib/wiiproto.h FakeRemote), held sideways at that roll and pitch in degrees (right and back +),
 //     holding those WPAD buttons (0100 = 2, gas), from that retrace on. "|lowbat": its battery reads low.
 //     "|silent@<retrace>": it stops sending from that retrace on (a remote whose batteries came out).
+//     "|gone@<retrace>": Windows says it has gone (switched off); "|back@<retrace>": it is found again.
 //   NICECRASH_WIIMOTE_REPLAY=<file>: remote 1's input reports from a NICECRASH_WIIMOTE_LOG file (the first device in
 //     it), through the same parser.
 //   NICECRASH_WIIMOTE_LOG=<file>: every report to and from every device, with times, and what happened to each
@@ -34,4 +35,5 @@ void sdk_wiimote_rumble(int chan, bool on);          // its motor
 void sdk_wiimote_ask_status(int chan);               // a fresh battery reading (at most one every 10 s)
 const char* sdk_wiimote_name(int chan);              // "Wii Remote" etc., or nullptr
 void sdk_wiimote_shutdown();                         // motors off now, before the process ends
+unsigned sdk_wiimote_drops(int chan);               // times remote `chan`'s Wii Remote has gone (Windows said so)
 bool sdk_wiimote_pretend();                          // remote 1 is NICECRASH_WIIMOTE_FAKE's or _REPLAY's (tests)
