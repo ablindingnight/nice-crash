@@ -325,6 +325,24 @@ inline float SteerZ(float accZ, float lockDeg, float deadDeg, bool invert) {
     return invert ? -z : z;
 }
 
+// The game's own reading of a remote held sideways (build/gamesrc/game/rjoy.cpp UpdateJoystickInput), for pages that
+// show what the truck gets: steering from acc.z through CalculateSteerResponse (full at acc.z -0.5, nothing until
+// |2 acc.z| passes 0.05), lean from -atan2(acc.x, -acc.y) over 3 pi / 4 (+ is the nose up).
+inline float GameDeadClamp(float x, float dead) {
+    const float k = 1 / (1 - dead);
+    if (x >= 0) return x < dead ? 0 : k * (x - dead) > 1.5f ? 1.5f : k * (x - dead);
+    return x > -dead ? 0 : k * (x + dead) < -1.5f ? -1.5f : k * (x + dead);
+}
+inline float GameSteer(float accZ) {
+    float x = -2 * accZ;
+    x = x < -1 ? -1 : x > 1 ? 1 : x;
+    return 0.5f * (GameDeadClamp(x - 0.05f, 0.1f) + GameDeadClamp(x + 0.05f, 0.1f));
+}
+inline float GameLean(const float acc[3]) {
+    const float y = 4 * atan2f(acc[0], -acc[1]) / (3 * 3.14159265f);
+    return y < -1 ? -1 : y > 1 ? 1 : y;
+}
+
 // The gravity a remote held sideways (the D-pad on the left, as the game wants it) reads in KPAD's frame, rolled
 // `roll` degrees like a steering wheel (right +) and tipped `pitch` degrees (its top edge back toward the player +,
 // which leans the truck back). Level: (0, -1, 0). Full right lock at 30 degrees (acc.z = -0.5).

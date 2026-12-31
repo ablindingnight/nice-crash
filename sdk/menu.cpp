@@ -27,6 +27,8 @@
 #include "audiodev.h"
 #include "bindings.h"
 #include "padguide.h"
+#include "wiimote.h"
+#include "wiiproto.h"
 
 void sdk_perf_start(double seconds);  // sdk/perf.cpp: the performance report
 void sdk_ax_set_device(const char* name);  // sdk/ax.cpp: switch the sound output now
@@ -346,7 +348,8 @@ float TextWrap(Font& f, const std::string& s, float x, float y, float w, Col c) 
 }
 
 // ---- rows ----
-enum Kind { kChoice, kSlider, kToggle, kAction, kWinSize, kInfo, kButtons };  // kInfo, kButtons: read-only (the Controllers
+enum Kind { kChoice, kSlider, kToggle, kAction, kWinSize, kInfo, kButtons, kWiiInfo };  // kWiiInfo: the Wii Remote tab's
+// status and live tilt (read-only)  // kInfo, kButtons: read-only (the Controllers
 // list; what each pad button does)
 enum Action { aNone, aResume, aResetAll, aOpenFolder, aQuitLauncher, aQuitGame, aMeasure, aTestSound };
 struct Choice {
@@ -542,6 +545,21 @@ void BuildRows() {
                              {{"auto", "Auto", "The wheel's usual accelerator and brake."},
                               {"swap", "Swapped", "If the brake pedal accelerates."},
                               {"one", "One axis", "Older wheels whose two pedals share an axis."}}});
+    // The Wii Remote tab (handoff/PORT_WIIMOTE.md section 18; words are drafts for Theo's yes). Pairing and the full
+    // test area are in the launcher's Wii Remote page; these settings are the same ones.
+    Tab wii{"Wii Remote", {}};
+    wii.rows.push_back({"Wii Remotes", "", kWiiInfo,
+                        "Hold it sideways and turn it: the panel shows what the truck gets. Pair remotes in the launcher's Wii Remote page.", {}});
+    wii.rows.push_back({"Tilt to steer", "controls.wiimote_tilt", kToggle,
+                        "On: tilt the remote like a wheel to steer; tip it back or forward to lean in the air. Off: its buttons only.", {}});
+    wii.rows.push_back({"Full steering at", "controls.wiimote_lock", kSlider,
+                        "How many degrees you turn the remote for full steering. 30 is the Wii's.", {}, 15, 60, 5});
+    wii.rows.push_back({"Level", "controls.wiimote_level", kChoice, "Which way is level when you lean in the air.",
+                        {{"wii", "As on the Wii", "Level is level: the remote knows which way is down."},
+                         {"held", "As I hold it", "Hold it still as the race starts: that angle counts as level."}}});
+    wii.rows.push_back({"Extra dead zone", "controls.wiimote_deadzone", kSlider,
+                        "Tenths of a degree that do nothing, on top of the Wii's own (about 1.4 degrees), for a shaky hand.", {}, 0, 50, 5});
+    wii.rows.push_back({"Invert steering", "controls.wiimote_invert", kToggle, "The remote steers the other way. Other controllers aren't changed.", {}});
     Tab game{"Game", {}};
     game.rows.push_back({"Pause in the background", "game.pause_unfocused", kToggle,
                          "The game stops while another window is in front (games started from the launcher).", {}});
@@ -563,7 +581,7 @@ void BuildRows() {
     if (l && l[0] == '1')
         sys.rows.push_back({"Quit to launcher", "", kAction, "Close the game and go back to the Nice Crash launcher.", {}, 0, 0, 0, aQuitLauncher, true});
     sys.rows.push_back({"Quit game", "", kAction, "Close Nice Crash. Progress since the game last saved is lost.", {}, 0, 0, 0, aQuitGame, true});
-    g_tabs = {display, graphics, audio, controls, game, sys};
+    g_tabs = {display, graphics, audio, controls, wii, game, sys};
 }
 
 // ---- values ----
@@ -958,6 +976,56 @@ void DrawGuide(float x, float y, float w, float h) {
 }
 
 // ---- drawing ----
+// A Wii Remote is talking on player 1 with its tilt on: it steers (sdk/input.cpp, unless a stick or key is steering).
+bool WiiSteering() {
+    WiimoteState s;
+    return host_cfg().wiimoteTilt && sdk_wiimote_read(0, &s) && s.haveAcc;
+}
+
+// A bar from -1 to 1, filled from the middle.
+void WiiBar(float x, float y, float w, float v) {
+    Rect(x, y, w, 8, kTrack);
+    const float mid = x + w / 2, end = mid + (v < -1 ? -1 : v > 1 ? 1 : v) * w / 2;
+    Rect(end < mid ? end : mid, y, fabsf(end - mid), 8, kBoost);
+    Rect(mid - 1, y - 3, 2, 14, kFg);
+}
+
+// The Wii Remote tab's panel: each player's remote and battery, then remote 1's tilt as the truck gets it (the
+// launcher's page draws the same with pictures of the remote).
+float DrawWiiPanel(float x, float y, float w) {
+    for (int c = 0; c < 4; c++) {
+        WiimoteState s;
+        std::string n = "Player " + std::to_string(c + 1) + ": ";
+        const bool on = sdk_wiimote_read(c, &s);
+        if (!sdk_wiimote_name(c)) n += "-";
+        else if (!on) n += "Wii Remote, not answering";
+        else {
+            const int step = wiiproto::BatteryLevel(s.battery);
+            n += std::string("Wii Remote, battery ") + (s.lowBattery || step <= 1 ? "low" : step <= 3 ? "half" : "good");
+        }
+        y += TextWrap(fHelp, n, x, y, w, sdk_wiimote_name(c) ? kTilt : kDim) + 4;
+    }
+    WiimoteState s;
+    if (!sdk_wiimote_read(0, &s) || !s.haveAcc) return y;
+    y += 12;
+    const float turn = asinf(fmaxf(-1, fminf(1, -s.acc[2]))) * 57.29578f;
+    const HostCfg h = host_cfg();
+    float z = wiiproto::SteerZ(s.acc[2], h.wiimoteLock, h.wiimoteDead, h.wiimoteInvert) * h.tiltSens * (h.invertSteer ? -1.f : 1.f);
+    const float st = h.wiimoteTilt ? wiiproto::GameSteer(z) : 0, ln = h.wiimoteTilt ? wiiproto::GameLean(s.acc) : 0;
+    char b[96];
+    snprintf(b, sizeof b, "Turned %.0f\xC2\xB0 %s: steering %d%% %s", fabsf(turn), turn > 0.5f ? "right" : turn < -0.5f ? "left" : "",
+             (int)lroundf(fabsf(st) * 100), st > 0.005f ? "right" : st < -0.005f ? "left" : "");
+    y += TextWrap(fHelp, b, x, y, w, kFg) + 6;
+    WiiBar(x, y, w, st);
+    y += 22;
+    snprintf(b, sizeof b, "Lean: %d%% %s", (int)lroundf(fabsf(ln) * 100), ln > 0.005f ? "nose up" : ln < -0.005f ? "nose down" : "");
+    y += TextWrap(fHelp, b, x, y, w, kFg) + 6;
+    WiiBar(x, y, w, ln);
+    y += 22;
+    if (!h.wiimoteTilt) y += TextWrap(fSmall, "Tilt to steer is off: the remote's buttons only.", x, y, w, kDim) + 4;
+    return y;
+}
+
 void DrawValue(Row& r, float x, float y, float w, float h, bool sel) {
     float cy = y + (h - fRow.size * 1.33f) / 2;
     Col arrow = sel ? kGold : kDim;
@@ -969,6 +1037,8 @@ void DrawValue(Row& r, float x, float y, float w, float h, bool sel) {
             label = buf;
         } else {
             label = r.choices[ChoiceIndex(r)].label;
+            // While a Wii Remote steers by its tilt, that is what turns the truck, whatever this row is set to.
+            if (r.key && !strcmp(r.key, "controls.steer_source") && WiiSteering()) label = "Wii Remote (tilt)";
         }
         Text(fRow, "\xE2\x97\x80", x, cy + 2, arrow, sel ? 1 : 0.5f);
         Text(fRow, "\xE2\x96\xB6", x + w - 18, cy + 2, arrow, sel ? 1 : 0.5f);
@@ -993,6 +1063,9 @@ void DrawValue(Row& r, float x, float y, float w, float h, bool sel) {
         if (n.size() > 28) n = n.substr(0, 27) + "...";
         float tw = TextW(fRow, n.c_str());
         Text(fRow, n.c_str(), x + w - tw, cy, kFg);
+    } else if (r.kind == kWiiInfo) {
+        const char* n = sdk_wiimote_name(0) ? "Wii Remote 1" : "None";
+        Text(fRow, n, x + w - TextW(fRow, n), cy, sdk_wiimote_name(0) ? kFg : kDim);
     } else if (r.kind == kButtons) {
         const char* n = "See the picture";
         Text(fRow, n, x + w - TextW(fRow, n), cy, kDim);
@@ -1104,9 +1177,12 @@ void Draw() {
         }
         const char* m = sdk_hid_pad_name(0);
         yy += 6;
-        yy += TextWrap(fSmall, m ? std::string("Tilt steering reads: ") + m : std::string("Tilt steering: no PS4 pad or Switch 2 Pro found"),
+        yy += TextWrap(fSmall, WiiSteering() ? std::string("Tilt steering reads: Wii Remote 1")
+                               : m        ? std::string("Tilt steering reads: ") + m
+                                          : std::string("Tilt steering: no PS4 pad, Switch 2 Pro or Wii Remote found"),
                        px + 22, yy, pw - 44, kDim) + 6;
     }
+    if (r.kind == kWiiInfo) yy = DrawWiiPanel(px + 22, yy, pw - 44);
     if (r.kind == kButtons) DrawGuide(px + 8, yy, pw - 16, py + 440 - 10 - yy);
     if (r.kind == kChoice) {
         const Choice& c = r.choices[ChoiceIndex(r)];
