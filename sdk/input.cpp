@@ -1436,6 +1436,9 @@ static volatile u32 g_driveWhenChan[4];  // the same for every remote (a Wii Rem
 // A Wii Remote's held level (KPADRead): the angle taken as level, and the drive and pause tracking that says when.
 struct WiiHeldLevel {
     f32 pitch = 0, sx = 0, sy = 0;
+    f32 px = 0, py = 0;  // the last still reading (the spread check)
+    u32 followAt = 0;    // the retrace the follow last moved on
+    f32 saidAt = 0;      // the level last logged (a line per 5 degrees moved)
     int n = 0, still = 0;
     bool want = false, driving = false, pausedOff = false, everSet = false;
 };
@@ -1555,7 +1558,7 @@ WPADConnectCallback WPADSetConnectCallback(s32 chan, WPADConnectCallback cb) {
     if (chan < 0 || chan > 3) return nullptr;
     WPADConnectCallback o = g_connectCb[chan];
     g_connectCb[chan] = cb;
-    if (cb && chan == 0) cb(0, WPAD_ERR_NONE);  // remote 0 is connected from the start
+    if (cb && chan == 0 && g_announced[0]) cb(0, WPAD_ERR_NONE);  // remote 0 is connected from the start (unless its remote went)
     if (cb && chan == 1 && Remote2Scripted()) {
         g_announced[1] = true;
         cb(1, WPAD_ERR_NONE);
@@ -1571,12 +1574,17 @@ WPADConnectCallback WPADSetConnectCallback(s32 chan, WPADConnectCallback cb) {
 static bool g_r1Lost;
 static unsigned g_r1Drops;
 static volatile bool g_r1OtherUsed;  // KPADRead: the keyboard or pad 1 gave remote 1 something
+static volatile DWORD g_r1OtherAt, g_r1WiiAt;  // KPADRead: when they last did, and when remote 1's remote last gave a button
 static bool Remote1Lost() {
     const unsigned d = sdk_wiimote_drops(0);
     if (d != g_r1Drops) {
         g_r1Drops = d;
-        g_r1Lost = true;
+        // A keyboard or pad player whose idle remote went (a spare that ran flat): no box (Fable 1a).
+        const DWORD now = GetTickCount();
+        const bool othersPlaying = g_r1OtherAt && now - g_r1OtherAt < 2000 && !(g_r1WiiAt && now - g_r1WiiAt < 2000);
+        g_r1Lost = !othersPlaying;
         g_r1OtherUsed = false;
+        if (othersPlaying) sdk_log("remote 1's Wii Remote went while the keyboard or pad 1 played: no pause");
     }
     if (g_r1Lost) {
         WiimoteState wm;
@@ -1727,18 +1735,23 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
     // pretend or replayed one always: hidden test runs have no focus).
     WiimoteState wm;
     const bool wii = (sdk_vi_has_focus() || chan != 0 || sdk_wiimote_pretend()) && sdk_wiimote_read(chan, &wm);
-    if (chan == 0 && (keyBits != 0 || padBits != 0 || ps != 0 || pl != 0)) g_r1OtherUsed = true;  // Remote1Lost
+    if (chan == 0 && (keyBits != 0 || padBits != 0 || ps != 0 || pl != 0)) g_r1OtherUsed = true, g_r1OtherAt = GetTickCount();  // Remote1Lost
+    if (chan == 0 && wii && wm.buttons) g_r1WiiAt = GetTickCount();
+    // + held 0.5 s opens the Nice Crash menu, as the pad's Start does; a short press is the game's + (pause),
+    // given when it is let go. Buttons still held when the menu closes stay away from the game until let go.
+    // The half second counts only fresh reports (a stall repeats the last buttons for up to 1 s, and a tap must
+    // not read as a hold), and starts again when the remote stops being read (Fable 1c).
+    static DWORD plusDown[4];
+    static bool plusOpened[4];
+    static u32 plusUntil[4];
+    if (!wii) plusDown[chan] = 0, plusOpened[chan] = false;
     if (wii) {
         u16 b = wm.buttons;
-        // + held 0.5 s opens the Nice Crash menu, as the pad's Start does; a short press is the game's + (pause),
-        // given when it is let go. Buttons still held when the menu closes stay away from the game until let go.
-        static DWORD plusDown[4];
-        static bool plusOpened[4];
-        static u32 plusUntil[4];
         g_swallowWii[chan] &= b;
         b &= ~g_swallowWii[chan];
         if (b & BTN_PLUS) {
             if (!plusDown[chan]) plusDown[chan] = GetTickCount() | 1;
+            else if (wm.ageMs > 100) plusDown[chan] = GetTickCount() | 1;  // a stall: no fresh word that it is still held
             else if (!plusOpened[chan] && GetTickCount() - plusDown[chan] >= 500 && !IsHomeButtonActive()) {
                 plusOpened[chan] = true;
                 g_menuRequest = true;
@@ -1917,7 +1930,7 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
     // menu arrow (retail menus ignore tilt). controls.wiimote_lock, _deadzone and _invert, then controls.invert_steer and
 // controls.tilt_sensitivity act on its roll.
     // controls.wiimote_level = held: the forward/back angle the remote is held at when a drive starts counts as level for
-    // that drive (only forward/back: a side-to-side offset would steer). A drive starts after 2 s without one, unless a
+    // that drive, then follows the hold slowly (below); only forward/back: a side-to-side offset would steer. A drive starts after 2 s without one, unless a
     // pause menu (the game's, the HOME menu or the Nice Crash menu) was up in between: a pause keeps the level. Kept
     // here for every remote, present or not, so a remote that comes back mid-race keeps its drive's level.
     {
@@ -1935,19 +1948,39 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
         f32 ax = wm.acc[0], ay = wm.acc[1];
         if (host_cfg().wiimoteLevelHeld) {
             WiiHeldLevel& L = g_wiiLevel[chan];
-            if (L.want && L.n < 180) {  // half a second of steady readings, within the first 3 s of the drive
-                const f32 g = sqrtf(ax * ax + ay * ay + wm.acc[2] * wm.acc[2]);
-                if (g < 0.85f || g > 1.15f) L.sx = L.sy = 0, L.still = 0;  // moving: start the half second again
+            const f32 g = sqrtf(ax * ax + ay * ay + wm.acc[2] * wm.acc[2]);
+            const bool fresh = wm.ageMs <= 50;  // a stall repeats the last reading: it says nothing new
+            if (L.want && L.n < 180 && fresh) {  // half a second of steady readings, within the first 3 s of the drive
+                // Still: the pull near 1 g and each reading within 0.15 g of the one before (a remote turned slowly
+                // passes the first test alone).
+                const bool steady = g >= 0.85f && g <= 1.15f && (L.still == 0 || (fabsf(ax - L.px) < 0.15f && fabsf(ay - L.py) < 0.15f));
+                if (!steady) L.sx = L.sy = 0, L.still = 0;  // moving: start the half second again
                 else L.sx += ax, L.sy += ay, L.still++;
+                L.px = ax, L.py = ay;
                 L.n++;
                 if (L.still >= 30) {
                     L.pitch = fmaxf(-0.785f, fminf(0.785f, atan2f(L.sx, -L.sy)));  // at most 45 degrees
                     L.want = false;
                     fprintf(stderr, "[wiimote] remote %d: level set to how it is held (%.0f degrees)\n", chan + 1, L.pitch * 57.29578f);
+                    L.saidAt = L.pitch;
                 } else if (L.n >= 180) {
                     L.want = false;
                     fprintf(stderr, "[wiimote] remote %d: not held still at the start; level kept at %.0f degrees\n", chan + 1,
                             L.pitch * 57.29578f);
+                }
+            }
+            // Then it follows the hold slowly (8 s), while gas is held and the remote isn't being swung: a grip
+            // that shifts during the race (day one: one player held it flat through the countdown, then tipped it
+            // 37 degrees back to race) becomes level within seconds, while a tip to lean in a jump (a second or two)
+            // moves it little. At most 60 degrees (Fable's read of day one, PORT_WIIMOTE_REVIEW_FABLE_3.md 5).
+            const u32 rc = sdk_vi_retrace_count();
+            if (!L.want && L.driving && fresh && (wm.buttons & BTN_2) && g >= 0.85f && g <= 1.15f && rc != L.followAt) {
+                L.followAt = rc;
+                const f32 target = fmaxf(-1.047f, fminf(1.047f, atan2f(wm.acc[0], -wm.acc[1])));
+                L.pitch += (target - L.pitch) * (1.0f / 480.0f);  // 8 s at 60 retraces a second
+                if (fabsf(L.pitch - L.saidAt) > 0.0873f) {  // 5 degrees
+                    L.saidAt = L.pitch;
+                    fprintf(stderr, "[wiimote] remote %d: level follows the hold: %.0f degrees\n", chan + 1, L.pitch * 57.29578f);
                 }
             }
             if (L.pitch != 0) {

@@ -269,17 +269,17 @@ void wiistatus_wanted() {
             for (;;) {
                 const ULONGLONG t = GetTickCount64();
                 // A look every 3 s while the page was drawn in the last 5 s, and at once when it comes back.
-                if (LiveWanted() && g_looked) {
-                    std::wstring path;
-                    {
-                        std::lock_guard<std::mutex> l(g_mu);
-                        path = g_livePath;
-                    }
-                    if (getenv("NICECRASH_WIIMOTE_FAKE")) {
-                        if (!strstr(getenv("NICECRASH_WIIMOTE_FAKE"), "silent")) LiveFake();  // "silent": nothing to read, as a real one
-                        else Sleep(200);
-                    }
-                    else if (!path.empty()) LiveReal(path);
+                std::wstring path;
+                {
+                    std::lock_guard<std::mutex> l(g_mu);
+                    path = g_livePath;
+                }
+                const char* fk = getenv("NICECRASH_WIIMOTE_FAKE");
+                // Only with a remote to read; with none, the looks go on (a page repainting often kept the first
+                // look for good: Fable 1e).
+                if (LiveWanted() && g_looked && (fk ? !strstr(fk, "silent") : !path.empty())) {
+                    if (fk) LiveFake();
+                    else LiveReal(path);
                     last = 0;  // look again at once after (battery, a remote that went)
                     if (LiveWanted()) Sleep(1000);  // it went: don't reopen at once
                     continue;
