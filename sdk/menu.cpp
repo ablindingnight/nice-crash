@@ -1108,7 +1108,7 @@ void Draw() {
     Text(fTitle, "  \xC2\xB7  Paused", 72 + tx, 18, kDim);
     float x = 72, ty = 70;
     const bool wiiHints = g_padLast && g_menuWiiLast;
-    const char* prevKey = wiiHints ? "\xE2\x88\x92" : g_padLast ? "LB" : "Q";  // the remote's - (a real minus sign)
+    const char* prevKey = wiiHints ? "-" : g_padLast ? "LB" : "Q";  // the remote's - (the menu font has no real minus sign)
     const char* nextKey = wiiHints ? "+" : g_padLast ? "RB" : "E";
     x += Text(fSmall, prevKey, x, ty + 6, kDim) + 18;
     for (size_t i = 0; i < g_tabs.size(); i++) {
@@ -1215,7 +1215,7 @@ void Draw() {
     Rect(0, 656, 1280, 64, kHill, 0.6f);
     Text(fSmall, "Changes save to settings.ini as you make them", 72, 678, kDim);
     // A Wii Remote held sideways: its D-pad moves, - and + change category, 2 chooses, 1 resumes (no Default button).
-    const char* hints = wiiHints ? "D-pad Select and Change    \xE2\x88\x92 + Category    2 OK    1 Resume"
+    const char* hints = wiiHints ? "D-pad Select and Change    - + Category    2 OK    1 Resume"
                       : g_padLast ? "\xE2\x86\x91\xE2\x86\x93 Select    \xE2\x86\x90\xE2\x86\x92 Change    LB RB Category    Y Default    B Resume"
                                   : "\xE2\x86\x91\xE2\x86\x93 Select    \xE2\x86\x90\xE2\x86\x92 Change    Q E Category    R Default    Esc Resume";
     Text(fSmall, hints, 1280 - 72 - TextW(fSmall, hints), 678, kFg);
