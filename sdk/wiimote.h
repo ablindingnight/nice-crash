@@ -9,6 +9,7 @@
 //     holding those WPAD buttons (0100 = 2, gas), from that retrace on. "|lowbat": its battery reads low.
 //   NICECRASH_WIIMOTE_REPLAY=<file>: remote 1's input reports from a NICECRASH_WIIMOTE_LOG file, through the same parser.
 //   NICECRASH_WIIMOTE_LOG=<file>: every report to and from remote 1, with times (for a player's bug report).
+//   NICECRASH_WIIMOTE_TRACE=1: once a second per remote, what its Wii Remote gave and what the game got (sdk/input.cpp).
 #pragma once
 
 #include <cstdint>
