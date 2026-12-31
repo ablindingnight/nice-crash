@@ -1811,6 +1811,15 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
         k->accZ = fmaxf(-3.4f, fminf(3.4f, wm.acc[2] * host_cfg().tiltSens * (host_cfg().invertSteer ? -1.0f : 1.0f)));
         if (chan >= 0 && chan < 4) g_tiltMotionAxes[chan] = 3;
     }
+    // NICECRASH_WIIMOTE_TRACE=1: once a second, what a Wii Remote gave this remote and what the game gets (bring-up).
+    static const bool wiiTrace = getenv("NICECRASH_WIIMOTE_TRACE") != nullptr;
+    static u32 wiiTraceAt[4];
+    if (wiiTrace && chan >= 0 && chan < 4 && sdk_vi_retrace_count() - wiiTraceAt[chan] >= 60) {
+        wiiTraceAt[chan] = sdk_vi_retrace_count();
+        fprintf(stderr, "[wiimote] trace remote %d retrace %u: wii %d acc %d (%.2f %.2f %.2f) buttons %04x, steer %.2f lean %.2f -> game acc %.2f %.2f %.2f hold %04x\n",
+                chan + 1, sdk_vi_retrace_count(), wii, wii && wm.haveAcc, wii ? wm.acc[0] : 0.0f, wii ? wm.acc[1] : 0.0f, wii ? wm.acc[2] : 0.0f,
+                wii ? wm.buttons : 0, steer, lean, k->accX, k->accY, k->accZ, hold);
+    }
     k->devType = 0;  // WPAD_DEV_CORE
     k->err = 0;      // WPAD_ERR_NONE
     k->posX = px;
