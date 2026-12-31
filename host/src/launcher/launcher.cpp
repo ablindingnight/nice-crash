@@ -1811,7 +1811,9 @@ std::vector<std::pair<int, std::pair<float, float>>> g_rowRects;  // focus idx -
 
 // A settings row: label (with a "Next start" tag and an env-override note) and help text; the caller draws the
 // control at (kCtlX, returned y). Returns the row's focus index.
-int Row(const std::wstring& label, const std::wstring& help, const char* key, float ctlH, float* ctlY, bool dimmed = false) {
+// focusable = false (the Wii Remote page's Status, Try it and Buttons rows, as in 0.7): a row to read, not to select.
+int Row(const std::wstring& label, const std::wstring& help, const char* key, float ctlH, float* ctlY, bool dimmed = false,
+        bool focusable = true) {
     float ctlW = kMainW - (kCtlX - kMainX);
     // The help line grows with the launcher's larger text (g.textBoost: 13 becomes 16.9), so the row's name grows too:
     // a name must not be smaller than its own help.
@@ -1822,9 +1824,10 @@ int Row(const std::wstring& label, const std::wstring& help, const char* key, fl
     const float kPad = g_compact ? 13.f : 11.f;
     float h = kPad + std::max(ctlH, (lf + 7) + labelExtra) + helpH + kPad;
     float y = g_rowY;
-    int idx = TakeFocus(kMainX - 16, y, kMainW + 16, h);
-    g_rowRects.push_back({idx, {y + A.scroll, h}});
-    if (SlidesOn() && g_band.page == A.page && g_band.frame + 1 == g_frameNo) {
+    int idx = focusable ? TakeFocus(kMainX - 16, y, kMainW + 16, h) : -1;
+    if (focusable) g_rowRects.push_back({idx, {y + A.scroll, h}});
+    if (!focusable) {
+    } else if (SlidesOn() && g_band.page == A.page && g_band.frame + 1 == g_frameNo) {
         if (g_band.on) {  // the part of the sliding highlight over this row, under its text
             PushClip(kMainX - 16, y, kMainW + 16, h);
             RowHighlight(g_band.y - A.scroll, g_band.h);
