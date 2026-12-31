@@ -10,8 +10,9 @@
 // Writing: down the ladder in lib/wiihid.h (the report's own size, padded, HidD_SetOutputReport; never the last on a
 // 0330), moving on when a way's writes go through but the remote doesn't answer within 1 s. The way that answered is
 // kept for the device. NICECRASH_WIIMOTE_WRITE=exact|padded|set forces one way (bring-up).
-// A remote whose reports stop: after 0.3 s the game gets no buttons and no tilt from it (it stays connected, so
-// Versus keeps its player), until reports come again or it is dropped.
+// A remote whose reports stop: for 1 s the game keeps its last buttons and tilt (Bluetooth here stalls now and then for
+// 0.3-1 s and the remote carries on: day one measured about one a minute in play), then gets none (it stays connected,
+// so Versus keeps its player), until reports come again or it is dropped (sdk/input.cpp then pauses the race).
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -403,11 +404,13 @@ void Run(int i) {
             rateFrom = proto.dataReports;
             rateAt = now;
         }
-        // Reports stopped (batteries out, out of range, another program took the mode): after 0.3 s no buttons,
-        // and no tilt once no report with the accelerometer has come for 0.3 s (the truck goes straight, and a
-        // keyboard or pad can steer).
-        const bool silent = proto.dataReports && now - proto.LastDataAt() > 300;
-        const bool tiltOld = proto.haveAcc && now - proto.LastAccAt() > 300;
+        // Reports stopped: a Bluetooth stall (the remote carries on within a second) or the remote going (batteries
+        // out, out of range: Windows says so within about 2 s and the remote is dropped). The last buttons and tilt
+        // are kept for kHoldMs, so a stall goes unfelt; after that no buttons, and no tilt once no report with the
+        // accelerometer has come for as long (the truck goes straight, and a keyboard or pad can steer).
+        const DWORD kHoldMs = 1000;
+        const bool silent = proto.dataReports && now - proto.LastDataAt() > kHoldMs;
+        const bool tiltOld = proto.haveAcc && now - proto.LastAccAt() > kHoldMs;
         std::lock_guard<std::mutex> l(g_mu);
         d.pub.buttons = silent ? 0 : proto.buttons;
         memcpy(d.pub.acc, proto.acc, sizeof d.pub.acc);

@@ -393,14 +393,19 @@ static int FakeRun(const char* logPath) {
     Sleep(100);
     sdk_wiimote_rumble(0, false);
     Sleep(100);
-    // The remote goes silent (retrace 400, "|silent@400"): within about 0.3 s the game gets no buttons and no tilt.
+    // The remote goes silent (retrace 400, "|silent@400"): a stall keeps the last buttons and tilt for 1 s (day one:
+    // Bluetooth stalls of 0.3-1 s in play), then the game gets no buttons and no tilt.
     g_retrace = 400;
     const DWORD t0 = GetTickCount();
+    Sleep(600);
+    WiimoteState held{};
+    Check(sdk_wiimote_read(0, &held) && held.buttons == 0x0102 && held.haveAcc,
+          "a stall: 0.6 s in, the last buttons and tilt are still there", F("buttons %04x tilt %d", held.buttons, held.haveAcc));
     bool cleared = WaitFor([](WiimoteState& w) { return w.buttons == 0 && !w.haveAcc; }, &s, 2000);
     const DWORD took = GetTickCount() - t0;
     WiimoteState after{};
-    Check(cleared && took < 700 && sdk_wiimote_read(0, &after), "a remote that goes silent: no buttons and no tilt within 0.7 s, still connected",
-          F("%lu ms", (unsigned long)took));
+    Check(cleared && took >= 900 && took < 1500 && sdk_wiimote_read(0, &after),
+          "a remote that goes silent: no buttons and no tilt after about 1 s, still connected", F("%lu ms", (unsigned long)took));
     sdk_wiimote_shutdown();  // flushes the log
     // The log has both ways, the rumble reports among them.
     FILE* f = fopen(logPath, "r");
