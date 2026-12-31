@@ -1245,6 +1245,7 @@ void sdk_menu_begin() {
     g_frames = 0;
     g_keys.clear();
     g_padIgnore = sdk_input_menu_pad();  // the Start hold (or a held A) that opened it
+    if (g_padIgnore) g_padLast = true;   // opened by a pad's Start or a Wii Remote's + held: its hints from the start
     g_padPrev = 0;
     g_mousePrev = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
     // Swallow the key-up / repeat of the key that opened the menu.
