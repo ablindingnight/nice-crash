@@ -2954,6 +2954,13 @@ void PageWiimote() {
               L"Steer with the keyboard or a controller.");
     SliderRow(L"Full steering at", "controls.wiimote_lock", 15, 60, 5, L"\u00B0",
               L"How far you turn the remote for full steering. 30\u00B0 is the Wii's.");
+    // Level is out in the open: day one's player held the remote tipped toward him, which the Wii's own level reads as
+    // half nose-up; "As I hold it" (the default since) felt right at once.
+    SegRow(L"Level", "controls.wiimote_level", {{"held", L"As I hold it"}, {"wii", L"As on the Wii"}},
+           Settings_Get("controls.wiimote_level") == std::string("wii")
+               ? L"Level is face up and flat, as on the Wii. Held tipped toward you, the truck's nose points up in the air."
+               : L"However you hold it as each race starts counts as level, so tipping forward from there points the nose "
+                 L"down. Hold it still for a moment as the race begins.");
     static bool more = false;
     if (getenv("NICECRASH_UISHOT_WIIMORE")) more = true;
     {
@@ -2962,10 +2969,6 @@ void PageWiimote() {
         Toggle(&more, kCtlX, cy, idx);
     }
     if (more) {
-        SegRow(L"Level", "controls.wiimote_level", {{"wii", L"As on the Wii"}, {"held", L"As I hold it"}},
-               Settings_Get("controls.wiimote_level") == std::string("held")
-                   ? L"Changes only how you lean in the air. Hold it still as the race starts: that angle counts as level."
-                   : L"Level is level, as on the Wii: the remote knows which way is down.");
         SliderRow(L"Extra dead zone", "controls.wiimote_deadzone", 0, 50, 5, L"",
                   L"Tenths of a degree that do nothing, on top of the Wii's own (about 1.4\u00B0), for a shaky hand.");
         ToggleRow(L"Invert steering", "controls.wiimote_invert", L"The remote steers the other way. Other controllers aren't changed.");

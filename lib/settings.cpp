@@ -77,7 +77,7 @@ const Def kDefs[] = {
     {"controls.hide_doubles", "0", 0, nullptr},  // with an Xbox-type pad connected, ignore other pads (DS4Windows, Steam)  // Switch 2 Pro: buttons by their letters, not position
     {"controls.keyboard_versus", "0", 0, nullptr},  // Versus: 0 beside the first pad | 1, 2: the keyboard is that player, the pad the other
     {"controls.wiimote_tilt", "1", 0, nullptr},     // a real Wii Remote steers and leans by its tilt (sdk/wiimote.cpp); 0: its buttons only
-    {"controls.wiimote_level", "wii", 0, nullptr},  // wii: level is level, as on the Wii | held: forward/back as held when each drive starts
+    {"controls.wiimote_level", "held", 0, nullptr},  // held (Theo 12-31, after day one): forward/back as held when each drive starts | wii: level is level, as on the Wii
     // The Wii Remote page (handoff/PORT_WIIMOTE.md section 18; drafts for Theo's yes), read by sdk/input.cpp through
     // lib/wiiproto.h SteerZ.
     {"controls.wiimote_lock", "30", 0, nullptr},      // degrees of turn for full steering (the Wii's: 30)

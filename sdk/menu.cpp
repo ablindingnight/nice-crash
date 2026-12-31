@@ -556,8 +556,8 @@ void BuildRows() {
     wii.rows.push_back({"Full steering at", "controls.wiimote_lock", kSlider,
                         "How many degrees you turn the remote for full steering. 30 is the Wii's.", {}, 15, 60, 5});
     wii.rows.push_back({"Level", "controls.wiimote_level", kChoice, "Which way is level when you lean in the air.",
-                        {{"wii", "As on the Wii", "Level is level: the remote knows which way is down."},
-                         {"held", "As I hold it", "Hold it still as the race starts: that angle counts as level."}}});
+                        {{"held", "As I hold it", "Your grip as each race starts counts as level. Hold it still a moment as the race begins."},
+                         {"wii", "As on the Wii", "Face up and flat is level. Held tipped toward you, the nose points up in the air."}}});
     wii.rows.push_back({"Extra dead zone", "controls.wiimote_deadzone", kSlider,
                         "Tenths of a degree that do nothing, on top of the Wii's own (about 1.4 degrees), for a shaky hand.", {}, 0, 50, 5});
     wii.rows.push_back({"Invert steering", "controls.wiimote_invert", kToggle, "The remote steers the other way. Other controllers aren't changed.", {}});
