@@ -587,6 +587,13 @@ void PushSkew(float cx, float cy, float deg) {
     g.g->MultiplyTransform(&m);
     (void)cx;
 }
+void PushRotate(float cx, float cy, float deg) {
+    s_states.push_back(g.g->Save());
+    s_clips.push_back({false, RectF()});
+    Matrix m;
+    m.RotateAt(deg, PointF(cx, cy));
+    g.g->MultiplyTransform(&m);
+}
 void PushClip(float x, float y, float w, float h) {
     s_states.push_back(g.g->Save());
     s_clips.push_back({true, RectF(x, y, w, h)});

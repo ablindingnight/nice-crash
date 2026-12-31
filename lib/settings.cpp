@@ -78,6 +78,10 @@ const Def kDefs[] = {
     {"controls.keyboard_versus", "0", 0, nullptr},  // Versus: 0 beside the first pad | 1, 2: the keyboard is that player, the pad the other
     {"controls.wiimote_tilt", "1", 0, nullptr},     // a real Wii Remote steers and leans by its tilt (sdk/wiimote.cpp); 0: its buttons only
     {"controls.wiimote_level", "wii", 0, nullptr},  // wii: level is level, as on the Wii | held: forward/back as held when each drive starts
+    // Drafts for the Wii Remote page (handoff/PORT_WIIMOTE.md section 18), not read by the game yet.
+    {"controls.wiimote_lock", "30", 0, nullptr},      // degrees of turn for full steering (the Wii's: 30)
+    {"controls.wiimote_deadzone", "0", 0, nullptr},   // extra dead zone, in tenths of a degree, on top of the Wii's own
+    {"controls.wiimote_invert", "0", 0, nullptr},     // 1: the remote steers the other way
     // Button mappings (lib/bindings.h). No restart: a running game reads them again within half a second of a change
     // (sdk/input.cpp).
     {"controls.wheel_lock", "30", 0, nullptr},       // a steering wheel: full steering at this percent of its turn

@@ -52,7 +52,7 @@ using tasks::State;
 namespace {
 
 enum Screen { HOME, DISC, FIRSTRUN, SETTINGS, BROWSE, PADGUIDE, FUNFACTS };
-enum Page { P_FILES, P_DISPLAY, P_GRAPHICS, P_AUDIO, P_CONTROLS, P_LANGUAGE, P_BUILDS, P_LOGS, P_ABOUT, P_COUNT };
+enum Page { P_FILES, P_DISPLAY, P_GRAPHICS, P_AUDIO, P_CONTROLS, P_WIIMOTE, P_LANGUAGE, P_BUILDS, P_LOGS, P_ABOUT, P_COUNT };
 
 struct App {
     HWND hwnd = nullptr;
@@ -2726,7 +2726,6 @@ void WiiPairRow() {
 // Battery words from the status reply's level byte in the Wii's own steps (wiiproto::BatteryLevel): 4 good, 3 or 2
 // half, 1 or 0 or the remote's low flag low. No look while a game is running: the game has the remotes.
 void WiiRemoteRows() {
-    SubHead(L"Wii Remote");
     const bool gameOn = A.gameRunning || tasks::GameRunning();
     if (!gameOn) wiistatus_wanted();
     const std::vector<WiiRemoteSeen> seen = wiistatus_get();
@@ -2765,16 +2764,188 @@ void WiiRemoteRows() {
     Row(L"Status", help, nullptr, lh * lines.size(), &cy, false, false);
     for (size_t i = 0; i < lines.size(); i++) Text(lines[i], F_BODY, 15, kCtlX, cy + 2 + lh * i, col::fg);
     if (wiipair_enabled()) WiiPairRow();
+}
+
+// ---- The Wii Remote page (handoff/PORT_WIIMOTE.md section 18; a draft for Theo's yes, all words drafts) ----
+// The remotes and pairing, a "Try it" area showing what the game makes of the remote's tilt, and its adjustments.
+// The live tilt needs the launcher to read the remote's motion, which it doesn't yet (it only asks for status): for
+// now the area draws NICECRASH_WIIMOTE_POSE="<turn degrees, right +>,<lean degrees, back +>,<buttons, e.g. 2+A>"
+// (pictures of the page) and otherwise says how it will work.
+namespace wiipage {
+struct Pose {
+    bool have = false;
+    float turn = 0, lean = 0;  // degrees: turned right, tipped back (the far edge up)
+    std::string buttons;       // "2+A", names as on the remote
+};
+Pose Get() {
+    Pose p;
+    const char* e = getenv("NICECRASH_WIIMOTE_POSE");
+    if (!e) return p;
+    char b[64] = {};
+    p.have = sscanf(e, "%f,%f,%63s", &p.turn, &p.lean, b) >= 2;
+    p.buttons = std::string("+") + b + "+";
+    return p;
+}
+float Clamp1f(float x) { return x < -1 ? -1 : x > 1 ? 1 : x; }
+// The game's own steering from the remote (build/gamesrc/game/rjoy.cpp, UpdateJoystickInput and
+// CalculateSteerResponse): KPAD's acc.z through a dead zone of 0.1 averaged over two samples 0.05 apart; full at
+// 2 sin(turn) = 1, a turn of 30 degrees. Nothing turns until 2 sin(turn) passes 0.05 (about 1.4 degrees).
+float DeadClamp(float x, float dead) {
+    const float k = 1 / (1 - dead);
+    return x >= 0 ? std::min(1.5f, std::max(0.f, k * (x - dead))) : std::max(-1.5f, std::min(0.f, k * (x + dead)));
+}
+float Steer(float turnDeg) {
+    const float x = Clamp1f(2 * sinf(turnDeg * 3.14159265f / 180));
+    return 0.5f * (DeadClamp(x - 0.05f, 0.1f) + DeadClamp(x + 0.05f, 0.1f));
+}
+// Lean: angle = -atan2(acc.x, -acc.y), y = Clamp1(-4 angle / 3 pi); + is the nose up (controls.cpp: "Joy Down" is
+// pitch_up). A full lean needs 135 degrees; 45 gives a third.
+float Lean(float leanDeg) {
+    const float a = leanDeg * 3.14159265f / 180;
+    return Clamp1f(4 * a / (3 * 3.14159265f));
+}
+
+// A Wii Remote seen from the player, held sideways (D-pad on the left), turned `deg` clockwise.
+void DrawFront(float cx, float cy, float deg, const Pose& p) {
+    Circle(cx, cy, 62, Alpha(col::panel, 0.7f));
+    Line(cx - 58, cy, cx + 58, cy, Alpha(col::dim, 0.35f), 1);
+    PushRotate(cx, cy, deg);
+    FillRound(cx - 56, cy - 14, 112, 28, 9, Mix(col::fg, col::panel, 0.08f));
+    const bool up = p.buttons.find("+1+") != std::string::npos, two = p.buttons.find("+2+") != std::string::npos;
+    const bool a = p.buttons.find("+A+") != std::string::npos, d = p.buttons.find("+D+") != std::string::npos;
+    // D-pad at the left (pointer) end, A beside it, 1 and 2 at the right.
+    const Color ink = Mix(col::ink, col::panel, 0.2f);
+    FillRect(cx - 47, cy - 2.5f, 15, 5, d ? col::boost : ink);
+    FillRect(cx - 42, cy - 7.5f, 5, 15, d ? col::boost : ink);
+    Circle(cx - 22, cy, 5, a ? col::boost : ink);
+    Circle(cx + 24, cy, 4.5f, up ? col::boost : ink);
+    Circle(cx + 40, cy, 4.5f, two ? col::boost : ink);
+    Pop();
+}
+// Seen from its right side: tipped back (far edge up) turns it anticlockwise.
+void DrawSide(float cx, float cy, float deg) {
+    Circle(cx, cy, 62, Alpha(col::panel, 0.7f));
+    Line(cx - 58, cy, cx + 58, cy, Alpha(col::dim, 0.35f), 1);
+    PushRotate(cx, cy, -deg);
+    FillRound(cx - 50, cy - 7, 100, 14, 6, Mix(col::fg, col::panel, 0.08f));
+    FillRect(cx + 34, cy - 9, 10, 2, col::boost);  // the far edge
+    Pop();
+    Text(L"you", F_BODY, 12, cx - 54, cy + 26, col::dim);
+    Text(L"far edge", F_BODY, 12, cx + 54, cy - 44, col::dim, RIGHT);
+}
+// A bar from -1 to 1 with the value filled from the middle.
+void Bar(float x, float y, float w, float v, const wchar_t* left, const wchar_t* right) {
+    FillRound(x, y, w, 10, 5, Alpha(col::panel, 0.9f));
+    const float mid = x + w / 2, end = mid + v * w / 2;
+    FillRound(std::min(mid, end), y, fabsf(end - mid), 10, 5, col::boost);
+    Line(mid, y - 4, mid, y + 14, Alpha(col::fg, 0.6f), 1.5f);
+    Text(left, F_BODY, 12, x, y + 14, col::dim);
+    Text(right, F_BODY, 12, x + w, y + 14, col::dim, RIGHT);
+}
+}  // namespace wiipage
+
+void WiiTryRow() {
+    using namespace wiipage;
+    const Pose p = Get();
+    float cy;
+    const float h = p.have ? 200 : 24;
+    Row(L"Try it", p.have ? L"" : L"Pick up a connected remote and hold it sideways: this shows what the truck gets from it.", nullptr, h, &cy,
+        false, false);
+    if (!p.have) {
+        Text(L"Shown once a remote is connected and you press a button on it", F_BODY, 15, kCtlX, cy + 2, col::dim);
+        return;
+    }
+    const float x = kCtlX;
+    DrawFront(x + 66, cy + 66, p.turn, p);
+    DrawSide(x + 210, cy + 66, p.lean);
+    Text(L"Turn", F_BODY_SEMI, 13, x + 66, cy + 136, col::fg, CENTER);
+    Text(L"Lean", F_BODY_SEMI, 13, x + 210, cy + 136, col::fg, CENTER);
+    // The results, as the game takes them.
+    const float bx = x + 300, bw = 210;
+    const float s = Steer(p.turn), l = Lean(p.lean);
+    wchar_t t[96];
+    swprintf(t, 96, L"Steering: %d%% %ls", (int)lroundf(fabsf(s) * 100), s > 0.005f ? L"right" : s < -0.005f ? L"left" : L"");
+    Text(t, F_BODY, 15, bx, cy + 4, col::fg);
+    Bar(bx, cy + 30, bw, s, L"left", L"right");
+    // Full lock at 30 degrees either way; the dead zone in the middle (about 1.4 degrees).
+    swprintf(t, 96, L"Turned %.0f\u00B0: nothing under 1.4\u00B0, full at 30\u00B0", fabsf(p.turn));
+    Text(t, F_BODY, 12, bx, cy + 62, col::dim);
+    swprintf(t, 96, L"Lean: %d%% %ls", (int)lroundf(fabsf(l) * 100), l > 0.005f ? L"nose up" : l < -0.005f ? L"nose down" : L"");
+    Text(t, F_BODY, 15, bx, cy + 90, col::fg);
+    Bar(bx, cy + 116, bw, l, L"nose down", L"nose up");
+    // The buttons that are down.
+    static const char* names[] = {"1", "2", "A", "B", "D", "-", "HOME", "+"};
+    static const wchar_t* shown[] = {L"1", L"2", L"A", L"B", L"D-pad", L"\u2212", L"HOME", L"+"};
+    float px = x;
+    for (int i = 0; i < 8; i++) {
+        const bool on = p.buttons.find(std::string("+") + names[i] + "+") != std::string::npos;
+        const float w = TextWidth(shown[i], F_BODY_SEMI, 13, 0) + 18;
+        FillRound(px, cy + 162, w, 24, 12, on ? col::boost : Alpha(col::panel, 0.9f));
+        Text(shown[i], F_BODY_SEMI, 13, px + w / 2, cy + 166, on ? col::playFg : col::dim, CENTER);
+        px += w + 6;
+    }
+    float bw2 = 0;
+    Button2(L"Rumble", px + 18, cy + 158, &bw2, false);
+}
+
+void PageWiimote() {
+    SubHead(L"Remotes");
+    WiiRemoteRows();
+    WiiTryRow();
+    SubHead(L"Adjustments");
     ToggleRow(L"Tilt to steer", "controls.wiimote_tilt",
               L"On: tilt the remote like a wheel to steer; tip it back or forward to lean in the air. Off: its buttons only. "
               L"Steer with the keyboard or a controller.");
-    SegRow(L"Level", "controls.wiimote_level", {{"wii", L"As on the Wii"}, {"held", L"As I hold it"}},
-           Settings_Get("controls.wiimote_level") == std::string("held")
-               ? L"Changes only how you lean in the air. Hold it still as the race starts: that angle counts as level."
-               : L"Level is level, as on the Wii: the remote knows which way is down.");
-    Row(L"Buttons", L"Hold it sideways, the D-pad on your left. 2: accelerate, OK. 1: brake, back. D-pad: turbo "
-                    L"(any way) and menus. A: Reset. +: Pause. HOME: Wii HOME menu. In the air, hold 1 and the D-pad and "
-                    L"swing it: air spin.", nullptr, 0, &cy, false, false);
+    SliderRow(L"Full steering at", "controls.wiimote_lock", 15, 60, 5, L"\u00B0",
+              L"How far you turn the remote for full steering. 30\u00B0 is the Wii's.");
+    static bool more = false;
+    if (getenv("NICECRASH_UISHOT_WIIMORE")) more = true;
+    {
+        float cy;
+        int idx = Row(L"More settings", L"", nullptr, 24, &cy);
+        Toggle(&more, kCtlX, cy, idx);
+    }
+    if (more) {
+        SegRow(L"Level", "controls.wiimote_level", {{"wii", L"As on the Wii"}, {"held", L"As I hold it"}},
+               Settings_Get("controls.wiimote_level") == std::string("held")
+                   ? L"Changes only how you lean in the air. Hold it still as the race starts: that angle counts as level."
+                   : L"Level is level, as on the Wii: the remote knows which way is down.");
+        SliderRow(L"Extra dead zone", "controls.wiimote_deadzone", 0, 50, 5, L"",
+                  L"Tenths of a degree that do nothing, on top of the Wii's own (about 1.4\u00B0), for a shaky hand.");
+        ToggleRow(L"Invert steering", "controls.wiimote_invert", L"The remote steers the other way. Other controllers aren't changed.");
+    }
+    {
+        float cy;
+        int idx = Row(L"", L"", nullptr, 36, &cy);
+        const std::wstring lbl = L"Reset to Wii defaults";
+        float bw = TextWidth(Up(lbl), F_DISPLAY, 17, 0.12f) + 52;
+        g.focusCount--;
+        if (Button2(lbl, kCtlX, cy - 4, &bw) || (Focused(idx) && g.in.accept && !g.consumed)) {
+            g.consumed = true;
+            Settings_Set("controls.wiimote_tilt", "1");
+            Settings_Set("controls.wiimote_lock", "30");
+            Settings_Set("controls.wiimote_level", "wii");
+            Settings_Set("controls.wiimote_deadzone", "0");
+            Settings_Set("controls.wiimote_invert", "0");
+        }
+    }
+    SubHead(L"Buttons");
+    float cy;
+    Row(L"Held sideways", L"The D-pad on your left. 2: accelerate, OK. 1: brake, back. D-pad: turbo (any way) and menus. A: Reset. "
+                          L"+: Pause. HOME: Wii HOME menu. In the air, hold 1 and the D-pad and swing it: air spin.",
+        nullptr, 0, &cy, false, false);
+    EndRows();
+    if (!g_compact) {
+        AsideTitle(L"Wii Remote", kTop);
+        float y = kTop + 26;
+        y += TextWrap(L"Pair it here once with the red Sync button under its battery cover; after that any button wakes it. "
+                      L"Up to four remotes, P1 to P4, by their lights.",
+                      F_BODY, 13, kAsideX, y, kAsideW, col::dim, 1.5f) + 14;
+        y += TextWrap(L"Not answering? Press a button, check the batteries, and close Steam, Dolphin and other Wii Remote "
+                      L"tools: they take the remote for themselves.",
+                      F_BODY, 13, kAsideX, y, kAsideW, col::dim, 1.5f) + 18;
+        Note(L"These settings are shared with the game's own Wii Remote page.", y, true);
+    }
 }
 
 void PageControls() {
@@ -2809,7 +2980,18 @@ void PageControls() {
               L"One pad drives two players? (DS4Windows, Steam.) On: other pads are ignored while an Xbox-type pad is connected.");
     SegRow(L"Keyboard in Versus", "controls.keyboard_versus", {{"0", L"Off"}, {"1", L"Player 1"}, {"2", L"Player 2"}},
            L"Two players with one controller: which one the keyboard is. The controller is the other. Outside Versus both drive the same truck, as always.");
-    WiiRemoteRows();
+    {
+        SubHead(L"Wii Remote");
+        float cy;
+        int idx = Row(L"Wii Remote", L"Pairing, a tilt test and its own settings.", nullptr, 36, &cy);
+        const std::wstring lbl = L"Wii Remote page";
+        float bw = TextWidth(Up(lbl), F_DISPLAY, 17, 0.12f) + 52;
+        g.focusCount--;
+        if (Button2(lbl, kCtlX, cy - 4, &bw) || (Focused(idx) && g.in.accept && !g.consumed)) {
+            g.consumed = true;
+            GoPage(P_WIIMOTE);
+        }
+    }
     SubHead(L"Steering wheel");
     SliderRow(L"Full steering at", "controls.wheel_lock", 10, 100, 5, L"%",
               L"How much of the wheel's turn steers fully. Lower: smaller movements turn more.");
@@ -3440,7 +3622,7 @@ void FunFactsScreen() {
     }
 }
 
-const char* kPageSection[P_COUNT] = {nullptr, "display", "graphics", "audio", "controls", "game", nullptr, nullptr, nullptr};
+const char* kPageSection[P_COUNT] = {nullptr, "display", "graphics", "audio", "controls", "controls", "game", nullptr, nullptr, nullptr};
 
 bool g_dirty = true;  // something changed (input, size, a message): the next frame repaints everything
 
@@ -3450,7 +3632,7 @@ void SettingsScreen() {
         Settings_PrepareEdit();
     UpdateSettingsLayout();
     // The tabs, between the page keys (Q / E, LB / RB). The footer's "Next:" uses the same names.
-    const wchar_t* shortLabels[P_COUNT] = {L"Files", L"Display", L"Graphics", L"Audio", L"Controls", L"Language",
+    const wchar_t* shortLabels[P_COUNT] = {L"Files", L"Display", L"Graphics", L"Audio", L"Controls", L"Wii Remote", L"Language",
                                            L"Builds", L"Logs", L"About"};
     const float barY = 64 + g.viewT, barH = 44;  // under the title bar, at the window's top edge
     FillRect(g.viewL, barY - 8, g.viewR - g.viewL, barH + 18, Alpha(col::hill, 0.80f));
@@ -3526,6 +3708,7 @@ void SettingsScreen() {
     case P_GRAPHICS: PageGraphics(); break;
     case P_AUDIO: PageAudio(); break;
     case P_CONTROLS: PageControls(); break;
+    case P_WIIMOTE: PageWiimote(); break;
     case P_LANGUAGE: PageLanguage(); break;
     case P_BUILDS: PageBuilds(); break;
     case P_LOGS: PageLogs(); break;
@@ -5186,7 +5369,7 @@ int LauncherShot(const std::string& which, const std::string& out, int w, int h)
         g_animClock = secs;
         printf("truck run after %.1f s: %s, %.0f px/s\n", secs, truckrun::Mode(), truckrun::Speed());
     }
-    const char* pages[] = {"files", "display", "graphics", "audio", "controls", "language", "builds", "logs", "about"};
+    const char* pages[] = {"files", "display", "graphics", "audio", "controls", "wiimote", "language", "builds", "logs", "about"};
     if (which == "home") A.screen = HOME;
     else if (which == "disc") {
         A.screen = DISC;

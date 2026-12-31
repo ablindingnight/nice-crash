@@ -101,6 +101,7 @@ void Arc(float cx, float cy, float r, float startDeg, float sweepDeg, const Colo
 void Star(float cx, float cy, float r, const Color& c);
 void StrokeRoundDash(float x, float y, float w, float h, float r, const Color& c, float width, float dash = 4, float gap = 3);
 void PushSkew(float cx, float cy, float deg);  // CSS skewX(deg) around (cx, cy)
+void PushRotate(float cx, float cy, float deg);  // clockwise by deg around (cx, cy)
 void PushClip(float x, float y, float w, float h);
 void Pop();
 // A small SVG-path subset (M L H V C S Z, absolute and relative) for icons and art.
