@@ -148,7 +148,7 @@ static u32 Script2Hold() {
 // Keys pressed since the last read (sdk/vi.cpp's window procedure calls sdk_input_key_down): a quick tap between
 // two game frames still counts once. CurrentHold clears them after each read.
 static bool g_keyTapped[256];
-// The Nice Crash menu (sdk/menu.cpp): Esc, Tab (game.menu_on_tab) or the pad's Start held 0.5 s ask for it; never
+// The Nice Crash menu (sdk/menu.cpp): Esc, Tab (game.menu_on_tab), the pad's Start or a Wii Remote's + held 0.5 s ask for it; never
 // while the game's HOME menu is up. While it is open every key goes to it.
 static volatile bool g_menuRequest;
 bool sdk_menu_open();
@@ -179,6 +179,7 @@ void sdk_input_key_down(unsigned vk) {
 // Release latch: keys and pad buttons still held when the menu closes don't reach the game until let go.
 static bool g_swallowKey[256];
 static WORD g_swallowPad[4];
+static u16 g_swallowWii[4];  // the same for real Wii Remotes (their WPAD bits)
 static bool g_scriptKey[256];  // NICECRASH_INPUT KEY_<name>: held now
 static u32 g_scriptPad;        // NICECRASH_INPUT PAD_<name>: held now (pad 1)
 static bool KeyState(int vk) {
@@ -1250,14 +1251,19 @@ static u32 PadHold(int chan, f32* steer, f32* lean, bool* spin, bool* isWheel) {
     return hold;
 }
 
+// The Nice Crash menu's hints name a Wii Remote's buttons once one was pressed in it (sdk/menu.cpp clears this when a
+// pad or key is used).
+bool g_menuWiiLast;
 // For the Nice Crash menu: every connected pad's buttons OR'd, plus the left stick as 0x10000 up, 0x20000 down,
 // 0x40000 left, 0x80000 right and the triggers as 0x100000 (LT) / 0x200000 (RT).
 unsigned sdk_input_menu_pad() {
     unsigned r = 0;
+    bool padAny = false, wiiAny = false;
     for (int c = 0; c < 4; c++) {
         XState s;
         if (!PadState(c, &s)) continue;
         r |= s.buttons;
+        if (s.buttons || s.lt > 64 || s.rt > 64 || abs(s.lx) > 16000 || abs(s.ly) > 16000) padAny = true;
         if (s.ly > 16000) r |= 0x10000;
         if (s.ly < -16000) r |= 0x20000;
         if (s.lx < -16000) r |= 0x40000;
@@ -1265,6 +1271,24 @@ unsigned sdk_input_menu_pad() {
         if (s.lt > 64) r |= 0x100000;
         if (s.rt > 64) r |= 0x200000;
     }
+    // Real Wii Remotes, held sideways as in a race: the D-pad as the pad's (the remote's Right is up), 2 or A is the
+    // pad's A (OK), 1 is B (back, and Resume), - and + are LB and RB (the tabs).
+    for (int c = 0; c < 4; c++) {
+        WiimoteState wm;
+        if (!sdk_wiimote_read(c, &wm)) continue;
+        const u16 w = wm.buttons;
+        if (w & (BTN_RIGHT | BTN_LEFT | BTN_UP | BTN_DOWN | BTN_2 | BTN_A | BTN_1 | BTN_MINUS | BTN_PLUS)) wiiAny = true;
+        if (w & BTN_RIGHT) r |= XDUP;
+        if (w & BTN_LEFT) r |= XDDOWN;
+        if (w & BTN_UP) r |= XDLEFT;
+        if (w & BTN_DOWN) r |= XDRIGHT;
+        if (w & (BTN_2 | BTN_A)) r |= XA;
+        if (w & BTN_1) r |= XB;
+        if (w & BTN_MINUS) r |= XLB;
+        if (w & BTN_PLUS) r |= XRB;
+    }
+    if (wiiAny) g_menuWiiLast = true;
+    else if (padAny) g_menuWiiLast = false;
     return r;
 }
 static void SwallowPads() {
@@ -1274,6 +1298,8 @@ static void SwallowPads() {
         g_swallowPedals[c] = true;
         if (PadState(c, &s, true))  // consume: presses made inside the menu are dropped
             g_swallowPad[c] = s.buttons | (s.lt > 64 ? 0x400 : 0) | (s.rt > 64 ? 0x800 : 0);
+        WiimoteState wm;
+        g_swallowWii[c] = sdk_wiimote_read(c, &wm) ? wm.buttons : 0;
     }
 }
 // The menu closed: whatever is still held stays away from the game until released.
@@ -1702,7 +1728,30 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
     WiimoteState wm;
     const bool wii = (sdk_vi_has_focus() || chan != 0 || sdk_wiimote_pretend()) && sdk_wiimote_read(chan, &wm);
     if (chan == 0 && (keyBits != 0 || padBits != 0 || ps != 0 || pl != 0)) g_r1OtherUsed = true;  // Remote1Lost
-    if (wii) padBits |= wm.buttons;
+    if (wii) {
+        u16 b = wm.buttons;
+        // + held 0.5 s opens the Nice Crash menu, as the pad's Start does; a short press is the game's + (pause),
+        // given when it is let go. Buttons still held when the menu closes stay away from the game until let go.
+        static DWORD plusDown[4];
+        static bool plusOpened[4];
+        static u32 plusUntil[4];
+        g_swallowWii[chan] &= b;
+        b &= ~g_swallowWii[chan];
+        if (b & BTN_PLUS) {
+            if (!plusDown[chan]) plusDown[chan] = GetTickCount() | 1;
+            else if (!plusOpened[chan] && GetTickCount() - plusDown[chan] >= 500 && !IsHomeButtonActive()) {
+                plusOpened[chan] = true;
+                g_menuRequest = true;
+            }
+            b &= ~BTN_PLUS;
+        } else {
+            if (plusDown[chan] && !plusOpened[chan]) plusUntil[chan] = sdk_vi_retrace_count() + 6;
+            plusDown[chan] = 0;
+            plusOpened[chan] = false;
+        }
+        if (sdk_vi_retrace_count() < plusUntil[chan]) b |= BTN_PLUS;
+        padBits |= b;
+    }
     hold |= padBits;
     NoteDrive(chan, padBits, keyBits);
     // display.button_prompts (sdk/prompts.cpp): the prompts show the device used last (any pad button counts, below).
