@@ -19,6 +19,9 @@ std::mutex g_mu;
 std::vector<WiiRemoteSeen> g_seen;
 std::atomic<ULONGLONG> g_wantedAt{0};
 std::atomic<bool> g_looked{false};
+std::wstring g_livePath;  // the first remote that answered the last look (real remotes only)
+std::atomic<ULONGLONG> g_liveWantedAt{0};
+WiiLive g_live;
 
 // The status reply within 400 ms (other reports are skipped). False when none came.
 bool WaitStatus(HANDLE h, HANDLE ev, USHORT inLen, WiiRemoteSeen* r) {
@@ -77,6 +80,7 @@ void Ask(const std::wstring& path, HANDLE h, USHORT outLen, USHORT inLen, bool p
 
 void Look() {
     std::vector<WiiRemoteSeen> seen;
+    std::wstring livePath;
     if (getenv("NICECRASH_WIIMOTE_FAKE")) {
         // "lowbat" in it: a low battery; "silent" (pictures of the page only, not the game's form): paired, not answering.
         const char* f = getenv("NICECRASH_WIIMOTE_FAKE");
@@ -101,13 +105,143 @@ void Look() {
                 Ask(path, h, outLen ? outLen : 22, inLen ? inLen : 22, a.ProductID == wiiproto::kRemotePlus, &r);
                 // A DolphinBar lists its 4 slots with or without a remote: an empty slot (no answer) is not a remote.
                 if (bt || r.answers) seen.push_back(r);
+                if (r.answers && livePath.empty()) livePath = path;
             }
             CloseHandle(h);
         }
     }
     std::lock_guard<std::mutex> l(g_mu);
     g_seen = seen;
+    g_livePath = livePath;
     g_looked = true;
+}
+
+bool LiveWanted() { return GetTickCount64() - g_liveWantedAt < 1000; }
+
+// Publishes the protocol's tilt and buttons, and counts the data reports a second.
+void Publish(const wiiproto::Remote& p, int perSec) {
+    std::lock_guard<std::mutex> l(g_mu);
+    g_live.have = p.haveAcc;
+    memcpy(g_live.acc, p.acc, sizeof g_live.acc);
+    g_live.buttons = p.buttons;
+    g_live.reportsPerSec = perSec;
+}
+void Unpublish() {
+    std::lock_guard<std::mutex> l(g_mu);
+    g_live = WiiLive();
+}
+
+// The pretend remote: turns up to 35 degrees each way and tips 25, slowly, pressing 2 now and then.
+void LiveFake() {
+    wiiproto::FakeRemote f;
+    wiiproto::Remote p;
+    const ULONGLONG t0 = GetTickCount64() - 1000;  // the protocol's clock starts at 1 s, never 0
+    p.Start(0, 1000);
+    int count = 0, perSec = 0;
+    ULONGLONG second = t0;
+    while (LiveWanted()) {
+        const ULONGLONG now = GetTickCount64();
+        const float t = (now - t0) / 1000.f;
+        wiiproto::SidewaysAcc(35 * sinf(t * 0.9f), 25 * sinf(t * 0.55f), f.grav);
+        f.buttons = fmodf(t, 4.f) < 1.f ? 0x0100 : 0;  // 2 (the remote's bit, as in the second button byte)
+        p.Tick((uint32_t)(now - t0));
+        while (p.Pending()) {
+            const wiiproto::Report r = p.Pop();
+            f.Write(r.b, r.len);
+        }
+        wiiproto::Report in;
+        while (f.Read((uint32_t)(now - t0), &in)) {
+            p.Feed(in.b, in.len, (uint32_t)(now - t0));
+            if (in.b[0] == wiiproto::kMode) count++;
+        }
+        if (now - second >= 1000) perSec = count, count = 0, second = now;
+        Publish(p, perSec);
+        Sleep(10);
+    }
+    Unpublish();
+}
+
+// A real remote: the protocol's writes down the game's ladder (the way that answered the status look first), its
+// reports read with a short wait so the page sees them at once.
+void LiveReal(const std::wstring& path) {
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                           FILE_FLAG_OVERLAPPED, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return;
+    wiihid::Attributes a{};
+    a.Size = sizeof a;
+    wiihid::Hid().GetAttributes(h, &a);
+    const bool plus = a.ProductID == wiiproto::kRemotePlus;
+    USHORT inLen = 0, outLen = 0;
+    wiihid::ReportSizes(h, &inLen, &outLen);
+    if (!outLen) outLen = 22;
+    HANDLE ev = CreateEventW(nullptr, TRUE, FALSE, nullptr), rev = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    int way = wiihid::WayAllowed(g_goodWay, plus) ? g_goodWay : wiihid::EXACT;
+    auto send = [&](const wiiproto::Report& r) {
+        DWORD err = 0;
+        for (int k = 0; k < wiihid::kWays; k++) {
+            if (wiihid::WayAllowed(way, plus) && (way != wiihid::SET || way == g_goodWay) &&
+                wiihid::WriteWay(h, ev, r, outLen, way, plus, &err, 300))
+                return true;
+            if (wiihid::GoneError(err)) return false;
+            way = (way + 1) % wiihid::kWays;
+        }
+        return false;
+    };
+    wiiproto::Remote p;
+    const ULONGLONG t0 = GetTickCount64();
+    p.Start(0, 0);
+    int count = 0, perSec = 0, fails = 0;
+    ULONGLONG second = t0;
+    uint8_t buf[256];
+    OVERLAPPED ro{};
+    ro.hEvent = rev;
+    bool reading = false;
+    while (LiveWanted() && fails < 3) {
+        const ULONGLONG now = GetTickCount64();
+        p.Tick((uint32_t)(now - t0));
+        while (p.Pending()) {
+            if (send(p.Pop())) fails = 0;
+            else fails++;
+        }
+        DWORD got = 0;
+        const DWORD cap = inLen && inLen <= sizeof buf ? inLen : sizeof buf;
+        if (!reading) {
+            ResetEvent(rev);
+            if (ReadFile(h, buf, cap, &got, &ro)) {
+                p.Feed(buf, (int)got, (uint32_t)(now - t0));
+                if (buf[0] == wiiproto::kMode) count++;
+            } else if (GetLastError() == ERROR_IO_PENDING) {
+                reading = true;
+            } else {
+                fails++;
+            }
+        }
+        if (reading && WaitForSingleObject(rev, 20) == WAIT_OBJECT_0) {
+            reading = false;
+            if (GetOverlappedResult(h, &ro, &got, FALSE)) {
+                p.Feed(buf, (int)got, (uint32_t)(GetTickCount64() - t0));
+                if (buf[0] == wiiproto::kMode) count++;
+            }
+        }
+        if (now - second >= 1000) perSec = count, count = 0, second = now;
+        Publish(p, perSec);
+        // No tilt for half a second: the page says so (have false), as the game does after 0.3 s.
+        if (now - t0 > 1000 && (uint32_t)(now - t0) - p.LastAccAt() > 500) {
+            std::lock_guard<std::mutex> l(g_mu);
+            g_live.have = false;
+        }
+    }
+    if (reading) {
+        CancelIo(h);
+        DWORD got = 0;
+        GetOverlappedResult(h, &ro, &got, TRUE);
+    }
+    // Back to buttons only, reported on change, motor off: as the game leaves it.
+    send(wiiproto::Out(wiiproto::OUT_MODE, false, {0x00, 0x30}));
+    CloseHandle(ev);
+    CloseHandle(rev);
+    CloseHandle(h);
+    Unpublish();
 }
 
 }  // namespace
@@ -125,6 +259,18 @@ void wiistatus_wanted() {
             for (;;) {
                 const ULONGLONG t = GetTickCount64();
                 // A look every 3 s while the page was drawn in the last 5 s, and at once when it comes back.
+                if (LiveWanted() && g_looked) {
+                    std::wstring path;
+                    {
+                        std::lock_guard<std::mutex> l(g_mu);
+                        path = g_livePath;
+                    }
+                    if (getenv("NICECRASH_WIIMOTE_FAKE")) LiveFake();
+                    else if (!path.empty()) LiveReal(path);
+                    last = 0;  // look again at once after (battery, a remote that went)
+                    if (LiveWanted()) Sleep(1000);  // it went: don't reopen at once
+                    continue;
+                }
                 if (t - g_wantedAt < 5000 && (!g_looked || t - last >= 3000)) {
                     Look();
                     last = GetTickCount64();
@@ -141,3 +287,13 @@ std::vector<WiiRemoteSeen> wiistatus_get() {
 }
 
 bool wiistatus_looked() { return g_looked; }
+
+void wiistatus_live_wanted() {
+    g_liveWantedAt = GetTickCount64();
+    wiistatus_wanted();
+}
+
+WiiLive wiistatus_live() {
+    std::lock_guard<std::mutex> l(g_mu);
+    return g_live;
+}

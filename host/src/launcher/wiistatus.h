@@ -20,3 +20,16 @@ struct WiiRemoteSeen {
 void wiistatus_wanted();                     // the page is on screen (call each frame it is drawn)
 std::vector<WiiRemoteSeen> wiistatus_get();  // the last look (empty before the first)
 bool wiistatus_looked();                     // a look has finished since the page came up
+
+// The Wii Remote page's "Try it": while it is drawn (call wiistatus_live_wanted each frame; not while a game runs),
+// the first remote that answers is put in motion mode (buttons and tilt, 0x31, light 1 on) and read; a second after
+// the page goes, it is put back to buttons only (0x30) and let go. Nothing in Windows changes. With
+// NICECRASH_WIIMOTE_FAKE, a pretend remote that turns and tips by itself, through the same protocol code.
+struct WiiLive {
+    bool have = false;      // tilt has come in the last half second
+    float acc[3] = {0, -1, 0};  // KPAD's frame and units (lib/wiiproto.h)
+    unsigned buttons = 0;   // the remote's own bits (wiiproto)
+    int reportsPerSec = 0;
+};
+void wiistatus_live_wanted();
+WiiLive wiistatus_live();

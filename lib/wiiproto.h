@@ -373,7 +373,8 @@ public:
             count_--;
             return true;
         }
-        if (mode < 0x30 || !continuous || (lastSent_ && ms - lastSent_ < 10)) return false;
+        // ms < lastSent_ + 10, not ms - lastSent_ < 10: at ms 0 (lastSent_ then 1) the difference wraps and it never stops.
+        if (mode < 0x30 || !continuous || (lastSent_ && ms < lastSent_ + 10)) return false;
         lastSent_ = ms ? ms : 1;
         *out = Data();
         return true;

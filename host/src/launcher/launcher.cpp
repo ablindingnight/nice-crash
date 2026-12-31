@@ -2768,19 +2768,35 @@ void WiiRemoteRows() {
 
 // ---- The Wii Remote page (handoff/PORT_WIIMOTE.md section 18; a draft for Theo's yes, all words drafts) ----
 // The remotes and pairing, a "Try it" area showing what the game makes of the remote's tilt, and its adjustments.
-// The live tilt needs the launcher to read the remote's motion, which it doesn't yet (it only asks for status): for
-// now the area draws NICECRASH_WIIMOTE_POSE="<turn degrees, right +>,<lean degrees, back +>,<buttons, e.g. 2+A>"
-// (pictures of the page) and otherwise says how it will work.
+// The tilt is the remote's own, live (wiistatus.h WiiLive), while the page is up and no game runs.
+// NICECRASH_WIIMOTE_POSE="<turn degrees, right +>,<lean degrees, back +>,<buttons, e.g. 2+A>" sets a still pose instead
+// (pictures of the page).
 namespace wiipage {
 struct Pose {
     bool have = false;
     float turn = 0, lean = 0;  // degrees: turned right, tipped back (the far edge up)
-    std::string buttons;       // "2+A", names as on the remote
+    std::string buttons;       // "+2+A+", names as on the remote
+    int perSec = -1;           // data reports a second (live only)
 };
 Pose Get() {
     Pose p;
     const char* e = getenv("NICECRASH_WIIMOTE_POSE");
-    if (!e) return p;
+    if (!e) {
+        const WiiLive l = wiistatus_live();
+        if (!l.have) return p;
+        p.have = true;
+        // The game's own angles: steering from acc.z (2 sin(turn) = -2 acc.z), lean atan2(acc.x, -acc.y).
+        p.turn = asinf(std::max(-1.f, std::min(1.f, -l.acc[2]))) * 57.2957795f;
+        p.lean = atan2f(l.acc[0], -l.acc[1]) * 57.2957795f;
+        // The remote's bits: the first byte's D-pad (0x000F) and +, the second byte's 2 1 B A - HOME.
+        static const struct { unsigned bit; const char* name; } bits[] = {{0x0100, "2"}, {0x0200, "1"}, {0x0400, "B"}, {0x0800, "A"},
+                                                                          {0x1000, "-"}, {0x8000, "HOME"}, {0x0010, "+"}, {0x000F, "D"}};
+        p.buttons = "+";
+        for (auto& b : bits)
+            if (l.buttons & b.bit) p.buttons += std::string(b.name) + "+";
+        p.perSec = l.reportsPerSec;
+        return p;
+    }
     char b[64] = {};
     p.have = sscanf(e, "%f,%f,%63s", &p.turn, &p.lean, b) >= 2;
     p.buttons = std::string("+") + b + "+";
@@ -2846,6 +2862,7 @@ void Bar(float x, float y, float w, float v, const wchar_t* left, const wchar_t*
 
 void WiiTryRow() {
     using namespace wiipage;
+    if (!(A.gameRunning || tasks::GameRunning())) wiistatus_live_wanted();
     const Pose p = Get();
     float cy;
     const float h = p.have ? 200 : 24;
@@ -2886,6 +2903,10 @@ void WiiTryRow() {
     }
     float bw2 = 0;
     Button2(L"Rumble", px + 18, cy + 158, &bw2, false);
+    if (p.perSec >= 0) {
+        swprintf(t, 96, L"%d a second", p.perSec);  // readings from the remote
+        Text(t, F_BODY, 12, px + 18 + bw2 + 14, cy + 167, col::dim);  // beside Rumble
+    }
 }
 
 void PageWiimote() {
@@ -4478,6 +4499,7 @@ bool ContinuousFull() {
     if (!A.toast.empty() && Now() < A.toastUntil + 0.1) return true;
     if (Now() < g_slideUntil) return true;
     if (A.screen == SETTINGS && A.page == P_BUILDS && tasks::BuildDiskUse() < 0) return true;
+    if (A.screen == SETTINGS && A.page == P_WIIMOTE && wiistatus_live().have) return true;  // the live tilt gauge
     return false;
 }
 
