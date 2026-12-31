@@ -136,18 +136,19 @@ public:
     // Counters, for the log and the tests.
     unsigned dataReports = 0, statusReports = 0, modeSends = 0, wrongMode = 0, ackErrors = 0;
 
+    // `player` < 0: not known yet (SetPlayer lights the LED once it is).
     void Start(int player, uint32_t ms) {
-        player_ = player;
         startedAt_ = ms;
         // Ask how it is (battery, extension; the reply also says it is really there), light its player LED, read
         // the calibration, then ask for buttons + accelerometer, continuously (bit 2: report even when nothing
         // changes, so a held tilt keeps coming).
         Push(Out(OUT_STATUS, rumble_, {0x00}));
         statusAskedAt_ = ms;
-        Push(Out(OUT_LEDS, rumble_, {LedBits(player)}));
+        if (player >= 0) SetPlayer(player);
         AskCalib(kCalibAddr, ms);
         SendMode();
     }
+    void SetPlayer(int player) { Push(Out(OUT_LEDS, rumble_, {LedBits(player)})); }
     void SetRumble(bool on) {
         if (on == rumble_) return;
         rumble_ = on;
@@ -187,10 +188,14 @@ public:
             }
         } else if (id == IN_ACK && n >= 5) {
             if (r[4] != 0) ackErrors++;
-            if (r[3] == OUT_MODE && r[4] != 0) SendMode();
+            if (r[3] == OUT_MODE && r[4] != 0 && (!modeErrAt_ || ms - modeErrAt_ > 500)) {  // refused: again, at most twice a second
+                modeErrAt_ = ms ? ms : 1;
+                SendMode();
+            }
         } else if (id >= 0x30 && id <= 0x3F) {
             dataReports++;
             lastDataAt_ = ms;
+            haveData_ = true;
             if (id != kMode) wrongMode++;
             int at = n >= 6 ? AccAt(id) : 0;
             if (at) {
@@ -214,7 +219,7 @@ public:
             if (++calibTries >= 3) calibDone = true;
             else AskCalib(calibAsked_, ms);
         }
-        if (statusSeen && ms - (lastDataAt_ ? lastDataAt_ : startedAt_) > 1000 && ms - modeAt_ > 1000) {
+        if (statusSeen && ms - (haveData_ ? lastDataAt_ : startedAt_) > 1000 && ms - modeAt_ > 1000) {
             SendMode();
             modeAt_ = ms;
         }
@@ -228,7 +233,8 @@ public:
         count_--;
         return r;
     }
-    uint32_t LastDataAt() const { return lastDataAt_; }
+    // When the last data report came (the start, before the first).
+    uint32_t LastDataAt() const { return haveData_ ? lastDataAt_ : startedAt_; }
 
 private:
     void Push(const Report& r) {
@@ -248,10 +254,9 @@ private:
     static const int kQueue = 16;
     Report queue_[kQueue];
     int head_ = 0, count_ = 0;
-    int player_ = 0;
-    bool rumble_ = false;
+    bool rumble_ = false, haveData_ = false;
     uint16_t calibAsked_ = 0;
-    uint32_t startedAt_ = 0, statusAskedAt_ = 0, calibAskedAt_ = 0, lastDataAt_ = 0, modeAt_ = 0;
+    uint32_t startedAt_ = 0, statusAskedAt_ = 0, calibAskedAt_ = 0, lastDataAt_ = 0, modeAt_ = 0, modeErrAt_ = 0;
 };
 
 // The gravity a remote held sideways (the D-pad on the left, as the game wants it) reads in KPAD's frame, rolled

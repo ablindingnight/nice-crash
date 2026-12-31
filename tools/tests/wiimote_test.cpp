@@ -267,6 +267,10 @@ static void ProtocolChecks() {
         h.Feed(ack, sizeof ack, 4);
         Check(h.buttons == 0 && !h.haveAcc && h.ackErrors == 1 && h.modeSends == modes + 1,
               "short, unknown and extension-only reports are ignored; a refused mode is sent again");
+        h.Feed(ack, sizeof ack, 104);  // refused again 0.1 s later: not straight back (no ping-pong)
+        h.Feed(ack, sizeof ack, 700);  // and 0.7 s later: again
+        Check(h.modeSends == modes + 2, "a mode refused over and over is sent again at most twice a second",
+              F("%u sends after 3 refusals", h.modeSends - modes));
     }
     // 11. The output reports are as WiiBrew lays them out.
     {
@@ -302,15 +306,18 @@ static int FakeRun(const char* logPath) {
     Check(talk, "the layer: the pretend remote talks within 2 s", sdk_wiimote_name(0) ? sdk_wiimote_name(0) : "(no name)");
     Check(talk && fabsf(GameSteer(s.acc)) < 0.03f && s.buttons == 0, "the layer: level, nothing held",
           F("steer %.3f buttons %04x", GameSteer(s.acc), s.buttons));
+    Sleep(300);
     g_retrace = 150;
     bool right = WaitFor([](WiimoteState& w) { return w.buttons == 0x0100; }, &s, 1000);
     Check(right && fabsf(GameSteer(s.acc) - 0.684f) < 0.03f, "the layer: retrace 150, rolled 20 right holding 2",
           F("steer %.3f buttons %04x", GameSteer(s.acc), s.buttons));
+    Sleep(300);  // each pose lasts a while in the log, so the replay's 10 ms reads can't pass it by
     g_retrace = 250;
     bool left = WaitFor([](WiimoteState& w) { return w.buttons == 0x0102; }, &s, 1000);
     Check(left && fabsf(GameSteer(s.acc) + 0.684f) < 0.03f && GameLean(s.acc) > 0.2f,
           "the layer: retrace 250, rolled 20 left, tipped back 30, holding 2 + Right",
           F("steer %.3f lean %.3f buttons %04x", GameSteer(s.acc), GameLean(s.acc), s.buttons));
+    Sleep(300);
     sdk_wiimote_rumble(0, true);
     Sleep(100);
     sdk_wiimote_rumble(0, false);

@@ -1662,15 +1662,22 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
     if (sdk_vi_has_focus() || chan != 0 || g_scriptPad || fakeWheel) padBits = PadHold(chan, &ps, &pl, &spinPad, &isWheel);
     else ps = pl = 0;
     // A real Wii Remote on this remote (sdk/wiimote.cpp): its buttons as they come, as one more pad. Its tilt goes
-    // to the game's acc as it is, below.
+    // to the game's acc as it is, below. Remote 1's is read only while the game has the focus, as pad 1 is.
     WiimoteState wm;
-    const bool wii = sdk_wiimote_read(chan, &wm);
+    const bool wii = (sdk_vi_has_focus() || chan != 0) && sdk_wiimote_read(chan, &wm);
     if (wii) padBits |= wm.buttons;
     hold |= padBits;
     NoteDrive(chan, padBits, keyBits);
     // display.button_prompts (sdk/prompts.cpp): the prompts show the device used last (any pad button counts, below).
     const bool keyUsed = chan == KeysChan() && (keyBits != 0 || g_keyAny);
-    const bool wiiUsed = wii && (wm.buttons != 0 || (wm.haveAcc && fabsf(wm.acc[2]) > 0.1f));
+    // Used just now (the prompts follow it): a button, or the remote turned since it last counted (a remote lying
+    // still, level or not, doesn't take the prompts from a keyboard or pad player).
+    static f32 wiiRoll[4];
+    bool wiiUsed = wii && wm.buttons != 0;
+    if (wii && wm.haveAcc && fabsf(wm.acc[2] - wiiRoll[chan]) > 0.2f) {
+        wiiRoll[chan] = wm.acc[2];
+        wiiUsed = true;
+    }
     bool padUsed = (padBits & ~(wii ? (u32)wm.buttons : 0u)) != 0 || ps != 0 || pl != 0;
     if (ps != 0) steer = ps;
     // controls.steer_source = motion: the pad's own tilt (sdk/motion.cpp), as the remote's. A deflected stick or a
