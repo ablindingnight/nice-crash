@@ -2677,7 +2677,7 @@ void BindRow(int a) {
 
 // Settings > Controls' Wii Remote part: what Windows has (wiistatus.cpp looks every 3 s while this page is up), the
 // tilt and level choices the game reads (sdk/input.cpp), and how the buttons fall for the sideways hold.
-// "Pair a Wii Remote" (wiipairui.h; handoff/PORT_WIIMOTE.md section 16), behind NICECRASH_WIIPAIR until Theo's yes:
+// "Pair a Wii Remote" (wiipairui.h), behind NICECRASH_WIIPAIR for now:
 // the button, then where the pairing is, then how it ended. All words are drafts.
 void WiiPairRow() {
     const WiiPairView v = wiipair_view();
@@ -2778,7 +2778,7 @@ void WiiRemoteRows() {
     if (wiipair_enabled()) WiiPairRow();
 }
 
-// ---- The Wii Remote page (handoff/PORT_WIIMOTE.md section 18; a draft for Theo's yes, all words drafts) ----
+// ---- The Wii Remote page ----
 // The remotes and pairing, a "Try it" area showing what the game makes of the remote's tilt, and its adjustments.
 // The tilt is the remote's own, live (wiistatus.h WiiLive), while the page is up and no game runs.
 // NICECRASH_WIIMOTE_POSE="<turn degrees, right +>,<lean degrees, back +>,<buttons, e.g. 2+A>" sets a still pose instead
@@ -2832,7 +2832,8 @@ Pose Get() {
 float Clamp1f(float x) { return x < -1 ? -1 : x > 1 ? 1 : x; }
 // The game's own steering from the remote (build/gamesrc/game/rjoy.cpp, UpdateJoystickInput and
 // CalculateSteerResponse): KPAD's acc.z through a dead zone of 0.1 averaged over two samples 0.05 apart; full at
-// 2 sin(turn) = 1, a turn of 30 degrees. Nothing turns until 2 sin(turn) passes 0.05 (about 1.4 degrees).
+// 2 sin(turn) = 1, a turn of 30 degrees; then physdriver.cpp's dead zone and overshoot (lib/wiiproto.h TruckSteer):
+// the truck steers from about 3.7 degrees and fully at about 27.4.
 float DeadClamp(float x, float dead) {
     const float k = 1 / (1 - dead);
     return x >= 0 ? std::min(1.5f, std::max(0.f, k * (x - dead))) : std::max(-1.5f, std::min(0.f, k * (x + dead)));
@@ -2846,13 +2847,43 @@ float Steer(float turnDeg) {
     z *= std::max(0, std::min(200, Settings_GetInt("controls.tilt_sensitivity"))) / 100.f;
     if (Settings_GetInt("controls.invert_steer")) z = -z;
     const float x = Clamp1f(-2 * z);
-    return 0.5f * (DeadClamp(x - 0.05f, 0.1f) + DeadClamp(x + 0.05f, 0.1f));
+    return wiiproto::DeadOver(0.5f * (DeadClamp(x - 0.05f, 0.1f) + DeadClamp(x + 0.05f, 0.1f)), 0.05f, 0.1f);
 }
 // Lean: angle = -atan2(acc.x, -acc.y), y = Clamp1(-4 angle / 3 pi); + is the nose up (controls.cpp: "Joy Down" is
 // pitch_up). A full lean needs 135 degrees; 45 gives a third.
 float Lean(float leanDeg) {
     const float a = leanDeg * 3.14159265f / 180;
     return Clamp1f(4 * a / (3 * 3.14159265f));
+}
+// controls.wiimote_level = held, as the game does it each race (sdk/input.cpp): the angle the remote is held still at
+// for half a second once Try it shows it counts as level (at most 45 degrees), then it follows the hold over 8 s
+// while 2 is held (at most 60). Picked up again, it starts afresh. 0 with "As on the Wii".
+float HeldLevel(const Pose& p) {
+    static bool set = false;
+    static float level = 0, sum = 0, prev = 0;
+    static int still = 0;
+    static ULONGLONG at = 0, stillFrom = 0;
+    const ULONGLONG now = GetTickCount64();
+    const ULONGLONG dt = at ? now - at : 0;
+    at = now;
+    if (strcmp(Settings_Get("controls.wiimote_level"), "held") != 0) return 0;
+    if (!p.have) {
+        set = false, level = 0, still = 0;
+        return 0;
+    }
+    if (!set) {
+        if (still == 0 || fabsf(p.lean - prev) > 5) still = 1, sum = p.lean, stillFrom = now;
+        else still++, sum += p.lean;
+        prev = p.lean;
+        if (now - stillFrom >= 500) {
+            level = std::max(-45.f, std::min(45.f, sum / still));
+            set = true;
+        }
+        return 0;
+    }
+    if (p.buttons.find("+2+") != std::string::npos && dt > 0 && dt < 200)
+        level += (std::max(-60.f, std::min(60.f, p.lean)) - level) * (dt / 8000.f);
+    return level;
 }
 
 // A Wii Remote seen from the player, held sideways (D-pad on the left), turned `deg` clockwise.
@@ -2913,20 +2944,31 @@ void WiiTryRow() {
     Text(L"Lean", F_BODY_SEMI, 13, x + 210, cy + 136, col::fg, CENTER);
     // The results, as the game takes them.
     const float bx = x + 300, bw = 210;
-    const float s = Steer(p.turn), l = Lean(p.lean);
+    const float level = HeldLevel(p);
+    const float s = Steer(p.turn), l = Lean(p.lean - level);
     wchar_t t[96];
     swprintf(t, 96, L"Steering: %d%% %ls", (int)lroundf(fabsf(s) * 100), s > 0.005f ? L"right" : s < -0.005f ? L"left" : L"");
     Text(t, F_BODY, 15, bx, cy + 4, col::fg);
     Bar(bx, cy + 30, bw, s, L"left", L"right");
-    // Full lock at 30 degrees either way; the dead zone in the middle (about 1.4 degrees).
+    // Where the truck starts to steer and steers fully, with this page's settings (the Wii's: about 3.7 and 27.4).
     {
-        const int lock = std::max(15, std::min(60, Settings_GetInt("controls.wiimote_lock")));
-        const float dead = 1.4f + Settings_GetInt("controls.wiimote_deadzone") / 10.f;
-        swprintf(t, 96, L"Turned %.0f\u00B0: nothing under %.1f\u00B0, full at %d\u00B0", fabsf(p.turn), dead, lock + (int)lroundf(dead - 1.4f));
+        float from = -1, full = -1;
+        for (int k = 1; k <= 900 && full < 0; k++) {
+            const float v = fabsf(Steer(k / 10.f));
+            if (from < 0 && v > 0.0005f) from = k / 10.f;
+            if (v >= 0.999f) full = k / 10.f;
+        }
+        if (full > 0) swprintf(t, 96, L"Turned %.0f\u00B0: nothing under %.1f\u00B0, full at %.0f\u00B0", fabsf(p.turn), from, full);
+        else swprintf(t, 96, L"Turned %.0f\u00B0", fabsf(p.turn));
     }
     Text(t, F_BODY, 12, bx, cy + 62, col::dim);
     swprintf(t, 96, L"Lean: %d%% %ls", (int)lroundf(fabsf(l) * 100), l > 0.005f ? L"nose up" : l < -0.005f ? L"nose down" : L"");
     Text(t, F_BODY, 15, bx, cy + 90, col::fg);
+    if (level != 0) {  // "As I hold it": the lean is counted from that angle, said after the lean
+        const float lx = bx + TextWidth(t, F_BODY, 15, 0) + 10;
+        swprintf(t, 96, L"(level as held: %.0f\u00B0 %ls)", fabsf(level), level > 0 ? L"back" : L"forward");
+        Text(t, F_BODY, 12, lx, cy + 93, col::dim);
+    }
     Bar(bx, cy + 116, bw, l, L"nose down", L"nose up");
     // The buttons that are down.
     static const char* names[] = {"1", "2", "A", "B", "D", "-", "HOME", "+"};
@@ -2961,8 +3003,8 @@ void PageWiimote() {
               L"Steer with the keyboard or a controller.");
     SliderRow(L"Full steering at", "controls.wiimote_lock", 15, 60, 5, L"\u00B0",
               L"How far you turn the remote for full steering. 30\u00B0 is the Wii's.");
-    // Level is out in the open: day one's player held the remote tipped toward him, which the Wii's own level reads as
-    // half nose-up; "As I hold it" (the default since) felt right at once.
+    // Level is out in the open: the first player with a real remote held it tipped back, which the Wii's own level
+    // reads as half nose-up; "As I hold it" (the default since) felt right at once.
     SegRow(L"Level", "controls.wiimote_level", {{"held", L"As I hold it"}, {"wii", L"As on the Wii"}},
            Settings_Get("controls.wiimote_level") == std::string("wii")
                ? L"Level is face up and flat, as on the Wii. Held tipped toward you, the truck's nose points up in the air."
@@ -2977,7 +3019,7 @@ void PageWiimote() {
     }
     if (more) {
         SliderRow(L"Extra dead zone", "controls.wiimote_deadzone", 0, 50, 5, L"",
-                  L"Tenths of a degree that do nothing, on top of the Wii's own (about 1.4\u00B0), for a shaky hand.");
+                  L"Tenths of a degree that do nothing, on top of the Wii's own (about 4\u00B0), for a shaky hand.");
         ToggleRow(L"Invert steering", "controls.wiimote_invert", L"The remote steers the other way. Other controllers aren't changed.");
     }
     {
@@ -3055,7 +3097,7 @@ void PageControls() {
     {
         SubHead(L"Wii Remote");
         float cy;
-        int idx = Row(L"Wii Remote", L"Pairing, a tilt test and its own settings.", nullptr, 36, &cy);
+        int idx = Row(L"Wii Remote", L"How to pair one, a tilt test and its own settings.", nullptr, 36, &cy);
         const std::wstring lbl = L"Wii Remote page";
         float bw = TextWidth(Up(lbl), F_DISPLAY, 17, 0.12f) + 52;
         g.focusCount--;
@@ -3870,15 +3912,20 @@ void SettingsScreen() {
         }
         resetIdx = g.focusCount;
         if (Link(resetLbl, doneX - 24, fy + 10, linkFs, col::tilt, false, nullptr, RIGHT)) {
+            static const char* const kWiiKeys[] = {"controls.wiimote_tilt", "controls.wiimote_lock", "controls.wiimote_level",
+                                                   "controls.wiimote_deadzone", "controls.wiimote_invert", "controls.wiimote_seen"};
             if (A.page == P_WIIMOTE) {
                 // Its own keys only: the page shares the controls section with the Controls page (whose bindings a
                 // section reset would wipe). controls.wiimote_seen too: the game's Wii Remote tab hides again until
-                // a remote is used (Theo 12-31).
-                static const char* const kWiiKeys[] = {"controls.wiimote_tilt", "controls.wiimote_lock", "controls.wiimote_level",
-                                                       "controls.wiimote_deadzone", "controls.wiimote_invert", "controls.wiimote_seen"};
+                // a remote is used.
                 for (const char* k : kWiiKeys) Settings_Reset(k);
             } else {
+                // The Controls page leaves the Wii Remote page's keys as they are (the same section).
+                std::vector<std::string> wiiKept;
+                if (A.page == P_CONTROLS)
+                    for (const char* k : kWiiKeys) wiiKept.push_back(Settings_Get(k));
                 Settings_ResetSection(kPageSection[A.page]);
+                for (size_t k = 0; k < wiiKept.size(); k++) Settings_Set(kWiiKeys[k], wiiKept[k].c_str());
                 if (A.page == P_LANGUAGE) Settings_Reset("game.language");
                 if (A.page == P_DISPLAY) Settings_Reset("launcher.theme");  // the Launcher theme row is on this page too
             }

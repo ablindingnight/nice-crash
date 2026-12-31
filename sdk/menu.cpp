@@ -51,6 +51,7 @@ int sdk_keys_player();               // the player the keyboard belongs to, from
 void prompts_device(bool* keys, bool* ps, bool* psLayout);  // sdk/prompts.cpp: the device the prompts show
 const char* sdk_hid_pad_name(int i);  // sdk/motionhid.cpp
 const char* sdk_wiimote_name(int chan);  // sdk/wiimote.cpp
+float sdk_wiimote_level(int chan);       // sdk/input.cpp: the angle remote `chan` counts as level (held)
 
 namespace {
 
@@ -388,7 +389,7 @@ BOOL CALLBACK CountMon(HMONITOR, HDC, LPRECT, LPARAM p) {
     return TRUE;
 }
 
-// Theo, 12-31 ("Only once used"): the Wii Remote tab shows once a Wii Remote has been used in the game, and stays
+// The Wii Remote tab shows once a Wii Remote has been used in the game, and stays
 // from then on (controls.wiimote_seen, set by sdk/input.cpp; the launcher's Wii Remote page resets it), or while one
 // is connected now (a pretend one in tests too, which never sets the setting).
 bool WiiTabWanted() {
@@ -557,11 +558,11 @@ void BuildRows() {
                              {{"auto", "Auto", "The wheel's usual accelerator and brake."},
                               {"swap", "Swapped", "If the brake pedal accelerates."},
                               {"one", "One axis", "Older wheels whose two pedals share an axis."}}});
-    // The Wii Remote tab (handoff/PORT_WIIMOTE.md section 18; words are drafts for Theo's yes). Pairing and the full
+    // The Wii Remote tab. Pairing and the full
     // test area are in the launcher's Wii Remote page; these settings are the same ones.
     Tab wii{"Wii Remote", {}};
     wii.rows.push_back({"Wii Remotes", "", kWiiInfo,
-                        "Hold it sideways and turn it: the panel shows what the truck gets. Pair remotes in the launcher's Wii Remote page.", {}});
+                        "Hold it sideways and turn it: the panel shows what the truck gets. How to pair one: the launcher's Wii Remote page.", {}});
     wii.rows.push_back({"Tilt to steer", "controls.wiimote_tilt", kToggle,
                         "On: tilt the remote like a wheel to steer; tip it back or forward to lean in the air. Off: its buttons only.", {}});
     wii.rows.push_back({"Full steering at", "controls.wiimote_lock", kSlider,
@@ -570,7 +571,7 @@ void BuildRows() {
                         {{"held", "As I hold it", "Your grip as each race starts counts as level. Hold it still a moment as the race begins."},
                          {"wii", "As on the Wii", "Face up and flat is level. Held tipped toward you, the nose points up in the air."}}});
     wii.rows.push_back({"Extra dead zone", "controls.wiimote_deadzone", kSlider,
-                        "Tenths of a degree that do nothing, on top of the Wii's own (about 1.4 degrees), for a shaky hand.", {}, 0, 50, 5});
+                        "Tenths of a degree that do nothing, on top of the Wii's own (about 4 degrees), for a shaky hand.", {}, 0, 50, 5});
     wii.rows.push_back({"Invert steering", "controls.wiimote_invert", kToggle, "The remote steers the other way. Other controllers aren't changed.", {}});
     Tab game{"Game", {}};
     game.rows.push_back({"Pause in the background", "game.pause_unfocused", kToggle,
@@ -1025,7 +1026,7 @@ float DrawWiiPanel(float x, float y, float w) {
     const float turn = asinf(fmaxf(-1, fminf(1, -s.acc[2]))) * 57.29578f;
     const HostCfg h = host_cfg();
     float z = wiiproto::SteerZ(s.acc[2], h.wiimoteLock, h.wiimoteDead, h.wiimoteInvert) * h.tiltSens * (h.invertSteer ? -1.f : 1.f);
-    const float st = h.wiimoteTilt ? wiiproto::GameSteer(z) : 0, ln = h.wiimoteTilt ? wiiproto::GameLean(s.acc) : 0;
+    const float st = h.wiimoteTilt ? wiiproto::TruckSteer(z) : 0, ln = h.wiimoteTilt ? wiiproto::GameLeanFrom(s.acc, sdk_wiimote_level(0)) : 0;
     char b[96];
     snprintf(b, sizeof b, "Turned %.0f\xC2\xB0 %s: steering %d%% %s", fabsf(turn), turn > 0.5f ? "right" : turn < -0.5f ? "left" : "",
              (int)lroundf(fabsf(st) * 100), st > 0.005f ? "right" : st < -0.005f ? "left" : "");

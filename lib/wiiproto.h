@@ -308,7 +308,7 @@ private:
 // gauge shows the same). The game steers fully at acc.z = -0.5, a turn of 30 degrees (acc.z = -sin(turn)):
 // - lockDeg: the turn that steers fully instead (controls.wiimote_lock), by scaling sin(turn) by sin(30)/sin(lock);
 // - deadDeg: degrees taken off the turn before that (controls.wiimote_deadzone, in tenths), on top of the game's own
-//   dead zone (about 1.4 degrees, rjoy.cpp CalculateSteerResponse);
+//   dead zones (the truck steers from about 3.7 degrees: TruckSteer below);
 // - invert: the remote steers the other way (controls.wiimote_invert).
 // The Wii's settings (30, 0, false) give acc.z back unchanged.
 inline float SteerZ(float accZ, float lockDeg, float deadDeg, bool invert) {
@@ -342,6 +342,21 @@ inline float GameLean(const float acc[3]) {
     const float y = 4 * atan2f(acc[0], -acc[1]) / (3 * 3.14159265f);
     return y < -1 ? -1 : y > 1 ? 1 : y;
 }
+// The same with a forward/back angle taken as level (controls.wiimote_level = held, sdk/input.cpp): turning gravity
+// back by that angle takes it off the lean's angle.
+inline float GameLeanFrom(const float acc[3], float levelRad) {
+    const float y = 4 * (atan2f(acc[0], -acc[1]) - levelRad) / (3 * 3.14159265f);
+    return y < -1 ? -1 : y > 1 ? 1 : y;
+}
+// What the truck then steers by: physdriver.cpp's ApplyDeadzoneAndOvershoot on that response, with Init's steerDead
+// 0.05 and steerOver 0.1 (a Wii Remote's path). At the Wii's settings the truck steers from |acc.z| 0.064 (a turn of
+// about 3.7 degrees) and fully at 0.461 (about 27.4 degrees); GameSteer alone: 0.025 and 0.5 (TC reader-94, 12-31).
+inline float DeadOver(float v, float dead, float over) {
+    float t = (1 + dead + over) * (v < 0 ? -v : v) - dead;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    return v >= 0 ? t : -t;
+}
+inline float TruckSteer(float accZ) { return DeadOver(GameSteer(accZ), 0.05f, 0.1f); }
 
 // The gravity a remote held sideways (the D-pad on the left, as the game wants it) reads in KPAD's frame, rolled
 // `roll` degrees like a steering wheel (right +) and tipped `pitch` degrees (its top edge back toward the player +,

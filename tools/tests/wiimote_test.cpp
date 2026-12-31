@@ -19,6 +19,7 @@
 
 #include "wiimote.h"
 #include "wiiproto.h"
+#include "wiihid.h"
 
 using namespace wiiproto;
 
@@ -452,6 +453,33 @@ static float SteerAt(float turnDeg, float lock, float dead, bool inv) {
     wiiproto::SidewaysAcc(turnDeg, 10, acc);
     return RawSteer(wiiproto::SteerZ(acc[2], lock, dead, inv));
 }
+// What the truck gets (lib/wiiproto.h TruckSteer: rjoy's response, then physdriver's dead zone 0.05 and overshoot 0.1),
+// the held level's lean, and which Nintendo paths are opened.
+static void TruckChecks() {
+    float from = -1, full = -1;
+    for (int k = 1; k <= 10000 && full < 0; k++) {
+        const float v = fabsf(wiiproto::TruckSteer(-k / 10000.f));
+        if (from < 0 && v > 0) from = k / 10000.f;
+        if (v >= 1) full = k / 10000.f;
+    }
+    Check(fabsf(from - 0.0642f) < 0.001f && fabsf(full - 0.4609f) < 0.001f, "truck steering: from |acc.z| 0.064, full at 0.461 (TC reader-94)",
+          F("from %.4f, full %.4f", from, full));
+    Check(wiiproto::TruckSteer(-0.3f) > 0 && wiiproto::TruckSteer(0.3f) < 0, "truck steering: acc.z below 0 steers right");
+    float acc[3];
+    wiiproto::SidewaysAcc(0, 35, acc);
+    Check(fabsf(wiiproto::GameLeanFrom(acc, 35 / 57.2957795f)) < 0.001f && wiiproto::GameLean(acc) > 0.25f,
+          "held level: held 35 degrees back, from 35 degrees the lean is nothing (the raw lean ~26% nose up)",
+          F("raw %.3f", wiiproto::GameLean(acc)));
+    const wchar_t* yes[] = {L"\\\\?\\hid#{00001124-0000-1000-8000-00805f9b34fb}_vid&0002057e_pid&0306#8&1&0&0000#{x}",
+                            L"\\\\?\\hid#vid_057e&pid_0330#7&2&0&0000#{x}", L"\\\\?\\hid#vid_057e#odd#{x}"};
+    const wchar_t* no[] = {L"\\\\?\\hid#{00001124-0000-1000-8000-00805f9b34fb}_vid&0002057e_pid&2009#8&1#{x}",
+                           L"\\\\?\\hid#vid_057e&pid_2006#7&2#{x}", L"\\\\?\\hid#vid_045e&pid_0306#7&2#{x}"};
+    bool ok = true;
+    for (auto p : yes) ok &= wiihid::IsNintendoPath(wiihid::Lower(p));
+    for (auto p : no) ok &= !wiihid::IsNintendoPath(wiihid::Lower(p));
+    Check(ok, "paths: Wii Remotes (0306, 0330, or no product id named) are opened; Switch pads and other vendors never");
+}
+
 static void SteeringSettingChecks() {
     bool same = true;
     for (float z = -1.5f; z <= 1.5f; z += 0.01f) same &= wiiproto::SteerZ(z, 30, 0, false) == z;
@@ -475,6 +503,7 @@ int main(int argc, char** argv) {
     if (argc > 1 && !strcmp(argv[1], "--replay")) return ReplayRun();
     ProtocolChecks();
     SteeringSettingChecks();
+    TruckChecks();
     char tmp[MAX_PATH], logPath[MAX_PATH];
     GetTempPathA(sizeof tmp, tmp);
     snprintf(logPath, sizeof logPath, "%swiimote_test_%lu.log", tmp, GetCurrentProcessId());

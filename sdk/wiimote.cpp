@@ -56,6 +56,7 @@ struct Dev {
     USHORT inLen = 22, outLen = 22;
     std::atomic<int> way{wiihid::EXACT};  // how output reports are sent (lib/wiihid.h)
     bool wayForced = false;
+    bool quiet = false;                    // a path that never answered before: its tries go to the log file only
     DWORD wayErr[wiihid::kWays] = {};      // the error of each way that didn't go through at the first write
     std::mutex wmu;                        // one write at a time (the remote's thread, and the call at exit)
     HANDLE readEv = nullptr, writeEv = nullptr;
@@ -79,6 +80,14 @@ std::mutex g_pathMu;        // the paths open, the ones resting, the ones alread
 std::vector<std::wstring> g_resting;  // paths that failed the last probe (an empty DolphinBar slot, a stale remote)
 std::vector<std::wstring> g_said;     // paths whose failed probe was already reported (once each)
 std::vector<std::wstring> g_setTried; // paths HidD_SetOutputReport was tried on at a probe (once each: no time limit)
+// Paths that took writes but never answered (a stale listing, or a device that isn't a remote): said once, then tried
+// only every 30 s while listed. An entry goes once its path is no longer listed (a remote paired again).
+struct Unanswered {
+    std::wstring path;
+    DWORD at;
+};
+std::vector<Unanswered> g_unanswered;
+std::atomic<bool> g_closing{false};   // the game is closing: the remotes' threads write nothing more
 int g_forcedWay = -1;                 // NICECRASH_WIIMOTE_WRITE
 std::atomic<int> g_goodWay{-1};       // the way a remote last answered to: a reconnect starts there
 
@@ -138,6 +147,15 @@ const char* NameOf(const Dev& d) {
     if (d.source == FAKE) return "Wii Remote (pretend)";
     if (d.source == REPLAY) return "Wii Remote (replay)";
     return d.dolphinBar ? "Wii Remote (DolphinBar)" : "Wii Remote";
+}
+
+// HidD_SetOutputReport has no time limit: it is tried at most once per path, at a probe or down Run's ladder.
+bool SetOnce(const std::wstring& path) {  // g_pathMu not held
+    std::lock_guard<std::mutex> l(g_pathMu);
+    for (auto& x : g_setTried)
+        if (_wcsicmp(x.c_str(), path.c_str()) == 0) return false;
+    g_setTried.push_back(path);
+    return true;
 }
 
 // ---- Real remotes: writing and reading with a time limit (overlapped: a remote that is gone never blocks) ----
@@ -233,7 +251,7 @@ bool Write(Dev& d, int i, const Report& r, DWORD* err) {
         d.fake.Write(r.b, r.len);
         return true;
     }
-    if (d.source == REPLAY) return true;
+    if (d.source == REPLAY || g_closing) return true;
     return WriteReal(d, r, err);
 }
 
@@ -247,13 +265,23 @@ void Drop(Dev& d, int i, const char* why, DWORD err = 0) {
     }
     if (chan >= 0 && err) fprintf(stderr, "[wiimote] remote %d: gone (%s, error %lu)\n", chan + 1, why, (unsigned long)err);
     else if (chan >= 0) fprintf(stderr, "[wiimote] remote %d: gone (%s)\n", chan + 1, why);
-    else fprintf(stderr, "[wiimote] device %d: given up (%s)\n", i, why);
+    else if (!d.quiet) fprintf(stderr, "[wiimote] device %d: given up (%s)%s\n", i, why, chan < 0 ? "; tried again every 30 s, quietly" : "");
     LogEvent(i, "gone: %s, error %lu (remote %d)", why, (unsigned long)err, chan + 1);
-    if (d.h != INVALID_HANDLE_VALUE) CloseHandle(d.h);
-    d.h = INVALID_HANDLE_VALUE;
+    {
+        std::lock_guard<std::mutex> l(d.wmu);  // not while the exit's write uses the handle
+        if (d.h != INVALID_HANDLE_VALUE) CloseHandle(d.h);
+        d.h = INVALID_HANDLE_VALUE;
+    }
     d.rumbleSent = 0;
+    d.rumbleWant = 0;  // a motor asked for before the drop doesn't buzz at the reconnect
     {
         std::lock_guard<std::mutex> l(g_pathMu);
+        if (chan < 0 && d.source == REAL) {  // it never answered
+            bool had = false;
+            for (auto& u : g_unanswered)
+                if (_wcsicmp(u.path.c_str(), d.path.c_str()) == 0) u.at = GetTickCount(), had = true;
+            if (!had) g_unanswered.push_back({d.path, GetTickCount()});
+        }
         g_resting.push_back(d.path);
         d.path.clear();
     }
@@ -276,6 +304,7 @@ void Run(int i) {
     DWORD wayAt = d.startMs, statusAt = 0, rumbleRetryAt = 0, rateAt = d.startMs;
     unsigned rateFrom = 0, rate = 0;
     int sentRumble = 0, writeFails = 0, chan = -1;
+    DWORD timeoutSince = 0;  // writes timing out since then (a Bluetooth stall) with none through
     bool calibSaid = false, calibSaidRemote = false;
     uint8_t buf[256];
     for (;;) {
@@ -283,9 +312,11 @@ void Run(int i) {
         // No reply of any kind to this way's writes within 1.5 s (the status request goes twice in that time): the
         // next way down the ladder, from the start (status request, calibration, mode), unless a way was forced.
         if (d.source == REAL && !proto.answered && !d.wayForced && now - wayAt > 1500) {
-            const int next = NextWay(d);
+            int next = NextWay(d);
+            if (next == wiihid::SET && !SetOnce(d.path)) next = -1;  // the last way, and it has no time limit: once per path
             if (next >= 0) {
-                fprintf(stderr, "[wiimote] device %d: no reply in 1.5 s to writes by %s; trying %s\n", i, wiihid::WayName(d.way), wiihid::WayName(next));
+                if (!d.quiet)
+                    fprintf(stderr, "[wiimote] device %d: no reply in 1.5 s to writes by %s; trying %s\n", i, wiihid::WayName(d.way), wiihid::WayName(next));
                 LogEvent(i, "no reply in 1.5 s by %s; now %s", wiihid::WayWord(d.way), wiihid::WayWord(next));
                 d.way = next;
                 proto = wiiproto::Remote();
@@ -310,11 +341,21 @@ void Run(int i) {
             DWORD err = 0;
             if (Write(d, i, r, &err)) {
                 writeFails = 0;
+                timeoutSince = 0;
                 d.rumbleSent = r.b[1] & 1;  // what the remote's motor was last told
             } else {
                 LogEvent(i, "write %02x failed by %s, error %lu %s", r.b[0], wiihid::WayWord(d.way), (unsigned long)err, wiihid::ErrMeaning(err));
                 if (wiihid::GoneError(err)) return Drop(d, i, "a write says it has gone", err);  // one is enough
-                if (++writeFails >= 3) return Drop(d, i, "writes fail", err);
+                if (err == ERROR_TIMEOUT) {
+                    // Our own 500 ms limit ran out: a Bluetooth stall (0.3-2 s, about once a minute on day one), which
+                    // the remote comes back from. A crash's rumble in a stall must not pause the race: only 3 s of
+                    // nothing but timeouts drops it (a remote really gone says so with an error within ~2 s).
+                    const DWORD t = GetTickCount();
+                    if (!timeoutSince) timeoutSince = t;
+                    if (t - timeoutSince >= 3000) return Drop(d, i, "writes time out for 3 s", err);
+                } else if (++writeFails >= 3) {
+                    return Drop(d, i, "writes fail", err);
+                }
             }
         }
         // A write that carried the motor's state failed: say it again (a motor left on, or cut).
@@ -439,16 +480,22 @@ bool Scan() {
     const wiihid::Api& hid = wiihid::Hid();
     if (!hid.ok) return false;
     bool nintendo = false;
-    for (const std::wstring& path : wiihid::ListPaths()) {
+    const std::vector<std::wstring> paths = wiihid::ListPaths();
+    for (const std::wstring& path : paths) {
         if (FreeDev() < 0) break;
         const std::wstring low = wiihid::Lower(path);
         if (!wiihid::IsNintendoPath(low)) continue;
         nintendo = true;
-        bool skip = false;
+        bool skip = false, quiet = false;
         {
             std::lock_guard<std::mutex> l(g_pathMu);
             for (int i = 0; i < kDevs; i++) skip |= g_dev[i].used && _wcsicmp(g_dev[i].path.c_str(), path.c_str()) == 0;
             skip |= Listed(g_resting, path);
+            for (auto& u : g_unanswered)
+                if (_wcsicmp(u.path.c_str(), path.c_str()) == 0) {
+                    quiet = true;
+                    skip |= GetTickCount() - u.at < 30000;
+                }
         }
         if (skip) continue;
         HANDLE h = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
@@ -475,6 +522,7 @@ bool Scan() {
         d.source = REAL;
         d.h = h;
         d.path = path;
+        d.quiet = quiet;
         d.plus = a.ProductID == wiiproto::kRemotePlus;
         d.dolphinBar = !wiihid::IsBluetoothPath(low);
         USHORT in = 0, out = 0;
@@ -495,11 +543,7 @@ bool Scan() {
         const int first = d.wayForced ? g_forcedWay : wiihid::WayAllowed(g_goodWay, d.plus) ? (int)g_goodWay : 0;
         for (int w = first; w < wiihid::kWays && !through; w++) {
             if (!wiihid::WayAllowed(w, d.plus)) continue;
-            if (w == wiihid::SET) {
-                std::lock_guard<std::mutex> l(g_pathMu);
-                if (Listed(g_setTried, path)) continue;
-                g_setTried.push_back(path);
-            }
+            if (w == wiihid::SET && !SetOnce(path)) continue;
             const DWORD t0 = GetTickCount();
             d.way = w;
             through = WriteReal(d, probe, &d.wayErr[w]);
@@ -524,7 +568,7 @@ bool Scan() {
             continue;
         }
         d.used = true;
-        fprintf(stderr, "[wiimote] trying %04X:%04X %s (reports in %u, out %u bytes, first write by %s)\n", a.VendorID, a.ProductID,
+        if (!quiet) fprintf(stderr, "[wiimote] trying %04X:%04X %s (reports in %u, out %u bytes, first write by %s)\n", a.VendorID, a.ProductID,
                 d.dolphinBar ? "on a DolphinBar" : "over Bluetooth", d.inLen, d.outLen, wiihid::WayName(d.way));
         LogEvent(i, "opened %04X:%04X in %u out %u, first write by %s: %ls", a.VendorID, a.ProductID, d.inLen, d.outLen, wiihid::WayWord(d.way),
                  path.c_str());
@@ -532,6 +576,11 @@ bool Scan() {
     }
     // A path that failed rests for the next scan, then is tried again.
     std::lock_guard<std::mutex> l(g_pathMu);
+    for (size_t k = g_unanswered.size(); k-- > 0;) {  // gone from the list: a new pairing starts afresh
+        bool listed = false;
+        for (const std::wstring& p : paths) listed |= _wcsicmp(p.c_str(), g_unanswered[k].path.c_str()) == 0;
+        if (!listed) g_unanswered.erase(g_unanswered.begin() + k);
+    }
     static int rest;
     if (++rest >= 2) {
         rest = 0;
@@ -593,6 +642,10 @@ void sdk_wiimote_start() {
             }
         }
         if (sdk_vi_no_real_input()) return;  // tests: no real remote is opened
+        if (wiihid::WineSkips()) {
+            fprintf(stderr, "[wiimote] under Wine: no Wii Remote is looked for (NICECRASH_WIIMOTE_WINE=1 to look)\n");
+            return;
+        }
         std::thread([] {
             bool seen = false;
             for (;;) {
@@ -649,20 +702,23 @@ const char* sdk_wiimote_name(int chan) {
 // The game is closing: each remote's motor off and its reports back to "only when a button changes" (one report,
 // mode 0x30 without the continuous bit and with the motor bit off), so it isn't left streaming 100 reports a second
 // to a PC that no longer reads them. The light stays on: the remote is still on (Power switches it off). The write
-// waits at most ~100 ms for the remote's thread to finish one of its own.
+// waits up to 700 ms for the remote's thread to finish a write of its own (each has a 500 ms limit), then writes
+// under the same lock (Drop closes the handle under it too). The remotes' threads write nothing after this.
 void sdk_wiimote_shutdown() {
+    g_closing = true;
     for (int i = 0; i < kDevs; i++) {
         Dev& d = g_dev[i];
         d.rumbleWant = 0;
         if (!d.used || d.source != REAL) continue;
-        for (int t = 0; t < 10; t++) {
+        for (int t = 0; t < 70; t++) {
             if (d.wmu.try_lock()) {
-                d.wmu.unlock();
                 if (d.h != INVALID_HANDLE_VALUE) {
                     const Report quiet = wiiproto::Out(wiiproto::OUT_MODE, false, {0x00, wiiproto::IN_BUTTONS});
                     LogReport(i, "out", quiet.b, quiet.len, wiihid::NowMs());
-                    WriteReal(d, quiet);
+                    DWORD err = 0;
+                    wiihid::WriteWay(d.h, d.writeEv, quiet, d.outLen, d.way, d.plus, &err);
                 }
+                d.wmu.unlock();
                 d.rumbleSent = 0;
                 break;
             }

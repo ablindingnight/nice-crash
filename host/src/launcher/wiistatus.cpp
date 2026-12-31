@@ -276,7 +276,7 @@ void wiistatus_wanted() {
                 }
                 const char* fk = getenv("NICECRASH_WIIMOTE_FAKE");
                 // Only with a remote to read; with none, the looks go on (a page repainting often kept the first
-                // look for good: Fable 1e).
+                // look for good).
                 if (LiveWanted() && g_looked && (fk ? !strstr(fk, "silent") : !path.empty())) {
                     if (fk) LiveFake();
                     else LiveReal(path);

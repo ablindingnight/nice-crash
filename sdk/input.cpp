@@ -1443,6 +1443,9 @@ struct WiiHeldLevel {
     bool want = false, driving = false, pausedOff = false, everSet = false;
 };
 static WiiHeldLevel g_wiiLevel[4];
+// The forward/back angle remote `chan` counts as level now (radians; 0 with controls.wiimote_level = wii): the Nice
+// Crash menu's Wii Remote panel shows the lean the truck gets from it.
+float sdk_wiimote_level(int chan) { return chan >= 0 && chan < 4 && host_cfg().wiimoteLevelHeld ? g_wiiLevel[chan].pitch : 0; }
 int IsEscapeMenuActive(void);         // game/escape.cpp: the game's pause menu
 extern volatile LONG g_homeShowing;   // sdk/gxtev.cpp: the HOME menu
 void port_driving(int chan) {
@@ -1579,7 +1582,7 @@ static bool Remote1Lost() {
     const unsigned d = sdk_wiimote_drops(0);
     if (d != g_r1Drops) {
         g_r1Drops = d;
-        // A keyboard or pad player whose idle remote went (a spare that ran flat): no box (Fable 1a).
+        // A keyboard or pad player whose idle remote went (a spare that ran flat): no box.
         const DWORD now = GetTickCount();
         const bool othersPlaying = g_r1OtherAt && now - g_r1OtherAt < 2000 && !(g_r1WiiAt && now - g_r1WiiAt < 2000);
         g_r1Lost = !othersPlaying;
@@ -1747,7 +1750,7 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
     // + held 0.5 s opens the Nice Crash menu, as the pad's Start does; a short press is the game's + (pause),
     // given when it is let go. Buttons still held when the menu closes stay away from the game until let go.
     // The half second counts only fresh reports (a stall repeats the last buttons for up to 1 s, and a tap must
-    // not read as a hold), and starts again when the remote stops being read (Fable 1c).
+    // not read as a hold), and starts again when the remote stops being read.
     static DWORD plusDown[4];
     static bool plusOpened[4];
     static u32 plusUntil[4];
@@ -1979,7 +1982,7 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
             // Then it follows the hold slowly (8 s), while gas is held and the remote isn't being swung: a grip
             // that shifts during the race (day one: one player held it flat through the countdown, then tipped it
             // 37 degrees back to race) becomes level within seconds, while a tip to lean in a jump (a second or two)
-            // moves it little. At most 60 degrees (Fable's read of day one, PORT_WIIMOTE_REVIEW_FABLE_3.md 5).
+            // moves it little. At most 60 degrees.
             const u32 rc = sdk_vi_retrace_count();
             if (!L.want && L.driving && fresh && (wm.buttons & BTN_2) && g >= 0.85f && g <= 1.15f && rc != L.followAt) {
                 L.followAt = rc;

@@ -1,5 +1,5 @@
 // The launcher's "Pair a Wii Remote" (handoff/PORT_WIIMOTE.md section 16): runs lib/wiipair.h's steps on a worker
-// thread and reports where they are for the page. Behind a switch until Theo says yes: NICECRASH_WIIPAIR=fake uses a
+// thread and reports where they are for the page. Behind a switch for now: NICECRASH_WIIPAIR=fake uses a
 // pretend radio (NICECRASH_WIIPAIR_SCRIPT sets it up, lib/wiipair.h PretendRadio), =real uses Windows' Bluetooth
 // calls (wiipair_win.cpp), which change Windows' list of Bluetooth devices. Without the switch nothing here runs and
 // nothing touches Bluetooth. NICECRASH_WIIPAIR_SHOW=<stage or result> draws one state, for pictures of the page.

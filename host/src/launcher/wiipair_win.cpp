@@ -1,6 +1,6 @@
 // See wiipairui.h. Windows' side of lib/wiipair.h's Radio: Microsoft's documented Bluetooth calls (bluetoothapis.h),
 // loaded from BluetoothApis.dll at run time, each run on a worker with a 6-second limit (the calls can hang). Reached
-// only with NICECRASH_WIIPAIR=real; nothing here has been run against a real radio yet (section 16: Theo's yes in a
+// only with NICECRASH_WIIPAIR=real; nothing here has been run against a real radio yet (to be tried in a
 // sitting first).
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -74,7 +74,7 @@ const BtApi& Bt() {
 }
 
 // A call with a 6-second limit: run on its own thread; if it hasn't come back, it is left to finish and kHung is
-// returned (ResortRecomp's lesson, Fable research R9).
+// returned (ResortRecomp's lesson).
 template <class Fn>
 unsigned Timed(Fn fn, unsigned ms = 6000) {
     auto job = std::make_shared<std::packaged_task<unsigned()>>(fn);
@@ -283,8 +283,13 @@ const char* Mode() {
 
 }  // namespace
 
-bool wiipair_enabled() { return !strcmp(Mode(), "fake") || !strcmp(Mode(), "real"); }
+// Real pairing is built in only with -DNICECRASH_WIIPAIR_REAL (not yet in a release: it hasn't met a real radio).
+#ifdef NICECRASH_WIIPAIR_REAL
 bool wiipair_real() { return !strcmp(Mode(), "real"); }
+#else
+bool wiipair_real() { return false; }
+#endif
+bool wiipair_enabled() { return !strcmp(Mode(), "fake") || wiipair_real(); }
 
 void wiipair_start() {
     if (!wiipair_enabled() || g_running.exchange(true)) return;

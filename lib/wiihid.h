@@ -67,9 +67,21 @@ inline void Get(HMODULE m, const char* name, F* f) {
     *f = (F)(void*)GetProcAddress(m, name);
 }
 
+// Wine (Batocera, Linux): a remote there belongs to the system, which may use it for its own menus, so nothing is
+// opened unless the player asks with NICECRASH_WIIMOTE_WINE=1. Hid() is then "not available".
+inline bool UnderWine() {
+    HMODULE nt = GetModuleHandleA("ntdll.dll");
+    return nt && GetProcAddress(nt, "wine_get_version");
+}
+inline bool WineSkips() {
+    const char* e = getenv("NICECRASH_WIIMOTE_WINE");
+    return UnderWine() && !(e && e[0] == '1');
+}
+
 inline const Api& Hid() {
     static const Api api = [] {
         Api a;
+        if (WineSkips()) return a;
         HMODULE h = LoadLibraryA("hid.dll"), s = LoadLibraryA("setupapi.dll");
         if (!h || !s) return a;
         Get(h, "HidD_GetHidGuid", &a.GetHidGuid);
@@ -97,9 +109,18 @@ inline std::wstring Lower(std::wstring s) {
 }
 // A path names Nintendo's vendor id: USB (a DolphinBar slot) "vid_057e", Bluetooth "vid&0002057e" (and "vid&0001057e",
 // the other form a Bluetooth vendor id can take). Only these are opened, so no other device on the PC is touched.
+// Of those, only a Wii Remote's product ids (0306, 0330: a Balance Board is also 0306 and is turned away after
+// opening) where the path names one ("pid&0306" over Bluetooth, "pid_0306" over USB): Switch pads (2006, 2007, 2009)
+// and other Nintendo devices are never opened.
 inline bool IsNintendoPath(const std::wstring& low) {
-    return low.find(L"vid_057e") != std::wstring::npos || low.find(L"vid&0002057e") != std::wstring::npos ||
-           low.find(L"vid&0001057e") != std::wstring::npos;
+    if (low.find(L"vid_057e") == std::wstring::npos && low.find(L"vid&0002057e") == std::wstring::npos &&
+        low.find(L"vid&0001057e") == std::wstring::npos)
+        return false;
+    size_t p = low.find(L"pid&");
+    if (p == std::wstring::npos) p = low.find(L"pid_");
+    if (p == std::wstring::npos || p + 8 > low.size()) return true;  // no product id in the path: the attributes decide
+    const std::wstring pid = low.substr(p + 4, 4);
+    return pid == L"0306" || pid == L"0330";
 }
 // Bluetooth HID paths name the Bluetooth HID service ({00001124-...}); a DolphinBar's slots are USB devices.
 inline bool IsBluetoothPath(const std::wstring& low) {
@@ -149,7 +170,7 @@ inline bool NotARemote(HANDLE h, std::wstring* name = nullptr) {
 // ERROR_TIMEOUT instead, so a passing stall doesn't drop a remote mid-race.
 inline bool GoneError(DWORD e) { return e == ERROR_OPERATION_ABORTED || e == ERROR_DEVICE_NOT_CONNECTED; }
 
-// What an error code has meant for Wii Remotes (other projects' notes; handoff/PORT_WIIMOTE_REVIEW_FABLE.md R2).
+// What an error code has meant for Wii Remotes (other projects' notes).
 inline const char* ErrMeaning(DWORD e) {
     switch (e) {
         case ERROR_OPERATION_ABORTED: return "the remote has gone (Windows 11 still lists it)";

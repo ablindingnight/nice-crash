@@ -2,7 +2,7 @@
 // without Windows. The Bluetooth calls are a small table (Radio) with two sides: Windows' own calls
 // (host/src/launcher/wiipair_win.cpp, each with a time limit) and a pretend radio (PretendRadio below) for the tests
 // (tools/tests/wiipair_test.cpp) and for pictures of the launcher. Nothing here is taken from another project's code;
-// the steps are what the projects that pair from their own program describe (Fable research R9).
+// the steps are what the projects that pair from their own program describe.
 //
 // The steps: find the radio; remove Wii Remote entries Windows remembers that can never reconnect (remembered, not
 // connected, not authenticated); search for a remote in Sync mode (up to three rounds); pair it with the PC's own

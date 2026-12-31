@@ -77,13 +77,13 @@ const Def kDefs[] = {
     {"controls.hide_doubles", "0", 0, nullptr},  // with an Xbox-type pad connected, ignore other pads (DS4Windows, Steam)  // Switch 2 Pro: buttons by their letters, not position
     {"controls.keyboard_versus", "0", 0, nullptr},  // Versus: 0 beside the first pad | 1, 2: the keyboard is that player, the pad the other
     {"controls.wiimote_tilt", "1", 0, nullptr},     // a real Wii Remote steers and leans by its tilt (sdk/wiimote.cpp); 0: its buttons only
-    {"controls.wiimote_level", "held", 0, nullptr},  // held (Theo 12-31, after day one): forward/back as held when each drive starts | wii: level is level, as on the Wii
-    // The Wii Remote page (handoff/PORT_WIIMOTE.md section 18; drafts for Theo's yes), read by sdk/input.cpp through
+    {"controls.wiimote_level", "held", 0, nullptr},  // held: forward/back as held when each drive starts | wii: level is level, as on the Wii
+    // The Wii Remote page, read by sdk/input.cpp through
     // lib/wiiproto.h SteerZ.
     {"controls.wiimote_lock", "30", 0, nullptr},      // degrees of turn for full steering (the Wii's: 30)
     {"controls.wiimote_deadzone", "0", 0, nullptr},   // extra dead zone, in tenths of a degree, on top of the Wii's own
     {"controls.wiimote_invert", "0", 0, nullptr},     // 1: the remote steers the other way
-    {"controls.wiimote_seen", "0", 0, nullptr},       // 1: a real Wii Remote has been used in the game: its in-game tab shows from then on (Theo 12-31: "Only once used"; the launcher's Wii Remote page resets it)
+    {"controls.wiimote_seen", "0", 0, nullptr},       // 1: a real Wii Remote has been used in the game: its in-game tab shows from then on (the launcher's Wii Remote page resets it)
     // Button mappings (lib/bindings.h). No restart: a running game reads them again within half a second of a change
     // (sdk/input.cpp).
     {"controls.wheel_lock", "30", 0, nullptr},       // a steering wheel: full steering at this percent of its turn
