@@ -28,6 +28,7 @@
 #include "winraise.h"
 #include "motion.h"
 #include "wiimote.h"
+#include "wiiproto.h"
 #include "dijoy.h"
 #include "wheel.h"
 #include "prompts.h"
@@ -1567,9 +1568,10 @@ s32 WPADGetInfoAsync(s32 chan, void* info, WPADInfoCallback cb) {
     if (info) {  // WPADInfo: lowBat 0x0C (the game's low battery notice, rjoy.cpp), battery level 0x14 (4 = full), player LED 0x15
         ((u8*)info)[0x14] = 4;
         ((u8*)info)[0x15] = (u8)(1 << chan);
-        if (wii) {  // a real remote's: the status report's level in WPAD's five steps (approximate), its low-battery flag
-            ((u8*)info)[0x14] = wm.battery >= 0xA0 ? 4 : wm.battery >= 0x78 ? 3 : wm.battery >= 0x50 ? 2 : wm.battery >= 0x28 ? 1 : 0;
+        if (wii) {  // a real remote's: the status report's level in WPAD's own five steps, its low-battery flag
+            ((u8*)info)[0x14] = (u8)wiiproto::BatteryLevel(wm.battery);
             ((u8*)info)[0x0C] = wm.lowBattery ? 1 : 0;
+            sdk_wiimote_ask_status(chan);  // the game asks every 10 s (rjoy.cpp): the next answer is a fresh reading
         }
     }
     if (cb) cb(chan, WPAD_ERR_NONE);
@@ -1808,9 +1810,10 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
     prev[chan] = hold;
     if (chan == 0) g_prevHold = hold;
     // The remote held sideways and level reads gravity on -Y (the game: steer = -2 * accZ, lean from atan2(accX,
-    // -accY), 0 when level). Steering rolls gravity into Z (full lock at accZ = -/+0.5), leaning pitches it into X
-    // (up to 67.5 degrees: full stick = full lean).
-    f32 roll = 0.5f * steer, pitch = 1.178097f * lean;  // full lean = 67.5 degrees, where rjoy.cpp clamps throttle to 1
+    // -accY), 0 when level). Steering rolls gravity into Z (full lock at accZ = -/+0.5), leaning pitches it into X:
+    // a full stick is 67.5 degrees, which rjoy.cpp turns into half lean (lean = 4 * angle / (3 pi): full lean at 135
+    // degrees, which a real Wii Remote can reach).
+    f32 roll = 0.5f * steer, pitch = 1.178097f * lean;
     k->accZ = -roll;
     k->accX = sinf(pitch);
     k->accY = -sqrtf(fmaxf(0.0f, 1.0f - roll * roll)) * cosf(pitch);
@@ -1868,9 +1871,9 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
     static u32 wiiTraceAt[4];
     if (wiiTrace && chan >= 0 && chan < 4 && sdk_vi_retrace_count() - wiiTraceAt[chan] >= 60) {
         wiiTraceAt[chan] = sdk_vi_retrace_count();
-        fprintf(stderr, "[wiimote] trace remote %d retrace %u: wii %d acc %d (%.2f %.2f %.2f) buttons %04x, steer %.2f lean %.2f -> game acc %.2f %.2f %.2f hold %04x\n",
+        fprintf(stderr, "[wiimote] trace remote %d retrace %u: wii %d acc %d (%.2f %.2f %.2f) buttons %04x, %u reports/s, last %u ms ago, steer %.2f lean %.2f -> game acc %.2f %.2f %.2f hold %04x\n",
                 chan + 1, sdk_vi_retrace_count(), wii, wii && wm.haveAcc, wii ? wm.acc[0] : 0.0f, wii ? wm.acc[1] : 0.0f, wii ? wm.acc[2] : 0.0f,
-                wii ? wm.buttons : 0, steer, lean, k->accX, k->accY, k->accZ, hold);
+                wii ? wm.buttons : 0, wii ? wm.reportsPerSec : 0u, wii ? wm.ageMs : 0u, steer, lean, k->accX, k->accY, k->accZ, hold);
     }
     k->devType = 0;  // WPAD_DEV_CORE
     k->err = 0;      // WPAD_ERR_NONE

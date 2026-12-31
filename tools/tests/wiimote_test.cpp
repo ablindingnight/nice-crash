@@ -191,9 +191,31 @@ static void ProtocolChecks() {
         m.host.Start(0, m.now);
         SidewaysAcc(15, 0, m.dev.grav);
         m.Run(100);
-        // The defaults' 0 g (512) is a few counts off this remote's (508 on Y): 0.04 g, which is 0.08 of steering.
-        Check(m.host.calibDone && !m.host.calibFromRemote && fabsf(GameSteer(m.host.acc) - 0.5176f) < 0.1f,
-              "both blocks damaged: the defaults (100 counts a g) still steer about right (within 0.1)", F("steer %.3f", GameSteer(m.host.acc)));
+        // The Wii's defaults (530 / 636) are 22 counts off this remote's zero on Y, so a 15-degree roll right reads
+        // more right than it is (as on the Wii with such a remote): the right way, and no more asking (it answered).
+        const unsigned reads = m.dev.writes;
+        m.Run(5000);
+        Check(m.host.calibDone && !m.host.calibFromRemote && m.host.calib.zero[1] == 530 && m.host.calib.one[1] == 636 &&
+                  GameSteer(m.host.acc) > 0.3f && m.dev.writes == reads,
+              "both blocks damaged: the Wii's defaults (530 / 636), steering the right way, not asked again",
+              F("steer %.3f, %u writes after", GameSteer(m.host.acc), m.dev.writes - reads));
+    }
+    // 4b. A remote slow to wake: no reply to the first three reads, the defaults, then a later read is taken.
+    {
+        Link l;
+        l.dev.dropReads = 3;
+        l.host.Start(0, l.now);
+        l.Run(2000);
+        const bool defaults = l.host.calibDone && !l.host.calibFromRemote;
+        l.Run(3000);
+        Check(defaults && l.host.calibFromRemote && l.host.calib.zero[1] == l.dev.calib.zero[1],
+              "no calibration reply for 1.5 s: the defaults, then the remote's from a later read", F("defaults at 2 s %d", defaults));
+    }
+    // 4c. Battery steps as WPAD counted them (WPADHIDParser.c): >= 0x55 full, 0x44, 0x33, 0x03.
+    {
+        Check(BatteryLevel(0xC8) == 4 && BatteryLevel(0x60) == 4 && BatteryLevel(0x55) == 4 && BatteryLevel(0x54) == 3 && BatteryLevel(0x44) == 3 &&
+                  BatteryLevel(0x43) == 2 && BatteryLevel(0x33) == 2 && BatteryLevel(0x32) == 1 && BatteryLevel(0x03) == 1 && BatteryLevel(0x02) == 0,
+              "battery steps: WPAD's");
     }
     // 5. A status request lost: asked again after 1 s.
     {
@@ -227,6 +249,31 @@ static void ProtocolChecks() {
         unsigned modes = l.host.modeSends;
         l.Run(1500);
         Check(l.host.modeSends > modes && l.dev.continuous, "no data for 1 s: the reporting mode is asked for again");
+    }
+    // 7b. Back after a gap (a quick power cycle): its player LED again.
+    {
+        Link l;
+        l.host.Start(0, l.now);
+        l.host.SetPlayer(2);
+        l.Run(200);
+        l.dev.continuous = false;
+        l.dev.leds = 0;  // a remote that came back with its lights blinking
+        l.Run(1500);
+        Check(l.dev.continuous && l.dev.leds == LedBits(2), "data back after over a second: the player LED is sent again", F("LEDs %02x", l.dev.leds));
+    }
+    // 7c. Button-only reports keep coming (the mode lost, or another program set 0x30): the mode again, and the tilt
+    //     follows the remote again.
+    {
+        Link l;
+        l.host.Start(0, l.now);
+        l.Run(200);
+        SidewaysAcc(25, 0, l.dev.grav);
+        l.Run(50);
+        l.dev.mode = 0x30;  // continuous, buttons only
+        SidewaysAcc(0, 0, l.dev.grav);
+        l.Run(1000);
+        Check(l.dev.mode == 0x31 && fabsf(GameSteer(l.host.acc)) < 0.05f, "button-only reports: the mode is sent again and the tilt is live",
+              F("mode %02x steer %.3f", l.dev.mode, GameSteer(l.host.acc)));
     }
     // 8. Rumble: on and off, and every later report keeps the motor's bit.
     {
@@ -298,7 +345,7 @@ static bool WaitFor(bool (*cond)(WiimoteState&), WiimoteState* s, int ms) {
 static int FakeRun(const char* logPath) {
     // Level and holding nothing; from retrace 100 rolled 20 right holding 2; from 200 rolled 20 left, tipped back
     // 30, holding 2 and Right (turbo).
-    std::string env = "NICECRASH_WIIMOTE_FAKE=0,0@0;20,0,0100@100;-20,30,0102@200";
+    std::string env = "NICECRASH_WIIMOTE_FAKE=0,0@0;20,0,0100@100;-20,30,0102@200|silent@400";
     _putenv(env.c_str());
     _putenv((std::string("NICECRASH_WIIMOTE_LOG=") + logPath).c_str());
     WiimoteState s{};
@@ -322,15 +369,23 @@ static int FakeRun(const char* logPath) {
     Sleep(100);
     sdk_wiimote_rumble(0, false);
     Sleep(100);
+    // The remote goes silent (retrace 400, "|silent@400"): within about 0.3 s the game gets no buttons and no tilt.
+    g_retrace = 400;
+    const DWORD t0 = GetTickCount();
+    bool cleared = WaitFor([](WiimoteState& w) { return w.buttons == 0 && !w.haveAcc; }, &s, 2000);
+    const DWORD took = GetTickCount() - t0;
+    WiimoteState after{};
+    Check(cleared && took < 700 && sdk_wiimote_read(0, &after), "a remote that goes silent: no buttons and no tilt within 0.7 s, still connected",
+          F("%lu ms", (unsigned long)took));
     sdk_wiimote_shutdown();  // flushes the log
     // The log has both ways, the rumble reports among them.
     FILE* f = fopen(logPath, "r");
     int in = 0, out = 0, rumbleOn = 0;
     char line[512];
     while (f && fgets(line, sizeof line, f)) {
-        if (strstr(line, " in ")) in++;
-        if (strstr(line, " out ")) out++;
-        if (strstr(line, " out 10 01")) rumbleOn++;
+        if (strstr(line, " in0 ")) in++;
+        if (strstr(line, " out0 ")) out++;
+        if (strstr(line, " out0 10 01")) rumbleOn++;
     }
     if (f) fclose(f);
     // The fake's clock is GetTickCount's (~64 reports a second here, not 100).

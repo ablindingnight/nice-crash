@@ -1,166 +1,139 @@
 // wiiprobe: looks at real Wii Remotes before the game uses them (bring-up, and a player's "my remote does nothing").
 // Changes nothing on Windows: it opens the remote's HID device, prints what Windows says about it, and shows the
-// reports. Only with --talk does it send the remote anything (the same requests the game sends: status, the
-// calibration read, LED 1, reporting mode 0x31), never a Windows setting.
+// reports. Only --talk and --poses send the remote anything (the requests the game sends: status, the calibration
+// read, LED 1, reporting mode 0x31; and three harmless reads of its memory 0x0000-0x002F), never a Windows setting.
+// At the end it puts the remote back to reporting only when a button changes (as the game does when it closes).
 //
-//   wiiprobe                list every HID device with Nintendo's vendor id (057E): path, ids, name, report sizes
+//   wiiprobe                list every HID device whose path mentions 057E (Nintendo's vendor id): ids, name, serial,
+//                           report sizes, and whether the game would open it
 //   wiiprobe --listen [s]   also read each remote for s seconds (default 10) without writing: a paired remote sends
 //                           a report when a button changes (report 0x30)
 //   wiiprobe --talk [s]     the game's start-up, then s seconds (default 20) of decoded readings, 4 a second: buttons,
-//                           acc as the game gets it, the game's steering (-2 x acc.z) and lean; and which write way
-//                           worked (WriteFile or HidD_SetOutputReport), the battery and the calibration
+//                           acc as the game gets it, the game's steering (-2 x acc.z) and lean; which write way the
+//                           remote answered to; the raw status reply, battery, calibration and memory; and a summary of
+//                           report timing (longest gap, gaps over 25 ms, slowest write)
+//   wiiprobe --poses        --talk, then a guided check of six poses (one line each: pass or fail with the numbers)
+//   --write exact|padded|set  only that way of sending (lib/wiihid.h); without it, the game's ladder
 //   --raw                   with --listen or --talk: every report in hex
-//   --log <file>            with --talk: a NICECRASH_WIIMOTE_LOG file, for NICECRASH_WIIMOTE_REPLAY
+//   --log <file>            with --talk or --poses: a NICECRASH_WIIMOTE_LOG file, for NICECRASH_WIIMOTE_REPLAY
+//   --fake                  no device: the pretend remote of lib/wiiproto.h, walked through the six poses (a check of
+//                           this program)
 //
 // Build from the port root (either target):
 //   zig c++ -target x86_64-windows-gnu -std=c++17 -O2 -I lib tools/wiiprobe/wiiprobe.cpp -o build/wiiprobe.exe
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
 
+#include "wiihid.h"
 #include "wiiproto.h"
 
 using namespace wiiproto;
 
 namespace {
 
-struct HiddAttributes {
-    ULONG Size;
-    USHORT VendorID, ProductID, VersionNumber;
-};
-struct DevIfData {
-    DWORD cbSize;
-    GUID InterfaceClassGuid;
-    DWORD Flags;
-    ULONG_PTR Reserved;
-};
-struct DevIfDetailW {
-    DWORD cbSize;
-    WCHAR DevicePath[1];
-};
-struct HidpCaps {
-    USHORT Usage, UsagePage, InputReportByteLength, OutputReportByteLength, FeatureReportByteLength, Reserved[17];
-    USHORT NumberCaps[10];
-};
-typedef void(WINAPI* GetHidGuidFn)(GUID*);
-typedef BOOLEAN(WINAPI* GetAttributesFn)(HANDLE, HiddAttributes*);
-typedef BOOLEAN(WINAPI* GetStringFn)(HANDLE, PVOID, ULONG);
-typedef BOOLEAN(WINAPI* GetPreparsedFn)(HANDLE, PVOID*);
-typedef BOOLEAN(WINAPI* FreePreparsedFn)(PVOID);
-typedef LONG(WINAPI* GetCapsFn)(PVOID, HidpCaps*);
-typedef BOOLEAN(WINAPI* SetOutputFn)(HANDLE, PVOID, ULONG);
-typedef HANDLE(WINAPI* GetClassDevsFn)(const GUID*, PCWSTR, HWND, DWORD);
-typedef BOOL(WINAPI* EnumIfFn)(HANDLE, PVOID, const GUID*, DWORD, DevIfData*);
-typedef BOOL(WINAPI* IfDetailFn)(HANDLE, DevIfData*, DevIfDetailW*, DWORD, PDWORD, PVOID);
-typedef BOOL(WINAPI* DestroyListFn)(HANDLE);
-GetHidGuidFn pGetHidGuid;
-GetAttributesFn pGetAttributes;
-GetStringFn pGetProduct, pGetMaker;
-GetPreparsedFn pGetPreparsed;
-FreePreparsedFn pFreePreparsed;
-GetCapsFn pGetCaps;
-SetOutputFn pSetOutput;
-GetClassDevsFn pGetClassDevs;
-EnumIfFn pEnumIf;
-IfDetailFn pIfDetail;
-DestroyListFn pDestroyList;
-
-bool LoadApis() {
-    HMODULE h = LoadLibraryA("hid.dll"), s = LoadLibraryA("setupapi.dll");
-    if (!h || !s) return false;
-    pGetHidGuid = (GetHidGuidFn)GetProcAddress(h, "HidD_GetHidGuid");
-    pGetAttributes = (GetAttributesFn)GetProcAddress(h, "HidD_GetAttributes");
-    pGetProduct = (GetStringFn)GetProcAddress(h, "HidD_GetProductString");
-    pGetMaker = (GetStringFn)GetProcAddress(h, "HidD_GetManufacturerString");
-    pGetPreparsed = (GetPreparsedFn)GetProcAddress(h, "HidD_GetPreparsedData");
-    pFreePreparsed = (FreePreparsedFn)GetProcAddress(h, "HidD_FreePreparsedData");
-    pGetCaps = (GetCapsFn)GetProcAddress(h, "HidP_GetCaps");
-    pSetOutput = (SetOutputFn)GetProcAddress(h, "HidD_SetOutputReport");
-    pGetClassDevs = (GetClassDevsFn)GetProcAddress(s, "SetupDiGetClassDevsW");
-    pEnumIf = (EnumIfFn)GetProcAddress(s, "SetupDiEnumDeviceInterfaces");
-    pIfDetail = (IfDetailFn)GetProcAddress(s, "SetupDiGetDeviceInterfaceDetailW");
-    pDestroyList = (DestroyListFn)GetProcAddress(s, "SetupDiDestroyDeviceInfoList");
-    return pGetHidGuid && pGetAttributes && pGetClassDevs && pEnumIf && pIfDetail && pDestroyList;
-}
-
 struct Found {
     std::wstring path;
     USHORT vid = 0, pid = 0;
-    std::wstring product, maker;
+    std::wstring product, maker, serial;
     USHORT inLen = 0, outLen = 0;
-    bool opened = false, rw = false;
+    bool opened = false, game = false, bt = false;
+    DWORD openErr = 0;
 };
 
 std::vector<Found> List() {
     std::vector<Found> out;
-    GUID g;
-    pGetHidGuid(&g);
-    HANDLE list = pGetClassDevs(&g, nullptr, nullptr, 0x12);
-    if (list == INVALID_HANDLE_VALUE) return out;
-    for (DWORD i = 0;; i++) {
-        DevIfData di{};
-        di.cbSize = sizeof di;
-        if (!pEnumIf(list, nullptr, &g, i, &di)) break;
-        DWORD need = 0;
-        pIfDetail(list, &di, nullptr, 0, &need, nullptr);
-        if (!need) continue;
-        DevIfDetailW* det = (DevIfDetailW*)calloc(1, need);
-        if (!det) break;
-        det->cbSize = sizeof(void*) == 8 ? 8 : sizeof(DWORD) + sizeof(WCHAR);
-        if (pIfDetail(list, &di, det, need, nullptr, nullptr)) {
-            std::wstring p = det->DevicePath, low = p;
-            for (auto& c : low) c = (wchar_t)towlower(c);
-            if (low.find(L"057e") != std::wstring::npos) {
-                Found f;
-                f.path = p;
-                // Access 0 is enough for the attributes and strings: nothing is opened for reading or writing yet.
-                HANDLE h = CreateFileW(p.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
-                if (h != INVALID_HANDLE_VALUE) {
-                    f.opened = true;
-                    HiddAttributes a{};
-                    a.Size = sizeof a;
-                    if (pGetAttributes(h, &a)) f.vid = a.VendorID, f.pid = a.ProductID;
-                    wchar_t s[128] = {};
-                    if (pGetProduct && pGetProduct(h, s, sizeof s)) f.product = s;
-                    wchar_t m[128] = {};
-                    if (pGetMaker && pGetMaker(h, m, sizeof m)) f.maker = m;
-                    PVOID pp = nullptr;
-                    if (pGetPreparsed && pGetCaps && pFreePreparsed && pGetPreparsed(h, &pp)) {
-                        HidpCaps c{};
-                        if (pGetCaps(pp, &c) == 0x110000) f.inLen = c.InputReportByteLength, f.outLen = c.OutputReportByteLength;
-                        pFreePreparsed(pp);
-                    }
-                    CloseHandle(h);
-                }
-                out.push_back(f);
-            }
+    const wiihid::Api& a = wiihid::Hid();
+    for (const std::wstring& p : wiihid::ListPaths()) {
+        const std::wstring low = wiihid::Lower(p);
+        if (low.find(L"057e") == std::wstring::npos) continue;  // wider than the game's test, to show what it skips
+        Found f;
+        f.path = p;
+        f.game = wiihid::IsNintendoPath(low);
+        f.bt = wiihid::IsBluetoothPath(low);
+        // Access 0 is enough for the attributes and strings: nothing is opened for reading or writing yet.
+        HANDLE h = CreateFileW(p.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (h != INVALID_HANDLE_VALUE) {
+            f.opened = true;
+            wiihid::Attributes at{};
+            at.Size = sizeof at;
+            if (a.GetAttributes(h, &at)) f.vid = at.VendorID, f.pid = at.ProductID;
+            wchar_t s[128] = {};
+            if (a.GetProduct && a.GetProduct(h, s, sizeof s)) f.product = s;
+            wchar_t m[128] = {};
+            if (a.GetMaker && a.GetMaker(h, m, sizeof m)) f.maker = m;
+            wchar_t n[128] = {};
+            if (a.GetSerial && a.GetSerial(h, n, sizeof n)) f.serial = n;
+            wiihid::ReportSizes(h, &f.inLen, &f.outLen);
+            CloseHandle(h);
+        } else {
+            f.openErr = GetLastError();
         }
-        free(det);
+        out.push_back(f);
     }
-    pDestroyList(list);
     return out;
 }
 
-void Hex(const char* dir, DWORD ms, const uint8_t* b, int n) {
-    printf("  %6lu ms %s", (unsigned long)ms, dir);
+double g_t0;
+double Ms() { return wiihid::NowMs() - g_t0; }
+
+void Hex(const char* dir, double ms, const uint8_t* b, int n) {
+    printf("  %9.1f ms %s", ms, dir);
     for (int i = 0; i < n; i++) printf(" %02x", b[i]);
     printf("\n");
+}
+
+void LogLine(FILE* log, const char* dir, double ms, const uint8_t* b, int n) {
+    if (!log) return;
+    fprintf(log, "%.3f %s0", ms, dir);
+    for (int i = 0; i < n; i++) fprintf(log, " %02x", b[i]);
+    fputc('\n', log);
+    fflush(log);
 }
 
 struct Io {
     HANDLE h;
     HANDLE rev, wev;
     USHORT inLen, outLen;
-    bool viaSet = false;
-    bool noSet = false;  // a Wii Remote Plus: HidD_SetOutputReport would switch it off
+    bool plus = false;  // a 0330: HidD_SetOutputReport would switch it off
+    int way = wiihid::EXACT;
+    bool forced = false;
+    DWORD err[wiihid::kWays] = {};
+    double slowest = 0;
+    FakeRemote* fake = nullptr;  // --fake
 };
 
+// --fake: the pose for the time since the start (3 s each, the six poses of --poses in order).
+void FakePoseAt(FakeRemote* f, DWORD ms) {
+    static const float roll[] = {0, 0, 0, 30, -30, 0}, pitch[] = {0, 0, 0, 0, 0, 30};
+    const unsigned k = (ms / 3000) % 6;
+    if (k == 1) {  // standing on its end, front up
+        f->grav[0] = 0, f->grav[1] = 0, f->grav[2] = 1;
+        return;
+    }
+    SidewaysAcc(roll[k], pitch[k], f->grav);
+}
+
 int Read(Io& io, uint8_t* buf, int cap, DWORD wait) {
+    if (io.fake) {
+        static DWORD t0 = GetTickCount();
+        FakePoseAt(io.fake, GetTickCount() - t0);
+        Report r;
+        for (DWORD w = 0; w < wait; w++) {
+            if (io.fake->Read(GetTickCount(), &r)) {
+                memcpy(buf, r.b, r.len < cap ? r.len : cap);
+                return r.len;
+            }
+            Sleep(1);
+        }
+        return 0;
+    }
     OVERLAPPED ov{};
     ov.hEvent = io.rev;
     ResetEvent(io.rev);
@@ -177,88 +150,129 @@ int Read(Io& io, uint8_t* buf, int cap, DWORD wait) {
     return (int)got;
 }
 
-// Like the game (sdk/wiimote.cpp): WriteFile padded to the output length; on the first write, HidD_SetOutputReport
-// if WriteFile fails. Prints the error codes, which is what a bring-up needs.
-bool Write(Io& io, const Report& r, bool first, bool raw, DWORD t0, FILE* log) {
-    uint8_t buf[64] = {};
-    int n = io.outLen >= r.len && io.outLen <= (int)sizeof buf ? io.outLen : r.len;
-    memcpy(buf, r.b, r.len);
-    if (raw) Hex("out", GetTickCount() - t0, r.b, r.len);
-    if (log) {
-        fprintf(log, "%lu out", (unsigned long)(GetTickCount() - t0));
-        for (int i = 0; i < r.len; i++) fprintf(log, " %02x", r.b[i]);
-        fputc('\n', log);
-    }
-    if (!io.viaSet) {
-        OVERLAPPED ov{};
-        ov.hEvent = io.wev;
-        ResetEvent(io.wev);
-        DWORD put = 0;
-        bool ok = WriteFile(io.h, buf, n, &put, &ov) != 0;
-        if (!ok && GetLastError() == ERROR_IO_PENDING) {
-            if (WaitForSingleObject(io.wev, 500) != WAIT_OBJECT_0) CancelIo(io.h);
-            ok = GetOverlappedResult(io.h, &ov, &put, TRUE) && put > 0;
-        }
-        if (ok) return true;
-        DWORD e = GetLastError();
-        if (!first) {
-            printf("  WriteFile failed: error %lu\n", (unsigned long)e);
-            return false;
-        }
-        const char* why = e == ERROR_GEN_FAILURE ? ": an empty DolphinBar slot, or a remote that isn't there" :
-                          e == ERROR_OPERATION_ABORTED ? ": a remote Windows still lists but that is off" : "";
-        if (io.noSet) {  // the control channel switches a Wii Remote Plus off on the Microsoft stack
-            printf("  WriteFile failed (error %lu%s); not trying HidD_SetOutputReport on a Wii Remote Plus\n", (unsigned long)e, why);
-            return false;
-        }
-        printf("  WriteFile failed (error %lu%s); trying HidD_SetOutputReport\n", (unsigned long)e, why);
-        if (pSetOutput && pSetOutput(io.h, buf, n)) {
-            io.viaSet = true;
-            printf("  HidD_SetOutputReport worked: this remote takes output reports that way\n");
-            return true;
-        }
-        printf("  HidD_SetOutputReport failed too: error %lu\n", (unsigned long)GetLastError());
-        return false;
-    }
-    if (pSetOutput && pSetOutput(io.h, buf, n)) return true;
-    printf("  HidD_SetOutputReport failed: error %lu\n", (unsigned long)GetLastError());
-    return false;
+const char* ErrWhy(DWORD e) {
+    return e == ERROR_GEN_FAILURE ? " (an empty DolphinBar slot, or a remote that isn't there)"
+           : e == ERROR_OPERATION_ABORTED ? " (a remote Windows still lists but that is off)"
+           : e == ERROR_INVALID_PARAMETER || e == ERROR_INVALID_USER_BUFFER ? " (Windows refused that size)"
+           : e == ERROR_DEVICE_NOT_CONNECTED ? " (not connected)" : "";
 }
 
-void Session(const Found& f, bool talk, int secs, bool raw, const char* logPath) {
+// One write by the current way; prints the error code when it fails (what a bring-up needs).
+bool Write(Io& io, const Report& r, bool raw, FILE* log) {
+    if (raw) Hex("out", Ms(), r.b, r.len);
+    LogLine(log, "out", Ms(), r.b, r.len);
+    DWORD err = 0;
+    const double t = Ms();
+    if (io.fake) io.fake->Write(r.b, r.len);
+    const bool ok = io.fake || wiihid::WriteWay(io.h, io.wev, r, io.outLen, io.way, io.plus, &err);
+    const double took = Ms() - t;
+    if (took > io.slowest) io.slowest = took;
+    if (!ok) {
+        if (!io.err[io.way]) io.err[io.way] = err;
+        printf("  write %02x by %s failed: error %lu%s\n", r.b[0], wiihid::WayName(io.way), (unsigned long)err, ErrWhy(err));
+    }
+    return ok;
+}
+
+// The poses of the day-one check (handoff/PORT_WIIMOTE.md section 11), as KPAD's acc (lib/wiiproto.h: the remote face
+// up reads (0, -1, 0); held sideways, D-pad on the left, rolling right like a wheel turns gravity into -z).
+struct Pose {
+    const char* say;
+    float acc[3];
+    float within;  // degrees
+    const char* check;
+};
+Pose kPoses[] = {
+    {"flat on the table, buttons up", {0, -1, 0}, 20, "acc near (0, -1, 0)"},
+    {"standing on its bottom end, the pointer end (front) up", {0, 0, 1}, 25,
+     "acc.z near +1: front up is a left turn (steer full left); -1 means the steering sign is backwards (one sign in ToKpad)"},
+    {"held sideways, D-pad on your left, level", {0, -1, 0}, 15, "steer 0, lean 0"},
+    {"held sideways, rolled right about 30 degrees, like a wheel", {0, -0.866f, -0.5f}, 15, "steer near +1 (right)"},
+    {"held sideways, rolled left about 30 degrees", {0, -0.866f, 0.5f}, 15, "steer near -1 (left)"},
+    {"held sideways, its far edge tipped up about 30 degrees (tipped back)", {0.5f, -0.866f, 0}, 15, "lean back (+)"},
+};
+
+float Angle(const float a[3], const float b[3]) {
+    const float la = sqrtf(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]), lb = sqrtf(b[0] * b[0] + b[1] * b[1] + b[2] * b[2]);
+    if (la < 1e-3f || lb < 1e-3f) return 180;
+    float c = (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / (la * lb);
+    c = c < -1 ? -1 : c > 1 ? 1 : c;
+    return acosf(c) * 57.29578f;
+}
+float Steer(const float acc[3]) {
+    float v = -2.0f * acc[2];
+    return v < -1 ? -1 : v > 1 ? 1 : v;
+}
+float Lean(const float acc[3]) {
+    float ang = -(float)atan2(acc[0], -acc[1]);
+    float v = -8.0f * ang / 3.14159265f / 6.0f;
+    return v < -1 ? -1 : v > 1 ? 1 : v;
+}
+
+void Session(const Found& f, bool talk, bool poses, int secs, bool raw, const char* logPath, int forced, FakeRemote* fake = nullptr) {
     printf("\n== %ls\n", f.product.empty() ? L"(no name)" : f.product.c_str());
-    HANDLE h = CreateFileW(f.path.c_str(), GENERIC_READ | (talk ? GENERIC_WRITE : 0), FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
-                           OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
-    if (h == INVALID_HANDLE_VALUE) {
+    HANDLE h = fake ? nullptr /* never used */
+                    : CreateFileW(f.path.c_str(), GENERIC_READ | (talk ? GENERIC_WRITE : 0), FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                                  OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
+    if (!fake && h == INVALID_HANDLE_VALUE) {
         printf("  can't open it (error %lu)\n", (unsigned long)GetLastError());
         return;
     }
     Io io{h, CreateEventW(nullptr, TRUE, FALSE, nullptr), CreateEventW(nullptr, TRUE, FALSE, nullptr), f.inLen ? f.inLen : (USHORT)22,
           f.outLen ? f.outLen : (USHORT)22};
-    io.noSet = f.pid == wiiproto::kRemotePlus;  // a 0330 is always over Bluetooth: a DolphinBar shows every remote as 0306
+    io.fake = fake;
+    io.plus = f.pid == wiiproto::kRemotePlus;  // a 0330 is always over Bluetooth: a DolphinBar shows every remote as 0306
+    io.forced = wiihid::WayAllowed(forced, io.plus);
+    if (forced >= 0 && !io.forced) printf("  --write set is never used on a 0330 (it switches it off); using the ladder\n");
+    io.way = io.forced ? forced : wiihid::EXACT;
     FILE* log = talk && logPath ? fopen(logPath, "w") : nullptr;
-    DWORD t0 = GetTickCount(), lastShow = 0;
+    if (log) fprintf(log, "# wiiprobe log: <ms> in0|out0 <bytes>\n");
+    g_t0 = wiihid::NowMs();
+    DWORD wayAt = GetTickCount(), lastShow = 0;
     Remote proto;
-    bool first = true, writesOk = true;
+    bool writesOk = true, memAsked = false, statusShown = false;
     if (talk) {
-        proto.Start(0, t0);
-        printf("  sending: status request, LED 1, calibration read (0x16, 10 bytes), mode 0x31 continuous\n");
+        proto.Start(0, GetTickCount());
+        printf("  sending: status request, LED 1, calibration read (0x16, 10 bytes), mode 0x31 continuous; writes by %s%s\n",
+               wiihid::WayName(io.way), io.forced ? " (--write)" : " first");
     } else {
         printf("  listening only (nothing is sent): press buttons on the remote\n");
     }
-    unsigned reports = 0, byId[256] = {};
+    unsigned reports = 0, byId[256] = {}, gaps25 = 0;
+    double lastData = -1, longest = 0, longestAt = 0;
     uint8_t buf[256];
-    while (GetTickCount() - t0 < (DWORD)secs * 1000) {
+    size_t pose = 0;
+    double poseFrom = 0, steadyFrom = -1, poseRest = 0;  // poseRest: 1.5 s between poses, reading on (no false gaps)
+    float sum[3] = {}, last[3] = {};
+    int sumN = 0;
+    const DWORD start = GetTickCount();
+    bool posesDone = false;
+    while (poses ? !posesDone && GetTickCount() - start < 240000u : GetTickCount() - start < (DWORD)secs * 1000) {
         DWORD now = GetTickCount();
         if (talk) {
-            proto.Tick(now);
-            while (proto.Pending() && writesOk) {
-                writesOk = Write(io, proto.Pop(), first, raw, t0, log);
-                first = false;
+            // No status reply within 1 s by this way: the next way down the ladder, from the start.
+            if (!proto.statusSeen && !io.forced && now - wayAt > 1000) {
+                int next = -1;
+                for (int w = io.way + 1; w < wiihid::kWays && next < 0; w++)
+                    if (wiihid::WayAllowed(w, io.plus)) next = w;
+                if (next >= 0) {
+                    printf("  no answer in 1 s to writes by %s; trying %s\n", wiihid::WayName(io.way), wiihid::WayName(next));
+                    io.way = next;
+                    proto = Remote();
+                    proto.Start(0, now);
+                    wayAt = now;
+                    writesOk = true;
+                }
             }
-            if (!writesOk) {
+            proto.Tick(now);
+            while (proto.Pending() && writesOk) writesOk = Write(io, proto.Pop(), raw, log);
+            if (!writesOk && (io.forced || proto.statusSeen)) {
                 printf("  stopping: writes fail\n");
                 break;
+            }
+            if (proto.statusSeen && !memAsked) {  // the memory with both calibration blocks, raw
+                memAsked = true;
+                for (uint16_t a = 0; a < 0x30; a += 16) Write(io, ReadMem(proto.Rumble(), a, 16), raw, log);
             }
         }
         int n = Read(io, buf, io.inLen <= sizeof buf ? io.inLen : sizeof buf, 100);
@@ -267,82 +281,161 @@ void Session(const Found& f, bool talk, int secs, bool raw, const char* logPath)
             break;
         }
         if (n == 0) continue;
+        const double t = Ms();  // as the read returns
+        now = GetTickCount();
         reports++;
         byId[buf[0]]++;
-        if (raw) Hex("in ", now - t0, buf, n);
-        if (log) {
-            fprintf(log, "%lu in", (unsigned long)(now - t0));
-            for (int i = 0; i < n; i++) fprintf(log, " %02x", buf[i]);
-            fputc('\n', log);
+        if (buf[0] >= 0x30 && buf[0] <= 0x3F) {
+            if (lastData >= 0) {
+                const double gap = t - lastData;
+                if (gap > 25) gaps25++;
+                if (gap > longest) longest = gap, longestAt = t;
+            }
+            lastData = t;
+        }
+        if (raw) Hex("in ", t, buf, n);
+        LogLine(log, "in", t, buf, n);
+        if (buf[0] == IN_STATUS && !statusShown) {
+            statusShown = true;
+            printf("  status reply (raw):");
+            for (int i = 0; i < n; i++) printf(" %02x", buf[i]);
+            printf("\n");
+        }
+        if (buf[0] == IN_READ && n >= 22 && buf[4] == 0 && (buf[5] & 0x0F) == 0 && buf[5] < 0x30) {
+            printf("  memory %04x (error %d):", buf[5], buf[3] & 0x0F);
+            for (int i = 6; i < 22; i++) printf(" %02x", buf[i]);
+            printf("\n");
         }
         proto.Feed(buf, n, now);
-        if (!talk && !raw && HasButtons(buf[0])) printf("  %6lu ms report %02x buttons %04x\n", (unsigned long)(now - t0), buf[0], Buttons(buf));
-        if (talk && now - lastShow >= 250 && proto.haveAcc) {
+        if (!talk && !raw && HasButtons(buf[0])) printf("  %9.1f ms report %02x buttons %04x\n", t, buf[0], Buttons(buf));
+        if (talk && !poses && now - lastShow >= 250 && proto.haveAcc) {
             lastShow = now;
-            float steer = -2.0f * proto.acc[2];
-            steer = steer < -1 ? -1 : steer > 1 ? 1 : steer;
-            float ang = -(float)atan2(proto.acc[0], -proto.acc[1]);
-            float lean = -8.0f * ang / 3.14159265f / 6.0f;
-            lean = lean < -1 ? -1 : lean > 1 ? 1 : lean;
-            printf("  %6lu ms buttons %04x acc %+.2f %+.2f %+.2f  steer %+.2f (right +)  lean %+.2f (back +)\n", (unsigned long)(now - t0),
-                   proto.buttons, proto.acc[0], proto.acc[1], proto.acc[2], steer, lean);
+            printf("  %9.1f ms buttons %04x acc %+.2f %+.2f %+.2f  steer %+.2f (right +)  lean %+.2f (back +)\n", t, proto.buttons, proto.acc[0],
+                   proto.acc[1], proto.acc[2], Steer(proto.acc), Lean(proto.acc));
+        }
+        // The guided poses: a pose passes on half a second of steady readings within its angle; after 30 s it fails
+        // with the last steady reading.
+        if (poses && proto.haveAcc && proto.calibDone && pose < sizeof kPoses / sizeof kPoses[0] && t >= poseRest) {
+            const Pose& P = kPoses[pose];
+            if (poseFrom == 0) {
+                poseFrom = t;
+                printf("\n  pose %u of 6: %s ... (hold it still)\n", (unsigned)pose + 1, P.say);
+            }
+            const float* a = proto.acc;
+            const float g = sqrtf(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+            const bool still = g > 0.9f && g < 1.1f && Angle(a, last) < 3;
+            memcpy(last, a, sizeof last);
+            if (!still) {
+                steadyFrom = -1;
+                sumN = 0;
+                sum[0] = sum[1] = sum[2] = 0;
+            } else {
+                if (steadyFrom < 0) steadyFrom = t;
+                for (int k = 0; k < 3; k++) sum[k] += a[k];
+                sumN++;
+            }
+            float mean[3] = {0, 0, 0};
+            if (sumN) for (int k = 0; k < 3; k++) mean[k] = sum[k] / sumN;
+            const bool steady = steadyFrom >= 0 && t - steadyFrom >= 500;
+            const bool pass = steady && Angle(mean, P.acc) <= P.within;
+            const bool timeout = t - poseFrom > 30000;
+            if (pass || (timeout && steady) || t - poseFrom > 40000) {
+                printf("  pose %u %s: acc %+.2f %+.2f %+.2f (length %.2f), %.0f degrees from the pose; steer %+.2f lean %+.2f. Wanted: %s\n",
+                       (unsigned)pose + 1, pass ? "PASS" : "FAIL", mean[0], mean[1], mean[2],
+                       sqrtf(mean[0] * mean[0] + mean[1] * mean[1] + mean[2] * mean[2]), Angle(mean, P.acc), Steer(mean), Lean(mean), P.check);
+                pose++;
+                poseFrom = 0;
+                steadyFrom = -1;
+                sumN = 0;
+                sum[0] = sum[1] = sum[2] = 0;
+                if (pose == sizeof kPoses / sizeof kPoses[0]) posesDone = true;
+                else poseRest = t + 1500;
+            }
         }
     }
-    printf("  %u reports in %d s:", reports, secs);
+    const double secsRun = (GetTickCount() - start) / 1000.0;
+    printf("\n  %u reports in %.0f s:", reports, secsRun);
     for (int i = 0; i < 256; i++)
         if (byId[i]) printf(" %02x x%u", i, byId[i]);
     printf("\n");
     if (talk) {
-        printf("  status reply: %s; battery level %u%s; extension %s\n", proto.statusSeen ? "yes" : "NO", proto.battery,
-               proto.lowBattery ? " (LOW)" : "", proto.extension ? "plugged in" : "none");
+        printf("  writes: by %s%s; slowest %.1f ms; first errors: exact %lu, padded %lu, set %lu\n", wiihid::WayName(io.way),
+               proto.statusSeen ? " (the remote answered)" : " (NO ANSWER by any way)", io.slowest, (unsigned long)io.err[0], (unsigned long)io.err[1],
+               (unsigned long)io.err[2]);
+        printf("  status reply: %s; battery level %u (0x%02X, the Wii's step %d of 4)%s; extension %s; nearly-empty bit %s\n",
+               proto.statusSeen ? "yes" : "NO", proto.battery, proto.battery, BatteryLevel(proto.battery), proto.lowBattery ? " (LOW flag)" : "",
+               proto.extension ? "plugged in" : "none", proto.nearEmpty ? "set" : "clear");
         printf("  calibration: %s, 0 g %d %d %d, 1 g %d %d %d\n",
-               proto.calibFromRemote ? "read from the remote" : proto.calibDone ? "DEFAULTS (both blocks bad or unreadable)" : "no reply",
+               proto.calibFromRemote ? "read from the remote" : proto.calibDone ? "DEFAULTS (no good block came)" : "no reply",
                proto.calib.zero[0], proto.calib.zero[1], proto.calib.zero[2], proto.calib.one[0], proto.calib.one[1], proto.calib.one[2]);
-        printf("  data reports: %u (%.0f a second), wrong kind %u, error acks %u; writes by %s\n", proto.dataReports,
-               proto.dataReports / (double)secs, proto.wrongMode, proto.ackErrors, io.viaSet ? "HidD_SetOutputReport" : "WriteFile");
+        printf("  data reports: %u (%.0f a second), wrong kind %u, error acks %u, mode sent %u times\n", proto.dataReports,
+               proto.dataReports / (secsRun > 0 ? secsRun : 1), proto.wrongMode, proto.ackErrors, proto.modeSends);
+        printf("  timing: longest gap between data reports %.1f ms (at %.1f ms), gaps over 25 ms: %u\n", longest, longestAt, gaps25);
+        // Back to reporting only on a button change, motor off (as the game does when it closes). The light stays on.
+        if (proto.statusSeen) {
+            DWORD err = 0;
+            const Report quiet = Out(OUT_MODE, false, {0x00, IN_BUTTONS});
+            LogLine(log, "out", Ms(), quiet.b, quiet.len);
+            if (fake) fake->Write(quiet.b, quiet.len);
+            else wiihid::WriteWay(io.h, io.wev, quiet, io.outLen, io.way, io.plus, &err);
+            printf("  left reporting only on a button change; hold Power to switch it off\n");
+        }
     }
     if (log) fclose(log);
-    CloseHandle(h);
+    if (!fake) CloseHandle(h);
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
-    bool listen = false, talk = false, raw = false;
-    int secs = 0;
+    bool listen = false, talk = false, raw = false, poses = false, fake = false;
+    int secs = 0, forced = -1;
     const char* logPath = nullptr;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--listen")) listen = true;
         else if (!strcmp(argv[i], "--talk")) talk = true;
+        else if (!strcmp(argv[i], "--poses")) talk = poses = true;
         else if (!strcmp(argv[i], "--raw")) raw = true;
+        else if (!strcmp(argv[i], "--fake")) fake = true;
         else if (!strcmp(argv[i], "--log") && i + 1 < argc) logPath = argv[++i];
+        else if (!strcmp(argv[i], "--write") && i + 1 < argc && wiihid::ParseWay(argv[i + 1]) >= 0) forced = wiihid::ParseWay(argv[++i]);
         else if (atoi(argv[i]) > 0) secs = atoi(argv[i]);
         else {
-            printf("usage: wiiprobe [--listen [s] | --talk [s]] [--raw] [--log file]\n");
+            printf("usage: wiiprobe [--listen [s] | --talk [s] | --poses] [--write exact|padded|set] [--raw] [--log file]\n");
             return 2;
         }
     }
     if (!secs) secs = talk ? 20 : 10;
-    if (!LoadApis()) {
+    if (fake) {
+        FakeRemote dev;
+        Found f;
+        f.product = L"pretend remote (--fake)";
+        f.vid = kVendor, f.pid = kRemote;
+        Session(f, true, poses, secs, raw, logPath, forced, &dev);
+        printf("  the pretend remote ends in mode %02x, continuous %d, motor %d, LEDs %02x\n", dev.mode, dev.continuous, dev.rumble, dev.leds);
+        return 0;
+    }
+    if (!wiihid::Hid().ok) {
         printf("hid.dll / setupapi.dll not available\n");
         return 1;
     }
     std::vector<Found> all = List();
-    printf("%u HID device(s) with Nintendo's vendor id 057E\n", (unsigned)all.size());
+    printf("%u HID device(s) whose path mentions 057E (Nintendo's vendor id)\n", (unsigned)all.size());
     int remotes = 0;
     for (const Found& f : all) {
-        std::wstring low = f.path;
-        for (auto& c : low) c = (wchar_t)towlower(c);
-        const bool bt = low.find(L"00001124-0000-1000-8000-00805f9b34fb") != std::wstring::npos || low.find(L"&0002057e") != std::wstring::npos;
-        printf("- %04X:%04X %s  \"%ls\" (%ls)  reports in %u, out %u bytes  %s\n    %ls\n", f.vid, f.pid,
-               f.pid == kRemote ? "RVL-CNT-01 (original)" : f.pid == kRemotePlus ? "RVL-CNT-01-TR (Wii Remote Plus)" : "not a remote",
-               f.product.c_str(), f.maker.c_str(), f.inLen, f.outLen, bt ? "Bluetooth" : "USB (a DolphinBar slot?)", f.path.c_str());
+        printf("- %04X:%04X %s  \"%ls\" (%ls) serial \"%ls\"  reports in %u, out %u bytes  %s%s\n    %ls\n", f.vid, f.pid,
+               f.pid == kRemote ? "0306: original, early Plus, or any remote on a DolphinBar"
+               : f.pid == kRemotePlus ? "0330: newer Wii Remote Plus"
+                                      : "not a remote",
+               f.product.c_str(), f.maker.c_str(), f.serial.c_str(), f.inLen, f.outLen, f.bt ? "Bluetooth" : "USB (a DolphinBar slot?)",
+               f.game ? "" : "  THE GAME SKIPS THIS PATH", f.path.c_str());
+        if (!f.opened) printf("    can't open it even to read its name (error %lu)\n", (unsigned long)f.openErr);
         if (IsRemote(f.vid, f.pid)) remotes++;
     }
     if (!remotes) printf("No Wii Remote is paired or plugged in (pair it in Windows' Bluetooth settings first).\n");
     if (!listen && !talk) return 0;
     for (const Found& f : all)
-        if (IsRemote(f.vid, f.pid)) Session(f, talk, secs, raw, logPath);
+        if (IsRemote(f.vid, f.pid)) Session(f, talk, poses, secs, raw, logPath, forced);
     return 0;
 }

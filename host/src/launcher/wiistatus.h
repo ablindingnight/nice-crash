@@ -1,7 +1,9 @@
 // The launcher's Wii Remote row (Settings > Controls): which real Wii Remotes Windows has, and whether each answers.
 // A background thread looks every 3 s while the page is shown: Windows' HID list (Nintendo's vendor id only), then a
 // status request to each remote (the request the game sends first; it changes nothing on the remote or in Windows),
-// whose reply says it is switched on and gives the battery. lib/wiiproto.h has the protocol.
+// whose reply says it is switched on and gives the battery. lib/wiiproto.h has the protocol, lib/wiihid.h the writes.
+// Not while a game is running (the caller doesn't ask then): the game has the remotes, and a status request would
+// cut its rumble.
 // NICECRASH_WIIMOTE_FAKE (the game's test switch): one pretend remote that answers, for pictures of the page ("lowbat"
 // in it: low battery; "silent": paired but not answering).
 #pragma once
@@ -9,7 +11,7 @@
 #include <vector>
 
 struct WiiRemoteSeen {
-    std::wstring name;   // "Wii Remote", "Wii Remote Plus", "... (DolphinBar)"
+    std::wstring name;   // "Wii Remote" or "Wii Remote (DolphinBar)"
     bool answers;        // a status reply came: switched on and connected
     int battery;         // the reply's level, 0-255 (-1: none)
     bool low;            // the remote's own low-battery flag

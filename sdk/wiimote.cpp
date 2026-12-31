@@ -1,22 +1,22 @@
-// See wiimote.h. The bytes are moved here; what they mean is lib/wiiproto.h.
+// See wiimote.h. The bytes are moved here; what they mean is lib/wiiproto.h; Windows' HID calls are lib/wiihid.h.
 //
-// Finding remotes: every HID device with Nintendo's vendor id and the remote's product id (0306, or 0330 for a
-// Wii Remote Plus with MotionPlus inside), opened shared with hid.dll's calls loaded at run time (nothing to
-// install). A device that is listed isn't always a remote that is there: a DolphinBar lists all four of its slots
-// whether a remote is synced to them or not (writes to an empty slot fail), and Windows 11 keeps a remote that
-// switched off listed for minutes (reads just wait; the first write fails). So a device is tried only once a status
-// request written to it goes through, and it becomes a remote of the game only once it answers; it is dropped when
-// writes fail, a read fails or nothing comes for 6 s. The scan looks again every 2 s and opens only devices whose
-// path names Nintendo's vendor id.
-// Writing: WriteFile (the Microsoft Bluetooth stack and the DolphinBar take output reports that way; it is the only
-// way a Wii Remote Plus takes them over the Microsoft stack, which sends HidD_SetOutputReport's on the control
-// channel), padded to the length Windows gives for the device's output reports. Where the first WriteFile fails and
-// HidD_SetOutputReport works (other Bluetooth stacks), that one is used for the device from then on; never for a
-// Wii Remote Plus (0330), which that call switches off.
+// Finding remotes: every HID device with Nintendo's vendor id and the remote's product id (0306, or 0330 for a newer
+// Wii Remote Plus), opened shared. A device that is listed isn't always a remote that is there: a DolphinBar lists all
+// four of its slots whether a remote is synced to them or not (writes to an empty slot fail), and Windows 11 keeps a
+// remote that switched off listed for minutes (reads just wait; the first write fails). So a device is tried only
+// once a status request written to it goes through, and it becomes a remote of the game only once it answers; it is
+// dropped when writes fail, a read fails or nothing comes for 6 s. The scan looks again every 2 s (every 5 s until a
+// Nintendo device has been listed once) and opens only devices whose path names Nintendo's vendor id.
+// Writing: down the ladder in lib/wiihid.h (the report's own size, padded, HidD_SetOutputReport; never the last on a
+// 0330), moving on when a way's writes go through but the remote doesn't answer within 1 s. The way that answered is
+// kept for the device. NICECRASH_WIIMOTE_WRITE=exact|padded|set forces one way (bring-up).
+// A remote whose reports stop: after 0.3 s the game gets no buttons and no tilt from it (it stays connected, so
+// Versus keeps its player), until reports come again or it is dropped.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
 #include <atomic>
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -25,6 +25,7 @@
 #include <thread>
 #include <vector>
 
+#include "wiihid.h"
 #include "wiimote.h"
 #include "wiiproto.h"
 
@@ -36,70 +37,10 @@ using wiiproto::Report;
 
 namespace {
 
-// hid.dll / setupapi.dll, loaded on first use (as sdk/motionhid.cpp does).
-struct HiddAttributes {
-    ULONG Size;
-    USHORT VendorID, ProductID, VersionNumber;
-};
-struct DevIfData {
-    DWORD cbSize;
-    GUID InterfaceClassGuid;
-    DWORD Flags;
-    ULONG_PTR Reserved;
-};
-struct DevIfDetailW {
-    DWORD cbSize;
-    WCHAR DevicePath[1];
-};
-struct HidpCaps {
-    USHORT Usage, UsagePage, InputReportByteLength, OutputReportByteLength, FeatureReportByteLength, Reserved[17];
-    USHORT NumberCaps[10];
-};
-typedef void(WINAPI* GetHidGuidFn)(GUID*);
-typedef BOOLEAN(WINAPI* GetAttributesFn)(HANDLE, HiddAttributes*);
-typedef BOOLEAN(WINAPI* GetPreparsedFn)(HANDLE, PVOID*);
-typedef BOOLEAN(WINAPI* FreePreparsedFn)(PVOID);
-typedef LONG(WINAPI* GetCapsFn)(PVOID, HidpCaps*);
-typedef BOOLEAN(WINAPI* SetOutputFn)(HANDLE, PVOID, ULONG);
-typedef HANDLE(WINAPI* GetClassDevsFn)(const GUID*, PCWSTR, HWND, DWORD);
-typedef BOOL(WINAPI* EnumIfFn)(HANDLE, PVOID, const GUID*, DWORD, DevIfData*);
-typedef BOOL(WINAPI* IfDetailFn)(HANDLE, DevIfData*, DevIfDetailW*, DWORD, PDWORD, PVOID);
-typedef BOOL(WINAPI* DestroyListFn)(HANDLE);
-GetHidGuidFn pGetHidGuid;
-GetAttributesFn pGetAttributes;
-GetPreparsedFn pGetPreparsed;
-FreePreparsedFn pFreePreparsed;
-GetCapsFn pGetCaps;
-SetOutputFn pSetOutput;
-GetClassDevsFn pGetClassDevs;
-EnumIfFn pEnumIf;
-IfDetailFn pIfDetail;
-DestroyListFn pDestroyList;
-
-bool LoadApis() {
-    static int ok = -1;
-    if (ok >= 0) return ok != 0;
-    HMODULE h = LoadLibraryA("hid.dll"), s = LoadLibraryA("setupapi.dll");
-    if (h && s) {
-        pGetHidGuid = (GetHidGuidFn)GetProcAddress(h, "HidD_GetHidGuid");
-        pGetAttributes = (GetAttributesFn)GetProcAddress(h, "HidD_GetAttributes");
-        pGetPreparsed = (GetPreparsedFn)GetProcAddress(h, "HidD_GetPreparsedData");
-        pFreePreparsed = (FreePreparsedFn)GetProcAddress(h, "HidD_FreePreparsedData");
-        pGetCaps = (GetCapsFn)GetProcAddress(h, "HidP_GetCaps");
-        pSetOutput = (SetOutputFn)GetProcAddress(h, "HidD_SetOutputReport");
-        pGetClassDevs = (GetClassDevsFn)GetProcAddress(s, "SetupDiGetClassDevsW");
-        pEnumIf = (EnumIfFn)GetProcAddress(s, "SetupDiEnumDeviceInterfaces");
-        pIfDetail = (IfDetailFn)GetProcAddress(s, "SetupDiGetDeviceInterfaceDetailW");
-        pDestroyList = (DestroyListFn)GetProcAddress(s, "SetupDiDestroyDeviceInfoList");
-    }
-    ok = pGetHidGuid && pGetAttributes && pGetClassDevs && pEnumIf && pIfDetail && pDestroyList;
-    return ok != 0;
-}
-
 enum Source { REAL, FAKE, REPLAY };
 
 struct Logged {  // one line of a NICECRASH_WIIMOTE_LOG file
-    DWORD ms;
+    double ms;
     Report r;
 };
 
@@ -112,81 +53,97 @@ struct Dev {
     std::wstring path;
     bool plus = false, dolphinBar = false;
     USHORT inLen = 22, outLen = 22;
-    bool setOutput = false;  // writes go by HidD_SetOutputReport (chosen once, when the device is first tried)
-    std::mutex wmu;          // one write at a time (the remote's thread, and the motors-off call at exit)
+    std::atomic<int> way{wiihid::EXACT};  // how output reports are sent (lib/wiihid.h)
+    bool wayForced = false;
+    DWORD wayErr[wiihid::kWays] = {};      // the error of each way that didn't go through at the first write
+    std::mutex wmu;                        // one write at a time (the remote's thread, and the call at exit)
     HANDLE readEv = nullptr, writeEv = nullptr;
     // The fake and the replay.
     wiiproto::FakeRemote fake;
     std::vector<Logged> replay;
     size_t replayAt = 0;
     DWORD startMs = 0;
-    bool logged = false;  // NICECRASH_WIIMOTE_LOG records this one (the first device that runs)
     // What the game reads (g_mu).
     WiimoteState pub{};
     int chan = -1;
     std::atomic<int> rumbleWant{0}, rumbleSent{0};
+    std::atomic<bool> statusWant{false};  // the game asked for its battery (WPADGetInfoAsync)
 };
 const int kDevs = 8;  // 4 players, and room for listings being tried (a DolphinBar lists 4)
 Dev g_dev[kDevs];
 int g_chanDev[4] = {-1, -1, -1, -1};  // remote -> device (g_mu)
 std::mutex g_mu;            // g_dev[].pub, .chan, g_chanDev
-std::mutex g_pathMu;        // the paths open and the ones resting
+std::mutex g_pathMu;        // the paths open, the ones resting, the ones already reported
 std::vector<std::wstring> g_resting;  // paths that failed the last probe (an empty DolphinBar slot, a stale remote)
-FILE* g_log;
-DWORD g_logStart;
-std::mutex g_logMu;
-std::atomic<bool> g_logTaken{false};
+std::vector<std::wstring> g_said;     // paths whose failed probe was already reported (once each)
+std::vector<std::wstring> g_setTried; // paths HidD_SetOutputReport was tried on at a probe (once each: no time limit)
+int g_forcedWay = -1;                 // NICECRASH_WIIMOTE_WRITE
 
-void LogReport(const Dev& d, const char* dir, const uint8_t* b, int n) {
-    if (!g_log || !d.logged) return;
+// ---- NICECRASH_WIIMOTE_LOG: every report to and from every device, and what happened to it ----
+// Report lines: "<ms> in<device> <hex bytes>" or "out<device>", ms from the high-resolution clock, taken as the read
+// returns. Event lines start with "#". Flushed once a second, so a killed game loses at most a second.
+FILE* g_log;
+std::mutex g_logMu;
+double g_logFlushed;
+long g_logLines;
+const long kLogCap = 600000;  // ~1.5 hours at 100 reports a second, ~40 MB
+
+void LogFlushLocked(bool now) {
+    const double t = wiihid::NowMs();
+    if (now || t - g_logFlushed >= 1000) {
+        fflush(g_log);
+        g_logFlushed = t;
+    }
+}
+
+bool LogRoomLocked() {
+    if (g_logLines < kLogCap) return ++g_logLines, true;
+    if (g_logLines == kLogCap) {
+        g_logLines++;
+        fprintf(g_log, "# %.3f the log is full (%ld lines): nothing more is logged\n", wiihid::NowMs(), kLogCap);
+        fflush(g_log);
+    }
+    return false;
+}
+
+void LogReport(int dev, const char* dir, const uint8_t* b, int n, double ms) {
+    if (!g_log) return;
     std::lock_guard<std::mutex> l(g_logMu);
-    static long lines;
-    if (++lines > 200000) return;  // ~30 minutes at 100 reports a second
-    fprintf(g_log, "%lu %s", (unsigned long)(GetTickCount() - g_logStart), dir);
+    if (!LogRoomLocked()) return;
+    fprintf(g_log, "%.3f %s%d", ms, dir, dev);
     for (int i = 0; i < n; i++) fprintf(g_log, " %02x", b[i]);
     fputc('\n', g_log);
+    LogFlushLocked(false);
+}
+
+void LogEvent(int dev, const char* fmt, ...) {
+    if (!g_log) return;
+    std::lock_guard<std::mutex> l(g_logMu);
+    if (!LogRoomLocked()) return;
+    fprintf(g_log, "# %.3f d%d ", wiihid::NowMs(), dev);
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(g_log, fmt, ap);
+    va_end(ap);
+    fputc('\n', g_log);
+    LogFlushLocked(true);
 }
 
 const char* NameOf(const Dev& d) {
+    // "Wii Remote" for every kind: 0306 is also an early Wii Remote Plus, and every remote on a DolphinBar. The id is
+    // in the log ("trying 057E:0306").
     if (d.source == FAKE) return "Wii Remote (pretend)";
     if (d.source == REPLAY) return "Wii Remote (replay)";
-    if (d.dolphinBar) return d.plus ? "Wii Remote Plus (DolphinBar)" : "Wii Remote (DolphinBar)";
-    return d.plus ? "Wii Remote Plus" : "Wii Remote";
+    return d.dolphinBar ? "Wii Remote (DolphinBar)" : "Wii Remote";
 }
 
 // ---- Real remotes: writing and reading with a time limit (overlapped: a remote that is gone never blocks) ----
-bool WriteFileTimed(Dev& d, const uint8_t* buf, int n) {
-    OVERLAPPED ov{};
-    ov.hEvent = d.writeEv;
-    ResetEvent(d.writeEv);
-    DWORD put = 0;
-    if (WriteFile(d.h, buf, n, &put, &ov)) return true;
-    if (GetLastError() != ERROR_IO_PENDING) return false;
-    if (WaitForSingleObject(d.writeEv, 500) != WAIT_OBJECT_0) CancelIo(d.h);
-    return GetOverlappedResult(d.h, &ov, &put, TRUE) && put > 0;
-}
-
-// `probe`: the first write to a device: WriteFile, else HidD_SetOutputReport, and the one that worked is used from
-// then on. Later writes go only the chosen way (a passing failure must not switch a remote that takes WriteFile only).
-bool WriteReal(Dev& d, const Report& r, bool probe = false) {
+bool WriteReal(Dev& d, const Report& r, DWORD* errOut = nullptr) {
     std::lock_guard<std::mutex> lock(d.wmu);
-    uint8_t buf[64] = {};
-    int n = d.outLen >= r.len && d.outLen <= (int)sizeof buf ? d.outLen : r.len;
-    memcpy(buf, r.b, r.len);
-    if (!probe) return d.setOutput ? pSetOutput && pSetOutput(d.h, buf, n) : WriteFileTimed(d, buf, n);
-    d.setOutput = false;
-    if (WriteFileTimed(d, buf, n)) return true;
-    // Never for a Wii Remote Plus (0330): HidD_SetOutputReport goes by the control channel, which switches it off on
-    // the Microsoft stack (WiiBrew; jloehr/Wiimote-HIDAPI). A DolphinBar shows every remote as 0306, so a 0330 is
-    // always a remote over Bluetooth, whatever its path looks like.
-    if (d.plus) return false;
-    if (pSetOutput && pSetOutput(d.h, buf, n)) {
-        d.setOutput = true;
-        fprintf(stderr, "[wiimote] a remote %s takes output reports by HidD_SetOutputReport (WriteFile failed)\n",
-                d.dolphinBar ? "on a DolphinBar" : "over Bluetooth");
-        return true;
-    }
-    return false;
+    DWORD err = 0;
+    const bool ok = wiihid::WriteWay(d.h, d.writeEv, r, d.outLen, d.way, d.plus, &err);
+    if (errOut) *errOut = err;
+    return ok;
 }
 
 int ReadReal(Dev& d, uint8_t* buf, int cap, int* n, DWORD waitMs) {
@@ -236,16 +193,22 @@ bool FakePose(const char* spec, u32 now, float* roll, float* pitch, unsigned* bu
     return any;
 }
 
+// The "in" lines of one device: the first device the file has an "in" line for (older files, "<ms> in ...", have no
+// device number and are all one device).
 bool LoadReplay(const char* file, std::vector<Logged>* out) {
     FILE* f = fopen(file, "r");
     if (!f) return false;
     char line[512];
+    std::string first;
+    bool haveFirst = false;
     while (fgets(line, sizeof line, f)) {
-        unsigned long ms;
-        char dir[8];
+        double ms;
+        char dir[16];
         int used = 0;
-        if (sscanf(line, "%lu %7s%n", &ms, dir, &used) < 2 || strcmp(dir, "in") != 0) continue;
-        Logged e{(DWORD)ms, {}};
+        if (sscanf(line, "%lf %15s%n", &ms, dir, &used) < 2 || strncmp(dir, "in", 2) != 0) continue;
+        if (!haveFirst) first = dir, haveFirst = true;
+        if (first != dir) continue;
+        Logged e{ms, {}};
         const char* p = line + used;
         unsigned v;
         int u2;
@@ -259,19 +222,19 @@ bool LoadReplay(const char* file, std::vector<Logged>* out) {
     return !out->empty();
 }
 
-
 // ---- One device's thread: reports in, replies out, the game's copy kept fresh ----
-bool Write(Dev& d, const Report& r) {
-    LogReport(d, "out", r.b, r.len);
+bool Write(Dev& d, int i, const Report& r, DWORD* err) {
+    *err = 0;
+    LogReport(i, "out", r.b, r.len, wiihid::NowMs());
     if (d.source == FAKE) {
         d.fake.Write(r.b, r.len);
         return true;
     }
     if (d.source == REPLAY) return true;
-    return WriteReal(d, r);
+    return WriteReal(d, r, err);
 }
 
-void Drop(Dev& d, const char* why) {
+void Drop(Dev& d, int i, const char* why, DWORD err = 0) {
     int chan;
     {
         std::lock_guard<std::mutex> l(g_mu);
@@ -279,7 +242,9 @@ void Drop(Dev& d, const char* why) {
         if (chan >= 0) g_chanDev[chan] = -1;
         d.chan = -1;
     }
-    if (chan >= 0) fprintf(stderr, "[wiimote] remote %d: gone (%s)\n", chan + 1, why);
+    if (chan >= 0) fprintf(stderr, "[wiimote] remote %d: gone (%s%s%lu)\n", chan + 1, why, err ? ", error " : "", err ? (unsigned long)err : 0ul);
+    else fprintf(stderr, "[wiimote] device %d: given up (%s)\n", i, why);
+    LogEvent(i, "gone: %s, error %lu (remote %d)", why, (unsigned long)err, chan + 1);
     if (d.h != INVALID_HANDLE_VALUE) CloseHandle(d.h);
     d.h = INVALID_HANDLE_VALUE;
     d.rumbleSent = 0;
@@ -291,39 +256,72 @@ void Drop(Dev& d, const char* why) {
     d.used = false;
 }
 
+// The next way down the ladder for this device, or -1.
+int NextWay(const Dev& d) {
+    for (int w = d.way + 1; w < wiihid::kWays; w++)
+        if (wiihid::WayAllowed(w, d.plus)) return w;
+    return -1;
+}
+
 void Run(int i) {
     Dev& d = g_dev[i];
     static const char* fakeSpec = getenv("NICECRASH_WIIMOTE_FAKE");
-    d.logged = g_log && !g_logTaken.exchange(true);
     wiiproto::Remote proto;
     d.startMs = GetTickCount();
     proto.Start(-1, d.startMs);
+    DWORD wayAt = d.startMs, statusAt = 0, rumbleRetryAt = 0, rateAt = d.startMs;
+    unsigned rateFrom = 0, rate = 0;
     int sentRumble = 0, writeFails = 0, chan = -1;
-    bool calibSaid = false;
+    bool calibSaid = false, calibSaidRemote = false;
     uint8_t buf[256];
     for (;;) {
         DWORD now = GetTickCount();
+        // No answer to this way's writes within 1 s: the next way down the ladder, from the start (status request,
+        // calibration, mode), unless a way was forced.
+        if (d.source == REAL && !proto.statusSeen && !d.wayForced && now - wayAt > 1000) {
+            const int next = NextWay(d);
+            if (next >= 0) {
+                fprintf(stderr, "[wiimote] device %d: no answer in 1 s to writes by %s; trying %s\n", i, wiihid::WayName(d.way), wiihid::WayName(next));
+                LogEvent(i, "no answer in 1 s by %s; now %s", wiihid::WayWord(d.way), wiihid::WayWord(next));
+                d.way = next;
+                proto = wiiproto::Remote();
+                proto.Start(-1, now);
+                wayAt = now;
+                writeFails = 0;
+            }
+        }
         // Replies and requests the protocol wants sent (the rumble rides on all of them).
         int want = d.rumbleWant;
         if (want != sentRumble) {
             proto.SetRumble(want != 0);
             sentRumble = want;
         }
+        if (d.statusWant.exchange(false) && proto.statusSeen && (!statusAt || now - statusAt >= 10000)) {
+            proto.AskStatus(now);  // the game's 10-second battery check
+            statusAt = now;
+        }
         proto.Tick(now);
         while (proto.Pending()) {
             Report r = proto.Pop();
-            if (Write(d, r)) {
+            DWORD err = 0;
+            if (Write(d, i, r, &err)) {
                 writeFails = 0;
-                d.rumbleSent = proto.Rumble() ? 1 : 0;
-            } else if (++writeFails >= 3) {
-                return Drop(d, "writes fail");
+                d.rumbleSent = r.b[1] & 1;  // what the remote's motor was last told
+            } else {
+                LogEvent(i, "write %02x failed by %s, error %lu", r.b[0], wiihid::WayWord(d.way), (unsigned long)err);
+                if (++writeFails >= 3) return Drop(d, i, "writes fail", err);
             }
+        }
+        // A write that carried the motor's state failed: say it again (a motor left on, or cut).
+        if ((d.rumbleSent != 0) != proto.Rumble() && now - rumbleRetryAt >= 100) {
+            proto.SendRumble();
+            rumbleRetryAt = now;
         }
         // The next report in.
         int n = 0, got;
         if (d.source == REAL) {
             got = ReadReal(d, buf, d.inLen > 0 && d.inLen <= (int)sizeof buf ? d.inLen : (int)sizeof buf, &n, 100);
-            if (got < 0) return Drop(d, "read failed");
+            if (got < 0) return Drop(d, i, "read failed", GetLastError());
         } else if (d.source == FAKE) {
             float roll = 0, pitch = 0;
             unsigned b = 0;
@@ -331,22 +329,26 @@ void Run(int i) {
             wiiproto::SidewaysAcc(roll, pitch, d.fake.grav);
             d.fake.buttons = (uint16_t)b;
             Report r;
-            got = d.fake.Read(now, &r) ? 1 : 0;
+            // "|silent@<retrace>": from then on it sends nothing, as a remote whose batteries came out (tests).
+            static const char* silentAt = strstr(fakeSpec, "|silent@");
+            const bool mute = silentAt && sdk_vi_retrace_count() >= (u32)atoi(silentAt + 8);
+            got = !mute && d.fake.Read(now, &r) ? 1 : 0;
             if (got) memcpy(buf, r.b, n = r.len);
             else Sleep(2);
         } else {
             got = 0;
-            if (d.replayAt < d.replay.size() && now - d.startMs >= d.replay[d.replayAt].ms - d.replay[0].ms) {
+            if (d.replayAt < d.replay.size() && (double)(now - d.startMs) >= d.replay[d.replayAt].ms - d.replay[0].ms) {
                 const Report& r = d.replay[d.replayAt++].r;
                 memcpy(buf, r.b, n = r.len);
                 got = 1;
             } else Sleep(2);
         }
+        now = GetTickCount();
         if (got > 0) {
-            LogReport(d, "in", buf, n);
+            LogReport(i, "in", buf, n, wiihid::NowMs());
             proto.Feed(buf, n, now);
         } else if (d.source == REAL && now - proto.LastDataAt() > 6000) {
-            return Drop(d, chan >= 0 ? "nothing for 6 s" : "no answer");
+            return Drop(d, i, chan >= 0 ? "nothing for 6 s" : "no answer");
         }
         // The first answer: the lowest free remote number, and its LED.
         if (chan < 0 && proto.statusSeen) {
@@ -361,21 +363,46 @@ void Run(int i) {
             }
             if (chan >= 0) {
                 proto.SetPlayer(chan);
-                fprintf(stderr, "[wiimote] remote %d: %s, battery %u\n", chan + 1, NameOf(d), proto.battery);
+                fprintf(stderr, "[wiimote] remote %d: %s, battery %u (step %d of 4)%s\n", chan + 1, NameOf(d), proto.battery,
+                        wiiproto::BatteryLevel(proto.battery), proto.lowBattery ? ", LOW" : "");
+                if (d.source == REAL) {
+                    fprintf(stderr, "[wiimote] remote %d: writes by %s%s\n", chan + 1, wiihid::WayName(d.way), d.wayForced ? " (NICECRASH_WIIMOTE_WRITE)" : "");
+                    LogEvent(i, "remote %d answered; writes by %s; first-write errors exact %lu padded %lu set %lu", chan + 1,
+                             wiihid::WayWord(d.way), (unsigned long)d.wayErr[0], (unsigned long)d.wayErr[1], (unsigned long)d.wayErr[2]);
+                }
             }
         }
-        if (chan >= 0 && proto.calibDone && !calibSaid) {
+        if (chan >= 0 && proto.calibDone && (!calibSaid || (proto.calibFromRemote && !calibSaidRemote))) {
+            if (proto.calibFromRemote)
+                fprintf(stderr, "[wiimote] remote %d: 0 g %d %d %d, 1 g %d %d %d (the remote's%s)\n", chan + 1, proto.calib.zero[0],
+                        proto.calib.zero[1], proto.calib.zero[2], proto.calib.one[0], proto.calib.one[1], proto.calib.one[2],
+                        calibSaid ? "; it came late" : "");
+            else
+                fprintf(stderr, "[wiimote] remote %d: NO CALIBRATION FROM THE REMOTE: the Wii's defaults (0 g 530, 1 g 636) for now; "
+                                "it may steer a little off level\n", chan + 1);
+            LogEvent(i, "calibration %s: 0 g %d %d %d, 1 g %d %d %d", proto.calibFromRemote ? "the remote's" : "DEFAULTS", proto.calib.zero[0],
+                     proto.calib.zero[1], proto.calib.zero[2], proto.calib.one[0], proto.calib.one[1], proto.calib.one[2]);
             calibSaid = true;
-            fprintf(stderr, "[wiimote] remote %d: 0 g %d %d %d, 1 g %d %d %d (%s)\n", chan + 1, proto.calib.zero[0], proto.calib.zero[1],
-                    proto.calib.zero[2], proto.calib.one[0], proto.calib.one[1], proto.calib.one[2],
-                    proto.calibFromRemote ? "the remote's" : "defaults");
+            calibSaidRemote = proto.calibFromRemote;
         }
+        if (now - rateAt >= 1000) {
+            rate = proto.dataReports - rateFrom;
+            rateFrom = proto.dataReports;
+            rateAt = now;
+        }
+        // Reports stopped (batteries out, out of range, another program took the mode): after 0.3 s no buttons,
+        // and no tilt once no report with the accelerometer has come for 0.3 s (the truck goes straight, and a
+        // keyboard or pad can steer).
+        const bool silent = proto.dataReports && now - proto.LastDataAt() > 300;
+        const bool tiltOld = proto.haveAcc && now - proto.LastAccAt() > 300;
         std::lock_guard<std::mutex> l(g_mu);
-        d.pub.buttons = proto.buttons;
+        d.pub.buttons = silent ? 0 : proto.buttons;
         memcpy(d.pub.acc, proto.acc, sizeof d.pub.acc);
-        d.pub.haveAcc = proto.haveAcc;
+        d.pub.haveAcc = proto.haveAcc && !silent && !tiltOld;
         d.pub.battery = proto.battery;
         d.pub.lowBattery = proto.lowBattery || (d.source == FAKE && strstr(fakeSpec, "|lowbat"));
+        d.pub.reportsPerSec = (uint16_t)rate;
+        d.pub.ageMs = (uint16_t)(now - proto.LastDataAt() > 60000 ? 60000 : now - proto.LastDataAt());
     }
 }
 
@@ -385,46 +412,35 @@ int FreeDev() {
     return -1;
 }
 
-void Scan() {
-    if (!LoadApis()) return;
-    GUID g;
-    pGetHidGuid(&g);
-    HANDLE list = pGetClassDevs(&g, nullptr, nullptr, 0x12 /* DIGCF_PRESENT | DIGCF_DEVICEINTERFACE */);
-    if (list == INVALID_HANDLE_VALUE) return;
-    for (DWORD k = 0; FreeDev() >= 0; k++) {
-        DevIfData di{};
-        di.cbSize = sizeof di;
-        if (!pEnumIf(list, nullptr, &g, k, &di)) break;
-        DWORD need = 0;
-        pIfDetail(list, &di, nullptr, 0, &need, nullptr);
-        if (!need) continue;
-        DevIfDetailW* det = (DevIfDetailW*)calloc(1, need);
-        if (!det) break;
-        det->cbSize = sizeof(void*) == 8 ? 8 : sizeof(DWORD) + sizeof(WCHAR);
-        if (!pIfDetail(list, &di, det, need, nullptr, nullptr)) {
-            free(det);
-            continue;
-        }
-        std::wstring path = det->DevicePath;
-        free(det);
-        // Only Nintendo's devices are opened: the path names the vendor (USB "vid_057e", Bluetooth "vid&0002057e"),
-        // so no other device on the PC is touched.
-        std::wstring low = path;
-        for (auto& ch : low) ch = (wchar_t)towlower(ch);
-        if (low.find(L"057e") == std::wstring::npos) continue;
+bool Listed(const std::vector<std::wstring>& v, const std::wstring& p) {
+    for (auto& x : v)
+        if (_wcsicmp(x.c_str(), p.c_str()) == 0) return true;
+    return false;
+}
+
+// True when a Nintendo device is listed.
+bool Scan() {
+    const wiihid::Api& hid = wiihid::Hid();
+    if (!hid.ok) return false;
+    bool nintendo = false;
+    for (const std::wstring& path : wiihid::ListPaths()) {
+        if (FreeDev() < 0) break;
+        const std::wstring low = wiihid::Lower(path);
+        if (!wiihid::IsNintendoPath(low)) continue;
+        nintendo = true;
         bool skip = false;
         {
             std::lock_guard<std::mutex> l(g_pathMu);
             for (int i = 0; i < kDevs; i++) skip |= g_dev[i].used && _wcsicmp(g_dev[i].path.c_str(), path.c_str()) == 0;
-            for (auto& r : g_resting) skip |= _wcsicmp(r.c_str(), path.c_str()) == 0;
+            skip |= Listed(g_resting, path);
         }
         if (skip) continue;
         HANDLE h = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
                                FILE_FLAG_OVERLAPPED, nullptr);
         if (h == INVALID_HANDLE_VALUE) continue;
-        HiddAttributes a{};
+        wiihid::Attributes a{};
         a.Size = sizeof a;
-        if (!pGetAttributes(h, &a) || !wiiproto::IsRemote(a.VendorID, a.ProductID)) {
+        if (!hid.GetAttributes(h, &a) || !wiiproto::IsRemote(a.VendorID, a.ProductID)) {
             CloseHandle(h);
             continue;
         }
@@ -434,45 +450,66 @@ void Scan() {
         d.h = h;
         d.path = path;
         d.plus = a.ProductID == wiiproto::kRemotePlus;
-        // Bluetooth HID paths name the Bluetooth HID service ({00001124-...}); a DolphinBar's slots are USB devices.
-        d.dolphinBar = low.find(L"00001124-0000-1000-8000-00805f9b34fb") == std::wstring::npos && low.find(L"bthenum") == std::wstring::npos &&
-                       low.find(L"&0002057e") == std::wstring::npos;
-        d.inLen = d.outLen = 22;
-        PVOID pp = nullptr;
-        if (pGetPreparsed && pGetCaps && pFreePreparsed && pGetPreparsed(h, &pp)) {
-            HidpCaps c{};
-            if (pGetCaps(pp, &c) == 0x110000 /* HIDP_STATUS_SUCCESS */) {
-                if (c.InputReportByteLength) d.inLen = c.InputReportByteLength;
-                if (c.OutputReportByteLength) d.outLen = c.OutputReportByteLength;
-            }
-            pFreePreparsed(pp);
-        }
+        d.dolphinBar = !wiihid::IsBluetoothPath(low);
+        USHORT in = 0, out = 0;
+        wiihid::ReportSizes(h, &in, &out);
+        d.inLen = in ? in : 22;
+        d.outLen = out ? out : 22;
         if (!d.readEv) d.readEv = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         if (!d.writeEv) d.writeEv = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        // Is a remote really there? A status request must go through; Run then waits for its answer (6 s) before the
-        // device gets a remote number.
+        // Is a remote really there? A status request must go through, by the first way down the ladder that takes it
+        // (HidD_SetOutputReport, which has no time limit, only once per path); Run then waits for its answer and moves
+        // down the ladder if none comes.
+        d.wayForced = wiihid::WayAllowed(g_forcedWay, d.plus);
         Report probe = wiiproto::Out(wiiproto::OUT_STATUS, false, {0x00});
-        if (!WriteReal(d, probe, true)) {
+        bool through = false;
+        DWORD setMs = 0;
+        for (int w = 0; w < wiihid::kWays; w++) d.wayErr[w] = 0;
+        for (int w = d.wayForced ? g_forcedWay : 0; w < wiihid::kWays && !through; w++) {
+            if (!wiihid::WayAllowed(w, d.plus)) continue;
+            if (w == wiihid::SET) {
+                std::lock_guard<std::mutex> l(g_pathMu);
+                if (Listed(g_setTried, path)) continue;
+                g_setTried.push_back(path);
+            }
+            const DWORD t0 = GetTickCount();
+            d.way = w;
+            through = WriteReal(d, probe, &d.wayErr[w]);
+            if (w == wiihid::SET) setMs = GetTickCount() - t0;
+            if (d.wayForced) break;
+        }
+        if (!through) {
             CloseHandle(h);
             d.h = INVALID_HANDLE_VALUE;
             std::lock_guard<std::mutex> l(g_pathMu);
             g_resting.push_back(path);
+            if (!Listed(g_said, path)) {  // once per path: "None found" then has a reason in the log
+                g_said.push_back(path);
+                fprintf(stderr, "[wiimote] %04X:%04X %s takes no writes (exact: error %lu, padded: error %lu, set: %s%lu, %lu ms); "
+                                "tried again every 4 s\n",
+                        a.VendorID, a.ProductID, d.dolphinBar ? "on a DolphinBar" : "over Bluetooth", (unsigned long)d.wayErr[0],
+                        (unsigned long)d.wayErr[1], d.plus ? "never on a 0330, " : "error ", (unsigned long)d.wayErr[2], (unsigned long)setMs);
+                LogEvent(i, "probe failed %04X:%04X: exact %lu, padded %lu, set %lu (%lu ms): %ls", a.VendorID, a.ProductID, (unsigned long)d.wayErr[0],
+                         (unsigned long)d.wayErr[1], (unsigned long)d.wayErr[2], (unsigned long)setMs, path.c_str());
+            }
             d.path.clear();
             continue;
         }
         d.used = true;
-        fprintf(stderr, "[wiimote] trying %04X:%04X %s (reports in %u, out %u bytes, writes by %s)\n", a.VendorID, a.ProductID,
-                d.dolphinBar ? "on a DolphinBar" : "over Bluetooth", d.inLen, d.outLen, d.setOutput ? "HidD_SetOutputReport" : "WriteFile");
+        fprintf(stderr, "[wiimote] trying %04X:%04X %s (reports in %u, out %u bytes, first write by %s)\n", a.VendorID, a.ProductID,
+                d.dolphinBar ? "on a DolphinBar" : "over Bluetooth", d.inLen, d.outLen, wiihid::WayName(d.way));
+        LogEvent(i, "opened %04X:%04X in %u out %u, first write by %s: %ls", a.VendorID, a.ProductID, d.inLen, d.outLen, wiihid::WayWord(d.way),
+                 path.c_str());
         std::thread(Run, i).detach();
     }
-    pDestroyList(list);
-    // A path that failed rests for the next scan (2-4 s), then is tried again.
+    // A path that failed rests for the next scan, then is tried again.
     std::lock_guard<std::mutex> l(g_pathMu);
     static int rest;
     if (++rest >= 2) {
         rest = 0;
         g_resting.clear();
     }
+    return nintendo;
 }
 
 int DevOf(int chan) {  // g_mu held
@@ -486,9 +523,13 @@ void sdk_wiimote_start() {
     std::call_once(started, [] {
         if (const char* f = getenv("NICECRASH_WIIMOTE_LOG")) {
             if (*f) g_log = fopen(f, "w");
-            g_logStart = GetTickCount();
-            if (g_log) setvbuf(g_log, nullptr, _IOFBF, 1 << 16);
+            if (g_log) {
+                setvbuf(g_log, nullptr, _IOFBF, 1 << 16);
+                LogEvent(-1, "Nice Crash Wii Remote log: <ms> in<device>|out<device> <bytes>; ms from the high-resolution clock");
+            }
         }
+        g_forcedWay = wiihid::ParseWay(getenv("NICECRASH_WIIMOTE_WRITE"));
+        if (g_forcedWay >= 0) fprintf(stderr, "[wiimote] writes by %s only (NICECRASH_WIIMOTE_WRITE)\n", wiihid::WayName(g_forcedWay));
         const char* fake = getenv("NICECRASH_WIIMOTE_FAKE");
         const char* replay = getenv("NICECRASH_WIIMOTE_REPLAY");
         if (fake && *fake) {
@@ -508,9 +549,14 @@ void sdk_wiimote_start() {
         }
         if (sdk_vi_no_real_input()) return;  // tests: no real remote is opened
         std::thread([] {
+            bool seen = false;
             for (;;) {
-                Scan();
-                Sleep(2000);
+                seen |= Scan();
+                if (g_log) {
+                    std::lock_guard<std::mutex> l(g_logMu);
+                    LogFlushLocked(false);
+                }
+                Sleep(seen ? 2000 : 5000);  // players without a remote: a lighter scan
             }
         }).detach();
     });
@@ -532,6 +578,12 @@ void sdk_wiimote_rumble(int chan, bool on) {
     if (i >= 0) g_dev[i].rumbleWant = on ? 1 : 0;
 }
 
+void sdk_wiimote_ask_status(int chan) {
+    std::lock_guard<std::mutex> l(g_mu);
+    const int i = DevOf(chan);
+    if (i >= 0) g_dev[i].statusWant = true;
+}
+
 bool sdk_wiimote_pretend() {
     sdk_wiimote_start();
     return g_dev[0].used && g_dev[0].source != REAL;
@@ -543,22 +595,32 @@ const char* sdk_wiimote_name(int chan) {
     return i < 0 ? nullptr : NameOf(g_dev[i]);
 }
 
-// The game is closing: a motor that is on is switched off now (the remote's thread may be stopped before its next
-// write). The write waits at most ~100 ms for the remote's thread to finish one of its own.
+// The game is closing: each remote's motor off and its reports back to "only when a button changes" (one report,
+// mode 0x30 without the continuous bit and with the motor bit off), so it isn't left streaming 100 reports a second
+// to a PC that no longer reads them. The light stays on: the remote is still on (Power switches it off). The write
+// waits at most ~100 ms for the remote's thread to finish one of its own.
 void sdk_wiimote_shutdown() {
     for (int i = 0; i < kDevs; i++) {
         Dev& d = g_dev[i];
         d.rumbleWant = 0;
-        if (!d.used || d.source != REAL || !d.rumbleSent) continue;
+        if (!d.used || d.source != REAL) continue;
         for (int t = 0; t < 10; t++) {
             if (d.wmu.try_lock()) {
                 d.wmu.unlock();
-                if (d.h != INVALID_HANDLE_VALUE) WriteReal(d, wiiproto::Out(wiiproto::OUT_RUMBLE, false, {0x00}));
+                if (d.h != INVALID_HANDLE_VALUE) {
+                    const Report quiet = wiiproto::Out(wiiproto::OUT_MODE, false, {0x00, wiiproto::IN_BUTTONS});
+                    LogReport(i, "out", quiet.b, quiet.len, wiihid::NowMs());
+                    WriteReal(d, quiet);
+                }
                 d.rumbleSent = 0;
                 break;
             }
             Sleep(10);
         }
     }
-    if (g_log) fflush(g_log);
+    if (g_log) {
+        LogEvent(-1, "the game is closing");
+        std::lock_guard<std::mutex> l(g_logMu);
+        fflush(g_log);
+    }
 }

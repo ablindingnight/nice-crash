@@ -1,0 +1,217 @@
+// Windows' HID calls for Wii Remotes, shared by the game (sdk/wiimote.cpp), the launcher's status row
+// (host/src/launcher/wiistatus.cpp) and tools/wiiprobe: hid.dll and setupapi.dll loaded at run time (nothing to
+// install), the list of Nintendo's HID devices, and the three ways of sending a remote an output report.
+//
+// Sending: the sources disagree on how many bytes a write should carry, and nobody has tried this PC's Bluetooth
+// adapter (handoff/PORT_WIIMOTE.md sections 8 and 11). Dolphin writes the report's own size; Wiimote-HIDAPI's notes
+// say the report's own size works on Windows 8.1 and 10 with Microsoft's stack and the longest size doesn't; hidapi
+// (and so SDL and Steam) pads to the longest size. So the callers go down a ladder, decided by whether the remote
+// answers (not by whether the call returns): WriteFile with the report's own size, WriteFile padded to the size
+// Windows gives, then HidD_SetOutputReport. That last one goes by the control channel, which switches a Wii Remote
+// Plus (0330) off on Microsoft's stack (WiiBrew; jloehr/Wiimote-HIDAPI), so it is never used on a 0330.
+#pragma once
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+
+#include <cstdlib>
+#include <cstring>
+#include <cwctype>
+#include <string>
+#include <vector>
+
+#include "wiiproto.h"
+
+namespace wiihid {
+
+struct Attributes {
+    ULONG Size;
+    USHORT VendorID, ProductID, VersionNumber;
+};
+struct DevIfData {
+    DWORD cbSize;
+    GUID InterfaceClassGuid;
+    DWORD Flags;
+    ULONG_PTR Reserved;
+};
+struct DevIfDetailW {
+    DWORD cbSize;
+    WCHAR DevicePath[1];
+};
+struct Caps {
+    USHORT Usage, UsagePage, InputReportByteLength, OutputReportByteLength, FeatureReportByteLength, Reserved[17];
+    USHORT NumberCaps[10];
+};
+
+struct Api {
+    void(WINAPI* GetHidGuid)(GUID*) = nullptr;
+    BOOLEAN(WINAPI* GetAttributes)(HANDLE, Attributes*) = nullptr;
+    BOOLEAN(WINAPI* GetProduct)(HANDLE, PVOID, ULONG) = nullptr;
+    BOOLEAN(WINAPI* GetMaker)(HANDLE, PVOID, ULONG) = nullptr;
+    BOOLEAN(WINAPI* GetSerial)(HANDLE, PVOID, ULONG) = nullptr;
+    BOOLEAN(WINAPI* GetPreparsed)(HANDLE, PVOID*) = nullptr;
+    BOOLEAN(WINAPI* FreePreparsed)(PVOID) = nullptr;
+    LONG(WINAPI* GetCaps)(PVOID, Caps*) = nullptr;
+    BOOLEAN(WINAPI* SetOutput)(HANDLE, PVOID, ULONG) = nullptr;
+    HANDLE(WINAPI* GetClassDevs)(const GUID*, PCWSTR, HWND, DWORD) = nullptr;
+    BOOL(WINAPI* EnumIf)(HANDLE, PVOID, const GUID*, DWORD, DevIfData*) = nullptr;
+    BOOL(WINAPI* IfDetail)(HANDLE, DevIfData*, DevIfDetailW*, DWORD, PDWORD, PVOID) = nullptr;
+    BOOL(WINAPI* DestroyList)(HANDLE) = nullptr;
+    bool ok = false;
+};
+
+template <class F>
+inline void Get(HMODULE m, const char* name, F* f) {
+    *f = (F)(void*)GetProcAddress(m, name);
+}
+
+inline const Api& Hid() {
+    static const Api api = [] {
+        Api a;
+        HMODULE h = LoadLibraryA("hid.dll"), s = LoadLibraryA("setupapi.dll");
+        if (!h || !s) return a;
+        Get(h, "HidD_GetHidGuid", &a.GetHidGuid);
+        Get(h, "HidD_GetAttributes", &a.GetAttributes);
+        Get(h, "HidD_GetProductString", &a.GetProduct);
+        Get(h, "HidD_GetManufacturerString", &a.GetMaker);
+        Get(h, "HidD_GetSerialNumberString", &a.GetSerial);
+        Get(h, "HidD_GetPreparsedData", &a.GetPreparsed);
+        Get(h, "HidD_FreePreparsedData", &a.FreePreparsed);
+        Get(h, "HidP_GetCaps", &a.GetCaps);
+        Get(h, "HidD_SetOutputReport", &a.SetOutput);
+        Get(s, "SetupDiGetClassDevsW", &a.GetClassDevs);
+        Get(s, "SetupDiEnumDeviceInterfaces", &a.EnumIf);
+        Get(s, "SetupDiGetDeviceInterfaceDetailW", &a.IfDetail);
+        Get(s, "SetupDiDestroyDeviceInfoList", &a.DestroyList);
+        a.ok = a.GetHidGuid && a.GetAttributes && a.GetClassDevs && a.EnumIf && a.IfDetail && a.DestroyList;
+        return a;
+    }();
+    return api;
+}
+
+inline std::wstring Lower(std::wstring s) {
+    for (auto& c : s) c = (wchar_t)towlower(c);
+    return s;
+}
+// A path names Nintendo's vendor id: USB (a DolphinBar slot) "vid_057e", Bluetooth "vid&0002057e" (and "vid&0001057e",
+// the other form a Bluetooth vendor id can take). Only these are opened, so no other device on the PC is touched.
+inline bool IsNintendoPath(const std::wstring& low) {
+    return low.find(L"vid_057e") != std::wstring::npos || low.find(L"vid&0002057e") != std::wstring::npos ||
+           low.find(L"vid&0001057e") != std::wstring::npos;
+}
+// Bluetooth HID paths name the Bluetooth HID service ({00001124-...}); a DolphinBar's slots are USB devices.
+inline bool IsBluetoothPath(const std::wstring& low) {
+    return low.find(L"00001124-0000-1000-8000-00805f9b34fb") != std::wstring::npos || low.find(L"bthenum") != std::wstring::npos ||
+           low.find(L"vid&0002057e") != std::wstring::npos || low.find(L"vid&0001057e") != std::wstring::npos;
+}
+
+// Every HID device path Windows lists now (all of them: callers pick).
+inline std::vector<std::wstring> ListPaths() {
+    std::vector<std::wstring> out;
+    const Api& a = Hid();
+    if (!a.ok) return out;
+    GUID g;
+    a.GetHidGuid(&g);
+    HANDLE list = a.GetClassDevs(&g, nullptr, nullptr, 0x12 /* DIGCF_PRESENT | DIGCF_DEVICEINTERFACE */);
+    if (list == INVALID_HANDLE_VALUE) return out;
+    for (DWORD k = 0;; k++) {
+        DevIfData di{};
+        di.cbSize = sizeof di;
+        if (!a.EnumIf(list, nullptr, &g, k, &di)) break;
+        DWORD need = 0;
+        a.IfDetail(list, &di, nullptr, 0, &need, nullptr);
+        if (!need) continue;
+        DevIfDetailW* det = (DevIfDetailW*)calloc(1, need);
+        if (!det) break;
+        det->cbSize = sizeof(void*) == 8 ? 8 : sizeof(DWORD) + sizeof(WCHAR);
+        if (a.IfDetail(list, &di, det, need, nullptr, nullptr)) out.push_back(det->DevicePath);
+        free(det);
+    }
+    a.DestroyList(list);
+    return out;
+}
+
+// The report sizes Windows gives for an open device (0 when it doesn't say).
+inline void ReportSizes(HANDLE h, USHORT* in, USHORT* out) {
+    const Api& a = Hid();
+    *in = *out = 0;
+    PVOID pp = nullptr;
+    if (a.GetPreparsed && a.GetCaps && a.FreePreparsed && a.GetPreparsed(h, &pp)) {
+        Caps c{};
+        if (a.GetCaps(pp, &c) == 0x110000 /* HIDP_STATUS_SUCCESS */) *in = c.InputReportByteLength, *out = c.OutputReportByteLength;
+        a.FreePreparsed(pp);
+    }
+}
+
+// ---- Sending ----
+enum Way { EXACT, PADDED, SET, kWays };
+inline const char* WayWord(int w) { return w == EXACT ? "exact" : w == PADDED ? "padded" : "set"; }
+inline const char* WayName(int w) {
+    return w == EXACT ? "WriteFile, the report's own size" : w == PADDED ? "WriteFile, padded to Windows' size" : "HidD_SetOutputReport";
+}
+// "exact", "padded" or "set" (NICECRASH_WIIMOTE_WRITE, wiiprobe --write); -1 for anything else.
+inline int ParseWay(const char* s) {
+    if (!s || !*s) return -1;
+    for (int w = 0; w < kWays; w++)
+        if (!_stricmp(s, WayWord(w))) return w;
+    return -1;
+}
+// Whether a way may be used on this remote: never HidD_SetOutputReport on a 0330 (it switches it off).
+inline bool WayAllowed(int w, bool plus) { return w >= 0 && w < kWays && !(w == SET && plus); }
+
+// One output report, one way. `ev` is a manual-reset event for the overlapped WriteFile (the handle must be opened
+// with FILE_FLAG_OVERLAPPED); a WriteFile still pending after `waitMs` is cancelled. False with *err set when it
+// didn't go through. HidD_SetOutputReport has no time limit of its own (callers use it sparingly).
+inline bool WriteWay(HANDLE h, HANDLE ev, const wiiproto::Report& r, USHORT outLen, int way, bool plus, DWORD* err, DWORD waitMs = 500) {
+    *err = 0;
+    if (!WayAllowed(way, plus)) {
+        *err = ERROR_NOT_SUPPORTED;
+        return false;
+    }
+    uint8_t buf[64] = {};
+    memcpy(buf, r.b, r.len);
+    const DWORD padded = outLen >= r.len && outLen <= sizeof buf ? outLen : (DWORD)r.len;
+    if (way == SET) {
+        const Api& a = Hid();
+        if (!a.SetOutput) {
+            *err = ERROR_PROC_NOT_FOUND;
+            return false;
+        }
+        if (a.SetOutput(h, buf, padded)) return true;  // it takes the full output report
+        *err = GetLastError();
+        return false;
+    }
+    const DWORD n = way == EXACT ? (DWORD)r.len : padded;
+    OVERLAPPED ov{};
+    ov.hEvent = ev;
+    ResetEvent(ev);
+    DWORD put = 0;
+    if (WriteFile(h, buf, n, &put, &ov)) return true;
+    DWORD e = GetLastError();
+    if (e != ERROR_IO_PENDING) {
+        *err = e;
+        return false;
+    }
+    if (WaitForSingleObject(ev, waitMs) != WAIT_OBJECT_0) CancelIo(h);
+    if (GetOverlappedResult(h, &ov, &put, TRUE)) {
+        if (put > 0) return true;
+        *err = ERROR_WRITE_FAULT;
+        return false;
+    }
+    *err = GetLastError();
+    return false;
+}
+
+// A high-resolution clock in milliseconds since the first call (log times).
+inline double NowMs() {
+    static LARGE_INTEGER f, t0;
+    static const bool init = (QueryPerformanceFrequency(&f), QueryPerformanceCounter(&t0), true);
+    (void)init;
+    LARGE_INTEGER t;
+    QueryPerformanceCounter(&t);
+    return (double)(t.QuadPart - t0.QuadPart) * 1000.0 / (double)f.QuadPart;
+}
+
+}  // namespace wiihid

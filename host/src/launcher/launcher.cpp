@@ -33,6 +33,7 @@
 #include "dijoy.h"
 #include "wheel.h"
 #include "wiistatus.h"
+#include "wiiproto.h"
 #include "presets.h"
 #include "kiosk.h"
 #include "language.h"
@@ -2672,20 +2673,24 @@ void BindRow(int a) {
 
 // Settings > Controls' Wii Remote part: what Windows has (wiistatus.cpp looks every 3 s while this page is up), the
 // tilt and level choices the game reads (sdk/input.cpp), and how the buttons fall for the sideways hold.
-// Battery words from the status reply's level byte: a full set of batteries reads about 0xC0-0xD0.
+// Battery words from the status reply's level byte in the Wii's own steps (wiiproto::BatteryLevel): 4 good, 3 or 2
+// half, 1 or 0 or the remote's low flag low. No look while a game is running: the game has the remotes.
 void WiiRemoteRows() {
     SubHead(L"Wii Remote");
-    wiistatus_wanted();
+    const bool gameOn = A.gameRunning || tasks::GameRunning();
+    if (!gameOn) wiistatus_wanted();
     const std::vector<WiiRemoteSeen> seen = wiistatus_get();
     std::vector<std::wstring> lines;
     std::wstring help;
-    if (!wiistatus_looked() && seen.empty()) {
+    if (gameOn) {
+        lines.push_back(L"Not checked while the game is running");
+    } else if (!wiistatus_looked() && seen.empty()) {
         lines.push_back(L"Looking\u2026");
     } else if (seen.empty()) {
         lines.push_back(L"None found");
         help = L"Pair it in Windows: Settings > Bluetooth & devices > Add device > Bluetooth, then press the red Sync "
-               L"button under the remote's battery cover (on an older remote, 1 and 2 together also work). Leave the PIN "
-               L"empty. A Mayflash DolphinBar works too, in mode 4.";
+               L"button under the remote's battery cover. Its lights blink while it looks for the PC; press Sync again if "
+               L"they stop.";
     } else {
         bool silent = false;
         for (auto& r : seen) {
@@ -2694,26 +2699,30 @@ void WiiRemoteRows() {
                 l += L"paired, but not answering";
                 silent = true;
             } else {
+                const int step = r.battery >= 0 ? wiiproto::BatteryLevel((uint8_t)r.battery) : 4;
                 l += L"connected, battery ";
-                l += r.low || (r.battery >= 0 && r.battery < 0x30) ? L"low" : r.battery >= 0 && r.battery < 0x80 ? L"half" : L"good";
+                l += r.low || step <= 1 ? L"low" : step <= 3 ? L"half" : L"good";
             }
             lines.push_back(l);
         }
-        if (silent) help = L"Press a button on it (or 1 + 2) to wake it.";
+        help = silent ? L"Press a button on it to wake it. If its lights blink and go out, remove it in Windows' Bluetooth "
+                        L"settings and pair it again."
+                      : L"When you finish, hold its Power button: Windows doesn't switch it off.";
     }
     float cy;
     const float lh = 22;
-    Row(L"Wii Remote", help, nullptr, lh * lines.size(), &cy, false, false);
+    Row(L"Status", help, nullptr, lh * lines.size(), &cy, false, false);
     for (size_t i = 0; i < lines.size(); i++) Text(lines[i], F_BODY, 15, kCtlX, cy + 2 + lh * i, col::fg);
     ToggleRow(L"Tilt to steer", "controls.wiimote_tilt",
-              L"On: tilt the remote like a wheel to steer; tip it back or forward to lean in the air. Off: only its buttons count.");
+              L"On: tilt the remote like a wheel to steer; tip it back or forward to lean in the air. Off: its buttons only. "
+              L"Steer with the keyboard or a controller.");
     SegRow(L"Level", "controls.wiimote_level", {{"wii", L"As on the Wii"}, {"held", L"As I hold it"}},
            Settings_Get("controls.wiimote_level") == std::string("held")
-               ? L"The forward/back angle you hold it at when a race starts counts as level. Side to side stays true."
+               ? L"Changes only how you lean in the air. Hold it still as the race starts: that angle counts as level."
                : L"Level is level, as on the Wii: the remote knows which way is down.");
-    Row(L"Held sideways", L"Hold it sideways, the D-pad on your left. 2: accelerate, OK. 1: brake, back. D-pad: turbo "
-                          L"(any way) and menus. A: Reset. +: Pause. HOME: Wii HOME menu. Hold 1 and the D-pad and swing "
-                          L"it: air spin.", nullptr, 0, &cy, false, false);
+    Row(L"Buttons", L"Hold it sideways, the D-pad on your left. 2: accelerate, OK. 1: brake, back. D-pad: turbo "
+                    L"(any way) and menus. A: Reset. +: Pause. HOME: Wii HOME menu. In the air, hold 1 and the D-pad and "
+                    L"swing it: air spin.", nullptr, 0, &cy, false, false);
 }
 
 void PageControls() {

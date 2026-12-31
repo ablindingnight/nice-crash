@@ -24,8 +24,10 @@
 namespace wiiproto {
 
 const uint16_t kVendor = 0x057E;
-const uint16_t kRemote = 0x0306;      // RVL-CNT-01 (the original; also what a Mayflash DolphinBar shows in mode 4)
-const uint16_t kRemotePlus = 0x0330;  // RVL-CNT-01-TR (MotionPlus inside)
+// 0306: the original RVL-CNT-01, and early Wii Remote Plus remotes ("Wii MotionPlus INSIDE"), and every remote on a
+// Mayflash DolphinBar in mode 4. 0330: the newer Wii Remote Plus (RVL-CNT-01-TR). Players see "Wii Remote" for all.
+const uint16_t kRemote = 0x0306;
+const uint16_t kRemotePlus = 0x0330;
 inline bool IsRemote(uint16_t vid, uint16_t pid) { return vid == kVendor && (pid == kRemote || pid == kRemotePlus); }
 
 // Output reports (host to remote). Bit 0 of the first payload byte of every one is the rumble motor.
@@ -46,8 +48,13 @@ struct Report {
 struct Calib {
     int zero[3], one[3];
 };
-// The defaults when a remote's block is missing or damaged: 0 g at 512, 100 counts a g (KPAD's own fallback scale).
-inline Calib DefaultCalib() { return Calib{{512, 512, 512}, {612, 612, 612}}; }
+// The defaults when a remote's block is missing or damaged: the Wii's own (WPAD sets 0 g = 530 and 1 g = 636 on every
+// axis before the block is read; decomp libs/msc/src/RVL_SDK/wpad/WPADHIDParser.c).
+inline Calib DefaultCalib() { return Calib{{530, 530, 530}, {636, 636, 636}}; }
+
+// The status report's battery byte in WPAD's five steps, as the Wii counted them (WPADHIDParser.c): 4 full, 3, 2, 1,
+// 0 nearly empty. The launcher's words come from the same steps.
+inline int BatteryLevel(uint8_t b) { return b >= 0x55 ? 4 : b >= 0x44 ? 3 : b >= 0x33 ? 2 : b >= 0x03 ? 1 : 0; }
 
 // The 10-byte block: zero x, y, z (high 8 bits), their low 2 bits (--XXYYZZ), one g x, y, z, their low bits, a byte
 // that is always 0x40, and a checksum (the 9 bytes before it plus 0x55). False when the checksum or the values are off.
@@ -139,6 +146,7 @@ public:
 
     // `player` < 0: not known yet (SetPlayer lights the LED once it is).
     void Start(int player, uint32_t ms) {
+        lastAccAt_ = ms;
         startedAt_ = ms;
         // Ask how it is (battery, extension; the reply also says it is really there), light its player LED, read
         // the calibration, then ask for buttons + accelerometer, continuously (bit 2: report even when nothing
@@ -149,13 +157,23 @@ public:
         AskCalib(kCalibAddr, ms);
         SendMode();
     }
-    void SetPlayer(int player) { Push(Out(OUT_LEDS, rumble_, {LedBits(player)})); }
+    void SetPlayer(int player) {
+        player_ = player;
+        Push(Out(OUT_LEDS, rumble_, {LedBits(player)}));
+    }
     void SetRumble(bool on) {
         if (on == rumble_) return;
         rumble_ = on;
-        Push(Out(OUT_RUMBLE, on, {0x00}));
+        SendRumble();
     }
+    // The motor state again (a write that carried it failed).
+    void SendRumble() { Push(Out(OUT_RUMBLE, rumble_, {0x00})); }
     bool Rumble() const { return rumble_; }
+    // A fresh battery reading (the game asks every 10 s, as WPAD did); the reply also brings the mode again.
+    void AskStatus(uint32_t ms) {
+        Push(Out(OUT_STATUS, rumble_, {0x00}));
+        statusAskedAt_ = ms;
+    }
 
     void Feed(const uint8_t* r, int n, uint32_t ms) {
         if (n < 1) return;
@@ -173,18 +191,20 @@ public:
             SendMode();
         } else if (id == IN_READ && n >= 22) {
             // Buttons, size-1 (high nibble) and error (low), the address's low 16 bits, 16 data bytes.
+            // A reply is taken whenever it comes, also after the defaults were settled on (a remote slow to wake).
             const int err = r[3] & 0x0F, size = (r[3] >> 4) + 1;
             const uint16_t addr = (uint16_t)(r[4] << 8 | r[5]);
-            if (!calibDone && addr == calibAsked_) {
+            if (!calibFromRemote && (addr == kCalibAddr || addr == kCalibMirror)) {
                 Calib c;
                 if (err == 0 && size >= 10 && DecodeCalib(r + 6, &c)) {
                     calib = c;
                     calibFromRemote = true;
                     calibDone = true;
-                } else if (addr == kCalibAddr) {
+                } else if (addr == kCalibAddr && !calibDone) {
                     AskCalib(kCalibMirror, ms);  // damaged: the copy
-                } else {
-                    calibDone = true;  // both damaged: KPAD's defaults
+                } else if (addr == kCalibMirror) {
+                    calibDone = true;  // both damaged: the defaults, and no more asking (it did answer)
+                    calibAnswered_ = true;
                 }
             }
         } else if (id == IN_ACK && n >= 5) {
@@ -194,31 +214,44 @@ public:
                 SendMode();
             }
         } else if (id >= 0x30 && id <= 0x3F) {
+            // Data back after a gap of over a second (a quick power cycle, a stall): its player LED again, which the
+            // remote may have lost.
+            if (haveData_ && ms - lastDataAt_ > 1000 && player_ >= 0) SetPlayer(player_);
             dataReports++;
             lastDataAt_ = ms;
             haveData_ = true;
-            if (id != kMode) wrongMode++;
+            nearEmpty = n >= 2 && (r[1] & 0x80) != 0;  // WPAD's "nearly empty" bit, in every data report
+            if (id != kMode) {
+                // Reports of another kind (button-only 0x30 after a lost mode write, or another program changed it):
+                // the mode again, at most twice a second, or the tilt would stay where it was.
+                wrongMode++;
+                if (!wrongAt_ || ms - wrongAt_ >= 500) {
+                    wrongAt_ = ms ? ms : 1;
+                    SendMode();
+                }
+            }
             int at = n >= 6 ? AccAt(id) : 0;
             if (at) {
                 int c[3];
                 Counts(r, at, c);
                 ToKpad(c, calib, acc);
                 haveAcc = true;
+                lastAccAt_ = ms;
             }
         }
     }
 
     // Asks again for what didn't come: the status reply within 1 s (some remotes miss the first report after
-    // connecting), the calibration within 0.5 s (three tries, then the defaults), and the data reports (the mode
-    // again) when none has come for 1 s.
+    // connecting), the calibration within 0.5 s (three tries, then the defaults, and then every 3 s while no reply has
+    // come, up to 20 more times), and the data reports (the mode again) when none has come for 1 s.
     void Tick(uint32_t ms) {
-        if (!statusSeen && ms - statusAskedAt_ > 1000) {
-            Push(Out(OUT_STATUS, rumble_, {0x00}));
-            statusAskedAt_ = ms;
-        }
+        if (!statusSeen && ms - statusAskedAt_ > 1000) AskStatus(ms);
         if (!calibDone && ms - calibAskedAt_ > 500) {
             if (++calibTries >= 3) calibDone = true;
             else AskCalib(calibAsked_, ms);
+        } else if (calibDone && !calibFromRemote && !calibAnswered_ && lateTries_ < 20 && ms - calibAskedAt_ > 3000) {
+            lateTries_++;
+            AskCalib(kCalibAddr, ms);
         }
         if (statusSeen && ms - (haveData_ ? lastDataAt_ : startedAt_) > 1000 && ms - modeAt_ > 1000) {
             SendMode();
@@ -234,8 +267,10 @@ public:
         count_--;
         return r;
     }
-    // When the last data report came (the start, before the first).
+    // When the last data report came (the start, before the first), and the last with the accelerometer.
     uint32_t LastDataAt() const { return haveData_ ? lastDataAt_ : startedAt_; }
+    uint32_t LastAccAt() const { return lastAccAt_; }
+    bool nearEmpty = false;
 
 private:
     void Push(const Report& r) {
@@ -255,9 +290,11 @@ private:
     static const int kQueue = 16;
     Report queue_[kQueue];
     int head_ = 0, count_ = 0;
-    bool rumble_ = false, haveData_ = false;
+    bool rumble_ = false, haveData_ = false, calibAnswered_ = false;
+    int player_ = -1, lateTries_ = 0;
     uint16_t calibAsked_ = 0;
-    uint32_t startedAt_ = 0, statusAskedAt_ = 0, calibAskedAt_ = 0, lastDataAt_ = 0, modeAt_ = 0, modeErrAt_ = 0;
+    uint32_t startedAt_ = 0, statusAskedAt_ = 0, calibAskedAt_ = 0, lastDataAt_ = 0, lastAccAt_ = 0, modeAt_ = 0, modeErrAt_ = 0,
+             wrongAt_ = 0;
 };
 
 // The gravity a remote held sideways (the D-pad on the left, as the game wants it) reads in KPAD's frame, rolled
@@ -278,6 +315,7 @@ public:
     Calib calib{{0x204, 0x1FC, 0x208}, {0x26A, 0x262, 0x26E}};  // ~102 counts a g, a little off centre, as real ones are
     bool damageCalib = false, damageBoth = false;  // tests: a bad checksum in the block (and its copy)
     bool missFirstStatus = false;                  // tests: swallow the first status request
+    int dropReads = 0;                             // tests: swallow this many memory reads (a remote slow to wake)
     uint8_t leds = 0, mode = 0x30, battery = 0xC8;
     bool continuous = false, rumble = false, lowBattery = false;
     uint16_t buttons = 0;
@@ -308,6 +346,10 @@ public:
                 Queue(Status());
                 break;
             case OUT_READ:
+                if (dropReads > 0) {
+                    dropReads--;
+                    break;
+                }
                 if (n >= 7) Queue(ReadReply((uint16_t)(r[3] << 8 | r[4]), (uint16_t)(r[5] << 8 | r[6])));
                 break;
             default:
