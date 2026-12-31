@@ -5,7 +5,7 @@
 // Not while a game is running (the caller doesn't ask then): the game has the remotes, and a status request would
 // cut its rumble.
 // NICECRASH_WIIMOTE_FAKE (the game's test switch): one pretend remote that answers, for pictures of the page ("lowbat"
-// in it: low battery; "silent": paired but not answering).
+// in it: low battery; "silent": paired but not answering; "two": a second remote, on a DolphinBar, half full).
 #pragma once
 #include <string>
 #include <vector>

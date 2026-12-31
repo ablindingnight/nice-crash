@@ -91,6 +91,7 @@ void Look() {
         const char* f = getenv("NICECRASH_WIIMOTE_FAKE");
         const bool low = strstr(f, "lowbat") != nullptr, silent = strstr(f, "silent") != nullptr;
         seen.push_back({L"Wii Remote (pretend)", !silent, silent ? -1 : low ? 0x20 : 0xC8, low});
+        if (strstr(f, "two")) seen.push_back({L"Wii Remote (DolphinBar)", true, 0x50, false});  // pictures: a second, half full
     } else if (wiihid::Hid().ok) {
         for (const std::wstring& path : wiihid::ListPaths()) {
             if (seen.size() >= 8) break;

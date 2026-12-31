@@ -2743,8 +2743,11 @@ void WiiRemoteRows() {
                L"Wii Remote tools first: they take the remote for themselves.";
     } else {
         bool silent = false;
-        for (auto& r : seen) {
-            std::wstring l = r.name + L": ";
+        // Numbered in the order Windows lists them, which is the order the game takes them in when it starts (its
+        // lights then show the number); remotes 2-4 show "none" when there aren't that many.
+        for (size_t i = 0; i < seen.size() && i < 4; i++) {
+            const WiiRemoteSeen& r = seen[i];
+            std::wstring l = L"Remote " + std::to_wstring(i + 1) + L": " + r.name + L", ";
             if (!r.answers) {
                 l += L"paired, but not answering";
                 silent = true;
@@ -2755,6 +2758,7 @@ void WiiRemoteRows() {
             }
             lines.push_back(l);
         }
+        for (size_t i = seen.size(); i < 4; i++) lines.push_back(L"Remote " + std::to_wstring(i + 1) + L": none");
         help = silent ? L"Press a button on it to wake it. This kind of pairing doesn't come back by itself: if it won't "
                         L"wake, remove it in that window and add it again."
                       : L"When you finish, hold its Power button: Windows doesn't switch it off.";
@@ -2762,7 +2766,8 @@ void WiiRemoteRows() {
     float cy;
     const float lh = 22;
     Row(L"Status", help, nullptr, lh * lines.size(), &cy, false, false);
-    for (size_t i = 0; i < lines.size(); i++) Text(lines[i], F_BODY, 15, kCtlX, cy + 2 + lh * i, col::fg);
+    for (size_t i = 0; i < lines.size(); i++)
+        Text(lines[i], F_BODY, 15, kCtlX, cy + 2 + lh * i, lines[i].size() > 6 && lines[i].compare(lines[i].size() - 6, 6, L": none") == 0 ? col::dim : col::fg);
     if (wiipair_enabled()) WiiPairRow();
 }
 
