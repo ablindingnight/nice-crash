@@ -5,6 +5,7 @@
 #include "wiistatus.h"
 
 #include <atomic>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -21,6 +22,10 @@ std::atomic<ULONGLONG> g_wantedAt{0};
 std::atomic<bool> g_looked{false};
 std::wstring g_livePath;  // the first remote that answered the last look (real remotes only)
 std::atomic<ULONGLONG> g_liveWantedAt{0};
+std::atomic<ULONGLONG> g_rumbleUntil{0};  // the page's Rumble button: the motor is on until then
+
+// The motor, from the page's Rumble button: on for its 0.4 s, then off (each change is one report).
+void RumbleStep(wiiproto::Remote& p) { p.SetRumble(GetTickCount64() < g_rumbleUntil); }
 WiiLive g_live;
 
 // The status reply within 400 ms (other reports are skipped). False when none came.
@@ -119,8 +124,10 @@ void Look() {
 bool LiveWanted() { return GetTickCount64() - g_liveWantedAt < 1000; }
 
 // Publishes the protocol's tilt and buttons, and counts the data reports a second.
-void Publish(const wiiproto::Remote& p, int perSec) {
+void Publish(const wiiproto::Remote& p, int perSec, bool motor) {
     std::lock_guard<std::mutex> l(g_mu);
+    if (motor != g_live.motor) fprintf(stderr, "[wiistatus] remote motor %s\n", motor ? "on" : "off");
+    g_live.motor = motor;
     g_live.have = p.haveAcc;
     memcpy(g_live.acc, p.acc, sizeof g_live.acc);
     g_live.buttons = p.buttons;
@@ -144,6 +151,7 @@ void LiveFake() {
         const float t = (now - t0) / 1000.f;
         wiiproto::SidewaysAcc(35 * sinf(t * 0.9f), 25 * sinf(t * 0.55f), f.grav);
         f.buttons = fmodf(t, 4.f) < 1.f ? 0x0100 : 0;  // 2 (the remote's bit, as in the second button byte)
+        RumbleStep(p);
         p.Tick((uint32_t)(now - t0));
         while (p.Pending()) {
             const wiiproto::Report r = p.Pop();
@@ -155,7 +163,7 @@ void LiveFake() {
             if (in.b[0] == wiiproto::kMode) count++;
         }
         if (now - second >= 1000) perSec = count, count = 0, second = now;
-        Publish(p, perSec);
+        Publish(p, perSec, f.rumble);
         Sleep(10);
     }
     Unpublish();
@@ -198,6 +206,7 @@ void LiveReal(const std::wstring& path) {
     bool reading = false;
     while (LiveWanted() && fails < 3) {
         const ULONGLONG now = GetTickCount64();
+        RumbleStep(p);
         p.Tick((uint32_t)(now - t0));
         while (p.Pending()) {
             if (send(p.Pop())) fails = 0;
@@ -224,7 +233,7 @@ void LiveReal(const std::wstring& path) {
             }
         }
         if (now - second >= 1000) perSec = count, count = 0, second = now;
-        Publish(p, perSec);
+        Publish(p, perSec, p.Rumble() && fails == 0);
         // No tilt for half a second: the page says so (have false), as the game does after 0.3 s.
         if (now - t0 > 1000 && (uint32_t)(now - t0) - p.LastAccAt() > 500) {
             std::lock_guard<std::mutex> l(g_mu);
@@ -297,3 +306,9 @@ WiiLive wiistatus_live() {
     std::lock_guard<std::mutex> l(g_mu);
     return g_live;
 }
+
+void wiistatus_rumble() {
+    if (wiistatus_live().have) g_rumbleUntil = GetTickCount64() + 400;
+}
+
+bool wiistatus_rumbling() { return GetTickCount64() < g_rumbleUntil; }

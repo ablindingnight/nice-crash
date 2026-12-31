@@ -30,6 +30,9 @@ struct WiiLive {
     float acc[3] = {0, -1, 0};  // KPAD's frame and units (lib/wiiproto.h)
     unsigned buttons = 0;   // the remote's own bits (wiiproto)
     int reportsPerSec = 0;
+    bool motor = false;     // the motor is on: the pretend remote's own state, or the last motor command a real one took
 };
 void wiistatus_live_wanted();
+void wiistatus_rumble();  // a short buzz (0.4 s) on the live remote, if there is one
+bool wiistatus_rumbling();  // the buzz is wanted now
 WiiLive wiistatus_live();
