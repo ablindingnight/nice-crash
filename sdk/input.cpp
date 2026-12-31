@@ -1662,9 +1662,10 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
     if (sdk_vi_has_focus() || chan != 0 || g_scriptPad || fakeWheel) padBits = PadHold(chan, &ps, &pl, &spinPad, &isWheel);
     else ps = pl = 0;
     // A real Wii Remote on this remote (sdk/wiimote.cpp): its buttons as they come, as one more pad. Its tilt goes
-    // to the game's acc as it is, below. Remote 1's is read only while the game has the focus, as pad 1 is.
+    // to the game's acc as it is, below. Remote 1's is read only while the game has the focus, as pad 1 is (a
+    // pretend or replayed one always: hidden test runs have no focus).
     WiimoteState wm;
-    const bool wii = (sdk_vi_has_focus() || chan != 0) && sdk_wiimote_read(chan, &wm);
+    const bool wii = (sdk_vi_has_focus() || chan != 0 || sdk_wiimote_pretend()) && sdk_wiimote_read(chan, &wm);
     if (wii) padBits |= wm.buttons;
     hold |= padBits;
     NoteDrive(chan, padBits, keyBits);

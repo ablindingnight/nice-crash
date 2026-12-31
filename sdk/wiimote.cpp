@@ -527,6 +527,11 @@ void sdk_wiimote_rumble(int chan, bool on) {
     if (i >= 0) g_dev[i].rumbleWant = on ? 1 : 0;
 }
 
+bool sdk_wiimote_pretend() {
+    sdk_wiimote_start();
+    return g_dev[0].used && g_dev[0].source != REAL;
+}
+
 const char* sdk_wiimote_name(int chan) {
     std::lock_guard<std::mutex> l(g_mu);
     const int i = DevOf(chan);

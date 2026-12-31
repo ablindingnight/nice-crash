@@ -26,3 +26,4 @@ bool sdk_wiimote_read(int chan, WiimoteState* s);    // remote `chan`'s real Wii
 void sdk_wiimote_rumble(int chan, bool on);          // its motor
 const char* sdk_wiimote_name(int chan);              // "Wii Remote" etc., or nullptr
 void sdk_wiimote_shutdown();                         // motors off now, before the process ends
+bool sdk_wiimote_pretend();                          // remote 1 is NICECRASH_WIIMOTE_FAKE's or _REPLAY's (tests)
