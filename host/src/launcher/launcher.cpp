@@ -2203,7 +2203,7 @@ void PageDisplay() {
     if (g_compact) {  // no side column: the preview goes above the rows
         AspectPreviewAt(kMainX, g_rowY + 8, 256, 144);
         TextWrap(L"Black bars fill whatever the picture doesn't cover. You can change these during a race too: press Tab "
-                 L"or Esc, or hold Start on a controller.",
+                 L"or Esc, or hold Start on a controller or + on a Wii Remote.",
                  F_BODY, 13, kMainX + 280, g_rowY + 30, kMainW - 280, col::dim, 1.45f);
         g_rowY += 164;
         Line(kMainX, g_rowY, kMainX + kMainW, g_rowY, Alpha(col::boost, 0.2f), 1);
@@ -2278,7 +2278,7 @@ void PageDisplay() {
         float ny = kTop + 26 + 178 + 12;
         ny += TextWrap(L"Black bars fill whatever the picture doesn't cover. Menus and the HUD follow the same shape.", F_BODY, 13,
                        kAsideX, ny, kAsideW, col::dim, 1.5f) + 14;
-        Note(L"You can change these during a race too: press Tab or Esc, or hold Start on a controller.", ny, true);
+        Note(L"You can change these during a race too: press Tab or Esc, or hold Start on a controller or + on a Wii Remote.", ny, true);
     }
 }
 
@@ -2737,7 +2737,8 @@ void WiiRemoteRows() {
         lines.push_back(L"Looking\u2026");
     } else if (seen.empty()) {
         lines.push_back(L"None found");
-        help = L"Windows' Bluetooth settings ask for a PIN the remote doesn't have. Open the older window (Settings > "
+        help = L"Windows' Bluetooth settings ask for a PIN the remote doesn't have. If it was paired before, remove it there "
+               L"first. Then open the older window (Settings > "
                L"Bluetooth & devices > Devices > More devices and printer settings > Add a device), press the red Sync "
                L"button under the battery cover, and click Next with the PIN box empty. Close Steam, Dolphin and other "
                L"Wii Remote tools first: they take the remote for themselves.";
@@ -2759,8 +2760,11 @@ void WiiRemoteRows() {
             lines.push_back(l);
         }
         for (size_t i = seen.size(); i < 4; i++) lines.push_back(L"Remote " + std::to_wstring(i + 1) + L": none");
-        help = silent ? L"Press a button on it to wake it. This kind of pairing doesn't come back by itself: if it won't "
-                        L"wake, remove it in that window and add it again."
+        help = silent ? (wiipair_enabled()
+                             ? L"Press a button on it to wake it. Still nothing? Check the batteries, or pair it again below."
+                             : L"Switched off or out of batteries. Paired in Windows' own window, it won't come back by "
+                               L"itself: remove it in Windows (Settings > Bluetooth & devices > Devices), then pair it again "
+                               L"as before, with the red Sync button and the PIN box empty. It takes under a minute.")
                       : L"When you finish, hold its Power button: Windows doesn't switch it off.";
     }
     float cy;
@@ -2991,18 +2995,23 @@ void PageWiimote() {
     SubHead(L"Buttons");
     float cy;
     Row(L"Held sideways", L"The D-pad on your left. 2: accelerate, OK. 1: brake, back. D-pad: turbo (any way) and menus. A: back "
-                          L"onto the track. +: Pause. HOME: the game's own HOME menu, from the Wii. In the air, hold 1 and the "
+                          L"onto the track. +: Pause (held: the Nice Crash menu). HOME: the game's own HOME menu, from the Wii. In the air, hold 1 and the "
                           L"D-pad and swing it: air spin.",
         nullptr, 0, &cy, false, false);
     EndRows();
     if (!g_compact) {
         AsideTitle(L"Wii Remote", kTop);
         float y = kTop + 26;
-        y += TextWrap(L"Pair it here once with the red Sync button under its battery cover; after that any button wakes it. "
-                      L"Up to four remotes, P1 to P4, by their lights.",
+        // Day one: a remote paired in Windows' own window (empty PIN) doesn't come back after it is switched off; a
+        // button only flashes its lights. Pairing here (wiipair, behind its switch until tested) keeps it.
+        y += TextWrap(wiipair_enabled()
+                          ? L"Pair it here once with the red Sync button under its battery cover; after that any button wakes it. "
+                            L"Up to four remotes, P1 to P4, by their lights."
+                          : L"Pair it in Windows once (Status says how). Switched off, it stays paired in Windows' list but "
+                            L"won't come back by itself: remove it there and pair it again. Up to four remotes, P1 to P4, by their lights.",
                       F_BODY, 13, kAsideX, y, kAsideW, col::dim, 1.5f) + 14;
-        y += TextWrap(L"Not answering? Press a button, check the batteries, and close Steam, Dolphin and other Wii Remote "
-                      L"tools: they take the remote for themselves.",
+        y += TextWrap(L"Not answering? Check the batteries, and close Steam, Dolphin and other Wii Remote tools: they take "
+                      L"the remote for themselves.
                       F_BODY, 13, kAsideX, y, kAsideW, col::dim, 1.5f) + 18;
         Note(L"These settings are shared with the game's own Wii Remote page.", y, true);
     }

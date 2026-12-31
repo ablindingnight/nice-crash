@@ -1,5 +1,5 @@
 // The Nice Crash menu: port settings over the paused game (handoff/port_refs/NICE_CRASH_UI_DESIGN.md, section 4).
-// Esc (Tab with game.menu_on_tab, or the pad's Start held 0.5 s) opens it; sdk/vi.cpp then holds the game thread in
+// Esc (Tab with game.menu_on_tab, the pad's Start or a Wii Remote's + held 0.5 s) opens it; sdk/vi.cpp then holds the game thread in
 // its retrace and calls sdk_menu_frame once per screen refresh until it closes, drawing the last game picture under
 // it. Every change goes straight to settings.ini (lib/settings) and applies live where the port can; rows the game
 // reads only at start wear "Next start".
