@@ -5,7 +5,8 @@
 // Not while a game is running (the caller doesn't ask then): the game has the remotes, and a status request would
 // cut its rumble.
 // NICECRASH_WIIMOTE_FAKE (the game's test switch): one pretend remote that answers, for pictures of the page ("lowbat"
-// in it: low battery; "silent": paired but not answering; "two": a second remote, on a DolphinBar, half full).
+// in it: low battery; "silent": paired but not answering; "two": a second remote, on a DolphinBar, half full; "stall":
+// the live remote goes quiet for 1.5 s of every 4, as Bluetooth stalls do).
 #pragma once
 #include <string>
 #include <vector>
@@ -26,7 +27,8 @@ bool wiistatus_looked();                     // a look has finished since the pa
 // the page goes, it is put back to buttons only (0x30) and let go. Nothing in Windows changes. With
 // NICECRASH_WIIMOTE_FAKE, a pretend remote that turns and tips by itself, through the same protocol code.
 struct WiiLive {
-    bool have = false;      // tilt has come in the last half second
+    bool running = false;   // a remote is being read (the page keeps repainting while it is)
+    bool have = false;      // tilt has come in the last second (the game's hold through a stall)
     float acc[3] = {0, -1, 0};  // KPAD's frame and units (lib/wiiproto.h)
     unsigned buttons = 0;   // the remote's own bits (wiiproto)
     int reportsPerSec = 0;

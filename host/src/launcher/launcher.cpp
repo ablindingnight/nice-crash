@@ -2788,7 +2788,20 @@ Pose Get() {
     const char* e = getenv("NICECRASH_WIIMOTE_POSE");
     if (!e) {
         const WiiLive l = wiistatus_live();
-        if (!l.have) return p;
+        // Through a stall (the remote quiet for a moment, then on again) the gauge keeps its last pose for up to 5 s
+        // rather than giving way to the waiting line: the row changing height moved the rows under it (day one).
+        static Pose last;
+        static ULONGLONG lastAt = 0;
+        const ULONGLONG now = GetTickCount64();
+        if (!l.have) {
+            if (l.running && last.have && now - lastAt < 5000) {
+                Pose held = last;
+                held.perSec = l.reportsPerSec;
+                return held;
+            }
+            last = Pose();
+            return p;
+        }
         p.have = true;
         // The game's own angles: steering from acc.z (2 sin(turn) = -2 acc.z), lean atan2(acc.x, -acc.y).
         p.turn = asinf(std::max(-1.f, std::min(1.f, -l.acc[2]))) * 57.2957795f;
@@ -2800,6 +2813,8 @@ Pose Get() {
         for (auto& b : bits)
             if (l.buttons & b.bit) p.buttons += std::string(b.name) + "+";
         p.perSec = l.reportsPerSec;
+        last = p;
+        lastAt = now;
         return p;
     }
     char b[64] = {};
@@ -4519,7 +4534,7 @@ bool ContinuousFull() {
     if (!A.toast.empty() && Now() < A.toastUntil + 0.1) return true;
     if (Now() < g_slideUntil) return true;
     if (A.screen == SETTINGS && A.page == P_BUILDS && tasks::BuildDiskUse() < 0) return true;
-    if (A.screen == SETTINGS && A.page == P_WIIMOTE && wiistatus_live().have) return true;  // the live tilt gauge
+    if (A.screen == SETTINGS && A.page == P_WIIMOTE && wiistatus_live().running) return true;  // the live tilt gauge
     return false;
 }
 

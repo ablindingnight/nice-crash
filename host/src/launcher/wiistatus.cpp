@@ -124,12 +124,15 @@ void Look() {
 
 bool LiveWanted() { return GetTickCount64() - g_liveWantedAt < 1000; }
 
-// Publishes the protocol's tilt and buttons, and counts the data reports a second.
-void Publish(const wiiproto::Remote& p, int perSec, bool motor) {
+// Publishes the protocol's tilt and buttons, and counts the data reports a second. `fresh`: tilt came within the last
+// second (the game keeps a remote's last tilt that long through a Bluetooth stall, sdk/wiimote.cpp). Decided once
+// per loop, here: two answers in one loop made the page flicker between the gauge and its waiting line (day one).
+void Publish(const wiiproto::Remote& p, int perSec, bool motor, bool fresh) {
     std::lock_guard<std::mutex> l(g_mu);
     if (motor != g_live.motor) fprintf(stderr, "[wiistatus] remote motor %s\n", motor ? "on" : "off");
+    g_live.running = true;
     g_live.motor = motor;
-    g_live.have = p.haveAcc;
+    g_live.have = p.haveAcc && fresh;
     memcpy(g_live.acc, p.acc, sizeof g_live.acc);
     g_live.buttons = p.buttons;
     g_live.reportsPerSec = perSec;
@@ -158,13 +161,15 @@ void LiveFake() {
             const wiiproto::Report r = p.Pop();
             f.Write(r.b, r.len);
         }
+        // "|stall" in NICECRASH_WIIMOTE_FAKE: it goes quiet for 1.5 s of every 4 (pictures of the page in a stall).
+        static const bool stalls = getenv("NICECRASH_WIIMOTE_FAKE") && strstr(getenv("NICECRASH_WIIMOTE_FAKE"), "stall");
         wiiproto::Report in;
-        while (f.Read((uint32_t)(now - t0), &in)) {
+        while (!(stalls && fmodf(t, 4.f) >= 2.5f) && f.Read((uint32_t)(now - t0), &in)) {
             p.Feed(in.b, in.len, (uint32_t)(now - t0));
             if (in.b[0] == wiiproto::kMode) count++;
         }
         if (now - second >= 1000) perSec = count, count = 0, second = now;
-        Publish(p, perSec, f.rumble);
+        Publish(p, perSec, f.rumble, (uint32_t)(now - t0) - p.LastAccAt() <= 1000);
         Sleep(10);
     }
     Unpublish();
@@ -234,12 +239,7 @@ void LiveReal(const std::wstring& path) {
             }
         }
         if (now - second >= 1000) perSec = count, count = 0, second = now;
-        Publish(p, perSec, p.Rumble() && fails == 0);
-        // No tilt for half a second: the page says so (have false), as the game does after 0.3 s.
-        if (now - t0 > 1000 && (uint32_t)(now - t0) - p.LastAccAt() > 500) {
-            std::lock_guard<std::mutex> l(g_mu);
-            g_live.have = false;
-        }
+        Publish(p, perSec, p.Rumble() && fails == 0, (uint32_t)(now - t0) - p.LastAccAt() <= 1000);
     }
     if (reading) {
         CancelIo(h);
