@@ -275,7 +275,10 @@ void wiistatus_wanted() {
                         std::lock_guard<std::mutex> l(g_mu);
                         path = g_livePath;
                     }
-                    if (getenv("NICECRASH_WIIMOTE_FAKE")) LiveFake();
+                    if (getenv("NICECRASH_WIIMOTE_FAKE")) {
+                        if (!strstr(getenv("NICECRASH_WIIMOTE_FAKE"), "silent")) LiveFake();  // "silent": nothing to read, as a real one
+                        else Sleep(200);
+                    }
                     else if (!path.empty()) LiveReal(path);
                     last = 0;  // look again at once after (battery, a remote that went)
                     if (LiveWanted()) Sleep(1000);  // it went: don't reopen at once
