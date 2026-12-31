@@ -144,9 +144,25 @@ inline bool NotARemote(HANDLE h, std::wstring* name = nullptr) {
     return low.find(L"wbc") != std::wstring::npos || (low.size() >= 3 && low.compare(low.size() - 3, 3, L"-uc") == 0);
 }
 
-// A write error that means the remote is gone (the device left): one is enough. Not ERROR_OPERATION_ABORTED (995):
-// WriteWay's own time limit cancels a slow write with that code, and a passing stall shouldn't drop a remote mid-race.
-inline bool GoneError(DWORD e) { return e == ERROR_DEVICE_NOT_CONNECTED; }
+// A write error that means the remote is gone: one is enough (as Dolphin and WiiCompiled do). 995 is what Windows 11
+// gives the first write to a remote that has gone while it is still listed; WriteWay reports its own time limit as
+// ERROR_TIMEOUT instead, so a passing stall doesn't drop a remote mid-race.
+inline bool GoneError(DWORD e) { return e == ERROR_OPERATION_ABORTED || e == ERROR_DEVICE_NOT_CONNECTED; }
+
+// What an error code has meant for Wii Remotes (other projects' notes; handoff/PORT_WIIMOTE_REVIEW_FABLE.md R2).
+inline const char* ErrMeaning(DWORD e) {
+    switch (e) {
+        case ERROR_OPERATION_ABORTED: return "the remote has gone (Windows 11 still lists it)";
+        case ERROR_GEN_FAILURE: return "an empty DolphinBar slot, or a remote that isn't there";
+        case ERROR_INVALID_USER_BUFFER: return "Windows refused that write size";
+        case ERROR_INVALID_PARAMETER: return "a buffer the wrong size for that call";
+        case ERROR_DEVICE_NOT_CONNECTED: return "the remote has gone";
+        case ERROR_HANDLE_EOF: return "the remote has gone";
+        case ERROR_TIMEOUT: return "no answer within the write's time limit";
+        case ERROR_NOT_SUPPORTED: return "never used on this remote";
+        default: return "";
+    }
+}
 
 // The report sizes Windows gives for an open device (0 when it doesn't say).
 inline void ReportSizes(HANDLE h, USHORT* in, USHORT* out) {
@@ -209,13 +225,15 @@ inline bool WriteWay(HANDLE h, HANDLE ev, const wiiproto::Report& r, USHORT outL
         *err = e;
         return false;
     }
-    if (WaitForSingleObject(ev, waitMs) != WAIT_OBJECT_0) CancelIo(h);
+    const bool late = WaitForSingleObject(ev, waitMs) != WAIT_OBJECT_0;
+    if (late) CancelIo(h);
     if (GetOverlappedResult(h, &ov, &put, TRUE)) {
         if (put > 0) return true;
         *err = ERROR_WRITE_FAULT;
         return false;
     }
     *err = GetLastError();
+    if (late && *err == ERROR_OPERATION_ABORTED) *err = ERROR_TIMEOUT;  // our own time limit, not Windows saying "gone"
     return false;
 }
 

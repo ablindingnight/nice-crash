@@ -2688,9 +2688,10 @@ void WiiRemoteRows() {
         lines.push_back(L"Looking\u2026");
     } else if (seen.empty()) {
         lines.push_back(L"None found");
-        help = L"Pair it in Windows: Settings > Bluetooth & devices > Add device > Bluetooth, then press the red Sync "
-               L"button under the remote's battery cover. Its lights blink while it looks for the PC; press Sync again if "
-               L"they stop.";
+        help = L"Windows' Bluetooth settings ask for a PIN the remote doesn't have. Open the older window (Settings > "
+               L"Bluetooth & devices > Devices > More devices and printer settings > Add a device), press the red Sync "
+               L"button under the battery cover, and click Next with the PIN box empty. Close Steam, Dolphin and other "
+               L"Wii Remote tools first: they take the remote for themselves.";
     } else {
         bool silent = false;
         for (auto& r : seen) {
@@ -2705,8 +2706,8 @@ void WiiRemoteRows() {
             }
             lines.push_back(l);
         }
-        help = silent ? L"Press a button on it to wake it. If its lights blink and go out, remove it in Windows' Bluetooth "
-                        L"settings and pair it again."
+        help = silent ? L"Press a button on it to wake it. This kind of pairing doesn't come back by itself: if it won't "
+                        L"wake, remove it in that window and add it again."
                       : L"When you finish, hold its Power button: Windows doesn't switch it off.";
     }
     float cy;

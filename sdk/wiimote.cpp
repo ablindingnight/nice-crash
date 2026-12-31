@@ -310,8 +310,8 @@ void Run(int i) {
                 writeFails = 0;
                 d.rumbleSent = r.b[1] & 1;  // what the remote's motor was last told
             } else {
-                LogEvent(i, "write %02x failed by %s, error %lu", r.b[0], wiihid::WayWord(d.way), (unsigned long)err);
-                if (wiihid::GoneError(err)) return Drop(d, i, "write cut off", err);  // gone: no need for three
+                LogEvent(i, "write %02x failed by %s, error %lu %s", r.b[0], wiihid::WayWord(d.way), (unsigned long)err, wiihid::ErrMeaning(err));
+                if (wiihid::GoneError(err)) return Drop(d, i, "a write says it has gone", err);  // one is enough
                 if (++writeFails >= 3) return Drop(d, i, "writes fail", err);
             }
         }

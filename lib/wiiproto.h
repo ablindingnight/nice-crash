@@ -30,11 +30,14 @@ const uint16_t kRemote = 0x0306;
 const uint16_t kRemotePlus = 0x0330;
 inline bool IsRemote(uint16_t vid, uint16_t pid) { return vid == kVendor && (pid == kRemote || pid == kRemotePlus); }
 
-// Output reports (host to remote). Bit 0 of the first payload byte of every one is the rumble motor.
+// Output reports (host to remote). Bit 0 of the first payload byte of every one is the rumble motor; bit 1 asks the
+// remote to answer with an ack (report 0x22 naming the command), which the Wii's library set on every mode and light
+// command (decomp libs/revolution/src/wpad/WPAD.c): a confirmed command proves the write got through.
 enum : uint8_t { OUT_RUMBLE = 0x10, OUT_LEDS = 0x11, OUT_MODE = 0x12, OUT_STATUS = 0x15, OUT_WRITE = 0x16, OUT_READ = 0x17 };
 // Input reports (remote to host).
 enum : uint8_t { IN_STATUS = 0x20, IN_READ = 0x21, IN_ACK = 0x22, IN_BUTTONS = 0x30, IN_BUTTONS_ACC = 0x31 };
 const int kMaxReport = 22;  // the longest report, id included (0x16 write: 1 + 21; data reports 0x34-0x3D: 1 + 21)
+const uint8_t kAckMe = 0x02;
 const uint8_t kMode = IN_BUTTONS_ACC;  // what the game needs: buttons and the accelerometer, 100 times a second
 const uint16_t kCalibAddr = 0x0016, kCalibMirror = 0x0020;  // the accelerometer calibration, 10 bytes, and its copy
 const float kAccMax = 3.4f;  // KPAD's clamp for the remote
@@ -162,7 +165,7 @@ public:
     }
     void SetPlayer(int player) {
         player_ = player;
-        Push(Out(OUT_LEDS, rumble_, {LedBits(player)}));
+        Push(Out(OUT_LEDS, rumble_, {(uint8_t)(LedBits(player) | kAckMe)}));
     }
     void SetRumble(bool on) {
         if (on == rumble_) return;
@@ -283,7 +286,7 @@ private:
         count_++;
     }
     void SendMode() {
-        Push(Out(OUT_MODE, rumble_, {0x04, kMode}));
+        Push(Out(OUT_MODE, rumble_, {(uint8_t)(0x04 | kAckMe), kMode}));  // continuous, confirmed: 12 06 31
         modeSends++;
     }
     void AskCalib(uint16_t addr, uint32_t ms) {
@@ -324,13 +327,14 @@ public:
     bool continuous = false, rumble = false, lowBattery = false;
     uint16_t buttons = 0;
     float grav[3] = {0, -1, 0};  // the pose as KPAD's acc (SidewaysAcc)
-    unsigned writes = 0;
+    unsigned writes = 0, acked = 0;
 
     // Host to device.
     void Write(const uint8_t* r, int n) {
         if (n < 2) return;
         writes++;
         rumble = (r[1] & 1) != 0;  // every output report carries the rumble bit
+        if ((r[1] & kAckMe) && (r[0] == OUT_LEDS || r[0] == OUT_MODE)) acked++, Queue(Ack(r[0], 0));
         switch (r[0]) {
             case OUT_LEDS:
                 leds = r[1] & 0xF0;
@@ -410,6 +414,16 @@ public:
     }
 
 private:
+    Report Ack(uint8_t cmd, uint8_t err) const {
+        Report r{};
+        r.b[0] = IN_ACK;
+        r.b[1] = (uint8_t)(buttons & 0x1F);
+        r.b[2] = (uint8_t)(buttons >> 8 & 0x9F);
+        r.b[3] = cmd;
+        r.b[4] = err;
+        r.len = 5;
+        return r;
+    }
     Report Status() const {
         Report r{};
         r.b[0] = IN_STATUS;

@@ -147,11 +147,9 @@ int Read(Io& io, uint8_t* buf, int cap, DWORD wait) {
     return (int)got;
 }
 
-const char* ErrWhy(DWORD e) {
-    return e == ERROR_GEN_FAILURE ? " (an empty DolphinBar slot, or a remote that isn't there)"
-           : e == ERROR_OPERATION_ABORTED ? " (a remote Windows still lists but that is off)"
-           : e == ERROR_INVALID_PARAMETER || e == ERROR_INVALID_USER_BUFFER ? " (Windows refused that size)"
-           : e == ERROR_DEVICE_NOT_CONNECTED ? " (not connected)" : "";
+std::string ErrWhy(DWORD e) {
+    const char* m = wiihid::ErrMeaning(e);
+    return *m ? std::string(" (") + m + ")" : std::string();
 }
 
 // One write by the current way; prints the error code when it fails (what a bring-up needs).
@@ -166,7 +164,7 @@ bool Write(Io& io, const Report& r, bool raw, FILE* log) {
     if (took > io.slowest) io.slowest = took;
     if (!ok) {
         if (!io.err[io.way]) io.err[io.way] = err;
-        printf("  write %02x by %s failed: error %lu%s\n", r.b[0], wiihid::WayName(io.way), (unsigned long)err, ErrWhy(err));
+        printf("  write %02x by %s failed: error %lu%s\n", r.b[0], wiihid::WayName(io.way), (unsigned long)err, ErrWhy(err).c_str());
     }
     return ok;
 }
@@ -229,7 +227,9 @@ void Session(const Found& f, bool talk, bool poses, int secs, bool raw, const ch
     g_t0 = wiihid::NowMs();
     DWORD wayAt = GetTickCount(), lastShow = 0;
     Remote proto;
-    bool writesOk = true, memAsked = false, statusShown = false;
+    bool writesOk = true, statusShown = false;
+    uint16_t memAt = 0;
+    DWORD memSentAt = 0;
     if (talk) {
         proto.Start(0, GetTickCount());
         printf("  sending: status request, LED 1, calibration read (0x16, 10 bytes), mode 0x31 continuous; writes by %s%s\n",
@@ -270,14 +270,18 @@ void Session(const Found& f, bool talk, bool poses, int secs, bool raw, const ch
                 printf("  stopping: writes fail\n");
                 break;
             }
-            if (proto.statusSeen && !memAsked) {  // the memory with both calibration blocks, raw
-                memAsked = true;
-                for (uint16_t a = 0; a < 0x30; a += 16) Write(io, ReadMem(proto.Rumble(), a, 16), raw, log);
+            // The memory, raw, one read every 100 ms (a burst can overrun the remote): 0x00-0x9F holds both
+            // calibration blocks and the two "game info" blocks the Wii read at 0x2A and 0x62.
+            if (proto.statusSeen && proto.calibDone && memAt < 0xA0 && now - memSentAt >= 100) {
+                Write(io, ReadMem(proto.Rumble(), memAt, 16), raw, log);
+                memAt += 16;
+                memSentAt = now;
             }
         }
         int n = Read(io, buf, io.inLen <= sizeof buf ? io.inLen : sizeof buf, 100);
         if (n < 0) {
-            printf("  read failed (error %lu): the remote went away\n", (unsigned long)GetLastError());
+            const DWORD e = GetLastError();
+        printf("  read failed (error %lu%s): the remote went away\n", (unsigned long)e, ErrWhy(e).c_str());
             break;
         }
         if (n == 0) continue;
@@ -301,7 +305,7 @@ void Session(const Found& f, bool talk, bool poses, int secs, bool raw, const ch
             for (int i = 0; i < n; i++) printf(" %02x", buf[i]);
             printf("\n");
         }
-        if (buf[0] == IN_READ && n >= 22 && buf[4] == 0 && (buf[5] & 0x0F) == 0 && buf[5] < 0x30) {
+        if (buf[0] == IN_READ && n >= 22 && buf[4] == 0 && (buf[5] & 0x0F) == 0 && buf[5] < 0xA0) {
             printf("  memory %04x (error %d):", buf[5], buf[3] & 0x0F);
             for (int i = 6; i < 22; i++) printf(" %02x", buf[i]);
             printf("\n");
@@ -368,8 +372,8 @@ void Session(const Found& f, bool talk, bool poses, int secs, bool raw, const ch
         printf("  calibration: %s, 0 g %d %d %d, 1 g %d %d %d\n",
                proto.calibFromRemote ? "read from the remote" : proto.calibDone ? "DEFAULTS (no good block came)" : "no reply",
                proto.calib.zero[0], proto.calib.zero[1], proto.calib.zero[2], proto.calib.one[0], proto.calib.one[1], proto.calib.one[2]);
-        printf("  data reports: %u (%.0f a second), wrong kind %u, error acks %u, mode sent %u times\n", proto.dataReports,
-               proto.dataReports / (secsRun > 0 ? secsRun : 1), proto.wrongMode, proto.ackErrors, proto.modeSends);
+        printf("  data reports: %u (%.0f a second; 90-100 is right on a PC), wrong kind %u, acks %u (error acks %u), mode sent %u times\n",
+               proto.dataReports, proto.dataReports / (secsRun > 0 ? secsRun : 1), proto.wrongMode, byId[IN_ACK], proto.ackErrors, proto.modeSends);
         printf("  timing: longest gap between data reports %.1f ms (at %.1f ms), gaps over 25 ms: %u\n", longest, longestAt, gaps25);
         // Back to reporting only on a button change, motor off (as the game does when it closes). The light stays on.
         if (proto.statusSeen) {
