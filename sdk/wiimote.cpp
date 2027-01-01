@@ -185,6 +185,7 @@ struct PDev {
     wiiproto::FakeRemote fr;
     std::mutex mu;
     std::atomic<unsigned> opens{0}, setCalls{0}, writes{0}, keepAlives{0}, afterClose{0};
+    std::atomic<bool> quitWrote{false};  // the quit's own write has begun (afterClose counts it and all after)
 };
 std::vector<PDev*> g_pd;
 DWORD g_pdStart;
@@ -260,10 +261,14 @@ HANDLE PdOpen(const std::wstring& path) {
         }
     return INVALID_HANDLE_VALUE;
 }
+thread_local bool t_quitWrite = false;  // this thread is the quit's (tests)
 bool PdWrite(PDev* p, const Report& r, int way, DWORD* err) {
     const DWORD t = PdNow();
     p->writes++;
-    if (g_closing) p->afterClose++;
+    // From the quit's own write on: a write already past its closing check when the quit began goes before it and is
+    // no harm (the quit's motor-off is still the last).
+    if (t_quitWrite) p->quitWrote = true;
+    if (p->quitWrote) p->afterClose++;
     if (way == wiihid::SET) p->setCalls++;
     if (way == wiihid::SET && p->stuck && t >= p->stuck) Sleep(INFINITE);  // a stack whose SetOutputReport hangs
     if (p->stall.In(t) || p->stall2.In(t)) {
@@ -432,6 +437,12 @@ void Drop(Dev& d, int i, const char* why, DWORD err = 0) {
         chan = d.chan;
         if (chan >= 0) g_chanDev[chan] = -1, g_drops[chan]++;
         d.chan = -1;
+        // Nothing of this remote's is left for the next one to use this slot: until its own first report it shows no
+        // buttons, no tilt and no status (Codex 1: a remote dropped holding gas, its slot reused, was read as still
+        // holding it in between).
+        d.pub = WiimoteState{};
+        d.pubButtons = 0, d.pubDataAt = d.pubAccAt = 0, d.pubDataReports = d.pubHaveAcc = false;
+        d.statusWant = false;
     }
     if (chan >= 0 && err) fprintf(stderr, "[wiimote] remote %d: gone (%s, error %lu)\n", chan + 1, why, (unsigned long)err);
     else if (chan >= 0) fprintf(stderr, "[wiimote] remote %d: gone (%s)\n", chan + 1, why);
@@ -1005,6 +1016,7 @@ void sdk_wiimote_shutdown() {
     g_closing = true;
     HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     std::thread([done] {
+        t_quitWrite = true;
         for (int i = 0; i < kDevs; i++) {
             Dev& d = g_dev[i];
             d.rumbleWant = 0;
