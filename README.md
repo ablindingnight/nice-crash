@@ -226,8 +226,9 @@ Rebuilding the game's code line by line means reading it the way its makers wrot
   turns 1 to 4 all have the same subtitle: "in turn 1".
 - **"So 1997".** One error message tells a colleague off for drawing text an old way, which it calls "so 1997".
   Another, deep in the file loader, is just a short, rude word of frustration.
-- **The champion called SNEAKER.** A hidden developer switch fills every high-score table with one name, SNEAKER: a
-  score of 500 and a time of 1.1 seconds.
+- **The champion called SNEAKER.** A hidden main-menu choice, with no button in the game, marks every tutorial done
+  and adds one name to every career race's high-score table, on all three difficulties: SNEAKER, with 500 stars and a
+  race time of 1.1 seconds.
 - **Trucks that do donuts.** In the cutscenes, a truck can be told to park, follow a line, follow another truck, or do
   a donut: full throttle, with the script steering.
 - **Magic concrete.** Next to the normal ground types there is "magic_concrete". Two objects made of it pass straight
