@@ -154,6 +154,45 @@ inline std::vector<std::wstring> ListPaths() {
     return out;
 }
 
+// The bus-reported description of a HID interface's parent device: "Mayflash Wiimote PC Adapter" for every DolphinBar
+// slot, whatever remote is in it (Dolphin's test; a -TR or Plus also shows as 0306 there). "" when Windows has none or
+// cfgmgr32 is missing. The device node's own description is the fallback.
+inline std::wstring ParentBusDesc(const std::wstring& path) {
+    struct Key {
+        GUID fmtid;
+        ULONG pid;
+    };
+    typedef DWORD(WINAPI * IfProp)(LPCWSTR, const Key*, ULONG*, PBYTE, PULONG, ULONG);
+    typedef DWORD(WINAPI * Locate)(DWORD*, LPCWSTR, ULONG);
+    typedef DWORD(WINAPI * Parent)(DWORD*, DWORD, ULONG);
+    typedef DWORD(WINAPI * NodeProp)(DWORD, const Key*, ULONG*, PBYTE, PULONG, ULONG);
+    static HMODULE m = LoadLibraryA("cfgmgr32.dll");
+    if (!m) return L"";
+    static IfProp ifProp = (IfProp)(void*)GetProcAddress(m, "CM_Get_Device_Interface_PropertyW");
+    static Locate locate = (Locate)(void*)GetProcAddress(m, "CM_Locate_DevNodeW");
+    static Parent parent = (Parent)(void*)GetProcAddress(m, "CM_Get_Parent");
+    static NodeProp nodeProp = (NodeProp)(void*)GetProcAddress(m, "CM_Get_DevNode_PropertyW");
+    if (!ifProp || !locate || !parent || !nodeProp) return L"";
+    static const Key kInstanceId = {{0x78c34fc8, 0x104a, 0x4aca, {0x9e, 0xa4, 0x52, 0x4d, 0x52, 0x99, 0x6e, 0x57}}, 256};
+    static const Key kBusDesc = {{0x540b947e, 0x8b40, 0x45bc, {0xa8, 0xa2, 0x6a, 0x0b, 0x89, 0x4c, 0xbd, 0xa2}}, 4};
+    wchar_t id[512] = {};
+    ULONG type = 0, size = sizeof id - sizeof(wchar_t);
+    if (ifProp(path.c_str(), &kInstanceId, &type, (PBYTE)id, &size, 0) != 0) return L"";
+    DWORD node = 0, up = 0;
+    if (locate(&node, id, 0) != 0) return L"";
+    wchar_t desc[256] = {};
+    size = sizeof desc - sizeof(wchar_t);
+    if (parent(&up, node, 0) == 0 && nodeProp(up, &kBusDesc, &type, (PBYTE)desc, &size, 0) == 0 && desc[0]) return desc;
+    size = sizeof desc - sizeof(wchar_t);
+    desc[0] = 0;
+    if (nodeProp(node, &kBusDesc, &type, (PBYTE)desc, &size, 0) == 0) return desc;
+    return L"";
+}
+inline bool IsDolphinBarDesc(const std::wstring& desc) {
+    const std::wstring low = Lower(desc);
+    return low.find(L"mayflash") != std::wstring::npos || low.find(L"dolphinbar") != std::wstring::npos;
+}
+
 // Other Nintendo devices with a remote's ids: a Wii Balance Board is 057E:0306 ("Nintendo RVL-WBC-01") and a Wii U
 // Pro Controller 057E:0330 ("Nintendo RVL-CNT-01-UC"). Told apart by the name Windows gives (true: skip it).
 inline bool NotARemote(HANDLE h, std::wstring* name = nullptr) {

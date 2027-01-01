@@ -104,8 +104,10 @@ void Look() {
             a.Size = sizeof a;
             if (wiihid::Hid().GetAttributes(h, &a) && wiiproto::IsRemote(a.VendorID, a.ProductID) && !wiihid::NotARemote(h)) {
                 const bool bt = wiihid::IsBluetoothPath(low);  // the game's test (sdk/wiimote.cpp)
-                // "Wii Remote" for every kind (0306 is also an early Wii Remote Plus, and any remote on a DolphinBar).
-                WiiRemoteSeen r{bt ? L"Wii Remote" : L"Wii Remote (DolphinBar)", false, -1, false};
+                // "Wii Remote" for every kind (0306 is also an early Wii Remote Plus, and any remote on a DolphinBar); a
+                // USB slot is a DolphinBar's when its parent says so (the game's test, lib/wiihid.h ParentBusDesc).
+                WiiRemoteSeen r{bt ? L"Wii Remote" : wiihid::IsDolphinBarDesc(wiihid::ParentBusDesc(path)) ? L"Wii Remote (DolphinBar)" : L"Wii Remote (USB)",
+                                false, -1, false};
                 USHORT inLen = 0, outLen = 0;
                 wiihid::ReportSizes(h, &inLen, &outLen);
                 Ask(path, h, outLen ? outLen : 22, inLen ? inLen : 22, a.ProductID == wiiproto::kRemotePlus, &r);

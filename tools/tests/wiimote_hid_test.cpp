@@ -143,6 +143,9 @@ static int Case(const char* name) {
         // (the other three fail every write with 31), the whole bar unplugged at 8 s. Device 4 is a mode-3 gamepad
         // (0079:1803): never taken for a remote.
         Check(WaitConnected(0, true, 3000) >= 0, "bar: the remote in slot 1 becomes remote 1");
+        Check(sdk_wiimote_name(0) && !strcmp(sdk_wiimote_name(0), "Wii Remote (DolphinBar)"), "named by its parent: \"Wii Remote (DolphinBar)\"");
+        Check(Said("its device \"Mayflash Wiimote PC Adapter\"") == 4,
+              "each slot's device name said once", F("%d", Said("its device \"Mayflash Wiimote PC Adapter\"")));
         while (GetTickCount() - g_t0 < 7800) Sleep(10);
         Check(Connected(0) && !Connected(1) && !Connected(2) && !Connected(3), "only the slot with a remote is counted");
         unsigned sets = 0, opens[3];
@@ -167,6 +170,9 @@ static int Case(const char* name) {
         Check(!Connected(0), "a device that takes writes and never answers is no remote");
         Check(Count(0, OPENS) <= 2, "tried again only every 30 s", F("opened %u times in 20 s", Count(0, OPENS)));
         Check(Said("given up") <= 1 && Said("] trying 057E") <= 1, "and said once", F("%d, %d", Said("given up"), Said("] trying 057E")));
+    } else if (!strcmp(name, "usbplain")) {  // a USB remote whose parent isn't named as a DolphinBar
+        Check(WaitConnected(0, true, 3000) >= 0 && sdk_wiimote_name(0) && !strcmp(sdk_wiimote_name(0), "Wii Remote (USB)"),
+              "an unnamed USB remote is \"Wii Remote (USB)\", not called a DolphinBar", sdk_wiimote_name(0) ? sdk_wiimote_name(0) : "none");
     } else {
         printf("unknown case %s\n", name);
         return 2;
@@ -220,6 +226,7 @@ int main(int argc, char** argv) {
     Run("stuckquit", "ways=s,stuck=3000", 15000);
     for (int k = 0; k < 3; k++) Run("closerace", "ways=eps");
     Run("readfail", "ways=eps,readfail=0-1500");
+    Run("usbplain", "usb=1,ways=eps");
     Run("silent30", "ways=eps,silent=1");
     Run("keepalive", "usb=1,name=Mayflash Wiimote PC Adapter,ways=eps,gone=5000-60000");
     {

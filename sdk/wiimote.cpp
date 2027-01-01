@@ -52,7 +52,7 @@ struct Dev {
     Source source = REAL;
     HANDLE h = INVALID_HANDLE_VALUE;
     std::wstring path;
-    bool plus = false, dolphinBar = false;
+    bool plus = false, usb = false, dolphinBar = false;  // usb: not over Bluetooth; dolphinBar: its parent says so
     USHORT inLen = 22, outLen = 22;
     std::atomic<int> way{wiihid::EXACT};  // how output reports are sent (lib/wiihid.h)
     bool wayForced = false;
@@ -79,6 +79,7 @@ std::mutex g_mu;            // g_dev[].pub, .chan, g_chanDev
 std::mutex g_pathMu;        // the paths open, the ones resting, the ones already reported
 std::vector<std::wstring> g_resting;  // paths that failed the last probe (an empty DolphinBar slot, a stale remote)
 std::vector<std::wstring> g_said;     // paths whose failed probe was already reported (once each)
+std::vector<std::wstring> g_named;    // USB paths whose device name was already said (once each)
 std::vector<std::wstring> g_setTried; // paths HidD_SetOutputReport was tried on at a probe (once each: no time limit)
 // Paths that took writes but never answered (a stale listing, or a device that isn't a remote): said once, then tried
 // only every 30 s while listed. An entry goes once its path is no longer listed (a remote paired again).
@@ -149,7 +150,7 @@ const char* NameOf(const Dev& d) {
     // in the log ("trying 057E:0306").
     if (d.source == FAKE) return "Wii Remote (pretend)";
     if (d.source == REPLAY) return "Wii Remote (replay)";
-    return d.dolphinBar ? "Wii Remote (DolphinBar)" : "Wii Remote";
+    return d.dolphinBar ? "Wii Remote (DolphinBar)" : d.usb ? "Wii Remote (USB)" : "Wii Remote";
 }
 
 // ---- NICECRASH_WIIMOTE_FAKEHID: pretend HID devices under the real code path (tests; nothing real is opened) ----
@@ -706,7 +707,20 @@ bool Scan() {
         d.path = path;
         d.quiet = quiet;
         d.plus = a.ProductID == wiiproto::kRemotePlus;
-        d.dolphinBar = !wiihid::IsBluetoothPath(low);
+        d.usb = !wiihid::IsBluetoothPath(low);
+        d.dolphinBar = false;
+        if (d.usb) {
+            // Whose slot: the parent's description (a DolphinBar's is "Mayflash Wiimote PC Adapter"), said once per path.
+            PDev* p = PdOf(h);
+            std::wstring desc = p ? std::wstring(p->name.begin(), p->name.end()) : wiihid::ParentBusDesc(path);
+            d.dolphinBar = wiihid::IsDolphinBarDesc(desc);
+            std::lock_guard<std::mutex> l(g_pathMu);
+            if (!Listed(g_named, path)) {
+                g_named.push_back(path);
+                fprintf(stderr, "[wiimote] USB %04X:%04X, its device \"%ls\": %s\n", a.VendorID, a.ProductID, desc.empty() ? L"(no name)" : desc.c_str(),
+                        d.dolphinBar ? "a DolphinBar slot" : "not named as a DolphinBar");
+            }
+        }
         USHORT in = 0, out = 0;
         if (!PdOf(h)) wiihid::ReportSizes(h, &in, &out);
         d.inLen = in ? in : 22;
@@ -749,13 +763,13 @@ bool Scan() {
             if (!Listed(g_said, path) && emptySlot) {
                 g_said.push_back(path);
                 fprintf(stderr, "[wiimote] %04X:%04X %s: no remote in it (error 31); looked at again every 2 s\n", a.VendorID, a.ProductID,
-                        d.dolphinBar ? "a DolphinBar slot" : "a USB slot");
+                        d.dolphinBar ? "a DolphinBar slot" : "a USB slot");  // d.usb here
                 LogEvent(i, "empty slot %04X:%04X (31): %ls", a.VendorID, a.ProductID, path.c_str());
             } else if (!Listed(g_said, path)) {  // once per path: "None found" then has a reason in the log
                 g_said.push_back(path);
                 fprintf(stderr, "[wiimote] %04X:%04X %s takes no writes (exact: error %lu, padded: error %lu, set: %s%lu, %lu ms); "
                                 "tried again every 4 s\n",
-                        a.VendorID, a.ProductID, d.dolphinBar ? "on a DolphinBar" : "over Bluetooth", (unsigned long)d.wayErr[0],
+                        a.VendorID, a.ProductID, d.dolphinBar ? "on a DolphinBar" : d.usb ? "over USB" : "over Bluetooth", (unsigned long)d.wayErr[0],
                         (unsigned long)d.wayErr[1], d.plus ? "never on a 0330, " : "error ", (unsigned long)d.wayErr[2], (unsigned long)setMs);
                 LogEvent(i, "probe failed %04X:%04X: exact %lu, padded %lu, set %lu (%lu ms): %ls", a.VendorID, a.ProductID, (unsigned long)d.wayErr[0],
                          (unsigned long)d.wayErr[1], (unsigned long)d.wayErr[2], (unsigned long)setMs, path.c_str());
@@ -765,7 +779,7 @@ bool Scan() {
         }
         d.used = true;
         if (!quiet) fprintf(stderr, "[wiimote] trying %04X:%04X %s (reports in %u, out %u bytes, first write by %s)\n", a.VendorID, a.ProductID,
-                d.dolphinBar ? "on a DolphinBar" : "over Bluetooth", d.inLen, d.outLen, wiihid::WayName(d.way));
+                d.dolphinBar ? "on a DolphinBar" : d.usb ? "over USB" : "over Bluetooth", d.inLen, d.outLen, wiihid::WayName(d.way));
         LogEvent(i, "opened %04X:%04X in %u out %u, first write by %s: %ls", a.VendorID, a.ProductID, d.inLen, d.outLen, wiihid::WayWord(d.way),
                  path.c_str());
         std::thread(Run, i).detach();

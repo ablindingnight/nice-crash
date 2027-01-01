@@ -12,7 +12,7 @@
 #include <vector>
 
 struct WiiRemoteSeen {
-    std::wstring name;   // "Wii Remote" or "Wii Remote (DolphinBar)"
+    std::wstring name;   // "Wii Remote", "Wii Remote (DolphinBar)" or "Wii Remote (USB)"
     bool answers;        // a status reply came: switched on and connected
     int battery;         // the reply's level, 0-255 (-1: none)
     bool low;            // the remote's own low-battery flag
