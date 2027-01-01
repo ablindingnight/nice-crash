@@ -63,27 +63,38 @@ bool WaitStatus(HANDLE h, HANDLE ev, USHORT inLen, WiiRemoteSeen* r) {
 // then HidD_SetOutputReport (never on a 0330, which that call switches off; and, having no time limit, only once per
 // path, as in the game). The way that answered is tried first next time. The motor bit is off: the launcher looks
 // only while no game is running, so it cuts no game's rumble.
-std::vector<std::wstring> g_setTried;
-int g_goodWay = -1;
+// Per path (the look's thread only): a second remote may take another way, and must not change the first's (a
+// reviewer found Try it opened a SET-only remote with the other's way and skipped its SET).
+struct PathWrite {
+    std::wstring path;
+    int good = -1;          // the way that last answered, or -1
+    bool triedSet = false;  // HidD_SetOutputReport tried once already
+};
+PathWrite& ForPath(const std::wstring& path) {
+    static std::vector<PathWrite> ways;
+    for (PathWrite& e : ways)
+        if (!_wcsicmp(e.path.c_str(), path.c_str())) return e;
+    ways.push_back({path});
+    return ways.back();
+}
 void Ask(const std::wstring& path, HANDLE h, USHORT outLen, USHORT inLen, bool plus, WiiRemoteSeen* r) {
     HANDLE ev = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     const wiiproto::Report q = wiiproto::Out(wiiproto::OUT_STATUS, false, {0x00});
+    PathWrite& pw = ForPath(path);
     int order[wiihid::kWays + 1], n = 0;
-    if (wiihid::WayAllowed(g_goodWay, plus)) order[n++] = g_goodWay;
+    if (wiihid::WayAllowed(pw.good, plus)) order[n++] = pw.good;
     for (int w = 0; w < wiihid::kWays; w++)
-        if (w != g_goodWay) order[n++] = w;
+        if (w != pw.good) order[n++] = w;
     for (int k = 0; k < n && !r->answers; k++) {
         const int w = order[k];
         DWORD err = 0;
         if (!wiihid::WayAllowed(w, plus)) continue;
         if (w == wiihid::SET) {
-            bool tried = false;
-            for (auto& p : g_setTried) tried |= _wcsicmp(p.c_str(), path.c_str()) == 0;
-            if (tried && g_goodWay != wiihid::SET) continue;
-            if (!tried) g_setTried.push_back(path);
+            if (pw.triedSet && pw.good != wiihid::SET) continue;
+            pw.triedSet = true;
         }
         if (wiihid::WriteWay(h, ev, q, outLen, w, plus, &err, 300)) {
-            if (WaitStatus(h, ev, inLen, r)) g_goodWay = w;
+            if (WaitStatus(h, ev, inLen, r)) pw.good = w;
         } else if (wiihid::GoneError(err) || (err == ERROR_GEN_FAILURE && !wiihid::IsBluetoothPath(wiihid::Lower(path)))) {
             break;  // gone, or an empty DolphinBar slot: no other way is tried (as in the game)
         }
@@ -208,11 +219,12 @@ bool LiveReal(const std::wstring& path) {
     wiihid::ReportSizes(h, &inLen, &outLen);
     if (!outLen) outLen = 22;
     HANDLE ev = CreateEventW(nullptr, TRUE, FALSE, nullptr), rev = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    int way = wiihid::WayAllowed(g_goodWay, plus) ? g_goodWay : wiihid::EXACT;
+    const int good = ForPath(path).good;  // read on the look's own thread, which also runs this
+    int way = wiihid::WayAllowed(good, plus) ? good : wiihid::EXACT;
     auto send = [&](const wiiproto::Report& r) {
         DWORD err = 0;
         for (int k = 0; k < wiihid::kWays; k++) {
-            if (wiihid::WayAllowed(way, plus) && (way != wiihid::SET || way == g_goodWay) &&
+            if (wiihid::WayAllowed(way, plus) && (way != wiihid::SET || way == good) &&
                 wiihid::WriteWay(h, ev, r, outLen, way, plus, &err, 300))
                 return true;
             if (wiihid::GoneError(err)) return false;
