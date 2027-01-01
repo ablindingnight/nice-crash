@@ -307,8 +307,11 @@ bool RawWrite(Dev& d, const Report& r, DWORD* err) {
     if (PDev* p = PdOf(d.h)) return PdWrite(p, r, d.way, err);
     return wiihid::WriteWay(d.h, d.writeEv, r, d.outLen, d.way, d.plus, err);
 }
+// The remotes' own writes. Once the game is closing they write nothing: checked here, under the lock the exit's own
+// write takes, so none can pass the check and land after it (a mode write could turn streaming back on).
 bool WriteReal(Dev& d, const Report& r, DWORD* errOut = nullptr) {
     std::lock_guard<std::mutex> lock(d.wmu);
+    if (g_closing) return true;
     DWORD err = 0;
     const bool ok = RawWrite(d, r, &err);
     if (errOut) *errOut = err;
@@ -821,6 +824,7 @@ void sdk_wiimote_start() {
         std::thread([] {
             bool seen = false;
             for (;;) {
+                if (g_closing) return;  // no device is opened or probed once the game is closing
                 seen |= Scan();
                 if (g_log) {
                     std::lock_guard<std::mutex> l(g_logMu);
@@ -845,7 +849,7 @@ bool sdk_wiimote_read(int chan, WiimoteState* s) {
 void sdk_wiimote_rumble(int chan, bool on) {
     std::lock_guard<std::mutex> l(g_mu);
     const int i = DevOf(chan);
-    if (i >= 0) g_dev[i].rumbleWant = on ? 1 : 0;
+    if (i >= 0 && !g_closing) g_dev[i].rumbleWant = on ? 1 : 0;  // closing: the motor stays off
 }
 
 void sdk_wiimote_ask_status(int chan) {
@@ -855,10 +859,13 @@ void sdk_wiimote_ask_status(int chan) {
 }
 
 // Tests (NICECRASH_WIIMOTE_FAKEHID): pretend device k's opens, HidD_SetOutputReport calls, writes, rumble-only
-// writes (the keep-alive) and writes after the game began to close. False when there is no such device.
-bool sdk_wiimote_fakehid_counts(int k, unsigned c[5]) {
+// writes (the keep-alive), writes after the game began to close, and its motor and streaming now. False when there is
+// no such device.
+bool sdk_wiimote_fakehid_counts(int k, unsigned c[7]) {
     if (k < 0 || k >= (int)g_pd.size()) return false;
     c[0] = g_pd[k]->opens, c[1] = g_pd[k]->setCalls, c[2] = g_pd[k]->writes, c[3] = g_pd[k]->keepAlives, c[4] = g_pd[k]->afterClose;
+    std::lock_guard<std::mutex> l(g_pd[k]->mu);
+    c[5] = g_pd[k]->fr.rumble, c[6] = g_pd[k]->fr.continuous;
     return true;
 }
 

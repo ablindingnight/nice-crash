@@ -18,7 +18,7 @@ static volatile unsigned g_retrace;
 typedef unsigned int u32;
 u32 sdk_vi_retrace_count() { return g_retrace; }
 bool sdk_vi_no_real_input() { return true; }
-bool sdk_wiimote_fakehid_counts(int k, unsigned c[5]);
+bool sdk_wiimote_fakehid_counts(int k, unsigned c[7]);
 
 static int g_bad, g_ok;
 static void Check(bool ok, const char* what, const std::string& detail = "") {
@@ -62,11 +62,11 @@ static int WaitConnected(int chan, bool want, int ms) {
     return -1;
 }
 static unsigned Count(int k, int which) {
-    unsigned c[5] = {};
+    unsigned c[7] = {};
     sdk_wiimote_fakehid_counts(k, c);
     return c[which];
 }
-enum { OPENS, SETS, WRITES, KEEPALIVES, AFTERCLOSE };
+enum { OPENS, SETS, WRITES, KEEPALIVES, AFTERCLOSE, MOTOR, STREAMING };
 
 static DWORD g_t0;  // when the layer started (as the pretend devices' times count)
 
@@ -110,6 +110,24 @@ static int Case(const char* name) {
         sdk_wiimote_shutdown();
         const int q = (int)(GetTickCount() - q0);
         Check(q <= 1600, F("%s: the exit returns within 1.6 s", name).c_str(), F("%d ms", q));
+    } else if (!strcmp(name, "closerace")) {
+        // The motor switched on and off every 2 ms around the quit (the remote's thread writing all the while): after
+        // the quit's own write nothing more reaches the remote, whose motor is off and which no longer streams.
+        Check(WaitConnected(0, true, 3000) >= 0, "quit race: remote 1 is there");
+        Check(Count(0, STREAMING) == 1, "it streams while playing");
+        volatile bool stop = false;
+        HANDLE t = CreateThread(nullptr, 0, [](LPVOID p) -> DWORD {
+            for (int k = 0; !*(volatile bool*)p; k++) sdk_wiimote_rumble(0, k & 1), Sleep(2);
+            return 0;
+        }, (LPVOID)&stop, 0, nullptr);
+        Sleep(500);
+        sdk_wiimote_shutdown();
+        Sleep(800);
+        stop = true;
+        WaitForSingleObject(t, 1000);
+        Check(Count(0, AFTERCLOSE) <= 1, "after the quit began, only its own write reached the remote", F("%u writes", Count(0, AFTERCLOSE)));
+        Check(Count(0, MOTOR) == 0 && Count(0, STREAMING) == 0, "its motor is off and it no longer streams",
+              F("motor %u, streaming %u", Count(0, MOTOR), Count(0, STREAMING)));
     } else {
         printf("unknown case %s\n", name);
         return 2;
@@ -161,6 +179,7 @@ int main(int argc, char** argv) {
     Run("longstall", "ways=eps,stall=2000-60000");
     Run("stuckrun", "ways=s,stuck=3000", 15000);
     Run("stuckquit", "ways=s,stuck=3000", 15000);
+    for (int k = 0; k < 3; k++) Run("closerace", "ways=eps");
     printf("%s: %d ok, %d bad\n", g_bad ? "FAILED" : "PASSED", g_ok, g_bad);
     return g_bad ? 1 : 0;
 }
