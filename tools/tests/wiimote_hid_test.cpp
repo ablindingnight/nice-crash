@@ -88,6 +88,21 @@ static int Case(const char* name) {
         const int t = WaitConnected(0, true, 8000);
         Check(t >= 0, "a SET-only remote comes back after it went (second reader A)", F("%d ms after it went", t));
         Check(Said("takes no writes") == 0, "and the log never says it takes no writes", F("%d lines", Said("takes no writes")));
+    } else if (!strcmp(name, "twoclose")) {
+        // Two remotes buzzing at the quit, the first one's HidD_SetOutputReport never returning from 1.5 s: the second
+        // still gets its motor off and stops streaming (a reviewer's find: one thread wrote to every remote in turn).
+        Check(WaitConnected(0, true, 1500) >= 0 && WaitConnected(1, true, 1500) >= 0, "two remotes at the quit: both connected");
+        while (GetTickCount() - g_t0 < 1150) Sleep(5);
+        sdk_wiimote_rumble(0, true);
+        sdk_wiimote_rumble(1, true);
+        Sleep(180);
+        Check(Count(0, MOTOR) && Count(1, MOTOR), "both motors on");
+        while (GetTickCount() - g_t0 < 1700) Sleep(5);
+        const DWORD q0 = GetTickCount();
+        sdk_wiimote_shutdown();
+        Check(GetTickCount() - q0 <= 1600, "the quit still returns within 1.6 s", F("%lu ms", GetTickCount() - q0));
+        Check(!Count(1, MOTOR) && !Count(1, STREAMING), "the second remote is quiet though the first hangs",
+              F("motor %u, streaming %u", Count(1, MOTOR), Count(1, STREAMING)));
     } else if (!strcmp(name, "twostalls")) {
         // Writes time out at 2-2.6 s and 12-12.8 s (a battery request in each), the remote's reports going on between:
         // each is a passing stall, not 3 s of timeouts (second reader B: the second counted from the first).
@@ -244,6 +259,7 @@ int main(int argc, char** argv) {
     SetEnvironmentVariableA("NICECRASH_WIIMOTE_WRITE", "set");
     Run("setonly", "ways=s,gone=3000-3600,unlist=3000-3600");  // the same, with the way forced
     SetEnvironmentVariableA("NICECRASH_WIIMOTE_WRITE", nullptr);
+    Run("twoclose", "ways=s,stuck=1500;ways=e");
     Run("twostalls", "ways=eps,stall=2000-2600,stall2=12000-12800");
     Run("longstall", "ways=eps,stall=2000-60000");
     Run("stuckrun", "ways=s,stuck=3000", 15000);
