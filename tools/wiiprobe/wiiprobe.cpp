@@ -17,6 +17,7 @@
 //   --write exact|padded|set  only that way of sending (lib/wiihid.h); without it, the game's ladder
 //   --raw                   with --listen or --talk: every report in hex
 //   --log <file>            with --talk or --poses: a NICECRASH_WIIMOTE_LOG file, for NICECRASH_WIIMOTE_REPLAY
+//                           (with several remote paths, separate <file>.1, <file>.2, ... in list order)
 //   --fake                  no device: the pretend remote of lib/wiiproto.h, walked through the six poses (a check of
 //                           this program)
 //
@@ -164,7 +165,11 @@ bool Write(Io& io, const Report& r, bool raw, FILE* log) {
     if (took > io.slowest) io.slowest = took;
     if (!ok) {
         if (!io.err[io.way]) io.err[io.way] = err;
-        printf("  write %02x by %s failed: error %lu%s\n", r.b[0], wiihid::WayName(io.way), (unsigned long)err, ErrWhy(err).c_str());
+        SYSTEMTIME when{};
+        GetLocalTime(&when);
+        printf("  write %02x by %s failed: error %lu%s at %02u:%02u:%02u.%03u local (%.1f ms into this session)\n",
+               r.b[0], wiihid::WayName(io.way), (unsigned long)err, ErrWhy(err).c_str(),
+               (unsigned)when.wHour, (unsigned)when.wMinute, (unsigned)when.wSecond, (unsigned)when.wMilliseconds, Ms());
     }
     return ok;
 }
@@ -226,6 +231,7 @@ void Session(const Found& f, bool talk, bool poses, int secs, bool raw, const ch
     io.way = io.forced ? forced : wiihid::EXACT;
     FILE* log = talk && logPath ? fopen(logPath, "w") : nullptr;
     if (log) fprintf(log, "# wiiprobe log: <ms> in0|out0 <bytes>\n");
+    if (talk && logPath) printf("  %s: %s\n", log ? "report log" : "cannot create report log", logPath);
     g_t0 = wiihid::NowMs();
     DWORD wayAt = GetTickCount(), lastShow = 0;
     Remote proto;
@@ -383,8 +389,9 @@ void Session(const Found& f, bool talk, bool poses, int secs, bool raw, const ch
             const Report quiet = Out(OUT_MODE, false, {0x00, IN_BUTTONS});
             LogLine(log, "out", Ms(), quiet.b, quiet.len);
             if (fake) fake->Write(quiet.b, quiet.len);
-            else wiihid::WriteWay(io.h, io.wev, quiet, io.outLen, io.way, io.plus, &err);
-            printf("  left reporting only on a button change; hold Power to switch it off\n");
+            if (fake || wiihid::WriteWay(io.h, io.wev, quiet, io.outLen, io.way, io.plus, &err))
+                printf("  sent buttons-only request; hold Power to switch it off\n");
+            else printf("  buttons-only request failed: error %lu\n", (unsigned long)err);
         }
     }
     if (log) fclose(log);
@@ -451,11 +458,19 @@ int main(int argc, char** argv) {
                    path.c_str());
     if (!remotes) printf("No Wii Remote is paired or plugged in (pair it in Windows' Bluetooth settings first).\n");
     if (!listen && !talk) return 0;
+    int pathNumber = 0;
     for (const Found& f : all) {
+        if (!IsRemote(f.vid, f.pid)) continue;
+        ++pathNumber;  // include skipped and inaccessible remotes so numbers match the list of remote IDs
         const std::wstring low = wiihid::Lower(f.product);
         const bool other = low.find(L"wbc") != std::wstring::npos || (low.size() >= 3 && low.compare(low.size() - 3, 3, L"-uc") == 0);
         if (IsRemote(f.vid, f.pid) && other) printf("\n== %ls: a Balance Board or Wii U Pro Controller, not a remote: skipped\n", f.product.c_str());
-        else if (IsRemote(f.vid, f.pid)) Session(f, talk, poses, secs, raw, logPath, forced);
+        else {
+            printf("\nRemote path %d of %d: %ls\n", pathNumber, remotes, f.path.c_str());
+            std::string separate;
+            if (talk && logPath && remotes > 1) separate = std::string(logPath) + "." + std::to_string(pathNumber);
+            Session(f, talk, poses, secs, raw, separate.empty() ? logPath : separate.c_str(), forced);
+        }
     }
     return 0;
 }
