@@ -2952,9 +2952,12 @@ void WiiTryRow() {
     Text(L"Lean", F_BODY_SEMI, 13, x + 210, cy + 136, col::fg, CENTER);
     // The results, as the game takes them.
     const float bx = x + 300, bw = 210;
-    const float s = Steer(p.turn), l = Lean(p.lean - level);
+    // Tilt to steer off: the truck takes none of the tilt, so neither do the bars (Codex 1; the game's tab does the same).
+    const bool tilt = Settings_GetInt("controls.wiimote_tilt") != 0;
+    const float s = tilt ? Steer(p.turn) : 0, l = tilt ? Lean(p.lean - level) : 0;
     wchar_t t[96];
-    swprintf(t, 96, L"Steering: %d%% %ls", (int)lroundf(fabsf(s) * 100), s > 0.005f ? L"right" : s < -0.005f ? L"left" : L"");
+    if (tilt) swprintf(t, 96, L"Steering: %d%% %ls", (int)lroundf(fabsf(s) * 100), s > 0.005f ? L"right" : s < -0.005f ? L"left" : L"");
+    else swprintf(t, 96, L"Steering: none (Tilt to steer is off)");
     Text(t, F_BODY, 15, bx, cy + 4, col::fg);
     Bar(bx, cy + 30, bw, s, L"left", L"right");
     // Where the truck starts to steer and steers fully, with this page's settings (the Wii's: about 3.7 and 27.4).
@@ -2980,13 +2983,14 @@ void WiiTryRow() {
             from = edge(0.0005f);
             full = edge(0.999f);
         }
-        if (full > 0) swprintf(t, 96, L"Turned %.0f\u00B0: nothing under %.1f\u00B0, full at %.0f\u00B0", fabsf(p.turn), from, full);
+        if (full > 0 && tilt) swprintf(t, 96, L"Turned %.0f\u00B0: nothing under %.1f\u00B0, full at %.0f\u00B0", fabsf(p.turn), from, full);
         else swprintf(t, 96, L"Turned %.0f\u00B0", fabsf(p.turn));
     }
     Text(t, F_BODY, 12, bx, cy + 62, col::dim);
-    swprintf(t, 96, L"Lean: %d%% %ls", (int)lroundf(fabsf(l) * 100), l > 0.005f ? L"nose up" : l < -0.005f ? L"nose down" : L"");
+    if (tilt) swprintf(t, 96, L"Lean: %d%% %ls", (int)lroundf(fabsf(l) * 100), l > 0.005f ? L"nose up" : l < -0.005f ? L"nose down" : L"");
+    else swprintf(t, 96, L"Lean: none");
     Text(t, F_BODY, 15, bx, cy + 90, col::fg);
-    if (level != 0) {  // "As I hold it": the lean is counted from that angle, said after the lean
+    if (level != 0 && tilt) {  // "As I hold it": the lean is counted from that angle, said after the lean
         const float lx = bx + TextWidth(t, F_BODY, 15, 0) + 10;
         swprintf(t, 96, L"(level as held: %.0f\u00B0 %ls)", fabsf(level), level > 0 ? L"back" : L"forward");
         // With the launcher's larger text it can run past the column: then the short form, or nothing.
