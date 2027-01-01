@@ -740,6 +740,19 @@ static bool CopyOf(const std::string& folder, const std::string& stampFile, cons
     return (same || *gone) && complete;
 }
 
+// The image's identity: path, size and its last write in UTC ticks. (Until v0.4 the date was local time, which moved by
+// an hour at every daylight-saving change and made the launcher unpack the whole disc again.)
+static std::string ImageStamp(const std::string& img, long long* size) {
+    *size = FileSize64(img);
+    unsigned long long utc = 0;
+    WIN32_FILE_ATTRIBUTE_DATA fa;
+    if (AttrsExOf(img, &fa))
+        utc = (unsigned long long)fa.ftLastWriteTime.dwHighDateTime << 32 | fa.ftLastWriteTime.dwLowDateTime;
+    char st[128];
+    snprintf(st, sizeof st, "|%lld|utc %llu", *size, utc);
+    return img + st;
+}
+
 // The image a stamp file names ("" without one).
 static std::string StampedImage(const std::string& stampFile) {
     const std::string t = ReadStamp(stampFile);
@@ -847,16 +860,8 @@ static void RecoverSwap(const std::string& dir) {
 static bool PrepareImage(const std::string& img, std::string& folder, std::string& id, std::string& why) {
     const std::string dir = DiscCacheDir(), data = dir + "\\DATA", stampFile = dir + "\\image.txt";
     const std::string tryDir = dir + kTryDir, tryStamp = dir + kTryStamp;
-    // The image's identity: path, size and its last write in UTC ticks. (Until v0.4 the date was local time, which
-    // moved by an hour at every daylight-saving change and made the launcher unpack the whole disc again.)
-    long long size = FileSize64(img);
-    unsigned long long utc = 0;
-    WIN32_FILE_ATTRIBUTE_DATA fa;
-    if (AttrsExOf(img, &fa))
-        utc = (unsigned long long)fa.ftLastWriteTime.dwHighDateTime << 32 | fa.ftLastWriteTime.dwLowDateTime;
-    char st[128];
-    snprintf(st, sizeof st, "|%lld|utc %llu", size, utc);
-    std::string stamp = img + st;
+    long long size;
+    const std::string stamp = ImageStamp(img, &size);
     if (!t_lookOnly) RecoverSwap(dir);
     const bool inUse = InUse(img);
     // A try left by an earlier run (the player went Back, or quit before Continue) is removed at the first look, for
@@ -900,10 +905,17 @@ static bool PrepareImage(const std::string& img, std::string& folder, std::strin
     }
     CreateDirectoryA(dir.c_str(), nullptr);
     bool dropData = false;
-    // The copy in DATA can make way when there's no room for two: for the image in use (it is replaced anyway), when it
-    // isn't the copy in use, or when the image it came from is there to unpack it again. Else it is all the game has.
+    // The copy in DATA can make way when there's no room for two only if losing it costs nothing: it isn't the copy in
+    // use, or the image it came from is there, unchanged, to unpack it again. Else (that image gone, changed or broken:
+    // the image in use unpacked again is one) it is all the game has.
     const std::string dataImg = StampedImage(stampFile);
-    const bool dataCanGo = inUse || dataImg.empty() || !InUse(dataImg) || FileSize64(dataImg) >= 0;
+    bool dataCanGo = dataImg.empty() || !InUse(dataImg);
+    if (!dataCanGo) {
+        long long dataSize;
+        const std::string now = ImageStamp(dataImg, &dataSize);
+        bool dataGone, dataRestamp;
+        dataCanGo = CopyOf(data, stampFile, dataImg, now, dataSize, &dataGone, &dataRestamp) && !dataGone;
+    }
     // Into DATA.try, emptied first (stopped half-way, its old stamp must not make a part-filled folder count); the copy
     // in DATA only when there is no room beside it.
     auto makeRoom = [&]() {

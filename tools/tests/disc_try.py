@@ -19,6 +19,7 @@ stamps, and how often the reader ran.
   stale-try        a try left by an earlier run is removed at the next run's first look
   room-one         room for one copy only, the image in use still there: DATA makes way for the try
   room-one-gone    the same, the image in use gone: the try is refused with what to free, DATA kept
+  room-one-changed the same, the image in use changed since (and broken): unpacking it again, or a try, keeps DATA
   room-none        no room even without DATA: the old message
   full-drive       the drive fills during the unpack: said so, not "damaged"
   report           Copy report never unpacks (with the copy missing, the report doesn't run the reader)
@@ -245,6 +246,17 @@ def main():
         want = "There isn't room to unpack this disc and keep the one you play from. Free about 0.4 GB, then try again."
         check("room-one-gone", ok and out[0].endswith("why=" + want) and c.state() == "DATA=A try=- old=- image.txt=a try.txt=- swap=no",
               c.state() + " | " + out[0])
+
+    if wanted("room-one-changed"):
+        c = Case("room-one-changed")
+        ok, _ = working(c)
+        c.free.write_text("300")
+        c.image("a", "failfiles", "A2")  # the image in use, changed on disk and cut short
+        b = c.image("b", "ok", "B")
+        rc, out = c.run("refresh", "look:%s" % b)
+        line = "why=There isn't room to unpack this disc and keep the one you play from. Free about 0.4 GB, then try again."
+        check("room-one-changed", ok and len(out) == 2 and all(o.endswith(line) for o in out) and c.unpacks() == 2
+              and c.state() == "DATA=A try=- old=- image.txt=a try.txt=- swap=no", c.state() + " | unpacks %d | " % c.unpacks() + " | ".join(out))
 
     if wanted("room-none"):
         c = Case("room-none")
