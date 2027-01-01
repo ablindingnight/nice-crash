@@ -5974,6 +5974,7 @@ int LauncherUpdate() {
 }
 
 int LauncherMain(bool play, unsigned long afterUpdate) {
+    tasks::g_beforeGame = [] { wiistatus_stop(800); };  // the Wii Remote page's remote, motor off, before the game has it
     // Testing updates: NICECRASH_UPDATE_TEST_CHILD=fail|hang|exit, what a new launcher does without opening its window.
     const char* child = afterUpdate ? getenv("NICECRASH_UPDATE_TEST_CHILD") : nullptr;
     if (child && !strcmp(child, "fail")) return 1;

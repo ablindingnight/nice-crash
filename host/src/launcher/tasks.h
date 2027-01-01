@@ -113,6 +113,9 @@ Checklist Snapshot();
 
 // The game.
 bool StartGame(std::string& err);   // with the current settings; false + err if it couldn't start
+// Run by StartGame first when set: the launcher sets it to let the Wii Remote page's remote go (wiistatus_stop).
+// Left unset in the tests that build this file alone.
+extern void (*g_beforeGame)();
 bool GameRunning();
 void StopGame(unsigned code = 1);   // ends the game process (debugging, or one that hangs while quitting)
 void SetGameExitWindow(void* hwnd, unsigned msg);  // posted when the game exits
