@@ -22,6 +22,7 @@ stamps, and how often the reader ran.
   room-none        no room even without DATA: the old message
   full-drive       the drive fills during the unpack: said so, not "damaged"
   report           Copy report never unpacks (with the copy missing, the report doesn't run the reader)
+  setup-other      --setup on an image not in use: it is switched in before dump.ini is written, which names DATA
 Exit 0 when every case holds, 1 for a failed case, 2 for a setup or build error.
 """
 import os
@@ -67,6 +68,8 @@ def main():
             (self.build / "tools/dtk").mkdir(parents=True)
             shutil.copy(exe, self.build / "t.exe")
             shutil.copy(dtk, self.build / "tools/dtk/dtk.exe")
+            shutil.copy(dtk, self.build / "import.exe")  # the stand-in importer (setup)
+            (self.build / "NiceCrashGame.exe").write_bytes(b"")  # a ready-made download: set-up builds nothing
             (self.root / "images").mkdir()
             self.cache = self.root / "gamedata/disc"
             self.calls = self.root / "calls.txt"
@@ -258,6 +261,16 @@ def main():
         rc, out = c.run("look:%s" % d)
         check("full-drive", ok and "why=Not enough free space: unpacking the disc needs about 0.7 GB on" in out[0]
               and c.state() == "DATA=A try=- old=- image.txt=a try.txt=- swap=no", c.state() + " | " + out[0])
+
+    if wanted("setup-other"):
+        c = Case("setup-other")
+        ok, _ = working(c)
+        b = c.image("b", "ok", "B")
+        rc, out = c.run("setup:%s" % b)
+        data_files = str(c.cache / "DATA" / "files")
+        check("setup-other", ok and rc == 0 and out and out[0] == "setup failed= disc=%s imported=1 dump=%s" % (data_files, b)
+              and c.state() == "DATA=B try=- old=- image.txt=b try.txt=- swap=no" and c.unpacks() == 4,
+              c.state() + " | unpacks %d | " % c.unpacks() + " | ".join(out))
 
     if wanted("report"):
         c = Case("report")

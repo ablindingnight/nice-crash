@@ -1708,6 +1708,21 @@ static DWORD WINAPI CheckThread(void* p) {
     // 5. Index the game files with the importer (writes dump.ini and sets.tsv).
     {
         SetStep(INDEX, ACTIVE, L"Reading every resource set and checking its CRCs", -1);
+        // A disc image that isn't the one in use yet (--setup, or a game launcher's prepare step, given another image)
+        // was unpacked as a try, into DATA.try. It becomes the one in use here, before the importer writes where its
+        // files are into dump.ini: switched in later, they would have moved from there.
+        if (IsDiscImage(d.path) && !InUse(d.path)) {
+            const std::string was = Settings_Get("launcher.dump_path");
+            Settings_Set("launcher.dump_path", d.path.c_str());
+            const DumpInfo now = InspectDump(d.path, false);
+            if (!now.found) {
+                Settings_Set("launcher.dump_path", was.c_str());
+                Fail(INDEX, W(now.why));
+                goto out;
+            }
+            d.files = now.files;
+            d.dol = now.dol;
+        }
         std::string imp = ExeDir() + "import.exe";
         if (!IsFile(imp)) { Fail(INDEX, L"import.exe is missing next to the launcher."); goto out; }
         std::string summary, lastErr;

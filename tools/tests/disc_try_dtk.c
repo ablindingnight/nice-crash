@@ -6,6 +6,9 @@
 // copy a folder holds. Every call is added to the file DISC_TRY_CALLS as "<what> <tag>".
 //
 // The launcher's calls (tasks.cpp PrepareImage): vfs cp --no-decompress -q "<image>:<sys/boot.bin|sys|files>" "<dest>"
+//
+// Copied as import.exe, it stands in for the importer too: "import.exe <unpacked disc>" writes dump.ini (the file
+// DISC_TRY_INI names) pointing at <unpacked disc>\files, as tools/import does, and prints its summary line.
 #include <direct.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,6 +25,14 @@ static void put(const char* dir, const char* name, const char* text) {
 }
 
 int main(int argc, char** argv) {
+    if (argc == 2 && getenv("DISC_TRY_INI")) {
+        FILE* o = fopen(getenv("DISC_TRY_INI"), "wb");
+        if (!o) return 6;
+        fprintf(o, "disc=%s\\files\r\nverified=1\r\n", argv[1]);
+        fclose(o);
+        printf("sets:       1 ok, 0 failed, 1 resources\n");
+        return 0;
+    }
     if (argc != 7 || strcmp(argv[1], "vfs") || strcmp(argv[2], "cp")) return 2;
     char img[1024], what[64];
     snprintf(img, sizeof img, "%s", argv[5]);

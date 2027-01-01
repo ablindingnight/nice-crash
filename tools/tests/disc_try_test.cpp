@@ -6,13 +6,21 @@
 //   look:<image>   tasks::InspectDump(<image>), as the Disc screen does for a picked or dropped image
 //   use:<image>    launcher.dump_path = <image>, then Refresh(), as Continue does
 //   report         tasks::BugReport(), as Copy report does
+//   setup:<image>  the first-run checklist on <image>, as --setup and a game launcher's prepare step run it (the
+//                  worker run here, in turn; import.exe beside this exe is the stand-in reader's importer)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
-static HANDLE WINAPI NoThread(LPSECURITY_ATTRIBUTES, SIZE_T, LPTHREAD_START_ROUTINE, void*, DWORD, LPDWORD) {
+static bool g_inTurn = false;  // setup: the checklist's worker runs here, before StartChecklist returns
+static HANDLE WINAPI NoThread(LPSECURITY_ATTRIBUTES, SIZE_T, LPTHREAD_START_ROUTINE fn, void* arg, DWORD, LPDWORD) {
+    if (g_inTurn) {
+        g_inTurn = false;
+        fn(arg);
+        return GetCurrentProcess();  // a handle CloseHandle takes and keeps
+    }
     SetLastError(ERROR_NOT_ENOUGH_MEMORY);  // no worker runs here
     return nullptr;
 }
@@ -38,6 +46,7 @@ DumpCheck FakeCheckDump(const std::string&, const std::string& dol) {
 }
 update::Hold::Hold() : ok(true) {}
 update::Hold::~Hold() {}
+bool update::Managed() { return false; }
 
 static void Show(const char* step, const tasks::DumpInfo& d) {
     printf("%s found=%d files=%s why=%s\n", step, d.found ? 1 : 0, d.files.c_str(), d.why.c_str());
@@ -58,6 +67,19 @@ int main(int argc, char** argv) {
             const std::string r = tasks::BugReport();
             const size_t at = r.find("\ndump: ");
             printf("report bytes=%u %s\n", (unsigned)r.size(), at == std::string::npos ? "no dump line" : r.substr(at + 1, r.find('\n', at + 1) - at - 1).c_str());
+        } else if (a.rfind("setup:", 0) == 0) {
+            SetEnvironmentVariableA("DISC_TRY_INI", portcfg::DumpIniPath().c_str());
+            g_inTurn = true;
+            tasks::StartChecklist(a.substr(6), false);
+            const tasks::Checklist c = tasks::Snapshot();
+            std::string failed;
+            for (const tasks::Step& s : c.steps)
+                if (s.state == tasks::FAILED) failed += std::string(s.detail.begin(), s.detail.end());  // ASCII here
+            portcfg::Values v;
+            portcfg::Read(portcfg::DumpIniPath(), v);
+            const tasks::State st = tasks::Refresh();
+            printf("setup failed=%s disc=%s imported=%d dump=%s\n", failed.c_str(), v["disc"].c_str(), st.imported ? 1 : 0,
+                   Settings_Get("launcher.dump_path"));
         } else {
             return 2;
         }
