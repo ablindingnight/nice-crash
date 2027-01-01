@@ -2958,15 +2958,29 @@ void WiiTryRow() {
     Text(t, F_BODY, 15, bx, cy + 4, col::fg);
     Bar(bx, cy + 30, bw, s, L"left", L"right");
     // Where the truck starts to steer and steers fully, with this page's settings (the Wii's: about 3.7 and 27.4).
+    // Worked out again only when a setting changes (it took up to 900 Steer calls a frame: second reader D), each edge
+    // by halving to a hundredth of a degree (the tenth-of-a-degree walk could be 0.1 off: G).
     {
-        float from = -1, full = -1;
-        for (int k = 1; k <= 900 && full < 0; k++) {
-            const float v = fabsf(Steer(k / 10.f));
-            if (from < 0 && v > 0.0005f) from = k / 10.f;
-            if (v >= 0.999f) full = k / 10.f;
+        static std::string key;
+        static float from = -1, full = -1;
+        const std::string now = std::string(Settings_Get("controls.wiimote_lock")) + "|" + Settings_Get("controls.wiimote_deadzone") + "|" +
+                                Settings_Get("controls.wiimote_invert") + "|" + Settings_Get("controls.tilt_sensitivity") + "|" +
+                                Settings_Get("controls.invert_steer");
+        if (now != key) {
+            key = now;
+            auto edge = [](float want) {  // the smallest turn whose steering reaches `want`, or -1
+                float lo = 0, hi = 90;
+                if (fabsf(Steer(hi)) < want) return -1.f;
+                for (int k = 0; k < 24; k++) {
+                    const float mid = (lo + hi) / 2;
+                    (fabsf(Steer(mid)) >= want ? hi : lo) = mid;
+                }
+                return hi;
+            };
+            from = edge(0.0005f);
+            full = edge(0.999f);
         }
-        // The first tenth of a degree past each edge, shown as the edge (27.5 is "27", as 27.4 is).
-        if (full > 0) swprintf(t, 96, L"Turned %.0f\u00B0: nothing under %.1f\u00B0, full at %.0f\u00B0", fabsf(p.turn), from - 0.05f, full - 0.1f);
+        if (full > 0) swprintf(t, 96, L"Turned %.0f\u00B0: nothing under %.1f\u00B0, full at %.0f\u00B0", fabsf(p.turn), from, full);
         else swprintf(t, 96, L"Turned %.0f\u00B0", fabsf(p.turn));
     }
     Text(t, F_BODY, 12, bx, cy + 62, col::dim);
@@ -2975,7 +2989,10 @@ void WiiTryRow() {
     if (level != 0) {  // "As I hold it": the lean is counted from that angle, said after the lean
         const float lx = bx + TextWidth(t, F_BODY, 15, 0) + 10;
         swprintf(t, 96, L"(level as held: %.0f\u00B0 %ls)", fabsf(level), level > 0 ? L"back" : L"forward");
-        Text(t, F_BODY, 12, lx, cy + 93, col::dim);
+        // With the launcher's larger text it can run past the column: then the short form, or nothing.
+        if (lx + TextWidth(t, F_BODY, 12, 0) > kMainX + kMainW)
+            swprintf(t, 96, L"(level: %.0f\u00B0 %ls)", fabsf(level), level > 0 ? L"back" : L"forward");
+        if (lx + TextWidth(t, F_BODY, 12, 0) <= kMainX + kMainW) Text(t, F_BODY, 12, lx, cy + 93, col::dim);
     }
     Bar(bx, cy + 116, bw, l, L"nose down", L"nose up");
     // The buttons that are down.
