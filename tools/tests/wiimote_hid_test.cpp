@@ -125,7 +125,7 @@ static int Case(const char* name) {
         Sleep(800);
         stop = true;
         WaitForSingleObject(t, 1000);
-        Check(Count(0, AFTERCLOSE) <= 1, "after the quit began, only its own write reached the remote", F("%u writes", Count(0, AFTERCLOSE)));
+        Check(Count(0, AFTERCLOSE) <= 1, "after the quit's own write, nothing more reached the remote", F("%u writes", Count(0, AFTERCLOSE)));
         Check(Count(0, MOTOR) == 0 && Count(0, STREAMING) == 0, "its motor is off and it no longer streams",
               F("motor %u, streaming %u", Count(0, MOTOR), Count(0, STREAMING)));
     } else if (!strcmp(name, "keepalive")) {
@@ -144,9 +144,9 @@ static int Case(const char* name) {
         // (0079:1803): never taken for a remote.
         Check(WaitConnected(0, true, 3000) >= 0, "bar: the remote in slot 1 becomes remote 1");
         Check(sdk_wiimote_name(0) && !strcmp(sdk_wiimote_name(0), "Wii Remote (DolphinBar)"), "named by its parent: \"Wii Remote (DolphinBar)\"");
-        Check(Said("its device \"Mayflash Wiimote PC Adapter\"") == 4,
-              "each slot's device name said once", F("%d", Said("its device \"Mayflash Wiimote PC Adapter\"")));
         while (GetTickCount() - g_t0 < 7800) Sleep(10);
+        Check(Said("its device \"Mayflash Wiimote PC Adapter\"") == 4,  // by now every slot was looked at a few times
+              "each slot's device name said once", F("%d", Said("its device \"Mayflash Wiimote PC Adapter\"")));
         Check(Connected(0) && !Connected(1) && !Connected(2) && !Connected(3), "only the slot with a remote is counted");
         unsigned sets = 0, opens[3];
         for (int k = 1; k <= 3; k++) sets += Count(k, SETS), opens[k - 1] = Count(k, OPENS);
