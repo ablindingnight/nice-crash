@@ -655,6 +655,9 @@ static bool ExtractNKit(const std::string& img, const std::string& data, std::st
 // next look at it swaps DATA.try in (PromoteTry). The image in use, unpacked again (its file changed), goes through
 // DATA.try the same way, so a failed unpack never leaves DATA half-filled.
 static const char kTryDir[] = "\\DATA.try", kTryStamp[] = "\\try.txt", kSwapJournal[] = "\\swap.txt";
+// Set while BugReport looks (Copy report, Save report): the disc is only read as it is. Preparing the image there
+// could run the disc reader on the window's thread (a minute with the launcher frozen) or switch a copy.
+static thread_local bool t_lookOnly = false;
 
 static std::string NoRoomWhy(const std::string& dir) {
     char b[320];
@@ -854,12 +857,12 @@ static bool PrepareImage(const std::string& img, std::string& folder, std::strin
     char st[128];
     snprintf(st, sizeof st, "|%lld|utc %llu", size, utc);
     std::string stamp = img + st;
-    RecoverSwap(dir);
+    if (!t_lookOnly) RecoverSwap(dir);
     const bool inUse = InUse(img);
     // A try left by an earlier run (the player went Back, or quit before Continue) is removed at the first look, for
     // its ~560 MB, unless it is the one in use (a switch to it not made yet) or the one being looked at now.
     static bool triesChecked = false;
-    if (!triesChecked) {
+    if (!triesChecked && !t_lookOnly) {
         triesChecked = true;
         const std::string t = StampedImage(tryStamp);
         if (IsDir(tryDir) && !InUse(t) && _stricmp(t.c_str(), img.c_str()) != 0) {
@@ -872,22 +875,27 @@ static bool PrepareImage(const std::string& img, std::string& folder, std::strin
     // Same image as the copy in use: already extracted.
     if (CopyOf(data, stampFile, img, stamp, size, &gone, &restamp)) {
         if (gone) LogLine("[launcher] disc image %s is gone: using the copy unpacked from it", img.c_str());
-        else if (restamp) WriteStamp(stampFile, stamp);
+        else if (restamp && !t_lookOnly) WriteStamp(stampFile, stamp);
         folder = data;
         id = DumpGameId(data + "\\files");
         return true;
     }
     // Unpacked as a try already: used from there, or, now that it is the image in use (Continue), swapped in.
     if (CopyOf(tryDir, tryStamp, img, stamp, size, &gone, &restamp)) {
-        if (restamp) WriteStamp(tryStamp, stamp);
-        if (inUse && !PromoteTry(dir, why)) return false;
-        folder = inUse ? data : tryDir;
+        const bool swap = inUse && !t_lookOnly;
+        if (restamp && !t_lookOnly) WriteStamp(tryStamp, stamp);
+        if (swap && !PromoteTry(dir, why)) return false;
+        folder = swap ? data : tryDir;
         id = DumpGameId(folder + "\\files");
         return true;
     }
     if (size < 0) {  // dtk would only say "Failed: /<the path without its drive> not found"
         why = "The disc image isn't there any more: it was moved or deleted, or its drive isn't plugged in. Choose it "
               "again.";
+        return false;
+    }
+    if (t_lookOnly) {
+        why = "not unpacked yet; a report only looks";
         return false;
     }
     CreateDirectoryA(dir.c_str(), nullptr);
@@ -2644,14 +2652,16 @@ static std::string LogTail(const std::string& path, size_t n, size_t chars) {
 static bool EndedInCrash(const std::string& log) { return log.find("[launcher] game exited after") != std::string::npos && log.find(": Crashed") != std::string::npos; }
 
 std::string BugReport() {
+    t_lookOnly = true;  // the disc as it is: never unpacked or switched for a report
     State st = Refresh();
+    t_lookOnly = false;
     std::string r;
     r += std::string(PROJECT_NAME) + " bug report\n";
     r += "version " NICECRASH_VERSION ", launcher " LAUNCHER_VERSION "\n";
     r += "build: " + (st.built ? st.builtWhen : std::string("not built")) +
          (st.decompRef.empty() ? "" : ", decomp " + st.decompRef) + "\n";
     r += "dump: " + std::string(st.dump.verified ? "verified " + st.dump.gameId : std::string("not verified")) + ", main.dol sha1 " +
-         (st.dump.sha1.empty() ? "-" : st.dump.sha1) + "\n";
+         (st.dump.sha1.empty() ? "-" : st.dump.sha1) + (st.dump.why.empty() ? "" : " (" + st.dump.why + ")") + "\n";
     std::vector<Run> runs = Runs();
     r += "\n## Last runs\n";
     for (auto& x : runs)
