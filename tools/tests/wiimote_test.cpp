@@ -480,6 +480,13 @@ static void TruckChecks() {
     Check(ok, "paths: Wii Remotes (0306, 0330, or no product id named) are opened; Switch pads and other vendors never");
 }
 
+// DirectInput lists a paired remote as a pad; sdk/input.cpp leaves it to the Wii Remote layer.
+static void PadChecks() {
+    Check(wiiproto::IsRemoteProduct(0x0306057E) && wiiproto::IsRemoteProduct(0x0330057E) && !wiiproto::IsRemoteProduct(0x2009057E) &&
+              !wiiproto::IsRemoteProduct(0x1803007B) && !wiiproto::IsRemoteProduct(0x057E0306),
+          "DirectInput's product id: a Wii Remote (0306, 0330) is told from a Switch pad, a DolphinBar in mode 3 and a swapped id");
+}
+
 static void SteeringSettingChecks() {
     bool same = true;
     for (float z = -1.5f; z <= 1.5f; z += 0.01f) same &= wiiproto::SteerZ(z, 27, 0, false) == z;
@@ -508,6 +515,7 @@ int main(int argc, char** argv) {
     ProtocolChecks();
     SteeringSettingChecks();
     TruckChecks();
+    PadChecks();
     char tmp[MAX_PATH], logPath[MAX_PATH];
     GetTempPathA(sizeof tmp, tmp);
     snprintf(logPath, sizeof logPath, "%swiimote_test_%lu.log", tmp, GetCurrentProcessId());

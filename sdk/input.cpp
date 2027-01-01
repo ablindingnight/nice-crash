@@ -27,6 +27,7 @@
 #include "settings.h"
 #include "winraise.h"
 #include "motion.h"
+#include "wiihid.h"
 #include "wiimote.h"
 #include "wiiproto.h"
 #include "dijoy.h"
@@ -401,7 +402,11 @@ static BOOL CALLBACK EnumPad(LPCDIDEVICEINSTANCEA inst, LPVOID) {
     IDirectInputDevice8A* d = nullptr;
     if (FAILED(g_di->CreateDevice(inst->guidInstance, &d, nullptr))) return DIENUM_CONTINUE;
     // A Switch 2 Pro Controller (057E:2069) is read by sdk/motionhid.cpp instead (slot kind 3).
-    if (IsXInputDevice(d) || inst->guidProduct.Data1 == 0x2069057E || FAILED(d->SetDataFormat(&g_joyFormat))) {
+    // A paired Wii Remote is listed here too ("Nintendo RVL-CNT-01", no usable buttons: day one's log had it as Player
+    // 1's pad): sdk/wiimote.cpp reads it, so it takes no pad's place (left to DirectInput only where that layer is off,
+    // under Wine).
+    const bool wiiOwned = wiiproto::IsRemoteProduct(inst->guidProduct.Data1) && !wiihid::WineSkips();
+    if (IsXInputDevice(d) || inst->guidProduct.Data1 == 0x2069057E || wiiOwned || FAILED(d->SetDataFormat(&g_joyFormat))) {
         d->Release();
         return DIENUM_CONTINUE;
     }

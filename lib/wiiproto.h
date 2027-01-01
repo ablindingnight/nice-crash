@@ -29,6 +29,8 @@ const uint16_t kVendor = 0x057E;
 const uint16_t kRemote = 0x0306;
 const uint16_t kRemotePlus = 0x0330;
 inline bool IsRemote(uint16_t vid, uint16_t pid) { return vid == kVendor && (pid == kRemote || pid == kRemotePlus); }
+// DirectInput's guidProduct.Data1 is the product id in its high word and the vendor id in its low one.
+inline bool IsRemoteProduct(uint32_t dinputProduct) { return IsRemote((uint16_t)(dinputProduct & 0xFFFF), (uint16_t)(dinputProduct >> 16)); }
 
 // Output reports (host to remote). Bit 0 of the first payload byte of every one is the rumble motor; bit 1 asks the
 // remote to answer with an ack (report 0x22 naming the command), which the Wii's library set on every mode and light
