@@ -88,6 +88,12 @@ static int Case(const char* name) {
         const int t = WaitConnected(0, true, 8000);
         Check(t >= 0, "a SET-only remote comes back after it went (second reader A)", F("%d ms after it went", t));
         Check(Said("takes no writes") == 0, "and the log never says it takes no writes", F("%d lines", Said("takes no writes")));
+    } else if (!strcmp(name, "setread") || !strcmp(name, "bt31")) {
+        // setread: answers only to HidD_SetOutputReport, its first reads failing for 1.5 s (still coming up): found
+        // once they work (the SET try was kept as used up). bt31: over Bluetooth, writes of the exact size fail with 31
+        // and the padded size answers: connected, not called an empty DolphinBar slot (both a reviewer's finds).
+        const int t = WaitConnected(0, true, 6500);
+        Check(t >= 0 && Said("no remote in it") == 0, F("%s: connected", name).c_str(), F("in %d ms, SET calls %u", t, Count(0, SETS)));
     } else if (!strcmp(name, "twoclose")) {
         // Two remotes buzzing at the quit, the first one's HidD_SetOutputReport never returning from 1.5 s: the second
         // still gets its motor off and stops streaming (a reviewer's find: one thread wrote to every remote in turn).
@@ -260,6 +266,7 @@ int main(int argc, char** argv) {
     Run("setonly", "ways=s,gone=3000-3600,unlist=3000-3600");  // the same, with the way forced
     SetEnvironmentVariableA("NICECRASH_WIIMOTE_WRITE", nullptr);
     Run("twoclose", "ways=s,stuck=1500;ways=e");
+    Run("setread", "ways=s,readfail=0-1500");
     Run("twostalls", "ways=eps,stall=2000-2600,stall2=12000-12800");
     Run("longstall", "ways=eps,stall=2000-60000");
     Run("stuckrun", "ways=s,stuck=3000", 15000);

@@ -446,7 +446,11 @@ void Drop(Dev& d, int i, const char* why, DWORD err = 0) {
     }
     if (chan >= 0 && err) fprintf(stderr, "[wiimote] remote %d: gone (%s, error %lu)\n", chan + 1, why, (unsigned long)err);
     else if (chan >= 0) fprintf(stderr, "[wiimote] remote %d: gone (%s)\n", chan + 1, why);
-    else if (!d.quiet) fprintf(stderr, "[wiimote] device %d: given up (%s)%s\n", i, why, chan < 0 ? "; tried again every 30 s, quietly" : "");
+    // Took writes for 6 s and never answered (a stale listing, or not a remote): the 30 s list. A read or write that
+    // failed before an answer is a remote going or coming, tried again at the usual pace (second reader F).
+    const bool toThirty = chan < 0 && d.source == REAL && err == 0 && !strcmp(why, "no answer");
+    if (chan < 0 && !d.quiet)
+        fprintf(stderr, "[wiimote] device %d: given up (%s)%s\n", i, why, toThirty ? "; tried again every 30 s, quietly" : "");
     LogEvent(i, "gone: %s, error %lu (remote %d)", why, (unsigned long)err, chan + 1);
     {
         std::lock_guard<std::mutex> l(d.wmu);  // not while the exit's write uses the handle
@@ -457,14 +461,21 @@ void Drop(Dev& d, int i, const char* why, DWORD err = 0) {
     d.rumbleWant = 0;  // a motor asked for before the drop doesn't buzz at the reconnect
     {
         std::lock_guard<std::mutex> l(g_pathMu);
-        // Took writes for 6 s and never answered (a stale listing, or not a remote): the 30 s list. A read or write that
-        // failed before an answer is a remote going or coming, tried again at the usual pace (second reader F).
-        if (chan < 0 && d.source == REAL && err == 0 && !strcmp(why, "no answer")) {
+        if (toThirty) {
             bool had = false;
             for (auto& u : g_unanswered)
                 if (_wcsicmp(u.path.c_str(), d.path.c_str()) == 0) u.at = GetTickCount(), had = true;
             if (!had) g_unanswered.push_back({d.path, GetTickCount()});
         }
+        // HidD_SetOutputReport went through but a read failed before any answer (a remote still coming up): the one
+        // SET try is given back, so the next look can use the only way this remote takes (a reviewer's find: it was
+        // locked out for good).
+        if (chan < 0 && d.way == wiihid::SET && !strcmp(why, "read failed"))
+            for (size_t k = 0; k < g_setTried.size(); k++)
+                if (_wcsicmp(g_setTried[k].c_str(), d.path.c_str()) == 0) {
+                    g_setTried.erase(g_setTried.begin() + k);
+                    break;
+                }
         g_resting.push_back(d.path);
         d.path.clear();
     }
