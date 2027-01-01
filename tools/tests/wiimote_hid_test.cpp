@@ -73,6 +73,12 @@ static int Case(const char* name) {
         const int t = WaitConnected(0, true, 4000);
         Check(t >= 0, "a pretend Bluetooth remote becomes remote 1", F("%d ms", t));
         Check(sdk_wiimote_name(0) && !strcmp(sdk_wiimote_name(0), "Wii Remote"), "it is named \"Wii Remote\"");
+    } else if (!strcmp(name, "setonly")) {  // a remote that takes only HidD_SetOutputReport, gone at 3 s, back at 3.5 s
+        Check(WaitConnected(0, true, 5000) >= 0, "a SET-only remote becomes remote 1");
+        Check(WaitConnected(0, false, 4000) >= 0, "it goes at 3 s");
+        const int t = WaitConnected(0, true, 8000);
+        Check(t >= 0, "a SET-only remote comes back after it went (second reader A)", F("%d ms after it went", t));
+        Check(Said("takes no writes") == 0, "and the log never says it takes no writes", F("%d lines", Said("takes no writes")));
     } else {
         printf("unknown case %s\n", name);
         return 2;
@@ -116,6 +122,10 @@ int main(int argc, char** argv) {
         _exit(rc);  // not through the layer's threads' teardown
     }
     Run("bt", "ways=eps");
+    Run("setonly", "ways=s,gone=3000-3600,unlist=3000-3600");
+    SetEnvironmentVariableA("NICECRASH_WIIMOTE_WRITE", "set");
+    Run("setonly", "ways=s,gone=3000-3600,unlist=3000-3600");  // the same, with the way forced
+    SetEnvironmentVariableA("NICECRASH_WIIMOTE_WRITE", nullptr);
     printf("%s: %d ok, %d bad\n", g_bad ? "FAILED" : "PASSED", g_ok, g_bad);
     return g_bad ? 1 : 0;
 }

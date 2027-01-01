@@ -89,7 +89,10 @@ struct Unanswered {
 std::vector<Unanswered> g_unanswered;
 std::atomic<bool> g_closing{false};   // the game is closing: the remotes' threads write nothing more
 int g_forcedWay = -1;                 // NICECRASH_WIIMOTE_WRITE
-std::atomic<int> g_goodWay{-1};       // the way a remote last answered to: a reconnect starts there
+// The way each path last answered to (g_pathMu): its reconnect starts there, and a path that answered only to
+// HidD_SetOutputReport may use it again (second reader A: it could never reconnect). Per path: one remote's way is no
+// guess for another's.
+std::vector<std::pair<std::wstring, int>> g_pathWay;
 
 // ---- NICECRASH_WIIMOTE_LOG: every report to and from every device, and what happened to it ----
 // Report lines: "<ms> in<device> <hex bytes>" or "out<device>", ms from the high-resolution clock, taken as the read
@@ -282,8 +285,14 @@ void CloseDevHandle(HANDLE h) {
 }
 
 // HidD_SetOutputReport has no time limit: it is tried at most once per path, at a probe or down Run's ladder.
+int PathWay(const std::wstring& path) {  // g_pathMu held; -1 when it never answered
+    for (auto& pw : g_pathWay)
+        if (_wcsicmp(pw.first.c_str(), path.c_str()) == 0) return pw.second;
+    return -1;
+}
 bool SetOnce(const std::wstring& path) {  // g_pathMu not held
     std::lock_guard<std::mutex> l(g_pathMu);
+    if (g_forcedWay == wiihid::SET || PathWay(path) == wiihid::SET) return true;  // asked for, or it answered to it before
     for (auto& x : g_setTried)
         if (_wcsicmp(x.c_str(), path.c_str()) == 0) return false;
     g_setTried.push_back(path);
@@ -559,7 +568,13 @@ void Run(int i) {
                 fprintf(stderr, "[wiimote] remote %d: %s, battery %u (step %d of 4)%s\n", chan + 1, NameOf(d), proto.battery,
                         wiiproto::BatteryLevel(proto.battery), proto.lowBattery ? ", LOW" : "");
                 if (d.source == REAL) {
-                    g_goodWay = d.way.load();
+                    {
+                        std::lock_guard<std::mutex> l(g_pathMu);
+                        bool had = false;
+                        for (auto& pw : g_pathWay)
+                            if (_wcsicmp(pw.first.c_str(), d.path.c_str()) == 0) pw.second = d.way, had = true;
+                        if (!had) g_pathWay.push_back({d.path, d.way.load()});
+                    }
                     fprintf(stderr, "[wiimote] remote %d: writes by %s%s\n", chan + 1, wiihid::WayName(d.way), d.wayForced ? " (NICECRASH_WIIMOTE_WRITE)" : "");
                     LogEvent(i, "remote %d answered; writes by %s; first-write errors exact %lu padded %lu set %lu", chan + 1,
                              wiihid::WayWord(d.way), (unsigned long)d.wayErr[0], (unsigned long)d.wayErr[1], (unsigned long)d.wayErr[2]);
@@ -682,8 +697,13 @@ bool Scan() {
         bool through = false;
         DWORD setMs = 0;
         for (int w = 0; w < wiihid::kWays; w++) d.wayErr[w] = 0;
-        // A reconnect starts at the way a remote last answered to (no second wasted on a way that is taken and ignored).
-        const int first = d.wayForced ? g_forcedWay : wiihid::WayAllowed(g_goodWay, d.plus) ? (int)g_goodWay : 0;
+        // A reconnect starts at the way this path last answered to (no second wasted on a way that is taken and ignored).
+        int known;
+        {
+            std::lock_guard<std::mutex> l(g_pathMu);
+            known = PathWay(path);
+        }
+        const int first = d.wayForced ? g_forcedWay : wiihid::WayAllowed(known, d.plus) ? known : 0;
         for (int w = first; w < wiihid::kWays && !through; w++) {
             if (!wiihid::WayAllowed(w, d.plus)) continue;
             if (w == wiihid::SET && !SetOnce(path)) continue;
