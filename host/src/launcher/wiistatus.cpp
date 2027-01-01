@@ -268,6 +268,7 @@ bool LiveReal(const std::wstring& path) {
     CloseHandle(rev);
     CloseHandle(h);
     Unpublish();
+    return true;
 }
 
 }  // namespace
