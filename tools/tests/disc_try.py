@@ -18,6 +18,7 @@ stamps, and how often the reader ran.
   swap-cut-N       the swap cut off after step N of 3 (a crash): the next look finishes or undoes it; 4: while the old
                    copy is removed (the switch is whole: nothing put back, the rest of the old copy removed)
   swap-journal-N   swap.txt not whole (zeros, cut short) before the switch moved anything: left alone, nothing undone
+  stamp-fails      the switch can't write DATA's stamp: not played from unstamped, finished at the next look
   stale-try        a try left by an earlier run is removed at the next run's first look
   room-one         room for one copy only, the image in use still there: DATA makes way for the try
   room-one-gone    the same, the image in use gone: the try is refused with what to free, DATA kept
@@ -251,6 +252,24 @@ def main():
         check(name, ok and rc == 0 and out and out[0].endswith("DATA\\files why=") and c.unpacks() == 4
               and c.state() == "DATA=A try=- old=- image.txt=a try.txt=- swap=yes" and journal.read_bytes() == text,
               c.state() + " | unpacks %d | " % c.unpacks() + " | ".join(out))
+
+    if wanted("stamp-fails"):
+        c = Case("stamp-fails")
+        ok, _ = working(c)
+        b = c.image("b", "ok", "B")
+        c.run("look:%s" % b)
+        stamp_file = c.cache / "image.txt"
+        stamp_file.unlink()
+        stamp_file.mkdir()  # image.txt can't be written now
+        rc, out = c.run("use:%s" % b)
+        s1 = c.state()
+        stamp_file.rmdir()
+        c.settings(b)  # the choice saved
+        b.unlink()  # and the image gone since: the copy is all the game has
+        rc2, out2 = c.run("refresh")
+        check("stamp-fails", ok and out and out[0].startswith("use found=0 files= why=") and len(out[0]) > len("use found=0 files= why=")
+              and s1 == "DATA=B try=- old=A image.txt=- try.txt=b swap=yes" and out2 and out2[0].endswith("DATA\\files why=")
+              and c.state() == "DATA=B try=- old=- image.txt=b try.txt=- swap=no", s1 + " | then " + c.state() + " | " + " | ".join(out + out2))
 
     if wanted("stale-try"):
         c = Case("stale-try")

@@ -818,7 +818,11 @@ static bool PromoteTry(const std::string& dir, std::string& why) {
         return false;
     }
     SwapCut(2);
-    WriteStamp(stampFile, stamp);
+    if (!WriteStamp(stampFile, stamp)) {  // swap.txt stays: the next look writes the stamp (RecoverSwap)
+        LogLine("[launcher] disc cache: couldn't write image.txt; the switch is finished at the next look");
+        why = kCantSwitch;
+        return false;
+    }
     SwapCut(3);
     DeleteFileA((dir + kTryStamp).c_str());
     // swap.txt goes before the old copy: cut off while that is removed, the switch is whole already, and a half-removed
