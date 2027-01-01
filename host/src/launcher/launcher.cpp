@@ -3062,6 +3062,11 @@ void PageWiimote() {
                       F_BODY, 13, kAsideX, y, kAsideW, col::dim, 1.5f) + 14;
         y += TextWrap(L"Not answering? Check the batteries, and close Steam, Dolphin and other Wii Remote tools: they take "
                       L"the remote for themselves.",
+                      F_BODY, 13, kAsideX, y, kAsideW, col::dim, 1.5f) + 14;
+        // A DolphinBar (Mayflash's notes): the bar's SYNC, then the remote's red Sync, pairs it to the bar for good; 1 + 2
+        // only until it is switched off. Untested here until a bar has been tried.
+        y += TextWrap(L"A Mayflash DolphinBar in mode 4 should work too, but is untested: press SYNC on the bar, then the red "
+                      L"Sync button under the remote's battery cover, and the remote stays paired to the bar.",
                       F_BODY, 13, kAsideX, y, kAsideW, col::dim, 1.5f) + 18;
         Note(L"These settings are shared with the game's own Wii Remote page.", y, true);
     }
