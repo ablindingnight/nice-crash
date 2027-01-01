@@ -15,7 +15,8 @@ stamps, and how often the reader ran.
   second-try       a second pick replaces the first try, not DATA
   changed          the image in use changed on disk: unpacked again, into DATA
   changed-fails    the same, failing partway: DATA is left as it was
-  swap-cut-N       the swap cut off after step N of 3 (a crash): the next look finishes or undoes it
+  swap-cut-N       the swap cut off after step N of 3 (a crash): the next look finishes or undoes it; 4: while the old
+                   copy is removed (the switch is whole: nothing put back, the rest of the old copy removed)
   swap-journal-N   swap.txt not whole (zeros, cut short) before the switch moved anything: left alone, nothing undone
   stale-try        a try left by an earlier run is removed at the next run's first look
   room-one         room for one copy only, the image in use still there: DATA makes way for the try
@@ -189,9 +190,10 @@ def main():
         check("changed-fails", ok and "found=0" in out[0] and c.tag("DATA") == "A" and c.tag("DATA.try") == "-",
               c.state() + " | " + out[0])
 
-    # The swap's three steps (tasks.cpp PromoteTry): 1 the copy in use put aside, 2 the try put in its place, 3 stamped.
-    # NICECRASH_TEST_SWAP_CUT=N ends the process right after step N, as a crash or a power cut would.
-    for n in (1, 2, 3):
+    # The swap's three steps (tasks.cpp PromoteTry): 1 the copy in use put aside, 2 the try put in its place, 3 stamped;
+    # then 4, the old copy being removed. NICECRASH_TEST_SWAP_CUT=N ends the process right after step N, as a crash or a
+    # power cut would; at 4 the old copy is then part-removed by hand, as a cut in the middle of its removal leaves it.
+    for n in (1, 2, 3, 4):
         name = "swap-cut-%d" % n
         if not wanted(name):
             continue
@@ -200,6 +202,8 @@ def main():
         b = c.image("b", "ok", "B")
         c.run("look:%s" % b)
         rc, _ = c.run("use:%s" % b, NICECRASH_TEST_SWAP_CUT=str(n))
+        if n == 4:
+            (c.cache / "DATA.old/files/tag.txt").unlink()
         cut = c.state()
         c.settings(b)  # the choice saved before the cut (the settings file is written a moment after Continue)
         rc2, out = c.run("refresh")  # the next start: b is the image in use, so the swap is finished
@@ -207,16 +211,19 @@ def main():
               and out[0].endswith("DATA\\files why=") and c.unpacks() == 4, "cut: " + cut + " | then: " + c.state() + " | " + out[0])
         # The same cut with the old image still in use at the next look (the choice not saved yet, or chosen again):
         # the swap is undone, not finished.
-        if n < 3:
+        # At 4 the switch is whole: the old image chosen again is unpacked again (the old copy is part-removed).
+        if n != 3:
             c = Case(name + "-back")
             ok, _ = working(c)
             b = c.image("b", "ok", "B")
             c.run("look:%s" % b)
             c.run("use:%s" % b, NICECRASH_TEST_SWAP_CUT=str(n))
+            if n == 4:
+                (c.cache / "DATA.old/files/tag.txt").unlink()
             c.settings(c.a)
             rc2, out = c.run("refresh")
-            check(name + "-back", ok and c.tag("DATA") == "A" and c.stamp("image.txt") == "a" and "found=1" in out[0]
-                  and c.unpacks() == 4 and not (c.cache / "swap.txt").exists(), c.state() + " | " + out[0])
+            check(name + "-back", ok and c.state() == "DATA=A try=- old=- image.txt=a try.txt=- swap=no" and "found=1" in out[0]
+                  and c.unpacks() == (6 if n == 4 else 4), c.state() + " | unpacks %d | " % c.unpacks() + out[0])
 
     if wanted("room-one"):
         c = Case("room-one")

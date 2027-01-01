@@ -782,7 +782,7 @@ static const char kCantSwitch[] =
     "Nice Crash couldn't switch to this disc. Close any program using its game data folder and check that the drive has "
     "room, then try again.";
 
-// NICECRASH_TEST_SWAP_CUT=<1|2|3> (tools/tests/disc_try.py): the process ends right after that step of the swap, as a
+// NICECRASH_TEST_SWAP_CUT=<1|2|3|4> (tools/tests/disc_try.py): the process ends right after that step of the swap, as a
 // crash or a power cut would.
 static void SwapCut(int step) {
     const char* e = getenv("NICECRASH_TEST_SWAP_CUT");
@@ -821,8 +821,11 @@ static bool PromoteTry(const std::string& dir, std::string& why) {
     WriteStamp(stampFile, stamp);
     SwapCut(3);
     DeleteFileA((dir + kTryStamp).c_str());
-    RemoveTree(old);
+    // swap.txt goes before the old copy: cut off while that is removed, the switch is whole already, and a half-removed
+    // copy must not be put back in DATA by RecoverSwap. (What is left of it goes at the next run's first look.)
     DeleteFileA(journal.c_str());
+    SwapCut(4);
+    RemoveTree(old);
     LogLine("[launcher] disc cache: the copy of %s is the one in use now", stamp.substr(0, stamp.find('|')).c_str());
     return true;
 }
@@ -852,8 +855,10 @@ static void RecoverSwap(const std::string& dir) {
         }
         if (!WriteStamp(stampFile, stamp)) return;
         DeleteFileA((dir + kTryStamp).c_str());
+        DeleteFileA(journal.c_str());  // before the old copy goes, as in PromoteTry
         RemoveTree(old);
         LogLine("[launcher] disc cache: an interrupted switch to %s was finished", img.c_str());
+        return;
     } else {
         if (!IsDir(tryDir) && IsDir(data) && !MoveDir(data, tryDir)) return;
         WriteStamp(dir + kTryStamp, stamp);
@@ -885,6 +890,11 @@ static bool PrepareImage(const std::string& img, std::string& folder, std::strin
             LogLine("[launcher] disc cache: removed the unpacked try of %s, left by an earlier run", t.c_str());
             DeleteFileA(tryStamp.c_str());
             RemoveTree(tryDir);
+        }
+        // The copy a switch put aside, its removal cut off (with no swap.txt, no switch can need it back).
+        if (IsDir(dir + "\\DATA.old") && !IsFile(dir + kSwapJournal)) {
+            LogLine("[launcher] disc cache: removed what was left of a copy replaced earlier");
+            RemoveTree(dir + "\\DATA.old");
         }
     }
     bool gone, restamp;
