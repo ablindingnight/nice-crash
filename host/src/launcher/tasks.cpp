@@ -160,6 +160,13 @@ std::string ShortHash(const std::string& h) {
 }
 
 long long FreeBytes(const std::string& path) {
+    if (const char* t = getenv("NICECRASH_TEST_FREE"))  // tests: a file holding the free space to report, in MB
+        if (FILE* f = fopen(t, "rb")) {
+            long long mb = -1;
+            if (fscanf(f, "%lld", &mb) != 1) mb = -1;
+            fclose(f);
+            if (mb >= 0) return mb << 20;
+        }
     ULARGE_INTEGER avail;
     if (!GetDiskFreeSpaceExA(path.c_str(), &avail, nullptr, nullptr)) return -1;
     return (long long)avail.QuadPart;
@@ -649,25 +656,47 @@ static bool ExtractNKit(const std::string& img, const std::string& data, std::st
 // DATA.try the same way, so a failed unpack never leaves DATA half-filled.
 static const char kTryDir[] = "\\DATA.try", kTryStamp[] = "\\try.txt", kSwapJournal[] = "\\swap.txt";
 
-// The unpacked disc takes ~560 MB: check before unpacking, so a full drive gets a clear message instead of a failed
-// unpack. A try already in DATA.try is replaced, so its space counts as free; so does the copy in DATA, which is then
-// removed first (*dropData).
-static bool RoomToUnpack(const std::string& dir, bool* dropData, std::string& why) {
-    *dropData = false;
-    long long need = (long long)700 << 20, have = FreeBytes(dir);
-    if (have < 0) return true;  // can't tell: try
-    if (IsDir(dir + kTryDir + "\\files")) have += (long long)560 << 20;
-    if (have >= need) return true;
-    if (IsDir(dir + "\\DATA\\files") && have + ((long long)560 << 20) >= need) {
-        *dropData = true;
-        return true;
-    }
+static std::string NoRoomWhy(const std::string& dir) {
     char b[320];
     snprintf(b, sizeof b, "Not enough free space: unpacking the disc needs about 0.7 GB on %.3s, and %.1f GB is free. "
              "Free some space, or choose another data folder in Settings > Files.", dir.c_str(),
              (double)FreeBytes(dir) / (1 << 30));
-    why = b;
+    return b;
+}
+
+// The unpacked disc takes ~560 MB, and a try is unpacked beside the copy in use: check before unpacking, so a full
+// drive gets a clear message instead of a failed unpack. A try already in DATA.try is replaced, so its space counts as
+// free. The copy in DATA counts too when it can make way (dataCanGo; *dropData: it is removed first). When it can't
+// (it is all the game has), the try is refused with how much to free.
+static bool RoomToUnpack(const std::string& dir, bool dataCanGo, bool* dropData, std::string& why) {
+    *dropData = false;
+    const long long need = (long long)700 << 20, copy = (long long)560 << 20;
+    long long have = FreeBytes(dir);
+    if (have < 0) return true;  // can't tell: try
+    if (IsDir(dir + kTryDir + "\\files")) have += copy;
+    if (have >= need) return true;
+    const bool data = IsDir(dir + "\\DATA\\files");
+    if (data && !dataCanGo) {
+        const long long tenths = std::max(1LL, ((need - have) * 10 + (1LL << 30) - 1) >> 30);  // GB to free, rounded up
+        char b[200];
+        snprintf(b, sizeof b, "There isn't room to unpack this disc and keep the one you play from. Free about %lld.%lld GB, "
+                 "then try again.", tenths / 10, tenths % 10);
+        why = b;
+        return false;
+    }
+    if (data && have + copy >= need) {
+        *dropData = true;
+        return true;
+    }
+    why = NoRoomWhy(dir);
     return false;
+}
+
+// A drive that filled up while a disc was unpacked (measured before the part-filled folder is removed): the unpack
+// failed for want of room, not because the image is damaged.
+static bool FilledUp(const std::string& dir) {
+    const long long f = FreeBytes(dir);
+    return f >= 0 && f < ((long long)64 << 20);
 }
 
 static std::string ReadStamp(const std::string& file) {
@@ -706,6 +735,12 @@ static bool CopyOf(const std::string& folder, const std::string& stampFile, cons
     *gone = samePath && size < 0;
     *restamp = same && old != stamp;
     return (same || *gone) && complete;
+}
+
+// The image a stamp file names ("" without one).
+static std::string StampedImage(const std::string& stampFile) {
+    const std::string t = ReadStamp(stampFile);
+    return t.substr(0, t.find('|'));
 }
 
 // launcher.dump_path names this image: the game plays from its copy.
@@ -821,6 +856,18 @@ static bool PrepareImage(const std::string& img, std::string& folder, std::strin
     std::string stamp = img + st;
     RecoverSwap(dir);
     const bool inUse = InUse(img);
+    // A try left by an earlier run (the player went Back, or quit before Continue) is removed at the first look, for
+    // its ~560 MB, unless it is the one in use (a switch to it not made yet) or the one being looked at now.
+    static bool triesChecked = false;
+    if (!triesChecked) {
+        triesChecked = true;
+        const std::string t = StampedImage(tryStamp);
+        if (IsDir(tryDir) && !InUse(t) && _stricmp(t.c_str(), img.c_str()) != 0) {
+            LogLine("[launcher] disc cache: removed the unpacked try of %s, left by an earlier run", t.c_str());
+            DeleteFileA(tryStamp.c_str());
+            RemoveTree(tryDir);
+        }
+    }
     bool gone, restamp;
     // Same image as the copy in use: already extracted.
     if (CopyOf(data, stampFile, img, stamp, size, &gone, &restamp)) {
@@ -845,10 +892,14 @@ static bool PrepareImage(const std::string& img, std::string& folder, std::strin
     }
     CreateDirectoryA(dir.c_str(), nullptr);
     bool dropData = false;
+    // The copy in DATA can make way when there's no room for two: for the image in use (it is replaced anyway), when it
+    // isn't the copy in use, or when the image it came from is there to unpack it again. Else it is all the game has.
+    const std::string dataImg = StampedImage(stampFile);
+    const bool dataCanGo = inUse || dataImg.empty() || !InUse(dataImg) || FileSize64(dataImg) >= 0;
     // Into DATA.try, emptied first (stopped half-way, its old stamp must not make a part-filled folder count); the copy
     // in DATA only when there is no room beside it.
     auto makeRoom = [&]() {
-        if (!RoomToUnpack(dir, &dropData, why)) return false;
+        if (!RoomToUnpack(dir, dataCanGo, &dropData, why)) return false;
         DeleteFileA(tryStamp.c_str());
         RemoveTree(tryDir);
         if (dropData) {
@@ -876,6 +927,7 @@ static bool PrepareImage(const std::string& img, std::string& folder, std::strin
         }
         if (!makeRoom()) return false;
         if (!ExtractNKit(img, tryDir, why)) {
+            if (FilledUp(dir)) why = NoRoomWhy(dir);
             RemoveTree(tryDir);
             return false;
         }
@@ -915,6 +967,7 @@ static bool PrepareImage(const std::string& img, std::string& folder, std::strin
     if (run.code != 0) {
         const std::string trouble = DtkTrouble(run);
         why = !trouble.empty()   ? trouble
+              : FilledUp(dir)    ? NoRoomWhy(dir)
               : HasNKitName(img) ? std::string(kNKitConvert)
                                  // dtk's own words (a file and "incomplete frame") go to the log, with LogRefusal
                                  : "Reading the disc image stopped partway: the file is damaged or wasn't copied "
