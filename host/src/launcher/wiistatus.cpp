@@ -247,7 +247,10 @@ void LiveReal(const std::wstring& path) {
             }
         }
         if (now - second >= 1000) perSec = count, count = 0, second = now;
-        Publish(p, perSec, p.Rumble() && fails == 0, (uint32_t)(now - t0) - p.LastAccAt() <= 1000);
+        // Fresh by the clock after the reads: a read that finished later than `now` was timed after it, and the
+        // difference wrapped, so new tilt read as stale (Codex 1).
+        const uint32_t tNow = (uint32_t)(GetTickCount64() - t0), accAt = p.LastAccAt();
+        Publish(p, perSec, p.Rumble() && fails == 0, accAt >= tNow || tNow - accAt <= 1000);
     }
     if (reading) {
         CancelIo(h);
