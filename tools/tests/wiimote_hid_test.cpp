@@ -216,6 +216,15 @@ static int Case(const char* name) {
     } else if (!strcmp(name, "noset")) {  // SET is never tried (device 0: a USB slot; with err=1, after another error)
         Sleep(5000);
         Check(Count(0, SETS) == 0, "no HidD_SetOutputReport", F("%u calls", Count(0, SETS)));
+    } else if (!strcmp(name, "heldback")) {
+        // A SET-only remote whose write from 2.6 s returns only at 12 s; reports stop meanwhile. Counted as gone by the
+        // game's read, once; when the write returns its thread lets the device go, and it is found again as remote 1
+        // (not left as a device nobody reads).
+        Check(WaitConnected(0, true, 2500) >= 0, "held back: remote 1 is there");
+        const int t = WaitConnected(0, false, 12000);  // about 7 s after the last report, some 10 s in
+        Check(t >= 0, "then counted as gone", F("%d ms later", t));
+        Check(WaitConnected(0, true, 12000) >= 0 && sdk_wiimote_drops(0) == 1, "and back as remote 1, gone once",
+              F("drops %u", sdk_wiimote_drops(0)));
     } else if (!strcmp(name, "heldup")) {  // the worker held up in a stuck write: the game's read still ages
         WaitConnected(0, true, 3000);
         while (GetTickCount() - g_t0 < 2600) Sleep(10);
@@ -225,6 +234,11 @@ static int Case(const char* name) {
         const bool on = sdk_wiimote_read(0, &s);
         Check(on && s.ageMs >= 1000 && !s.haveAcc && s.buttons == 0, "a worker held up in a write: the read ages by the game's clock",
               F("connected %d, age %u ms, tilt %d", on, s.ageMs, s.haveAcc));
+        // Still held up 7 s after its last report: counted as gone, once, so the race pauses (a reader's find: it
+        // stayed "connected" with no input for good).
+        while (GetTickCount() - g_t0 < 10500) Sleep(10);
+        Check(!sdk_wiimote_read(0, &s) && sdk_wiimote_drops(0) == 1, "and 7 s on it is counted as gone, once",
+              F("connected %d, drops %u", sdk_wiimote_read(0, &s), sdk_wiimote_drops(0)));
     } else if (!strcmp(name, "nostatus")) {  // motion reports forever, never a status reply
         Sleep(9000);
         Check(!Connected(0), "reports without a status reply get no player number");
@@ -289,6 +303,7 @@ int main(int argc, char** argv) {
     Run("readfail", "ways=eps,readfail=0-1500");
     Run("usbplain", "usb=1,ways=eps");
     Run("heldup", "ways=s,stuck=2500");
+    Run("heldback", "ways=s,block=2600-12000");  // the same, with a write that comes back at last at 12 s
     Run("nostatus", "ways=eps,nostatus=1");
     Run("noset", "usb=1,ways=s");           // behind a USB slot (a Plus shows as 0306 there)
     Run("noset", "ways=s,err=1");           // after an error that isn't about size

@@ -180,7 +180,7 @@ struct PDev {
     uint16_t vid = wiiproto::kVendor, pid = wiiproto::kRemote;
     bool usb = false, remote = true, silent = false;
     int ways = 7;  // bit w: way w is taken
-    Span gone, unlist, stall, stall2, readfail;
+    Span gone, unlist, stall, stall2, readfail, block;  // block: a SET begun in it returns only at its end
     DWORD stuck = 0, wayErr = ERROR_INVALID_USER_BUFFER;
     wiiproto::FakeRemote fr;
     std::mutex mu;
@@ -232,6 +232,7 @@ void PdInit(const char* spec) {
             else if (k2 == "stall") p->stall = PdSpan(val);
             else if (k2 == "stall2") p->stall2 = PdSpan(val);
             else if (k2 == "readfail") p->readfail = PdSpan(val);
+            else if (k2 == "block") p->block = PdSpan(val);
             else if (k2 == "err") p->wayErr = (DWORD)atoi(val);
             else if (k2 == "stuck") p->stuck = (DWORD)atoi(val);
         }
@@ -271,6 +272,7 @@ bool PdWrite(PDev* p, const Report& r, int way, DWORD* err) {
     if (p->quitWrote) p->afterClose++;
     if (way == wiihid::SET) p->setCalls++;
     if (way == wiihid::SET && p->stuck && t >= p->stuck) Sleep(INFINITE);  // a stack whose SetOutputReport hangs
+    if (way == wiihid::SET && p->block.In(t)) Sleep(p->block.b - t);     // ... or comes back only much later
     if (p->stall.In(t) || p->stall2.In(t)) {
         Sleep(500);
         *err = ERROR_TIMEOUT;
@@ -529,6 +531,16 @@ void Run(int i) {
                 writeFails = 0;
                 timeoutSince = 0;  // a new rung starts its own count
             }
+        }
+        // Counted as gone by a read while this thread was held up in a write (sdk_wiimote_read): let the device go,
+        // so the path is looked at afresh and gets a player number again.
+        if (chan >= 0) {
+            bool lost;
+            {
+                std::lock_guard<std::mutex> l(g_mu);
+                lost = d.chan != chan;
+            }
+            if (lost) return Drop(d, i, "counted as gone while a write was held up");
         }
         // Reports but no status reply in 6 s on this rung (a remote left streaming by another program, or a device
         // that isn't one): no player number without a status reply, so let it go rather than hold it open for good
@@ -979,8 +991,21 @@ bool sdk_wiimote_read(int chan, WiimoteState* s) {
     std::lock_guard<std::mutex> l(g_mu);
     const int i = DevOf(chan);
     if (i < 0) return false;
-    if (g_dev[i].source == REAL) Age(g_dev[i], GetTickCount());
-    *s = g_dev[i].pub;
+    Dev& d = g_dev[i];
+    if (d.source == REAL) {
+        Age(d, GetTickCount());
+        // No report for 7 s: the remote's own thread would have dropped it at 6 s, so it is held up in a write that
+        // doesn't return (HidD_SetOutputReport has no time limit). Counted as gone here, once, so the race pauses; the
+        // path is looked at again when the thread comes back (a reader's find: it stayed "connected" for good).
+        if (d.pubDataAt && d.pub.ageMs >= 7000) {
+            g_chanDev[chan] = -1;
+            d.chan = -1;
+            g_drops[chan]++;
+            fprintf(stderr, "[wiimote] remote %d: gone (no report for 7 s, its last write still hasn't returned)\n", chan + 1);
+            return false;
+        }
+    }
+    *s = d.pub;
     return true;
 }
 
