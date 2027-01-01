@@ -158,6 +158,15 @@ static int Case(const char* name) {
         Check(sdk_wiimote_drops(0) == 1, "counted as gone once (the race pauses)", F("%u", sdk_wiimote_drops(0)));
         Sleep(3000);
         Check(!Connected(0) && !Connected(1), "and nothing comes back while it is unplugged");
+    } else if (!strcmp(name, "readfail")) {
+        // Reads fail for the first 1.5 s (a remote still coming up): tried again at the usual pace, not in 30 s.
+        const int t = WaitConnected(0, true, 9000);
+        Check(t >= 1500 && t <= 6500, "a remote whose first reads failed is found within a few seconds", F("%d ms", t));
+    } else if (!strcmp(name, "silent30")) {  // takes writes, never answers: said once, then tried every 30 s
+        Sleep(20000);
+        Check(!Connected(0), "a device that takes writes and never answers is no remote");
+        Check(Count(0, OPENS) <= 2, "tried again only every 30 s", F("opened %u times in 20 s", Count(0, OPENS)));
+        Check(Said("given up") <= 1 && Said("] trying 057E") <= 1, "and said once", F("%d, %d", Said("given up"), Said("] trying 057E")));
     } else {
         printf("unknown case %s\n", name);
         return 2;
@@ -210,6 +219,8 @@ int main(int argc, char** argv) {
     Run("stuckrun", "ways=s,stuck=3000", 15000);
     Run("stuckquit", "ways=s,stuck=3000", 15000);
     for (int k = 0; k < 3; k++) Run("closerace", "ways=eps");
+    Run("readfail", "ways=eps,readfail=0-1500");
+    Run("silent30", "ways=eps,silent=1");
     Run("keepalive", "usb=1,name=Mayflash Wiimote PC Adapter,ways=eps,gone=5000-60000");
     {
         const char* slot = "usb=1,name=Mayflash Wiimote PC Adapter,ways=eps,gone=8000-60000,unlist=8000-60000";

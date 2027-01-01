@@ -157,8 +157,9 @@ const char* NameOf(const Dev& d) {
 // name=<the parent's bus description>, remote=0 (an empty slot: writes fail with 31), ways=<e|p|s letters: the ways it
 // takes; the rest fail with 1784>, silent=1 (takes writes, never answers), gone=<ms>-<ms> (writes fail, 31 on USB and
 // 995 over Bluetooth; reads wait on USB and fail with 1167 over Bluetooth), unlist=<ms>-<ms> (not listed then),
-// stall=<ms>-<ms> and stall2= (a Bluetooth stall: writes time out, as our own limit does, and nothing comes in), stuck=<ms> (from then HidD_SetOutputReport never
-// returns). Times are ms after the layer started.
+// stall=<ms>-<ms> and stall2= (a Bluetooth stall: writes time out, as our own limit does, and nothing comes in),
+// stuck=<ms> (from then HidD_SetOutputReport never returns), readfail=<ms>-<ms> (reads fail with 1167, writes go).
+// Times are ms after the layer started.
 struct Span {
     DWORD a = 0, b = 0;
     bool In(DWORD t) const { return b > a && t >= a && t < b; }
@@ -169,7 +170,7 @@ struct PDev {
     uint16_t vid = wiiproto::kVendor, pid = wiiproto::kRemote;
     bool usb = false, remote = true, silent = false;
     int ways = 7;  // bit w: way w is taken
-    Span gone, unlist, stall, stall2;
+    Span gone, unlist, stall, stall2, readfail;
     DWORD stuck = 0;
     wiiproto::FakeRemote fr;
     std::mutex mu;
@@ -214,6 +215,7 @@ void PdInit(const char* spec) {
             else if (k2 == "unlist") p->unlist = PdSpan(val);
             else if (k2 == "stall") p->stall = PdSpan(val);
             else if (k2 == "stall2") p->stall2 = PdSpan(val);
+            else if (k2 == "readfail") p->readfail = PdSpan(val);
             else if (k2 == "stuck") p->stuck = (DWORD)atoi(val);
         }
         wchar_t w[160];
@@ -266,7 +268,7 @@ int PdRead(PDev* p, uint8_t* buf, int cap, int* n, DWORD waitMs) {
     const DWORD t0 = GetTickCount();
     do {
         const DWORD t = PdNow();
-        if (p->gone.In(t) && !p->usb) return SetLastError(ERROR_DEVICE_NOT_CONNECTED), -1;
+        if ((p->gone.In(t) && !p->usb) || p->readfail.In(t)) return SetLastError(ERROR_DEVICE_NOT_CONNECTED), -1;
         if (!p->gone.In(t) && !p->stall.In(t) && !p->stall2.In(t) && p->remote && !p->silent) {  // a stall: nothing either way
             std::lock_guard<std::mutex> l(p->mu);
             Report r;
@@ -428,7 +430,9 @@ void Drop(Dev& d, int i, const char* why, DWORD err = 0) {
     d.rumbleWant = 0;  // a motor asked for before the drop doesn't buzz at the reconnect
     {
         std::lock_guard<std::mutex> l(g_pathMu);
-        if (chan < 0 && d.source == REAL) {  // it never answered
+        // Took writes for 6 s and never answered (a stale listing, or not a remote): the 30 s list. A read or write that
+        // failed before an answer is a remote going or coming, tried again at the usual pace (second reader F).
+        if (chan < 0 && d.source == REAL && err == 0 && !strcmp(why, "no answer")) {
             bool had = false;
             for (auto& u : g_unanswered)
                 if (_wcsicmp(u.path.c_str(), d.path.c_str()) == 0) u.at = GetTickCount(), had = true;
