@@ -3426,9 +3426,9 @@ const wchar_t* const kFunFactsIntro =
     L"Rebuilding Excite Truck from its code turned up some leftovers, jokes and secret switches. Here are our favourites.";
 
 const wchar_t* const kDidYouKnow[3] = {
-    L"The game holds a full set of race-radio calls, like \"Pacecar's out\", that never play.",
-    L"When you choose your truck, press R on the keyboard: the game has a key for a random one.",
-    L"Under every track, the game parks a ball far below the road, out of sight.",
+    L"The game has a whole list of race-radio calls, like \"Pacecar's out\", but no sounds for them, and they never play.",
+    L"When you choose your truck, press R on the keyboard for a random one. The Wii game had this key too, but never read the keyboard.",
+    L"The game has code for a ball parked far below the road, but no race ever makes one.",
 };
 
 const FunFact kFunFacts[15] = {
@@ -3437,46 +3437,50 @@ const FunFact kFunFacts[15] = {
      L"\"Ten to go!\". The code that would play them is empty. We think it came from a stock-car game.",
      L"Found in: the race-radio code", 0},
     {L"Every turn is turn 1",
-     L"In that spotter list, the calls for turns 1, 2, 3 and 4 all have the same subtitle: \"in turn 1\". A copy-and-paste "
-     L"slip that no one ever heard.",
+     L"In that spotter list, the calls for turns 1, 2, 3 and 4 all have the same subtitle: \"in turn 1\". Probably a "
+     L"copy-and-paste slip, and no one ever heard it.",
      L"Found in: the race-radio code", 0},
     {L"The champion called SNEAKER",
-     L"A developer switch, with no button in the game, fills every track's high-score table with one name: SNEAKER, with 500 "
-     L"stars and a race time of 1.1 seconds.",
+     L"A hidden main-menu choice, with no button in the game, marks every tutorial done and adds one name to every career "
+     L"race's high-score table, on all three difficulties: SNEAKER, with 500 stars and a race time of 1.1 seconds.",
      L"Found in: the menu code", 1},
     {L"One truck is \"magical\"",
-     L"One unlockable truck is marked \"magical\" in the game's data (by our reading, the Mammoth). It gets an endless star and "
-     L"turbo timer, a shiny finish in the garage, and the computer drivers never pick it. If every player picks it, the star "
+     L"One unlockable truck, the Crazy Monster Truck, is marked \"magical\" in the game's data. Its star power never runs "
+     L"out, it gets a shiny finish in the garage, and the computer drivers never pick it. If every player picks it, the star "
      L"power-ups don't appear at all.",
      L"Found in: the truck, sound and garage code", 1},
     {L"Magic concrete",
-     L"Next to \"concrete\", \"wood\" and \"hay\", the list of ground types has \"magic_concrete\". Moving obstacles are made of it, so "
-     L"two of them pass straight through each other and never jam. Your truck still hits them.",
+     L"Next to \"concrete\", \"wood\" and \"hay\", the list of ground types has \"magic_concrete\". Obstacles that move "
+     L"along a set path are made of it, and two pieces of it pass straight through each other, perhaps so they never jam. "
+     L"Your truck still hits them.",
      L"Found in: the ground and collision code", 2},
     {L"A ball under the road",
-     L"For every truck in a race, the game parks a ball far below the track. It can be armed, launched and made to explode, "
-     L"pushing things around it, but nothing in the game turns it on. Perhaps a weapon that was cut.",
+     L"The game has code for a ball that can be armed, launched and made to explode, pushing things around it. Each truck "
+     L"would get one, parked far below the track, but no race in the original game ever makes it. Perhaps a weapon that was "
+     L"cut. Nice Crash's Paint ball extra brings it back.",
      L"Found in: the physics code", 2},
     {L"Turtle mode",
-     L"If you fall so far behind that you can't finish in time, a leftover message reads \"TURTLE ENABLED\", and the rivals stop "
-     L"holding back to let you catch up.",
+     L"If the clock runs so low that you couldn't finish even at 200 mph, the rivals' rubber band, which keeps them near "
+     L"you, switches off. The code calls this \"TURTLE ENABLED\", but on the Wii the message never shows: the part that "
+     L"would print it is empty.",
      L"Found in: the rival catch-up code", 3},
     {L"Cutscene trucks can do donuts",
      L"The cutscene director can order a truck to park, follow a line, follow another truck, or do a donut: full throttle, "
      L"with the steering set by the script.",
      L"Found in: the cutscene code", 2},
     {L"A cutscene editor in the game",
-     L"The game still holds its own cutscene editor, with menus for a debug keyboard, a list of events, and a way to save them "
-     L"to a text file.",
+     L"The game still holds its own cutscene editor, with menus, keyboard commands, a list of events, and a key that saves "
+     L"them to a text file. On a Wii that save could never work: it tries to write the file onto the game disc.",
      L"Found in: the cutscene code", 4},
     {L"R for random",
-     L"When you choose your truck, the R key on a keyboard picks a random one. The Wii had no keyboard in the box, so this "
-     L"was likely for the developers.",
+     L"When you choose your truck, the R key picks a random one. The original game has this key, but the Wii version never "
+     L"reads a keyboard, so it was likely for the developers. Nice Crash wires it up: press R, unless you've given R another "
+     L"job.",
      L"Found in: the garage code", 3},
     {L"A secret code for the demo",
-     L"The demo mode for show floors checks for a button code: up, down, left, right. It turns the menu music down and then does "
-     L"something we haven't worked out yet. Two more codes on the course screens, left right left right and left left right "
-     L"right, are listed but nothing checks for them.",
+     L"The show-floor demo screen checks for a button code: up, down, left, right. It mutes the menu music and then calls a "
+     L"part of the code that is empty, so whatever came next is gone from the finished game. Two more codes for the course "
+     L"screens, left right left right and left left right right, are in the code, but nothing checks for them.",
      L"Found in: the demo-mode and course-screen code", 3},
     {L"The horse obstacle",
      L"One obstacle type is called \"horse\": a box with a round part at each end. We think it's a sawhorse barrier, not an "
@@ -3486,8 +3490,8 @@ const FunFact kFunFacts[15] = {
      L"A leftover error message tells a programmer off for using an old way of drawing text, which it calls \"so 1997\".",
      L"Found in: the text-drawing code", 4},
     {L"A clean-up that cleans once",
-     L"The code that frees the game's backgrounds stops after the first one: its loop switches itself off. Probably a slip, and "
-     L"it does no harm. We kept it, because the rebuilt code has to match the original exactly.",
+     L"The code that frees the game's backgrounds stops after the first one: its loop switches itself off, and any others "
+     L"are simply forgotten. Probably a slip. We kept it, because the rebuilt code has to match the original exactly.",
      L"Found in: the background code", 4},
     {L"Our own favourite mix-up",
      L"While rebuilding the game, we gave one function the name \"set throttle\". It turned out to store the steering for "
