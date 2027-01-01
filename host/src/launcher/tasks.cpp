@@ -779,8 +779,8 @@ static bool MoveDir(const std::string& from, const std::string& to) {
 }
 
 static const char kCantSwitch[] =
-    "Nice Crash couldn't switch to this disc. Close any program using its game data folder and check that the drive has "
-    "room, then try again.";
+    "Nice Crash couldn't switch to this disc because another program is using its files. Close any File Explorer windows "
+    "or programs open in the Nice Crash folder, then try again.";
 
 // NICECRASH_TEST_SWAP_CUT=<1|2|3|4> (tools/tests/disc_try.py): the process ends right after that step of the swap, as a
 // crash or a power cut would.

@@ -267,7 +267,9 @@ def main():
         c.settings(b)  # the choice saved
         b.unlink()  # and the image gone since: the copy is all the game has
         rc2, out2 = c.run("refresh")
-        check("stamp-fails", ok and out and out[0].startswith("use found=0 files= why=") and len(out[0]) > len("use found=0 files= why=")
+        switch = ("Nice Crash couldn't switch to this disc because another program is using its files. Close any File "
+                  "Explorer windows or programs open in the Nice Crash folder, then try again.")
+        check("stamp-fails", ok and out and out[0] == "use found=0 files= why=" + switch
               and s1 == "DATA=B try=- old=A image.txt=- try.txt=b swap=yes" and out2 and out2[0].endswith("DATA\\files why=")
               and c.state() == "DATA=B try=- old=- image.txt=b try.txt=- swap=no", s1 + " | then " + c.state() + " | " + " | ".join(out + out2))
 
