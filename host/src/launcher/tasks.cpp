@@ -796,7 +796,7 @@ static bool PromoteTry(const std::string& dir, std::string& why) {
     const std::string journal = dir + kSwapJournal, stamp = ReadStamp(dir + kTryStamp);
     const std::string oldStamp = IsDir(data) ? ReadStamp(stampFile) : std::string();
     RemoveTree(old);
-    if (!WriteStamp(journal, stamp + "\n" + oldStamp)) {
+    if (!WriteStamp(journal, stamp + "\n" + oldStamp + "\n")) {  // both lines ended: see WholeJournal
         DeleteFileA(journal.c_str());
         why = kCantSwitch;
         return false;
@@ -834,23 +834,44 @@ static bool PromoteTry(const std::string& dir, std::string& why) {
     return true;
 }
 
+// An old-format stamp (until v0.4): "<path>|<size>|<local date>".
+static bool OldFormatStamp(const std::string& t) {
+    const size_t bar = t.find('|');
+    if (bar == 0 || bar == std::string::npos) return false;
+    size_t i = bar + 1;
+    if (i < t.size() && t[i] == '-') i++;
+    const size_t digits = i;
+    while (i < t.size() && isdigit((unsigned char)t[i])) i++;
+    return i > digits && i < t.size() && t[i] == '|' && t.find('|', i + 1) == std::string::npos;
+}
+
+// swap.txt as PromoteTry writes it: "<new stamp>\n<old stamp, or nothing when there was no copy>\n". Written and
+// flushed before anything moves, so one that isn't whole (zeros, or cut short anywhere: the power gone as it was
+// written) means nothing moved yet. Each stamp must look whole too, as the undo writes the old one back.
+static bool WholeJournal(const std::string& j, std::string& stamp, std::string& oldStamp) {
+    if (j.empty() || j.back() != '\n' || j.find('\0') != std::string::npos) return false;
+    const size_t nl = j.find('\n');
+    if (nl == j.size() - 1) return false;  // no line between the stamps: cut after the first
+    stamp = j.substr(0, nl);
+    oldStamp = j.substr(nl + 1, j.size() - nl - 2);
+    return stamp.find("|utc ") != std::string::npos && oldStamp.find('\n') == std::string::npos &&
+           (oldStamp.empty() || oldStamp.find("|utc ") != std::string::npos || OldFormatStamp(oldStamp));
+}
+
 // A swap cut off between its steps (a crash, a power cut), found at the next look: finished when its image is still
 // the one in use, else undone (the old copy back in DATA, the new one back in DATA.try). Left for the next look when a
 // folder can't be renamed now; swap.txt goes only once no stamp can name a copy it doesn't hold.
 static void RecoverSwap(const std::string& dir) {
     const std::string journal = dir + kSwapJournal, j = ReadStamp(journal);
     if (j.empty()) return;
-    // Flushed before anything moves: one that isn't whole (zeros or cut short, the power gone as it was written) means
-    // nothing moved yet. Left alone, said once.
-    if (j.find('\0') != std::string::npos || j.substr(0, j.find('\n')).find("|utc ") == std::string::npos) {
+    std::string stamp, oldStamp;
+    if (!WholeJournal(j, stamp, oldStamp)) {  // nothing moved yet: left alone, said once
         static bool said = false;
         if (!said) LogLine("[launcher] disc cache: swap.txt isn't whole (%u bytes): left alone, nothing undone", (unsigned)j.size());
         said = true;
         return;
     }
     const std::string data = dir + "\\DATA", old = dir + "\\DATA.old", tryDir = dir + kTryDir, stampFile = dir + "\\image.txt";
-    const size_t nl = j.find('\n');
-    const std::string stamp = j.substr(0, nl), oldStamp = nl == std::string::npos ? std::string() : j.substr(nl + 1);
     const std::string img = stamp.substr(0, stamp.find('|'));
     if (InUse(img)) {
         if (IsDir(tryDir)) {  // DATA not replaced yet

@@ -17,7 +17,10 @@ stamps, and how often the reader ran.
   changed-fails    the same, failing partway: DATA is left as it was
   swap-cut-N       the swap cut off after step N of 3 (a crash): the next look finishes or undoes it; 4: while the old
                    copy is removed (the switch is whole: nothing put back, the rest of the old copy removed)
-  swap-journal-N   swap.txt not whole (zeros, cut short) before the switch moved anything: left alone, nothing undone
+  swap-journal-N   swap.txt not whole (zeros, cut short, cut in its second line) before the switch moved anything:
+                   left alone, nothing undone
+  swap-cut-first   the first unpack's switch (no old copy: swap.txt's second line empty) cut off, then finished
+  swap-cut-oldstamp the copy in use under an old-format stamp (before v0.4): a cut switch is undone back to it
   stamp-fails      the switch can't write DATA's stamp: not played from unstamped, finished at the next look
   stale-try        a try left by an earlier run is removed at the next run's first look
   room-one         room for one copy only, the image in use still there: DATA makes way for the try
@@ -237,7 +240,11 @@ def main():
 
     # swap.txt written but not whole when the power went (before the flush, so before anything moved), and the image in
     # use gone since: the copy in use must stay stamped, so the game can still play from it.
-    for name, text in (("swap-journal-zeros", b"\0" * 96), ("swap-journal-cut", None)):
+    journals = (("swap-journal-zeros", lambda c, b: b"\0" * 96),
+                ("swap-journal-cut", lambda c, b: (str(b) + "|12").encode()),  # cut short: the size, no time
+                # cut in the old stamp's path (the undo would write that over a good image.txt)
+                ("swap-journal-cut-line2", lambda c, b: ((c.cache / "try.txt").read_text() + "\n" + str(c.a)[:12]).encode()))
+    for name, make in journals:
         if not wanted(name):
             continue
         c = Case(name)
@@ -245,13 +252,35 @@ def main():
         b = c.image("b", "ok", "B")
         c.run("look:%s" % b)
         journal = c.cache / "swap.txt"
-        text = text or (str(b) + "|12").encode()  # cut short: the size, no time
+        text = make(c, b)
         journal.write_bytes(text)
         c.a.unlink()
         rc, out = c.run("refresh")
         check(name, ok and rc == 0 and out and out[0].endswith("DATA\\files why=") and c.unpacks() == 4
               and c.state() == "DATA=A try=- old=- image.txt=a try.txt=- swap=yes" and journal.read_bytes() == text,
               c.state() + " | unpacks %d | " % c.unpacks() + " | ".join(out))
+
+    if wanted("swap-cut-first"):
+        c = Case("swap-cut-first")
+        rc, _ = c.run("refresh", NICECRASH_TEST_SWAP_CUT="2")  # DATA.try moved into DATA, not stamped yet
+        cut = c.state()
+        rc2, out = c.run("refresh")
+        check("swap-cut-first", rc == 9 and cut == "DATA=A try=- old=- image.txt=- try.txt=a swap=yes" and out
+              and out[0].endswith("DATA\\files why=") and c.unpacks() == 2
+              and c.state() == "DATA=A try=- old=- image.txt=a try.txt=- swap=no", "cut: " + cut + " | then: " + c.state()
+              + " | unpacks %d | " % c.unpacks() + " | ".join(out))
+
+    if wanted("swap-cut-oldstamp"):
+        c = Case("swap-cut-oldstamp")
+        ok, _ = working(c)
+        (c.cache / "image.txt").write_text("%s|%d|2026-12-31 20:00" % (c.a, c.a.stat().st_size))  # as v0.3 wrote it
+        b = c.image("b", "ok", "B")
+        c.run("look:%s" % b)
+        rc, _ = c.run("use:%s" % b, NICECRASH_TEST_SWAP_CUT="2")
+        c.settings(c.a)  # the old image still in use: undone
+        rc2, out = c.run("refresh")
+        check("swap-cut-oldstamp", ok and rc == 9 and out and out[0].endswith("DATA\\files why=") and c.unpacks() == 4
+              and c.state() == "DATA=A try=- old=- image.txt=a try.txt=- swap=no", c.state() + " | unpacks %d | " % c.unpacks() + " | ".join(out))
 
     if wanted("stamp-fails"):
         c = Case("stamp-fails")
