@@ -156,6 +156,7 @@ static int Case(const char* name) {
         Check(Said("no remote in it") == 3, "each empty slot said once in the log", F("%d lines", Said("no remote in it")));
         Check(Said("takes no writes") == 0 && Said("given up") == 0, "and nothing else said about them");
         Check(Count(4, OPENS) == 0 && Count(4, WRITES) == 0, "the mode-3 gamepad is never opened as a remote");
+        Check(sdk_wiimote_bar_mode3(), "and it is seen as a DolphinBar in mode 3 (the pages' hint)");
         const int t = WaitConnected(0, false, 4000);
         Check(t >= 0 && t <= 1800, "the bar unplugged: remote 1 dropped at once", F("%d ms after 7.8 s", t));
         Check(sdk_wiimote_drops(0) == 1, "counted as gone once (the race pauses)", F("%u", sdk_wiimote_drops(0)));
@@ -173,6 +174,10 @@ static int Case(const char* name) {
     } else if (!strcmp(name, "usbplain")) {  // a USB remote whose parent isn't named as a DolphinBar
         Check(WaitConnected(0, true, 3000) >= 0 && sdk_wiimote_name(0) && !strcmp(sdk_wiimote_name(0), "Wii Remote (USB)"),
               "an unnamed USB remote is \"Wii Remote (USB)\", not called a DolphinBar", sdk_wiimote_name(0) ? sdk_wiimote_name(0) : "none");
+    } else if (!strcmp(name, "mode3")) {  // device 0 a bar in mode 3, device 1 a generic pad with the same ids
+        Sleep(2500);
+        Check(sdk_wiimote_bar_mode3() == (getenv("NICECRASH_TEST_BAR3") != nullptr), "mode 3: the hint only for a pad named as a DolphinBar");
+        Check(Count(0, OPENS) == 0 && !Connected(0), "and neither is opened as a remote");
     } else {
         printf("unknown case %s\n", name);
         return 2;
@@ -227,6 +232,10 @@ int main(int argc, char** argv) {
     for (int k = 0; k < 3; k++) Run("closerace", "ways=eps");
     Run("readfail", "ways=eps,readfail=0-1500");
     Run("usbplain", "usb=1,ways=eps");
+    Run("mode3", "usb=1,vid=0079,pid=1803,name=USB Gamepad");
+    SetEnvironmentVariableA("NICECRASH_TEST_BAR3", "1");
+    Run("mode3", "usb=1,vid=0079,pid=1803,name=Mayflash DolphinBar");
+    SetEnvironmentVariableA("NICECRASH_TEST_BAR3", nullptr);
     Run("silent30", "ways=eps,silent=1");
     Run("keepalive", "usb=1,name=Mayflash Wiimote PC Adapter,ways=eps,gone=5000-60000");
     {

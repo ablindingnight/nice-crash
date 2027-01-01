@@ -37,3 +37,4 @@ const char* sdk_wiimote_name(int chan);              // "Wii Remote" etc., or nu
 void sdk_wiimote_shutdown();                         // motors off now, before the process ends
 unsigned sdk_wiimote_drops(int chan);               // times remote `chan`'s Wii Remote has gone (Windows said so)
 bool sdk_wiimote_pretend();                          // remote 1 is NICECRASH_WIIMOTE_FAKE's or _REPLAY's (tests)
+bool sdk_wiimote_bar_mode3();                        // a DolphinBar in mode 3 (a gamepad) is plugged in

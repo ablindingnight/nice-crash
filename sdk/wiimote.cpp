@@ -80,6 +80,8 @@ std::mutex g_pathMu;        // the paths open, the ones resting, the ones alread
 std::vector<std::wstring> g_resting;  // paths that failed the last probe (an empty DolphinBar slot, a stale remote)
 std::vector<std::wstring> g_said;     // paths whose failed probe was already reported (once each)
 std::vector<std::wstring> g_named;    // USB paths whose device name was already said (once each)
+std::vector<std::pair<std::wstring, bool>> g_mode3;  // 0079:1803 paths seen, and whether each is a DolphinBar in mode 3
+std::atomic<bool> g_barMode3{false};  // one is listed now
 std::vector<std::wstring> g_setTried; // paths HidD_SetOutputReport was tried on at a probe (once each: no time limit)
 // Paths that took writes but never answered (a stale listing, or a device that isn't a remote): said once, then tried
 // only every 30 s while listed. An entry goes once its path is no longer listed (a remote paired again).
@@ -661,6 +663,30 @@ bool Scan() {
     if (!hid.ok && !pd) return false;
     bool nintendo = false;
     const std::vector<std::wstring> paths = pd ? PdPaths() : wiihid::ListPaths();
+    // A DolphinBar in mode 3 (a gamepad, no tilt): the Wii Remote pages say how to switch it to mode 4. Each
+    // 0079:1803 path's name is read once; the pad itself is left to the pad code.
+    bool mode3 = false;
+    for (const std::wstring& path : paths) {
+        if (!wiihid::IsMode3Path(wiihid::Lower(path))) continue;
+        std::lock_guard<std::mutex> l(g_pathMu);
+        int k = -1;
+        for (size_t j = 0; j < g_mode3.size(); j++)
+            if (g_mode3[j].first == path) k = (int)j;
+        if (k < 0) {
+            bool bar = false;
+            if (pd) {
+                for (PDev* p : g_pd)
+                    if (p->path == path) bar = wiihid::IsDolphinBarDesc(std::wstring(p->name.begin(), p->name.end()));
+            } else {
+                bar = wiihid::IsBarInMode3(path);
+            }
+            g_mode3.push_back({path, bar});
+            k = (int)g_mode3.size() - 1;
+            if (bar) fprintf(stderr, "[wiimote] a DolphinBar in mode 3 (a gamepad, 0079:1803): mode 4 is for Wii Remotes\n");
+        }
+        mode3 |= g_mode3[k].second;
+    }
+    g_barMode3 = mode3;
     for (const std::wstring& path : paths) {
         if (FreeDev() < 0) break;
         const std::wstring low = wiihid::Lower(path);
@@ -911,6 +937,11 @@ unsigned sdk_wiimote_drops(int chan) {
     if (chan < 0 || chan > 3) return 0;
     std::lock_guard<std::mutex> l(g_mu);
     return g_drops[chan];
+}
+
+bool sdk_wiimote_bar_mode3() {
+    sdk_wiimote_start();
+    return g_barMode3;
 }
 
 bool sdk_wiimote_pretend() {

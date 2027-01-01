@@ -20,6 +20,7 @@ std::mutex g_mu;
 std::vector<WiiRemoteSeen> g_seen;
 std::atomic<ULONGLONG> g_wantedAt{0};
 std::atomic<bool> g_looked{false};
+std::atomic<bool> g_mode3{false};  // the last look saw a DolphinBar in mode 3
 std::wstring g_livePath;  // the first remote that answered the last look (real remotes only)
 std::atomic<ULONGLONG> g_liveWantedAt{0};
 std::atomic<ULONGLONG> g_rumbleUntil{0};  // the page's Rumble button: the motor is on until then
@@ -90,10 +91,15 @@ void Look() {
         // "lowbat" in it: a low battery; "silent" (pictures of the page only, not the game's form): paired, not answering.
         const char* f = getenv("NICECRASH_WIIMOTE_FAKE");
         const bool low = strstr(f, "lowbat") != nullptr, silent = strstr(f, "silent") != nullptr;
-        seen.push_back({L"Wii Remote (pretend)", !silent, silent ? -1 : low ? 0x20 : 0xC8, low});
+        if (!strstr(f, "none")) seen.push_back({L"Wii Remote (pretend)", !silent, silent ? -1 : low ? 0x20 : 0xC8, low});  // "none": no remote
         if (strstr(f, "two")) seen.push_back({L"Wii Remote (DolphinBar)", true, 0x50, false});  // pictures: a second, half full
     } else if (wiihid::Hid().ok) {
-        for (const std::wstring& path : wiihid::ListPaths()) {
+        const std::vector<std::wstring> all = wiihid::ListPaths();
+        bool mode3 = false;  // a DolphinBar in mode 3 (a gamepad): the page says how to switch it (lib/wiihid.h IsBarInMode3)
+        for (const std::wstring& path : all)
+            if (wiihid::IsMode3Path(wiihid::Lower(path)) && wiihid::IsBarInMode3(path)) mode3 = true;
+        g_mode3 = mode3;
+        for (const std::wstring& path : all) {
             if (seen.size() >= 8) break;
             const std::wstring low = wiihid::Lower(path);
             if (!wiihid::IsNintendoPath(low)) continue;  // only Nintendo's devices are opened
@@ -302,6 +308,11 @@ std::vector<WiiRemoteSeen> wiistatus_get() {
 }
 
 bool wiistatus_looked() { return g_looked; }
+
+bool wiistatus_bar_mode3() {
+    const char* f = getenv("NICECRASH_WIIMOTE_FAKE");
+    return (f && strstr(f, "mode3")) || g_mode3;  // "mode3" in the pretend: pictures of the hint
+}
 
 void wiistatus_live_wanted() {
     g_liveWantedAt = GetTickCount64();

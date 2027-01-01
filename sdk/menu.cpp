@@ -393,7 +393,7 @@ BOOL CALLBACK CountMon(HMONITOR, HDC, LPRECT, LPARAM p) {
 // from then on (controls.wiimote_seen, set by sdk/input.cpp; the launcher's Wii Remote page resets it), or while one
 // is connected now (a pretend one in tests too, which never sets the setting).
 bool WiiTabWanted() {
-    if (Settings_Get("controls.wiimote_seen")[0] == '1') return true;
+    if (Settings_Get("controls.wiimote_seen")[0] == '1' || sdk_wiimote_bar_mode3()) return true;  // mode 3: the tab says how to switch
     for (int c = 0; c < 4; c++)
         if (sdk_wiimote_name(c)) return true;
     return false;
@@ -1020,6 +1020,9 @@ float DrawWiiPanel(float x, float y, float w) {
         }
         y += TextWrap(fHelp, n, x, y, w, sdk_wiimote_name(c) ? kTilt : kDim) + 4;
     }
+    if (!sdk_wiimote_name(0) && sdk_wiimote_bar_mode3())
+        y += TextWrap(fSmall, "A DolphinBar is in mode 3 (a gamepad). To steer by tilt, switch it to mode 4: hold HOME on a remote "
+                              "synced to it and press Right. DolphinBar support should work, but is untested.", x, y + 4, w, kDim) + 8;
     WiimoteState s;
     if (!sdk_wiimote_read(0, &s) || !s.haveAcc) return y;
     y += 12;

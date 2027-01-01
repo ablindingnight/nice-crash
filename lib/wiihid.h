@@ -192,6 +192,23 @@ inline bool IsDolphinBarDesc(const std::wstring& desc) {
     const std::wstring low = Lower(desc);
     return low.find(L"mayflash") != std::wstring::npos || low.find(L"dolphinbar") != std::wstring::npos;
 }
+// A DolphinBar in mode 3 is a plain USB gamepad, 0079:1803: ids other cheap pads share too, so the name decides
+// (IsDolphinBarDesc of its parent's description or its own product name). Opened with no read or write access, only
+// to read the name: the pad is left to the pad code.
+inline bool IsMode3Path(const std::wstring& low) { return low.find(L"vid_0079&pid_1803") != std::wstring::npos; }
+inline std::wstring ProductName(const std::wstring& path) {
+    const Api& a = Hid();
+    if (!a.GetProduct) return L"";
+    HANDLE h = CreateFileW(path.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return L"";
+    wchar_t s[128] = {};
+    const bool ok = a.GetProduct(h, s, sizeof s - sizeof(wchar_t));
+    CloseHandle(h);
+    return ok ? s : L"";
+}
+inline bool IsBarInMode3(const std::wstring& path) {
+    return IsDolphinBarDesc(ParentBusDesc(path)) || IsDolphinBarDesc(ProductName(path));
+}
 
 // Other Nintendo devices with a remote's ids: a Wii Balance Board is 057E:0306 ("Nintendo RVL-WBC-01") and a Wii U
 // Pro Controller 057E:0330 ("Nintendo RVL-CNT-01-UC"). Told apart by the name Windows gives (true: skip it).
