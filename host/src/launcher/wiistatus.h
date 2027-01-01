@@ -21,7 +21,10 @@ struct WiiRemoteSeen {
 void wiistatus_wanted();                     // the page is on screen (call each frame it is drawn)
 std::vector<WiiRemoteSeen> wiistatus_get();  // the last look (empty before the first)
 bool wiistatus_looked();                     // a look has finished since the page came up
-bool wiistatus_bar_mode3();                  // the last look saw a DolphinBar in mode 3 (a gamepad, no tilt)
+bool wiistatus_bar_mode3();
+// Before the game starts and when the launcher closes: no more looks, the live stretch ends with its motor-off write;
+// waits up to waitMs for that (Codex 1). The page's next frame starts them again.
+void wiistatus_stop(int waitMs);                  // the last look saw a DolphinBar in mode 3 (a gamepad, no tilt)
 
 // The Wii Remote page's "Try it": while it is drawn (call wiistatus_live_wanted each frame; not while a game runs),
 // the first remote that answers is put in motion mode (buttons and tilt, 0x31, light 1 on) and read; a second after

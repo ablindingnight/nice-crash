@@ -23,6 +23,9 @@ std::atomic<bool> g_looked{false};
 std::atomic<bool> g_mode3{false};  // the last look saw a DolphinBar in mode 3
 std::wstring g_livePath;  // the first remote that answered the last look (real remotes only)
 std::atomic<ULONGLONG> g_liveWantedAt{0};
+// wiistatus_stop: no more looks or live stretches until the page asks again; g_busy while one runs (set before
+// g_stopped is checked, so a stop that finds it false knows none will start).
+std::atomic<bool> g_stopped{false}, g_busy{false};
 std::atomic<ULONGLONG> g_rumbleUntil{0};  // the page's Rumble button: the motor is on until then
 
 // The motor, from the page's Rumble button: on for its 0.4 s, then off (each change is one report).
@@ -130,7 +133,7 @@ void Look() {
     g_looked = true;
 }
 
-bool LiveWanted() { return GetTickCount64() - g_liveWantedAt < 1000; }
+bool LiveWanted() { return !g_stopped && GetTickCount64() - g_liveWantedAt < 1000; }
 
 // Publishes the protocol's tilt and buttons, and counts the data reports a second. `fresh`: tilt came within the last
 // second (the game keeps a remote's last tilt that long through a Bluetooth stall, sdk/wiimote.cpp). Decided once
@@ -275,6 +278,7 @@ void wiistatus_wanted() {
     // after that, the row says "looking" until a new look.
     if (now - g_wantedAt > 6000) g_looked = false;
     g_wantedAt = now;
+    g_stopped = false;
     static std::once_flag started;
     std::call_once(started, [] {
         std::thread([] {
@@ -289,6 +293,15 @@ void wiistatus_wanted() {
                     path = g_livePath;
                 }
                 const char* fk = getenv("NICECRASH_WIIMOTE_FAKE");
+                g_busy = true;
+                if (g_stopped) {
+                    g_busy = false;
+                    Sleep(200);
+                    continue;
+                }
+                struct Idle {
+                    ~Idle() { g_busy = false; }
+                } idle;
                 // Only with a remote to read; with none, the looks go on (a page repainting often kept the first
                 // look for good).
                 // A look first after each live stretch: the list may have changed (a remote added or gone), and a path that
@@ -339,6 +352,13 @@ void wiistatus_live_wanted() {
 WiiLive wiistatus_live() {
     std::lock_guard<std::mutex> l(g_mu);
     return g_live;
+}
+
+void wiistatus_stop(int waitMs) {
+    g_stopped = true;
+    g_rumbleUntil = 0;
+    const ULONGLONG t0 = GetTickCount64();
+    while (g_busy && GetTickCount64() - t0 < (ULONGLONG)waitMs) Sleep(5);
 }
 
 void wiistatus_rumble() {

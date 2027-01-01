@@ -6105,6 +6105,7 @@ int LauncherMain(bool play, unsigned long afterUpdate) {
             MsgWaitForMultipleObjects(0, nullptr, FALSE, 200, QS_ALLINPUT);
         }
     }
+    wiistatus_stop(800);  // Try it's motor off, if it was buzzing
     Settings_FlushWithRetry();
     BB.Free();
     ui::Shutdown();

@@ -1,5 +1,6 @@
 // Nice Crash launcher work (see tasks.h). Windows only: CreateProcess, job objects, the shell.
 #define WIN32_LEAN_AND_MEAN
+#include "wiistatus.h"
 #include "tasks.h"
 #include "update.h"
 #include <windows.h>
@@ -2335,6 +2336,7 @@ static bool BackUpBefore64(std::string& err) {
 
 bool StartGame(std::string& err) {
     if (GameRunning()) { err = "The game is already running."; return false; }
+    wiistatus_stop(800);  // the Wii Remote page lets the remote go first: nothing of ours reaches it once the game has it
     const update::Hold hold;
     if (!hold) { err = "The new version is being put in place. One moment."; return false; }
     const bool b64 = Use64();
