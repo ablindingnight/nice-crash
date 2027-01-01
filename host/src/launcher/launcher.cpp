@@ -2958,7 +2958,8 @@ void WiiTryRow() {
             if (from < 0 && v > 0.0005f) from = k / 10.f;
             if (v >= 0.999f) full = k / 10.f;
         }
-        if (full > 0) swprintf(t, 96, L"Turned %.0f\u00B0: nothing under %.1f\u00B0, full at %.0f\u00B0", fabsf(p.turn), from, full);
+        // The first tenth of a degree past each edge, shown as the edge (27.5 is "27", as 27.4 is).
+        if (full > 0) swprintf(t, 96, L"Turned %.0f\u00B0: nothing under %.1f\u00B0, full at %.0f\u00B0", fabsf(p.turn), from - 0.05f, full - 0.1f);
         else swprintf(t, 96, L"Turned %.0f\u00B0", fabsf(p.turn));
     }
     Text(t, F_BODY, 12, bx, cy + 62, col::dim);
