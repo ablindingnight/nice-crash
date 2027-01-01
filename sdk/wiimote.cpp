@@ -501,6 +501,8 @@ void Run(int i) {
             } else {
                 LogEvent(i, "write %02x failed by %s, error %lu %s", r.b[0], wiihid::WayWord(d.way), (unsigned long)err, wiihid::ErrMeaning(err));
                 if (wiihid::GoneError(err)) return Drop(d, i, "a write says it has gone", err);  // one is enough
+                if (err == ERROR_GEN_FAILURE && !wiihid::IsBluetoothPath(wiihid::Lower(d.path)))  // a DolphinBar slot: its remote went
+                    return Drop(d, i, "the slot says its remote has gone", err);
                 if (err == ERROR_TIMEOUT) {
                     // Our own 500 ms limit ran out: a Bluetooth stall (0.3-2 s, about once a minute on day one), which
                     // the remote comes back from. A crash's rumble in a stall must not pause the race: only 3 s of
@@ -730,13 +732,22 @@ bool Scan() {
             through = WriteReal(d, probe, &d.wayErr[w]);
             if (w == wiihid::SET) setMs = GetTickCount() - t0;
             if (d.wayForced) break;
+            // 31: a DolphinBar slot with no remote (every way gives it; Dolphin stops there too). 995 or 1167: it
+            // has gone. Neither is a size problem for the next way down to solve.
+            if (!through && (d.wayErr[w] == ERROR_GEN_FAILURE || wiihid::GoneError(d.wayErr[w]))) break;
         }
+        const bool emptySlot = !through && d.wayErr[d.way] == ERROR_GEN_FAILURE;
         if (!through) {
             CloseDevHandle(h);
             d.h = INVALID_HANDLE_VALUE;
             std::lock_guard<std::mutex> l(g_pathMu);
-            g_resting.push_back(path);
-            if (!Listed(g_said, path)) {  // once per path: "None found" then has a reason in the log
+            if (!emptySlot) g_resting.push_back(path);  // an empty slot is tried at every scan (2 s): a remote synced to it is found at once
+            if (!Listed(g_said, path) && emptySlot) {
+                g_said.push_back(path);
+                fprintf(stderr, "[wiimote] %04X:%04X %s: no remote in it (error 31); looked at again every 2 s\n", a.VendorID, a.ProductID,
+                        d.dolphinBar ? "a DolphinBar slot" : "a USB slot");
+                LogEvent(i, "empty slot %04X:%04X (31): %ls", a.VendorID, a.ProductID, path.c_str());
+            } else if (!Listed(g_said, path)) {  // once per path: "None found" then has a reason in the log
                 g_said.push_back(path);
                 fprintf(stderr, "[wiimote] %04X:%04X %s takes no writes (exact: error %lu, padded: error %lu, set: %s%lu, %lu ms); "
                                 "tried again every 4 s\n",

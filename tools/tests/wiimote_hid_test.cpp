@@ -138,6 +138,26 @@ static int Case(const char* name) {
         const int t = WaitConnected(0, false, 6000);
         Check(t >= 0 && t <= 1800, "switched off behind a DolphinBar slot: dropped by the keep-alive's write", F("%d ms after 4.8 s", t));
         Check(sdk_wiimote_drops(0) == 1, "and counted as gone (the race pauses)");
+    } else if (!strcmp(name, "bar")) {
+        // A DolphinBar in mode 4: four 057E:0306 slots named "Mayflash Wiimote PC Adapter", a remote in slot 1 only
+        // (the other three fail every write with 31), the whole bar unplugged at 8 s. Device 4 is a mode-3 gamepad
+        // (0079:1803): never taken for a remote.
+        Check(WaitConnected(0, true, 3000) >= 0, "bar: the remote in slot 1 becomes remote 1");
+        while (GetTickCount() - g_t0 < 7800) Sleep(10);
+        Check(Connected(0) && !Connected(1) && !Connected(2) && !Connected(3), "only the slot with a remote is counted");
+        unsigned sets = 0, opens[3];
+        for (int k = 1; k <= 3; k++) sets += Count(k, SETS), opens[k - 1] = Count(k, OPENS);
+        Check(sets == 0, "an empty slot gets no HidD_SetOutputReport", F("%u calls", sets));
+        Check(opens[0] >= 3 && opens[0] <= 6 && opens[2] >= 3 && opens[2] <= 6, "empty slots looked at again about every 2 s",
+              F("opened %u, %u, %u times in 7.8 s", opens[0], opens[1], opens[2]));
+        Check(Said("no remote in it") == 3, "each empty slot said once in the log", F("%d lines", Said("no remote in it")));
+        Check(Said("takes no writes") == 0 && Said("given up") == 0, "and nothing else said about them");
+        Check(Count(4, OPENS) == 0 && Count(4, WRITES) == 0, "the mode-3 gamepad is never opened as a remote");
+        const int t = WaitConnected(0, false, 4000);
+        Check(t >= 0 && t <= 1800, "the bar unplugged: remote 1 dropped at once", F("%d ms after 7.8 s", t));
+        Check(sdk_wiimote_drops(0) == 1, "counted as gone once (the race pauses)", F("%u", sdk_wiimote_drops(0)));
+        Sleep(3000);
+        Check(!Connected(0) && !Connected(1), "and nothing comes back while it is unplugged");
     } else {
         printf("unknown case %s\n", name);
         return 2;
@@ -191,6 +211,12 @@ int main(int argc, char** argv) {
     Run("stuckquit", "ways=s,stuck=3000", 15000);
     for (int k = 0; k < 3; k++) Run("closerace", "ways=eps");
     Run("keepalive", "usb=1,name=Mayflash Wiimote PC Adapter,ways=eps,gone=5000-60000");
+    {
+        const char* slot = "usb=1,name=Mayflash Wiimote PC Adapter,ways=eps,gone=8000-60000,unlist=8000-60000";
+        const std::string bar = F("%s;%s,remote=0;%s,remote=0;%s,remote=0;usb=1,vid=0079,pid=1803,name=Mayflash DolphinBar,unlist=8000-60000",
+                                  slot, slot, slot, slot);
+        Run("bar", bar.c_str());
+    }
     printf("%s: %d ok, %d bad\n", g_bad ? "FAILED" : "PASSED", g_ok, g_bad);
     return g_bad ? 1 : 0;
 }
