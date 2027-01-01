@@ -149,6 +149,138 @@ const char* NameOf(const Dev& d) {
     return d.dolphinBar ? "Wii Remote (DolphinBar)" : "Wii Remote";
 }
 
+// ---- NICECRASH_WIIMOTE_FAKEHID: pretend HID devices under the real code path (tests; nothing real is opened) ----
+// Devices by ';', each "key=value" by ',': usb=1 (a DolphinBar slot's path; else Bluetooth), vid=057e, pid=0306,
+// name=<the parent's bus description>, remote=0 (an empty slot: writes fail with 31), ways=<e|p|s letters: the ways it
+// takes; the rest fail with 1784>, silent=1 (takes writes, never answers), gone=<ms>-<ms> (writes fail, 31 on USB and
+// 995 over Bluetooth; reads wait on USB and fail with 1167 over Bluetooth), unlist=<ms>-<ms> (not listed then),
+// stall=<ms>-<ms> (writes time out, as our own limit does), stuck=<ms> (from then HidD_SetOutputReport never
+// returns). Times are ms after the layer started.
+struct Span {
+    DWORD a = 0, b = 0;
+    bool In(DWORD t) const { return b > a && t >= a && t < b; }
+};
+struct PDev {
+    std::wstring path;
+    std::string name;
+    uint16_t vid = wiiproto::kVendor, pid = wiiproto::kRemote;
+    bool usb = false, remote = true, silent = false;
+    int ways = 7;  // bit w: way w is taken
+    Span gone, unlist, stall;
+    DWORD stuck = 0;
+    wiiproto::FakeRemote fr;
+    std::mutex mu;
+    std::atomic<unsigned> opens{0}, setCalls{0}, writes{0}, keepAlives{0}, afterClose{0};
+};
+std::vector<PDev*> g_pd;
+DWORD g_pdStart;
+const intptr_t kPdBase = 0x7A000;
+DWORD PdNow() { return GetTickCount() - g_pdStart; }
+Span PdSpan(const char* v) {
+    Span s;
+    unsigned a = 0, b = 0;
+    if (sscanf(v, "%u-%u", &a, &b) == 2) s.a = a, s.b = b;
+    return s;
+}
+void PdInit(const char* spec) {
+    g_pdStart = GetTickCount();
+    std::string all(spec);
+    size_t at = 0;
+    for (int k = 0; at <= all.size() && k < 16; k++) {
+        size_t end = all.find(';', at);
+        std::string one = all.substr(at, end == std::string::npos ? std::string::npos : end - at);
+        at = end == std::string::npos ? all.size() + 1 : end + 1;
+        if (one.empty()) continue;
+        PDev* p = new PDev;
+        char key[32], val[128];
+        for (size_t q = 0; q < one.size();) {
+            size_t c = one.find(',', q);
+            std::string kv = one.substr(q, c == std::string::npos ? std::string::npos : c - q);
+            q = c == std::string::npos ? one.size() : c + 1;
+            key[0] = val[0] = 0;
+            if (sscanf(kv.c_str(), "%31[^=]=%127[^\n]", key, val) < 2) continue;
+            const std::string k2 = key;
+            if (k2 == "usb") p->usb = atoi(val) != 0;
+            else if (k2 == "vid") p->vid = (uint16_t)strtoul(val, nullptr, 16);
+            else if (k2 == "pid") p->pid = (uint16_t)strtoul(val, nullptr, 16);
+            else if (k2 == "name") p->name = val;
+            else if (k2 == "remote") p->remote = atoi(val) != 0;
+            else if (k2 == "silent") p->silent = atoi(val) != 0;
+            else if (k2 == "ways") p->ways = (strchr(val, 'e') ? 1 : 0) | (strchr(val, 'p') ? 2 : 0) | (strchr(val, 's') ? 4 : 0);
+            else if (k2 == "gone") p->gone = PdSpan(val);
+            else if (k2 == "unlist") p->unlist = PdSpan(val);
+            else if (k2 == "stall") p->stall = PdSpan(val);
+            else if (k2 == "stuck") p->stuck = (DWORD)atoi(val);
+        }
+        wchar_t w[160];
+        if (p->usb) swprintf(w, 160, L"\\?\hid#vid_%04x&pid_%04x#pretend&%d#{4d1e55b2-f16f-11cf-88cb-001111000030}", p->vid, p->pid, k);
+        else swprintf(w, 160, L"\\?\hid#{00001124-0000-1000-8000-00805f9b34fb}_vid&0002%04x_pid&%04x#pretend&%d#{4d1e55b2-f16f-11cf-88cb-001111000030}",
+                      p->vid, p->pid, k);
+        p->path = w;
+        g_pd.push_back(p);
+    }
+}
+PDev* PdOf(HANDLE h) {
+    const intptr_t v = (intptr_t)h - kPdBase;
+    return !g_pd.empty() && v >= 0 && v < (intptr_t)g_pd.size() ? g_pd[v] : nullptr;
+}
+std::vector<std::wstring> PdPaths() {
+    std::vector<std::wstring> out;
+    for (PDev* p : g_pd)
+        if (!p->unlist.In(PdNow())) out.push_back(p->path);
+    return out;
+}
+HANDLE PdOpen(const std::wstring& path) {
+    for (size_t k = 0; k < g_pd.size(); k++)
+        if (g_pd[k]->path == path && !g_pd[k]->unlist.In(PdNow())) {
+            g_pd[k]->opens++;
+            return (HANDLE)(kPdBase + (intptr_t)k);
+        }
+    return INVALID_HANDLE_VALUE;
+}
+bool PdWrite(PDev* p, const Report& r, int way, DWORD* err) {
+    const DWORD t = PdNow();
+    p->writes++;
+    if (g_closing) p->afterClose++;
+    if (way == wiihid::SET) p->setCalls++;
+    if (way == wiihid::SET && p->stuck && t >= p->stuck) Sleep(INFINITE);  // a stack whose SetOutputReport hangs
+    if (p->stall.In(t)) {
+        Sleep(500);
+        *err = ERROR_TIMEOUT;
+        return false;
+    }
+    if (p->gone.In(t)) return *err = p->usb ? ERROR_GEN_FAILURE : ERROR_OPERATION_ABORTED, false;
+    if (!p->remote) return *err = ERROR_GEN_FAILURE, false;  // a DolphinBar slot with no remote
+    if (!(p->ways & (1 << way))) return *err = ERROR_INVALID_USER_BUFFER, false;
+    if (r.b[0] == wiiproto::OUT_RUMBLE) p->keepAlives++;
+    if (p->silent) return true;
+    std::lock_guard<std::mutex> l(p->mu);
+    p->fr.Write(r.b, r.len);
+    return true;
+}
+int PdRead(PDev* p, uint8_t* buf, int cap, int* n, DWORD waitMs) {
+    const DWORD t0 = GetTickCount();
+    do {
+        const DWORD t = PdNow();
+        if (p->gone.In(t) && !p->usb) return SetLastError(ERROR_DEVICE_NOT_CONNECTED), -1;
+        if (!p->gone.In(t) && p->remote && !p->silent) {
+            std::lock_guard<std::mutex> l(p->mu);
+            Report r;
+            if (p->fr.Read(t, &r)) {
+                const int len = r.len < cap ? r.len : cap;
+                memcpy(buf, r.b, len);
+                *n = len;
+                return 1;
+            }
+        }
+        Sleep(2);
+    } while (GetTickCount() - t0 < waitMs);
+    return 0;
+}
+void CloseDevHandle(HANDLE h) {
+    if (!PdOf(h)) CloseHandle(h);
+}
+
 // HidD_SetOutputReport has no time limit: it is tried at most once per path, at a probe or down Run's ladder.
 bool SetOnce(const std::wstring& path) {  // g_pathMu not held
     std::lock_guard<std::mutex> l(g_pathMu);
@@ -159,15 +291,22 @@ bool SetOnce(const std::wstring& path) {  // g_pathMu not held
 }
 
 // ---- Real remotes: writing and reading with a time limit (overlapped: a remote that is gone never blocks) ----
+// One write by the device's way, the write lock held by the caller.
+bool RawWrite(Dev& d, const Report& r, DWORD* err) {
+    *err = 0;
+    if (PDev* p = PdOf(d.h)) return PdWrite(p, r, d.way, err);
+    return wiihid::WriteWay(d.h, d.writeEv, r, d.outLen, d.way, d.plus, err);
+}
 bool WriteReal(Dev& d, const Report& r, DWORD* errOut = nullptr) {
     std::lock_guard<std::mutex> lock(d.wmu);
     DWORD err = 0;
-    const bool ok = wiihid::WriteWay(d.h, d.writeEv, r, d.outLen, d.way, d.plus, &err);
+    const bool ok = RawWrite(d, r, &err);
     if (errOut) *errOut = err;
     return ok;
 }
 
 int ReadReal(Dev& d, uint8_t* buf, int cap, int* n, DWORD waitMs) {
+    if (PDev* p = PdOf(d.h)) return PdRead(p, buf, cap, n, waitMs);
     OVERLAPPED ov{};
     ov.hEvent = d.readEv;
     ResetEvent(d.readEv);
@@ -269,7 +408,7 @@ void Drop(Dev& d, int i, const char* why, DWORD err = 0) {
     LogEvent(i, "gone: %s, error %lu (remote %d)", why, (unsigned long)err, chan + 1);
     {
         std::lock_guard<std::mutex> l(d.wmu);  // not while the exit's write uses the handle
-        if (d.h != INVALID_HANDLE_VALUE) CloseHandle(d.h);
+        if (d.h != INVALID_HANDLE_VALUE) CloseDevHandle(d.h);
         d.h = INVALID_HANDLE_VALUE;
     }
     d.rumbleSent = 0;
@@ -478,9 +617,10 @@ bool Listed(const std::vector<std::wstring>& v, const std::wstring& p) {
 // True when a Nintendo device is listed.
 bool Scan() {
     const wiihid::Api& hid = wiihid::Hid();
-    if (!hid.ok) return false;
+    const bool pd = !g_pd.empty();
+    if (!hid.ok && !pd) return false;
     bool nintendo = false;
-    const std::vector<std::wstring> paths = wiihid::ListPaths();
+    const std::vector<std::wstring> paths = pd ? PdPaths() : wiihid::ListPaths();
     for (const std::wstring& path : paths) {
         if (FreeDev() < 0) break;
         const std::wstring low = wiihid::Lower(path);
@@ -498,17 +638,20 @@ bool Scan() {
                 }
         }
         if (skip) continue;
-        HANDLE h = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
-                               FILE_FLAG_OVERLAPPED, nullptr);
+        HANDLE h = pd ? PdOpen(path)
+                      : CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                                    FILE_FLAG_OVERLAPPED, nullptr);
         if (h == INVALID_HANDLE_VALUE) continue;
         wiihid::Attributes a{};
         a.Size = sizeof a;
-        if (!hid.GetAttributes(h, &a) || !wiiproto::IsRemote(a.VendorID, a.ProductID)) {
-            CloseHandle(h);
+        if (PDev* p = PdOf(h)) a.VendorID = p->vid, a.ProductID = p->pid;
+        else if (!hid.GetAttributes(h, &a)) a.VendorID = 0;
+        if (!wiiproto::IsRemote(a.VendorID, a.ProductID)) {
+            CloseDevHandle(h);
             continue;
         }
         std::wstring product;
-        if (wiihid::NotARemote(h, &product)) {  // a Balance Board or a Wii U Pro Controller: not used as a remote
+        if (!PdOf(h) && wiihid::NotARemote(h, &product)) {  // a Balance Board or a Wii U Pro Controller: not used as a remote
             CloseHandle(h);
             std::lock_guard<std::mutex> l(g_pathMu);
             if (!Listed(g_said, path)) {
@@ -526,7 +669,7 @@ bool Scan() {
         d.plus = a.ProductID == wiiproto::kRemotePlus;
         d.dolphinBar = !wiihid::IsBluetoothPath(low);
         USHORT in = 0, out = 0;
-        wiihid::ReportSizes(h, &in, &out);
+        if (!PdOf(h)) wiihid::ReportSizes(h, &in, &out);
         d.inLen = in ? in : 22;
         d.outLen = out ? out : 22;
         if (!d.readEv) d.readEv = CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -551,7 +694,7 @@ bool Scan() {
             if (d.wayForced) break;
         }
         if (!through) {
-            CloseHandle(h);
+            CloseDevHandle(h);
             d.h = INVALID_HANDLE_VALUE;
             std::lock_guard<std::mutex> l(g_pathMu);
             g_resting.push_back(path);
@@ -641,8 +784,11 @@ void sdk_wiimote_start() {
                 fprintf(stderr, "[wiimote] NICECRASH_WIIMOTE_REPLAY: nothing read from %s\n", replay);
             }
         }
-        if (sdk_vi_no_real_input()) return;  // tests: no real remote is opened
-        if (wiihid::WineSkips()) {
+        if (const char* ph = getenv("NICECRASH_WIIMOTE_FAKEHID")) {
+            if (*ph) PdInit(ph);
+        }
+        if (g_pd.empty() && sdk_vi_no_real_input()) return;  // tests: no real remote is opened (pretend HID devices are)
+        if (g_pd.empty() && wiihid::WineSkips()) {
             fprintf(stderr, "[wiimote] under Wine: no Wii Remote is looked for (NICECRASH_WIIMOTE_WINE=1 to look)\n");
             return;
         }
@@ -682,6 +828,14 @@ void sdk_wiimote_ask_status(int chan) {
     if (i >= 0) g_dev[i].statusWant = true;
 }
 
+// Tests (NICECRASH_WIIMOTE_FAKEHID): pretend device k's opens, HidD_SetOutputReport calls, writes, rumble-only
+// writes (the keep-alive) and writes after the game began to close. False when there is no such device.
+bool sdk_wiimote_fakehid_counts(int k, unsigned c[5]) {
+    if (k < 0 || k >= (int)g_pd.size()) return false;
+    c[0] = g_pd[k]->opens, c[1] = g_pd[k]->setCalls, c[2] = g_pd[k]->writes, c[3] = g_pd[k]->keepAlives, c[4] = g_pd[k]->afterClose;
+    return true;
+}
+
 unsigned sdk_wiimote_drops(int chan) {
     if (chan < 0 || chan > 3) return 0;
     std::lock_guard<std::mutex> l(g_mu);
@@ -716,7 +870,7 @@ void sdk_wiimote_shutdown() {
                     const Report quiet = wiiproto::Out(wiiproto::OUT_MODE, false, {0x00, wiiproto::IN_BUTTONS});
                     LogReport(i, "out", quiet.b, quiet.len, wiihid::NowMs());
                     DWORD err = 0;
-                    wiihid::WriteWay(d.h, d.writeEv, quiet, d.outLen, d.way, d.plus, &err);
+                    RawWrite(d, quiet, &err);
                 }
                 d.wmu.unlock();
                 d.rumbleSent = 0;
