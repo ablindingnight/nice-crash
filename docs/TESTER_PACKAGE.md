@@ -109,7 +109,7 @@ Revisit an installer when there's code signing or an update host.
 | CPU time | The one-time build: about 7 minutes here at below-normal priority on a busy desktop; longer on a laptop. |
 | Vulkan (optional) | Only for "Enhance my game" with the AI upscaler (Real-ESRGAN). Without Vulkan the launcher falls back to Windows' scaler. |
 | Media Foundation (optional) | Plays enhanced videos. Present on normal Windows; Windows "N" editions need the Media Feature Pack. |
-| Visual C++ runtime (x64) | Not needed (from 0.7). Up to 0.6.x the disc reader (dtk, decomp-toolkit's own release) needed `VCRUNTIME140.dll`, and without it the launcher said to install Microsoft's Visual C++ Redistributable (x64). Our own build of dtk links only Windows system DLLs. |
+| Visual C++ runtime (x64) | Not needed (from 0.6.8). Up to 0.6.7 the disc reader (dtk, decomp-toolkit's own release) needed `VCRUNTIME140.dll`, and without it the launcher said to install Microsoft's Visual C++ Redistributable (x64). Our own build of dtk links only Windows system DLLs. |
 | Nothing else | The launcher, importer, game and disc reader need no Visual C++ runtime: they link only Windows system DLLs (zig/MinGW, or MinGW for dtk, static). The bundled Python carries its own `vcruntime140.dll`; Real-ESRGAN's `vcomp140.dll` ships beside it. No Python, zig, git or dtk install: all bundled. No network. |
 
 Disc image formats: dtk (nod) reads `.iso`, `.rvz`, `.wia`, `.wbfs`, `.gcz`, `.ciso` (and `.nfs`), so an `.rvz` from
