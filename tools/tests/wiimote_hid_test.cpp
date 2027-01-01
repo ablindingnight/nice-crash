@@ -216,11 +216,18 @@ static int Case(const char* name) {
     } else if (!strcmp(name, "noset")) {  // SET is never tried (device 0: a USB slot; with err=1, after another error)
         Sleep(5000);
         Check(Count(0, SETS) == 0, "no HidD_SetOutputReport", F("%u calls", Count(0, SETS)));
+    } else if (!strcmp(name, "nokeepset")) {
+        Check(WaitConnected(0, true, 3000) >= 0, "SET-only: remote 1 is there");
+        const unsigned k0 = Count(0, KEEPALIVES);
+        Sleep(5000);
+        Check(Count(0, KEEPALIVES) == k0, "no keep-alive by HidD_SetOutputReport", F("%u in 5 s", Count(0, KEEPALIVES) - k0));
     } else if (!strcmp(name, "heldback")) {
         // A SET-only remote whose write from 2.6 s returns only at 12 s; reports stop meanwhile. Counted as gone by the
         // game's read, once; when the write returns its thread lets the device go, and it is found again as remote 1
         // (not left as a device nobody reads).
         Check(WaitConnected(0, true, 2500) >= 0, "held back: remote 1 is there");
+        while (GetTickCount() - g_t0 < 2700) Sleep(10);
+        sdk_wiimote_rumble(0, true);  // a write in the block span
         const int t = WaitConnected(0, false, 12000);  // about 7 s after the last report, some 10 s in
         Check(t >= 0, "then counted as gone", F("%d ms later", t));
         Check(WaitConnected(0, true, 12000) >= 0 && sdk_wiimote_drops(0) == 1, "and back as remote 1, gone once",
@@ -303,6 +310,7 @@ int main(int argc, char** argv) {
     Run("readfail", "ways=eps,readfail=0-1500");
     Run("usbplain", "usb=1,ways=eps");
     Run("heldup", "ways=s,stuck=2500");
+    Run("nokeepset", "ways=s");  // a SET-only remote idle for 5 s gets no keep-alive
     Run("heldback", "ways=s,block=2600-12000");  // the same, with a write that comes back at last at 12 s
     Run("nostatus", "ways=eps,nostatus=1");
     Run("noset", "usb=1,ways=s");           // behind a USB slot (a Plus shows as 0306 there)
