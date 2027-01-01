@@ -80,7 +80,7 @@ const Def kDefs[] = {
     {"controls.wiimote_level", "held", 0, nullptr},  // held: forward/back as held when each drive starts | wii: level is level, as on the Wii
     // The Wii Remote page, read by sdk/input.cpp through
     // lib/wiiproto.h SteerZ.
-    {"controls.wiimote_lock", "30", 0, nullptr},      // degrees of turn for full steering (the Wii's: 30)
+    {"controls.wiimote_lock", "27", 0, nullptr},      // degrees of turn at which the truck is fully turned (the Wii's: 27.4)
     {"controls.wiimote_deadzone", "0", 0, nullptr},   // extra dead zone, in tenths of a degree, on top of the Wii's own
     {"controls.wiimote_invert", "0", 0, nullptr},     // 1: the remote steers the other way
     {"controls.wiimote_seen", "0", 0, nullptr},       // 1: a real Wii Remote has been used in the game: its in-game tab shows from then on (the launcher's Wii Remote page resets it)

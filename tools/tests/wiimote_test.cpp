@@ -451,7 +451,7 @@ static float RawSteer(float accZ) {
 static float SteerAt(float turnDeg, float lock, float dead, bool inv) {
     float acc[3];
     wiiproto::SidewaysAcc(turnDeg, 10, acc);
-    return RawSteer(wiiproto::SteerZ(acc[2], lock, dead, inv));
+    return wiiproto::DeadOver(RawSteer(wiiproto::SteerZ(acc[2], lock, dead, inv)), 0.05f, 0.1f);  // what the truck gets
 }
 // What the truck gets (lib/wiiproto.h TruckSteer: rjoy's response, then physdriver's dead zone 0.05 and overshoot 0.1),
 // the held level's lean, and which Nintendo paths are opened.
@@ -482,20 +482,24 @@ static void TruckChecks() {
 
 static void SteeringSettingChecks() {
     bool same = true;
-    for (float z = -1.5f; z <= 1.5f; z += 0.01f) same &= wiiproto::SteerZ(z, 30, 0, false) == z;
-    Check(same, "steering settings: the Wii's (30, no extra dead zone, not inverted) leave acc.z exactly as it is");
-    Check(fabsf(SteerAt(30, 30, 0, false) - 1) < 0.01f && SteerAt(20, 30, 0, false) < 0.8f, "steering: full at 30 degrees, as on the Wii",
-          F("%.3f at 30, %.3f at 20", SteerAt(30, 30, 0, false), SteerAt(20, 30, 0, false)));
-    Check(fabsf(SteerAt(45, 45, 0, false) - 1) < 0.01f && SteerAt(30, 45, 0, false) < 0.8f && SteerAt(30, 45, 0, false) > 0.5f,
+    for (float z = -1.5f; z <= 1.5f; z += 0.01f) same &= wiiproto::SteerZ(z, 27, 0, false) == z;
+    Check(same, "steering settings: the Wii's (27, no extra dead zone, not inverted) leave acc.z exactly as it is");
+    Check(SteerAt(27.5f, 27, 0, false) >= 1 && SteerAt(27.3f, 27, 0, false) < 1 && SteerAt(20, 27, 0, false) < 0.8f,
+          "steering: the truck fully turned at 27.4 degrees, as on the Wii",
+          F("%.3f at 27.5, %.3f at 27.3, %.3f at 20", SteerAt(27.5f, 27, 0, false), SteerAt(27.3f, 27, 0, false), SteerAt(20, 27, 0, false)));
+    Check(SteerAt(30.05f, 30, 0, false) >= 1 && SteerAt(29.8f, 30, 0, false) < 1, "full steering at 30: fully turned at 30 degrees",
+          F("%.3f at 29.8", SteerAt(29.8f, 30, 0, false)));
+    Check(fabsf(SteerAt(45.05f, 45, 0, false) - 1) < 0.01f && SteerAt(30, 45, 0, false) < 0.8f && SteerAt(30, 45, 0, false) > 0.5f,
           "full steering at 45: full at 45 degrees, about two thirds at 30", F("%.3f at 45, %.3f at 30", SteerAt(45, 45, 0, false), SteerAt(30, 45, 0, false)));
-    Check(fabsf(SteerAt(20, 20, 0, false) - 1) < 0.01f && fabsf(SteerAt(-20, 20, 0, false) + 1) < 0.01f, "full steering at 20: full both ways at 20");
-    Check(SteerAt(3, 30, 2.5f, false) == 0 && SteerAt(3, 30, 0, false) > 0 && SteerAt(-3, 30, 2.5f, false) == 0,
-          "an extra dead zone of 2.5 degrees: 3 degrees does nothing (it steered without)",
-          F("%.3f with, %.3f without", SteerAt(3, 30, 2.5f, false), SteerAt(3, 30, 0, false)));
-    Check(fabsf(SteerAt(32.5f, 30, 2.5f, false) - 1) < 0.01f, "with that dead zone, full lock moves out by the same 2.5 degrees");
+    Check(fabsf(SteerAt(20.05f, 20, 0, false) - 1) < 0.01f && fabsf(SteerAt(-20.05f, 20, 0, false) + 1) < 0.01f, "full steering at 20: full both ways at 20");
+    Check(SteerAt(5, 27, 2.5f, false) == 0 && SteerAt(5, 27, 0, false) > 0 && SteerAt(-5, 27, 2.5f, false) == 0,
+          "an extra dead zone of 2.5 degrees: 5 degrees does nothing (it steered without)",
+          F("%.3f with, %.3f without", SteerAt(5, 27, 2.5f, false), SteerAt(5, 27, 0, false)));
+    Check(fabsf(SteerAt(30.05f, 27.5f, 2.5f, false) - 1) < 0.01f && SteerAt(29.8f, 27.5f, 2.5f, false) < 1,
+          "with that dead zone, full lock moves out by the same 2.5 degrees");
     Check(fabsf(SteerAt(15, 30, 0, true) + SteerAt(15, 30, 0, false)) < 1e-5f && SteerAt(15, 30, 0, true) < 0,
           "invert: the same turn steers the other way");
-    Check(fabsf(wiiproto::SteerZ(-2.0f, 30, 1, false)) > 1.5f, "a shake past 1 g keeps its size (the air spin's swing)");
+    Check(fabsf(wiiproto::SteerZ(-2.0f, 27, 1, false)) > 1.5f, "a shake past 1 g keeps its size (the air spin's swing)");
 }
 
 int main(int argc, char** argv) {

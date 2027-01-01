@@ -3002,8 +3002,8 @@ void PageWiimote() {
     ToggleRow(L"Tilt to steer", "controls.wiimote_tilt",
               L"On: tilt the remote like a wheel to steer; tip it back or forward to lean in the air. Off: its buttons only. "
               L"Steer with the keyboard or a controller.");
-    SliderRow(L"Full steering at", "controls.wiimote_lock", 15, 60, 5, L"\u00B0",
-              L"How far you turn the remote for full steering. 30\u00B0 is the Wii's.");
+    SliderRow(L"Full steering at", "controls.wiimote_lock", 15, 60, 1, L"\u00B0",
+              L"How far you turn the remote for full steering. 27\u00B0 is the Wii's.");
     // Level is out in the open: the first player with a real remote held it tipped back, which the Wii's own level
     // reads as half nose-up; "As I hold it" (the default since) felt right at once.
     SegRow(L"Level", "controls.wiimote_level", {{"held", L"As I hold it"}, {"wii", L"As on the Wii"}},
@@ -3032,7 +3032,7 @@ void PageWiimote() {
         if (Button2(lbl, kCtlX, cy - 4, &bw) || (Focused(idx) && g.in.accept && !g.consumed)) {
             g.consumed = true;
             Settings_Set("controls.wiimote_tilt", "1");
-            Settings_Set("controls.wiimote_lock", "30");
+            Settings_Set("controls.wiimote_lock", "27");
             Settings_Set("controls.wiimote_level", "wii");
             Settings_Set("controls.wiimote_deadzone", "0");
             Settings_Set("controls.wiimote_invert", "0");

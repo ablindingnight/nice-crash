@@ -25,7 +25,7 @@ struct HostCfg {
     int wheelPedals;      // controls.wheel_pedals: 0 auto, 1 swapped, 2 both on one axis
     int keyboardVersus;   // controls.keyboard_versus: in Versus the keyboard is player 1 or 2 against the controller; 0 off
     bool wiimoteTilt;     // controls.wiimote_tilt: a real Wii Remote's tilt steers and leans (else its buttons only)
-    float wiimoteLock;      // controls.wiimote_lock: degrees of turn for full steering (30, the Wii's)
+    float wiimoteLock;      // controls.wiimote_lock: degrees of turn for full steering (27, the Wii's)
     float wiimoteDead;      // controls.wiimote_deadzone / 10: degrees of turn that do nothing, on top of the game's own
     bool wiimoteInvert;     // controls.wiimote_invert: the remote steers the other way
     bool wiimoteLevelHeld;  // controls.wiimote_level = held: its forward/back level is how it is held when a drive starts
