@@ -2793,6 +2793,7 @@ struct Pose {
     float turn = 0, lean = 0;  // degrees: turned right, tipped back (the far edge up)
     std::string buttons;       // "+2+A+", names as on the remote
     int perSec = -1;           // data reports a second (live only)
+    bool stale = false;        // the last pose kept through a stall (not a new reading)
 };
 Pose Get() {
     Pose p;
@@ -2808,6 +2809,7 @@ Pose Get() {
             if (l.running && last.have && now - lastAt < 5000) {
                 Pose held = last;
                 held.perSec = l.reportsPerSec;
+                held.stale = true;
                 return held;
             }
             last = Pose();
@@ -2875,6 +2877,7 @@ float HeldLevel(const Pose& p) {
         set = false, level = 0, still = 0;
         return 0;
     }
+    if (p.stale) return set ? level : 0;  // a pose kept through a stall teaches nothing (Codex 1)
     if (!set) {
         if (still == 0 || fabsf(p.lean - prev) > 5) still = 1, sum = p.lean, stillFrom = now;
         else still++, sum += p.lean;
@@ -2933,6 +2936,7 @@ void WiiTryRow() {
     using namespace wiipage;
     if (!(A.gameRunning || tasks::GameRunning())) wiistatus_live_wanted();
     const Pose p = Get();
+    const float level = HeldLevel(p);  // also with no remote: one picked up next starts afresh (second reader C: it kept the old level)
     float cy;
     const float h = p.have ? 200 : 24;
     Row(L"Try it", p.have ? L"" : L"Pick up a connected remote and hold it sideways: this shows what the truck gets from it.", nullptr, h, &cy,
@@ -2948,7 +2952,6 @@ void WiiTryRow() {
     Text(L"Lean", F_BODY_SEMI, 13, x + 210, cy + 136, col::fg, CENTER);
     // The results, as the game takes them.
     const float bx = x + 300, bw = 210;
-    const float level = HeldLevel(p);
     const float s = Steer(p.turn), l = Lean(p.lean - level);
     wchar_t t[96];
     swprintf(t, 96, L"Steering: %d%% %ls", (int)lroundf(fabsf(s) * 100), s > 0.005f ? L"right" : s < -0.005f ? L"left" : L"");
