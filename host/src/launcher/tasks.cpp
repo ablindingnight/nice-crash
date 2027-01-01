@@ -640,13 +640,28 @@ static bool ExtractNKit(const std::string& img, const std::string& data, std::st
 }
 
 // The image's game ID, and (for the USA disc) the extracted folder. False with why when it can't be used.
-// The unpacked disc takes ~560 MB: check before deleting the old copy, so a full drive gets a clear message instead
-// of a failed unpack (an existing DATA is replaced, so its space counts as free).
-static bool RoomToUnpack(const std::string& dir, const std::string& data, std::string& why) {
+//
+// The game plays from disc\DATA, unpacked once from the image in launcher.dump_path (its stamp in image.txt). Any other
+// image (one picked on the Disc screen, not yet chosen with Continue) is unpacked beside it, in disc\DATA.try (stamp
+// try.txt): a try that fails, or one the player goes Back from, leaves the working copy as it was. That copy may be all
+// the game has, as its image can be gone since (see CopyOf). Once Continue has made the try's image the one in use, the
+// next look at it swaps DATA.try in (PromoteTry). The image in use, unpacked again (its file changed), goes through
+// DATA.try the same way, so a failed unpack never leaves DATA half-filled.
+static const char kTryDir[] = "\\DATA.try", kTryStamp[] = "\\try.txt";
+
+// The unpacked disc takes ~560 MB: check before unpacking, so a full drive gets a clear message instead of a failed
+// unpack. A try already in DATA.try is replaced, so its space counts as free; so does the copy in DATA, which is then
+// removed first (*dropData).
+static bool RoomToUnpack(const std::string& dir, bool* dropData, std::string& why) {
+    *dropData = false;
     long long need = (long long)700 << 20, have = FreeBytes(dir);
     if (have < 0) return true;  // can't tell: try
-    if (IsDir(data + "\\files")) have += (long long)560 << 20;
+    if (IsDir(dir + kTryDir + "\\files")) have += (long long)560 << 20;
     if (have >= need) return true;
+    if (IsDir(dir + "\\DATA\\files") && have + ((long long)560 << 20) >= need) {
+        *dropData = true;
+        return true;
+    }
     char b[320];
     snprintf(b, sizeof b, "Not enough free space: unpacking the disc needs about 0.7 GB on %.3s, and %.1f GB is free. "
              "Free some space, or choose another data folder in Settings > Files.", dir.c_str(),
@@ -655,8 +670,88 @@ static bool RoomToUnpack(const std::string& dir, const std::string& data, std::s
     return false;
 }
 
+static std::string ReadStamp(const std::string& file) {
+    std::string r;
+    if (FILE* f = fopen(file.c_str(), "rb")) {
+        char b[2048] = {};
+        size_t n = fread(b, 1, sizeof b - 1, f);
+        fclose(f);
+        r.assign(b, n);
+    }
+    return r;
+}
+static bool WriteStamp(const std::string& file, const std::string& stamp) {
+    FILE* f = fopen(file.c_str(), "wb");
+    if (!f) return false;
+    const bool ok = fwrite(stamp.data(), 1, stamp.size(), f) == stamp.size();
+    return fclose(f) == 0 && ok;
+}
+
+// Whether the copy in <folder> (stamp in <stampFile>) was unpacked from this image and is whole. *gone: it was, and the
+// image was deleted or its drive unplugged since: the unpacked copy is all the game needs. *restamp: it is this image,
+// under an older stamp, to be rewritten.
+static bool CopyOf(const std::string& folder, const std::string& stampFile, const std::string& img, const std::string& stamp,
+                   long long size, bool* gone, bool* restamp) {
+    *gone = *restamp = false;
+    const std::string old = ReadStamp(stampFile);
+    if (old.empty()) return false;
+    bool complete = IsFile(folder + "\\sys\\main.dol") && IsDir(folder + "\\files");
+    size_t bar = old.find('|');
+    bool samePath = bar != std::string::npos && _stricmp(old.substr(0, bar).c_str(), img.c_str()) == 0;
+    long long oldSize = samePath ? _atoi64(old.c_str() + bar + 1) : -2;
+    // An older stamp (local-time date) of the same file and size counts too: no second unpack after an update.
+    // (Only an old-format stamp: Wii ISOs all have the same size, so a new stamp must match exactly.)
+    bool legacy = old.find("|utc ") == std::string::npos;
+    bool same = old == stamp || (legacy && samePath && size >= 0 && oldSize == size);
+    *gone = samePath && size < 0;
+    *restamp = same && old != stamp;
+    return (same || *gone) && complete;
+}
+
+// launcher.dump_path names this image: the game plays from its copy.
+static bool InUse(const std::string& img) {
+    const std::string p = Settings_Get("launcher.dump_path");
+    return !p.empty() && _stricmp(Full(p).c_str(), img.c_str()) == 0;
+}
+
+// A folder of the disc cache renamed, a few tries apart: an antivirus or the search indexer can hold a file a moment.
+static bool MoveDir(const std::string& from, const std::string& to) {
+    for (int i = 0; i < 10; i++) {
+        if (MoveFileExA(from.c_str(), to.c_str(), 0)) return true;
+        Sleep(100);
+    }
+    LogLine("[launcher] disc cache: couldn't rename %s to %s (Windows error %lu)", from.c_str(), to.c_str(), GetLastError());
+    return false;
+}
+
+static const char kCantSwitch[] =
+    "Nice Crash couldn't switch to this disc: another program has its unpacked game files open. Close it, then try again.";
+
+// DATA.try becomes DATA, its image being the one in use now; the old copy is put aside, then removed.
+static bool PromoteTry(const std::string& dir, std::string& why) {
+    const std::string data = dir + "\\DATA", old = dir + "\\DATA.old", tryDir = dir + kTryDir, stampFile = dir + "\\image.txt";
+    const std::string stamp = ReadStamp(dir + kTryStamp), oldStamp = ReadStamp(stampFile);
+    RemoveTree(old);
+    if (IsDir(data) && !MoveDir(data, old)) {
+        why = kCantSwitch;
+        return false;
+    }
+    DeleteFileA(stampFile.c_str());
+    if (!MoveDir(tryDir, data)) {
+        if (IsDir(old) && MoveDir(old, data) && !oldStamp.empty()) WriteStamp(stampFile, oldStamp);
+        why = kCantSwitch;
+        return false;
+    }
+    WriteStamp(stampFile, stamp);
+    DeleteFileA((dir + kTryStamp).c_str());
+    RemoveTree(old);
+    LogLine("[launcher] disc cache: the copy of %s is the one in use now", stamp.substr(0, stamp.find('|')).c_str());
+    return true;
+}
+
 static bool PrepareImage(const std::string& img, std::string& folder, std::string& id, std::string& why) {
-    std::string dir = DiscCacheDir(), data = dir + "\\DATA", stampFile = dir + "\\image.txt";
+    const std::string dir = DiscCacheDir(), data = dir + "\\DATA", stampFile = dir + "\\image.txt";
+    const std::string tryDir = dir + kTryDir, tryStamp = dir + kTryStamp;
     // The image's identity: path, size and its last write in UTC ticks. (Until v0.4 the date was local time, which
     // moved by an hour at every daylight-saving change and made the launcher unpack the whole disc again.)
     long long size = FileSize64(img);
@@ -667,33 +762,23 @@ static bool PrepareImage(const std::string& img, std::string& folder, std::strin
     char st[128];
     snprintf(st, sizeof st, "|%lld|utc %llu", size, utc);
     std::string stamp = img + st;
-    // Same image as last time: already extracted.
-    if (FILE* f = fopen(stampFile.c_str(), "rb")) {
-        char b[2048] = {};
-        size_t n = fread(b, 1, sizeof b - 1, f);
-        fclose(f);
-        std::string old(b, n);
-        bool complete = IsFile(data + "\\sys\\main.dol") && IsDir(data + "\\files");
-        size_t bar = old.find('|');
-        bool samePath = bar != std::string::npos && _stricmp(old.substr(0, bar).c_str(), img.c_str()) == 0;
-        long long oldSize = samePath ? _atoi64(old.c_str() + bar + 1) : -2;
-        // An older stamp (local-time date) of the same file and size counts too: no second unpack after an update.
-        // (Only an old-format stamp: Wii ISOs all have the same size, so a new stamp must match exactly.)
-        bool legacy = old.find("|utc ") == std::string::npos;
-        bool same = old == stamp || (legacy && samePath && size >= 0 && oldSize == size);
-        // The image was deleted or its drive unplugged after unpacking: the unpacked copy is all the game needs.
-        bool gone = samePath && size < 0;
-        if ((same || gone) && complete) {
-            if (gone) LogLine("[launcher] disc image %s is gone: using the copy unpacked from it", img.c_str());
-            else if (old != stamp)
-                if (FILE* w = fopen(stampFile.c_str(), "wb")) {
-                    fwrite(stamp.data(), 1, stamp.size(), w);
-                    fclose(w);
-                }
-            folder = data;
-            id = DumpGameId(data + "\\files");
-            return true;
-        }
+    const bool inUse = InUse(img);
+    bool gone, restamp;
+    // Same image as the copy in use: already extracted.
+    if (CopyOf(data, stampFile, img, stamp, size, &gone, &restamp)) {
+        if (gone) LogLine("[launcher] disc image %s is gone: using the copy unpacked from it", img.c_str());
+        else if (restamp) WriteStamp(stampFile, stamp);
+        folder = data;
+        id = DumpGameId(data + "\\files");
+        return true;
+    }
+    // Unpacked as a try already: used from there, or, now that it is the image in use (Continue), swapped in.
+    if (CopyOf(tryDir, tryStamp, img, stamp, size, &gone, &restamp)) {
+        if (restamp) WriteStamp(tryStamp, stamp);
+        if (inUse && !PromoteTry(dir, why)) return false;
+        folder = inUse ? data : tryDir;
+        id = DumpGameId(folder + "\\files");
+        return true;
     }
     if (size < 0) {  // dtk would only say "Failed: /<the path without its drive> not found"
         why = "The disc image isn't there any more: it was moved or deleted, or its drive isn't plugged in. Choose it "
@@ -701,6 +786,29 @@ static bool PrepareImage(const std::string& img, std::string& folder, std::strin
         return false;
     }
     CreateDirectoryA(dir.c_str(), nullptr);
+    bool dropData = false;
+    // Into DATA.try, emptied first (stopped half-way, its old stamp must not make a part-filled folder count); the copy
+    // in DATA only when there is no room beside it.
+    auto makeRoom = [&]() {
+        if (!RoomToUnpack(dir, &dropData, why)) return false;
+        DeleteFileA(tryStamp.c_str());
+        RemoveTree(tryDir);
+        if (dropData) {
+            LogLine("[launcher] disc cache: no room for two copies; the one of %s is removed first",
+                    ReadStamp(stampFile).substr(0, ReadStamp(stampFile).find('|')).c_str());
+            DeleteFileA(stampFile.c_str());
+            RemoveTree(data);
+        }
+        CreateDirectoryA(tryDir.c_str(), nullptr);
+        return true;
+    };
+    // Unpacked: the try's stamp, and the image in use swapped in at once.
+    auto unpacked = [&]() {
+        WriteStamp(tryStamp, stamp);
+        if (inUse && !PromoteTry(dir, why)) return false;
+        folder = inUse ? data : tryDir;
+        return true;
+    };
     std::string nkId;
     if (IsNKitImage(img, nkId) == 1) {
         id = nkId;
@@ -708,20 +816,12 @@ static bool PrepareImage(const std::string& img, std::string& folder, std::strin
             why = id.substr(0, 3) == "REX" ? "This version of Excite Truck isn't supported." : "This isn't Excite Truck.";
             return false;
         }
-        if (!RoomToUnpack(dir, data, why)) return false;
-        DeleteFileA(stampFile.c_str());  // stopped half-way, the old stamp must not make a part-filled DATA count
-        RemoveTree(data);
-        CreateDirectoryA(data.c_str(), nullptr);
-        if (!ExtractNKit(img, data, why)) {
-            RemoveTree(data);
+        if (!makeRoom()) return false;
+        if (!ExtractNKit(img, tryDir, why)) {
+            RemoveTree(tryDir);
             return false;
         }
-        if (FILE* f = fopen((dir + "\\image.txt").c_str(), "wb")) {
-            fwrite(stamp.data(), 1, stamp.size(), f);
-            fclose(f);
-        }
-        folder = data;
-        return true;
+        return unpacked();
     }
     if (DtkExe().empty()) {
         why = HasNKitName(img) ? kNKitConvert
@@ -751,12 +851,9 @@ static bool PrepareImage(const std::string& img, std::string& folder, std::strin
         why = id.substr(0, 3) == "REX" ? "This version of Excite Truck isn't supported." : "This isn't Excite Truck.";
         return false;
     }
-    if (!RoomToUnpack(dir, data, why)) return false;
-    DeleteFileA(stampFile.c_str());  // as above: no old stamp while DATA is refilled
-    RemoveTree(data);
-    CreateDirectoryA(data.c_str(), nullptr);  // dtk creates sys and files itself
-    run = Dtk("vfs cp --no-decompress -q \"" + img + ":sys\" \"" + data + "\\sys\"", img);
-    if (run.code == 0) run = Dtk("vfs cp --no-decompress -q \"" + img + ":files\" \"" + data + "\\files\"", img);
+    if (!makeRoom()) return false;
+    run = Dtk("vfs cp --no-decompress -q \"" + img + ":sys\" \"" + tryDir + "\\sys\"", img);  // dtk creates sys and files
+    if (run.code == 0) run = Dtk("vfs cp --no-decompress -q \"" + img + ":files\" \"" + tryDir + "\\files\"", img);
     if (run.code != 0) {
         const std::string trouble = DtkTrouble(run);
         why = !trouble.empty()   ? trouble
@@ -764,14 +861,14 @@ static bool PrepareImage(const std::string& img, std::string& folder, std::strin
                                  // dtk's own words (a file and "incomplete frame") go to the log, with LogRefusal
                                  : "Reading the disc image stopped partway: the file is damaged or wasn't copied "
                                    "completely. Copy it again from your dump.";
-        RemoveTree(data);
+        RemoveTree(tryDir);
         return false;
     }
     // dtk (1.8.3) writes the three vc.cfg empty, though the disc has 5, 6 and 6 bytes in them (`dtk vfs ls` shows
     // the sizes; copying one alone is empty too). Nothing reads them. Log every empty file (the player sees
     // nothing), so a resource that matters one day doesn't go missing silently.
     {
-        std::vector<std::string> stack{data};
+        std::vector<std::string> stack{tryDir};
         while (!stack.empty()) {
             std::string d = stack.back();
             stack.pop_back();
@@ -796,12 +893,7 @@ static bool PrepareImage(const std::string& img, std::string& folder, std::strin
             FindClose(h);
         }
     }
-    if (FILE* f = fopen((dir + "\\image.txt").c_str(), "wb")) {
-        fwrite(stamp.data(), 1, stamp.size(), f);
-        fclose(f);
-    }
-    folder = data;
-    return true;
+    return unpacked();
 }
 
 DumpInfo InspectDump(const std::string& path, bool measure) {
