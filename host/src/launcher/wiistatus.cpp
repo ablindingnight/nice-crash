@@ -85,7 +85,7 @@ void Ask(const std::wstring& path, HANDLE h, USHORT outLen, USHORT inLen, bool p
     if (wiihid::WayAllowed(pw.good, plus)) order[n++] = pw.good;
     for (int w = 0; w < wiihid::kWays; w++)
         if (w != pw.good) order[n++] = w;
-    for (int k = 0; k < n && !r->answers; k++) {
+    for (int k = 0; !g_stopped && k < n && !r->answers; k++) {  // stopped (Play, or the launcher closing): no more writes
         const int w = order[k];
         DWORD err = 0;
         if (!wiihid::WayAllowed(w, plus)) continue;
@@ -118,7 +118,7 @@ void Look() {
             if (wiihid::IsMode3Path(wiihid::Lower(path)) && wiihid::IsBarInMode3(path)) mode3 = true;
         g_mode3 = mode3;
         for (const std::wstring& path : all) {
-            if (seen.size() >= 8) break;
+            if (g_stopped || seen.size() >= 8) break;  // nor another remote
             const std::wstring low = wiihid::Lower(path);
             if (!wiihid::IsNintendoPath(low)) continue;  // only Nintendo's devices are opened
             HANDLE h = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
