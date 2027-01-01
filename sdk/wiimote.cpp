@@ -67,12 +67,18 @@ struct Dev {
     DWORD startMs = 0;
     // What the game reads (g_mu).
     WiimoteState pub{};
+    // What pub is worked out from when read: the game's clock, not the worker's, says how old it is (a worker held
+    // up in a slow write left buttons and tilt looking fresh: Codex 1).
+    DWORD pubDataAt = 0, pubAccAt = 0;
+    bool pubDataReports = false, pubHaveAcc = false;
+    uint16_t pubButtons = 0;
     int chan = -1;
     std::atomic<int> rumbleWant{0}, rumbleSent{0};
     std::atomic<bool> statusWant{false};  // the game asked for its battery (WPADGetInfoAsync)
 };
 const int kDevs = 8;  // 4 players, and room for listings being tried (a DolphinBar lists 4)
 Dev g_dev[kDevs];
+void Age(Dev& d, DWORD now);  // below: pub as of now
 int g_chanDev[4] = {-1, -1, -1, -1};  // remote -> device (g_mu)
 unsigned g_drops[4];  // how many times each remote's Wii Remote has gone (g_mu); sdk/input.cpp pauses the game on one
 std::mutex g_mu;            // g_dev[].pub, .chan, g_chanDev
@@ -632,18 +638,32 @@ void Run(int i) {
         // out, out of range: Windows says so within about 2 s and the remote is dropped). The last buttons and tilt
         // are kept for kHoldMs, so a stall goes unfelt; after that no buttons, and no tilt once no report with the
         // accelerometer has come for as long (the truck goes straight, and a keyboard or pad can steer).
-        const DWORD kHoldMs = 1000;
-        const bool silent = proto.dataReports && now - proto.LastDataAt() > kHoldMs;
-        const bool tiltOld = proto.haveAcc && now - proto.LastAccAt() > kHoldMs;
         std::lock_guard<std::mutex> l(g_mu);
-        d.pub.buttons = silent ? 0 : proto.buttons;
+        d.pubButtons = proto.buttons;
+        d.pubDataAt = proto.LastDataAt();
+        d.pubAccAt = proto.LastAccAt();
+        d.pubDataReports = proto.dataReports;
+        d.pubHaveAcc = proto.haveAcc;
+        Age(d, now);
         memcpy(d.pub.acc, proto.acc, sizeof d.pub.acc);
-        d.pub.haveAcc = proto.haveAcc && !silent && !tiltOld;
         d.pub.battery = proto.battery;
         d.pub.lowBattery = proto.lowBattery || (d.source == FAKE && strstr(fakeSpec, "|lowbat"));
         d.pub.reportsPerSec = (uint16_t)rate;
-        d.pub.ageMs = (uint16_t)(now - proto.LastDataAt() > 60000 ? 60000 : now - proto.LastDataAt());
     }
+}
+
+// pub's buttons, tilt and age as of `now` (g_mu held). Reports stopped: a Bluetooth stall (the remote carries on
+// within a second) or the remote going. The last buttons and tilt are kept for kHoldMs, so a stall goes unfelt; after
+// that no buttons, and no tilt once no report with the accelerometer has come for as long.
+void Age(Dev& d, DWORD now) {
+    const DWORD kHoldMs = 1000;
+    const DWORD age = now - d.pubDataAt;  // the worker's stamps can be a tick ahead of the reader's clock
+    const bool ahead = (int32_t)(now - d.pubDataAt) < 0, accAhead = (int32_t)(now - d.pubAccAt) < 0;
+    const bool silent = d.pubDataReports && !ahead && age > kHoldMs;
+    const bool tiltOld = d.pubHaveAcc && !accAhead && now - d.pubAccAt > kHoldMs;
+    d.pub.buttons = silent ? 0 : d.pubButtons;
+    d.pub.haveAcc = d.pubHaveAcc && !silent && !tiltOld;
+    d.pub.ageMs = (uint16_t)(ahead ? 0 : age > 60000 ? 60000 : age);
 }
 
 int FreeDev() {
@@ -916,6 +936,7 @@ bool sdk_wiimote_read(int chan, WiimoteState* s) {
     std::lock_guard<std::mutex> l(g_mu);
     const int i = DevOf(chan);
     if (i < 0) return false;
+    if (g_dev[i].source == REAL) Age(g_dev[i], GetTickCount());
     *s = g_dev[i].pub;
     return true;
 }

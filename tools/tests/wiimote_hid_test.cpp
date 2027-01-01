@@ -181,6 +181,15 @@ static int Case(const char* name) {
     } else if (!strcmp(name, "noset")) {  // SET is never tried (device 0: a USB slot; with err=1, after another error)
         Sleep(5000);
         Check(Count(0, SETS) == 0, "no HidD_SetOutputReport", F("%u calls", Count(0, SETS)));
+    } else if (!strcmp(name, "heldup")) {  // the worker held up in a stuck write: the game's read still ages
+        WaitConnected(0, true, 3000);
+        while (GetTickCount() - g_t0 < 2600) Sleep(10);
+        sdk_wiimote_rumble(0, true);  // a write after 2500: the worker waits in it for good
+        Sleep(2000);
+        WiimoteState s{};
+        const bool on = sdk_wiimote_read(0, &s);
+        Check(on && s.ageMs >= 1000 && !s.haveAcc && s.buttons == 0, "a worker held up in a write: the read ages by the game's clock",
+              F("connected %d, age %u ms, tilt %d", on, s.ageMs, s.haveAcc));
     } else {
         printf("unknown case %s\n", name);
         return 2;
@@ -235,6 +244,7 @@ int main(int argc, char** argv) {
     for (int k = 0; k < 3; k++) Run("closerace", "ways=eps");
     Run("readfail", "ways=eps,readfail=0-1500");
     Run("usbplain", "usb=1,ways=eps");
+    Run("heldup", "ways=s,stuck=2500");
     Run("noset", "usb=1,ways=s");           // behind a USB slot (a Plus shows as 0306 there)
     Run("noset", "ways=s,err=1");           // after an error that isn't about size
     Run("mode3", "usb=1,vid=0079,pid=1803,name=USB Gamepad");
