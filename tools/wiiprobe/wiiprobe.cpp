@@ -435,8 +435,18 @@ int main(int argc, char** argv) {
                f.product.c_str(), f.maker.c_str(), f.serial.c_str(), f.inLen, f.outLen, f.bt ? "Bluetooth" : "USB (a DolphinBar slot?)",
                f.game ? "" : "  THE GAME SKIPS THIS PATH", f.path.c_str());
         if (!f.opened) printf("    can't open it even to read its name (error %lu)\n", (unsigned long)f.openErr);
+        if (!f.bt) {  // whose slot: the game names a DolphinBar by this (lib/wiihid.h ParentBusDesc)
+            const std::wstring desc = wiihid::ParentBusDesc(f.path);
+            printf("    its device: \"%ls\"%s\n", desc.empty() ? L"(no name)" : desc.c_str(),
+                   wiihid::IsDolphinBarDesc(desc) ? ", a DolphinBar (the game says \"Wii Remote (DolphinBar)\")" : "");
+        }
         if (IsRemote(f.vid, f.pid)) remotes++;
     }
+    // A DolphinBar in mode 3 is a gamepad (0079:1803), not listed above: named here if one is plugged in.
+    for (const std::wstring& path : wiihid::ListPaths())
+        if (wiihid::IsMode3Path(wiihid::Lower(path)))
+            printf("- 0079:1803 gamepad%s\n    %ls\n", wiihid::IsBarInMode3(path) ? ": a DolphinBar in mode 3 (mode 4 is for Wii Remotes)" : " (not named as a DolphinBar)",
+                   path.c_str());
     if (!remotes) printf("No Wii Remote is paired or plugged in (pair it in Windows' Bluetooth settings first).\n");
     if (!listen && !talk) return 0;
     for (const Found& f : all) {
