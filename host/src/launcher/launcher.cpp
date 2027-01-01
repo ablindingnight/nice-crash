@@ -2740,8 +2740,8 @@ void WiiRemoteRows() {
         lines.push_back(L"Looking\u2026");
     } else if (seen.empty() && wiistatus_bar_mode3()) {
         lines.push_back(L"None found");
-        help = L"A DolphinBar is in mode 3 (a gamepad). To steer by tilt, switch it to mode 4: hold HOME on a remote synced to it "
-               L"and press Right. DolphinBar support should work, but is untested.";
+        help = L"A DolphinBar is in mode 3 (a gamepad). To steer by tilt, press the bar's MODE button until it shows mode 4 "
+               L"(or hold HOME on a remote synced to it and press Right). DolphinBar support should work, but is untested.";
     } else if (seen.empty()) {
         lines.push_back(L"None found");
         help = L"Windows' Bluetooth settings ask for a PIN the remote doesn't have. If it was paired before, remove it there "

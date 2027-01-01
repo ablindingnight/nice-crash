@@ -1021,8 +1021,10 @@ float DrawWiiPanel(float x, float y, float w) {
         y += TextWrap(fHelp, n, x, y, w, sdk_wiimote_name(c) ? kTilt : kDim) + 4;
     }
     if (!sdk_wiimote_name(0) && sdk_wiimote_bar_mode3())
-        y += TextWrap(fSmall, "A DolphinBar is in mode 3 (a gamepad). To steer by tilt, switch it to mode 4: hold HOME on a remote "
-                              "synced to it and press Right. DolphinBar support should work, but is untested.", x, y + 4, w, kDim) + 8;
+        y += TextWrap(fSmall,
+                      "A DolphinBar is in mode 3 (a gamepad). To steer by tilt, press the bar's MODE button until it shows "
+                      "mode 4 (or hold HOME on a remote synced to it and press Right). DolphinBar support should work, but "
+                      "is untested.", x, y + 4, w, kDim) + 8;
     WiimoteState s;
     if (!sdk_wiimote_read(0, &s) || !s.haveAcc) return y;
     y += 12;
