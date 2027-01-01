@@ -314,6 +314,15 @@ int PathWay(const std::wstring& path) {  // g_pathMu held; -1 when it never answ
         if (_wcsicmp(pw.first.c_str(), path.c_str()) == 0) return pw.second;
     return -1;
 }
+void SetReturned(const std::wstring& path) {  // g_pathMu not held
+    std::lock_guard<std::mutex> l(g_pathMu);
+    for (size_t k = 0; k < g_setTried.size(); k++)
+        if (_wcsicmp(g_setTried[k].c_str(), path.c_str()) == 0) {
+            g_setTried.erase(g_setTried.begin() + k);
+            return;
+        }
+}
+
 bool SetOnce(const std::wstring& path) {  // g_pathMu not held
     std::lock_guard<std::mutex> l(g_pathMu);
     if (g_forcedWay == wiihid::SET || PathWay(path) == wiihid::SET) return true;  // asked for, or it answered to it before
@@ -333,10 +342,19 @@ bool RawWrite(Dev& d, const Report& r, DWORD* err) {
 // The remotes' own writes. Once the game is closing they write nothing: checked here, under the lock the exit's own
 // write takes, so none can pass the check and land after it (a mode write could turn streaming back on).
 bool WriteReal(Dev& d, const Report& r, DWORD* errOut = nullptr) {
-    std::lock_guard<std::mutex> lock(d.wmu);
-    if (g_closing) return true;
+    bool ok, fastSet;
     DWORD err = 0;
-    const bool ok = RawWrite(d, r, &err);
+    {
+        std::lock_guard<std::mutex> lock(d.wmu);
+        if (g_closing) return true;
+        const DWORD t0 = GetTickCount();
+        ok = RawWrite(d, r, &err);
+        fastSet = d.way == wiihid::SET && GetTickCount() - t0 < 1000;
+    }
+    // HidD_SetOutputReport is tried once per path because it has no time limit. One that came back within 1 s gives
+    // its try back: only a slow or hung one keeps a path from it (a reader's rule; a remote that didn't answer a fast
+    // SET, or whose first reads failed, was locked out of its only way). Outside the write lock.
+    if (fastSet) SetReturned(d.path);
     if (errOut) *errOut = err;
     return ok;
 }
@@ -467,15 +485,6 @@ void Drop(Dev& d, int i, const char* why, DWORD err = 0) {
                 if (_wcsicmp(u.path.c_str(), d.path.c_str()) == 0) u.at = GetTickCount(), had = true;
             if (!had) g_unanswered.push_back({d.path, GetTickCount()});
         }
-        // HidD_SetOutputReport went through but a read failed before any answer (a remote still coming up): the one
-        // SET try is given back, so the next look can use the only way this remote takes (a reviewer's find: it was
-        // locked out for good).
-        if (chan < 0 && d.way == wiihid::SET && !strcmp(why, "read failed"))
-            for (size_t k = 0; k < g_setTried.size(); k++)
-                if (_wcsicmp(g_setTried[k].c_str(), d.path.c_str()) == 0) {
-                    g_setTried.erase(g_setTried.begin() + k);
-                    break;
-                }
         g_resting.push_back(d.path);
         d.path.clear();
     }
