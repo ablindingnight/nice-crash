@@ -839,9 +839,11 @@ bool Scan() {
             if (d.wayForced) break;
             // 31: a DolphinBar slot with no remote (every way gives it; Dolphin stops there too). 995 or 1167: it
             // has gone. Neither is a size problem for the next way down to solve.
-            if (!through && (d.wayErr[w] == ERROR_GEN_FAILURE || wiihid::GoneError(d.wayErr[w]))) break;
+            // The 31 stop only on a USB slot, as in Run: over Bluetooth a 31 is no empty slot, and the next way
+            // down may still answer (a reviewer's find).
+            if (!through && ((d.usb && d.wayErr[w] == ERROR_GEN_FAILURE) || wiihid::GoneError(d.wayErr[w]))) break;
         }
-        const bool emptySlot = !through && d.wayErr[d.way] == ERROR_GEN_FAILURE;
+        const bool emptySlot = d.usb && !through && d.wayErr[d.way] == ERROR_GEN_FAILURE;
         if (!through) {
             CloseDevHandle(h);
             d.h = INVALID_HANDLE_VALUE;

@@ -267,6 +267,7 @@ int main(int argc, char** argv) {
     SetEnvironmentVariableA("NICECRASH_WIIMOTE_WRITE", nullptr);
     Run("twoclose", "ways=s,stuck=1500;ways=e");
     Run("setread", "ways=s,readfail=0-1500");
+    Run("bt31", "ways=p,err=31");
     Run("twostalls", "ways=eps,stall=2000-2600,stall2=12000-12800");
     Run("longstall", "ways=eps,stall=2000-60000");
     Run("stuckrun", "ways=s,stuck=3000", 15000);
