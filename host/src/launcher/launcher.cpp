@@ -3009,7 +3009,8 @@ void WiiTryRow() {
     float bw2 = 0;
     // A short buzz on the remote (only a live one: a still pose for pictures has nothing to buzz).
     const bool live = !getenv("NICECRASH_WIIMOTE_POSE");
-    static bool shotBuzz = getenv("NICECRASH_UISHOT_RUMBLE") != nullptr;  // pictures: press it once the remote is live
+    // Pictures: press it once the remote is live; a pretend remote only (Codex 1: a real one would buzz unasked).
+    static bool shotBuzz = getenv("NICECRASH_UISHOT_RUMBLE") && getenv("NICECRASH_WIIMOTE_FAKE");
     if (shotBuzz && p.perSec > 0) shotBuzz = false, wiistatus_rumble();
     if (Button2(wiistatus_live().motor ? L"Buzzing" : L"Rumble", px + 18, cy + 158, &bw2, live) && live) wiistatus_rumble();
     if (p.perSec >= 0) {
