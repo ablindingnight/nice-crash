@@ -236,8 +236,8 @@ void PdInit(const char* spec) {
             else if (k2 == "stuck") p->stuck = (DWORD)atoi(val);
         }
         wchar_t w[160];
-        if (p->usb) swprintf(w, 160, L"\\?\hid#vid_%04x&pid_%04x#pretend&%d#{4d1e55b2-f16f-11cf-88cb-001111000030}", p->vid, p->pid, k);
-        else swprintf(w, 160, L"\\?\hid#{00001124-0000-1000-8000-00805f9b34fb}_vid&0002%04x_pid&%04x#pretend&%d#{4d1e55b2-f16f-11cf-88cb-001111000030}",
+        if (p->usb) swprintf(w, 160, L"\\\\?\\hid#vid_%04x&pid_%04x#pretend&%d#{4d1e55b2-f16f-11cf-88cb-001111000030}", p->vid, p->pid, k);
+        else swprintf(w, 160, L"\\\\?\\hid#{00001124-0000-1000-8000-00805f9b34fb}_vid&0002%04x_pid&%04x#pretend&%d#{4d1e55b2-f16f-11cf-88cb-001111000030}",
                       p->vid, p->pid, k);
         p->path = w;
         g_pd.push_back(p);
