@@ -192,8 +192,9 @@ bool LiveReal(const std::wstring& path) {
     if (h == INVALID_HANDLE_VALUE) return false;
     wiihid::Attributes a{};
     a.Size = sizeof a;
-    wiihid::Hid().GetAttributes(h, &a);
-    const bool plus = a.ProductID == wiiproto::kRemotePlus;
+    // No HidD_SetOutputReport unless it is surely no Plus: not when the ids can't be read, and not on a USB slot (a
+    // DolphinBar shows a Plus as 0306). SET switches a Plus off (Codex 2).
+    const bool plus = !wiihid::Hid().GetAttributes(h, &a) || a.ProductID == wiiproto::kRemotePlus || !wiihid::IsBluetoothPath(wiihid::Lower(path));
     USHORT inLen = 0, outLen = 0;
     wiihid::ReportSizes(h, &inLen, &outLen);
     if (!outLen) outLen = 22;
