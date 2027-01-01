@@ -128,6 +128,16 @@ static int Case(const char* name) {
         Check(Count(0, AFTERCLOSE) <= 1, "after the quit began, only its own write reached the remote", F("%u writes", Count(0, AFTERCLOSE)));
         Check(Count(0, MOTOR) == 0 && Count(0, STREAMING) == 0, "its motor is off and it no longer streams",
               F("motor %u, streaming %u", Count(0, MOTOR), Count(0, STREAMING)));
+    } else if (!strcmp(name, "keepalive")) {
+        // Idle 4 s: about one 0x10 a second. Then (usb) the slot's remote switched off at 5 s: writes fail with 31 and
+        // reads just wait; the keep-alive notices within about 1.5 s (without it, only the 6 s silence rule did).
+        Check(WaitConnected(0, true, 3000) >= 0, "keep-alive: remote 1 is there");
+        while (GetTickCount() - g_t0 < 4800) Sleep(10);
+        const unsigned k = Count(0, KEEPALIVES);
+        Check(k >= 3 && k <= 5, "idle, a keep-alive about once a second", F("%u in the first 4.8 s", k));
+        const int t = WaitConnected(0, false, 6000);
+        Check(t >= 0 && t <= 1800, "switched off behind a DolphinBar slot: dropped by the keep-alive's write", F("%d ms after 4.8 s", t));
+        Check(sdk_wiimote_drops(0) == 1, "and counted as gone (the race pauses)");
     } else {
         printf("unknown case %s\n", name);
         return 2;
@@ -180,6 +190,7 @@ int main(int argc, char** argv) {
     Run("stuckrun", "ways=s,stuck=3000", 15000);
     Run("stuckquit", "ways=s,stuck=3000", 15000);
     for (int k = 0; k < 3; k++) Run("closerace", "ways=eps");
+    Run("keepalive", "usb=1,name=Mayflash Wiimote PC Adapter,ways=eps,gone=5000-60000");
     printf("%s: %d ok, %d bad\n", g_bad ? "FAILED" : "PASSED", g_ok, g_bad);
     return g_bad ? 1 : 0;
 }

@@ -457,6 +457,7 @@ void Run(int i) {
     unsigned rateFrom = 0, rate = 0;
     int sentRumble = 0, writeFails = 0, chan = -1;
     DWORD timeoutSince = 0, timeoutLast = 0;  // writes timing out since then (a Bluetooth stall), and the latest
+    DWORD wroteAt = d.startMs;                 // the last write that went through (the keep-alive)
     bool calibSaid = false, calibSaidRemote = false;
     uint8_t buf[256];
     for (;;) {
@@ -495,6 +496,7 @@ void Run(int i) {
             if (Write(d, i, r, &err)) {
                 writeFails = 0;
                 timeoutSince = 0;
+                wroteAt = GetTickCount();
                 d.rumbleSent = r.b[1] & 1;  // what the remote's motor was last told
             } else {
                 LogEvent(i, "write %02x failed by %s, error %lu %s", r.b[0], wiihid::WayWord(d.way), (unsigned long)err, wiihid::ErrMeaning(err));
@@ -516,6 +518,13 @@ void Run(int i) {
         }
         // A write that carried the motor's state failed: say it again (a motor left on, or cut).
         if ((d.rumbleSent != 0) != proto.Rumble() && now - rumbleRetryAt >= 100) {
+            proto.SendRumble();
+            rumbleRetryAt = now;
+        }
+        // The keep-alive: a second with nothing written, the motor's state again (0x10). Windows and a DolphinBar say a
+        // remote has gone only when a write to it fails (Dolphin does the same); reads just wait. A timeout in a
+        // stall counts under the 3 s rule above, as any write's does.
+        if (d.source == REAL && chan >= 0 && !proto.Pending() && now - wroteAt >= 1000 && now - rumbleRetryAt >= 1000) {
             proto.SendRumble();
             rumbleRetryAt = now;
         }
