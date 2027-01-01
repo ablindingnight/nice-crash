@@ -382,6 +382,7 @@ public:
     Calib calib{{0x204, 0x1FC, 0x208}, {0x26A, 0x262, 0x26E}};  // ~102 counts a g, a little off centre, as real ones are
     bool damageCalib = false, damageBoth = false;  // tests: a bad checksum in the block (and its copy)
     bool missFirstStatus = false;                  // tests: swallow the first status request
+    bool noStatus = false;                         // tests: never answer a status request
     int dropReads = 0;                             // tests: swallow this many memory reads (a remote slow to wake)
     uint8_t leds = 0, mode = 0x30, battery = 0xC8;
     bool continuous = false, rumble = false, lowBattery = false;
@@ -407,6 +408,7 @@ public:
                 }
                 break;
             case OUT_STATUS:
+                if (noStatus) break;
                 if (missFirstStatus) {
                     missFirstStatus = false;
                     break;

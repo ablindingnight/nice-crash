@@ -220,6 +220,11 @@ void PdInit(const char* spec) {
             else if (k2 == "name") p->name = val;
             else if (k2 == "remote") p->remote = atoi(val) != 0;
             else if (k2 == "silent") p->silent = atoi(val) != 0;
+            else if (k2 == "nostatus") {  // streams motion from the start (left in 0x31 by another program), no status replies
+                p->fr.noStatus = true;
+                p->fr.mode = 0x31;
+                p->fr.continuous = true;
+            }
             else if (k2 == "ways") p->ways = (strchr(val, 'e') ? 1 : 0) | (strchr(val, 'p') ? 2 : 0) | (strchr(val, 's') ? 4 : 0);
             else if (k2 == "gone") p->gone = PdSpan(val);
             else if (k2 == "unlist") p->unlist = PdSpan(val);
@@ -494,6 +499,10 @@ void Run(int i) {
                 timeoutSince = 0;  // a new rung starts its own count
             }
         }
+        // Reports but no status reply in 6 s on this rung (a remote left streaming by another program, or a device
+        // that isn't one): no player number without a status reply, so let it go rather than hold it open for good
+        // (Codex 1: the reports kept the 6 s silence test from ever firing).
+        if (d.source == REAL && chan < 0 && now - wayAt > 6000) return Drop(d, i, "no answer");
         // Replies and requests the protocol wants sent (the rumble rides on all of them).
         int want = d.rumbleWant;
         if (want != sentRumble) {

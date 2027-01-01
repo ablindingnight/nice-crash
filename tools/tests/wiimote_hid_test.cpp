@@ -190,6 +190,11 @@ static int Case(const char* name) {
         const bool on = sdk_wiimote_read(0, &s);
         Check(on && s.ageMs >= 1000 && !s.haveAcc && s.buttons == 0, "a worker held up in a write: the read ages by the game's clock",
               F("connected %d, age %u ms, tilt %d", on, s.ageMs, s.haveAcc));
+    } else if (!strcmp(name, "nostatus")) {  // motion reports forever, never a status reply
+        Sleep(9000);
+        Check(!Connected(0), "reports without a status reply get no player number");
+        Check(Said("given up") == 1 && Count(0, OPENS) == 1, "and it is let go, said once, and left for 30 s",
+              F("given up %d, opened %u", Said("given up"), Count(0, OPENS)));
     } else {
         printf("unknown case %s\n", name);
         return 2;
@@ -245,6 +250,7 @@ int main(int argc, char** argv) {
     Run("readfail", "ways=eps,readfail=0-1500");
     Run("usbplain", "usb=1,ways=eps");
     Run("heldup", "ways=s,stuck=2500");
+    Run("nostatus", "ways=eps,nostatus=1");
     Run("noset", "usb=1,ways=s");           // behind a USB slot (a Plus shows as 0306 there)
     Run("noset", "ways=s,err=1");           // after an error that isn't about size
     Run("mode3", "usb=1,vid=0079,pid=1803,name=USB Gamepad");
