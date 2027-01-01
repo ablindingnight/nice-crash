@@ -3457,7 +3457,7 @@ const FunFact kFunFacts[15] = {
     {L"A ball under the road",
      L"The game has code for a ball that can be armed, launched and made to explode, pushing things around it. Each truck "
      L"would get one, parked far below the track, but no race in the original game ever makes it. Perhaps a weapon that was "
-     L"cut. Nice Crash's Paint ball extra brings it back.",
+     L"cut.",
      L"Found in: the physics code", 2},
     {L"Turtle mode",
      L"If the clock runs so low that you couldn't finish even at 200 mph, the rivals' rubber band, which keeps them near "
