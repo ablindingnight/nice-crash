@@ -60,9 +60,9 @@ bool WaitStatus(HANDLE h, HANDLE ev, USHORT inLen, WiiRemoteSeen* r) {
 }
 
 // One status request, down the game's ladder (lib/wiihid.h) until the remote answers: the report's own size, padded,
-// then HidD_SetOutputReport (never on a 0330, which that call switches off; and, having no time limit, only once per
-// path, as in the game). The way that answered is tried first next time. The motor bit is off: the launcher looks
-// only while no game is running, so it cuts no game's rumble.
+// then HidD_SetOutputReport (never on a 0330, which that call switches off; and, having no time limit, tried once per
+// path, as in the game: one that came back within a second gives its try back). The way that answered is tried first
+// next time. The motor bit is off: the launcher looks only while no game is running, so it cuts no game's rumble.
 // Per path (the look's thread only): a second remote may take another way, and must not change the first's (a
 // reviewer found Try it opened a SET-only remote with the other's way and skipped its SET).
 struct PathWrite {
@@ -93,7 +93,12 @@ void Ask(const std::wstring& path, HANDLE h, USHORT outLen, USHORT inLen, bool p
             if (pw.triedSet && pw.good != wiihid::SET) continue;
             pw.triedSet = true;
         }
-        if (wiihid::WriteWay(h, ev, q, outLen, w, plus, &err, 300)) {
+        const ULONGLONG start = GetTickCount64();
+        const bool sent = wiihid::WriteWay(h, ev, q, outLen, w, plus, &err, 300);
+        // A fast SET whose status reply was lost must not keep the path from its only way until the launcher
+        // restarts (a reviewer's find).
+        if (w == wiihid::SET && GetTickCount64() - start < 1000) pw.triedSet = false;
+        if (sent) {
             if (WaitStatus(h, ev, inLen, r)) pw.good = w;
         } else if (wiihid::GoneError(err) || (err == ERROR_GEN_FAILURE && !wiihid::IsBluetoothPath(wiihid::Lower(path)))) {
             break;  // gone, or an empty DolphinBar slot: no other way is tried (as in the game)
