@@ -742,7 +742,7 @@ bool Scan() {
     }
     g_barMode3 = mode3;
     for (const std::wstring& path : paths) {
-        if (FreeDev() < 0) break;
+        if (g_closing || FreeDev() < 0) break;  // a look under way when the game began to close opens nothing more
         const std::wstring low = wiihid::Lower(path);
         if (!wiihid::IsNintendoPath(low)) continue;
         nintendo = true;
