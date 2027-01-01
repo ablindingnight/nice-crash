@@ -647,7 +647,7 @@ static bool ExtractNKit(const std::string& img, const std::string& data, std::st
 // the game has, as its image can be gone since (see CopyOf). Once Continue has made the try's image the one in use, the
 // next look at it swaps DATA.try in (PromoteTry). The image in use, unpacked again (its file changed), goes through
 // DATA.try the same way, so a failed unpack never leaves DATA half-filled.
-static const char kTryDir[] = "\\DATA.try", kTryStamp[] = "\\try.txt";
+static const char kTryDir[] = "\\DATA.try", kTryStamp[] = "\\try.txt", kSwapJournal[] = "\\swap.txt";
 
 // The unpacked disc takes ~560 MB: check before unpacking, so a full drive gets a clear message instead of a failed
 // unpack. A try already in DATA.try is replaced, so its space counts as free; so does the copy in DATA, which is then
@@ -725,28 +725,85 @@ static bool MoveDir(const std::string& from, const std::string& to) {
 }
 
 static const char kCantSwitch[] =
-    "Nice Crash couldn't switch to this disc: another program has its unpacked game files open. Close it, then try again.";
+    "Nice Crash couldn't switch to this disc. Close any program using its game data folder and check that the drive has "
+    "room, then try again.";
 
-// DATA.try becomes DATA, its image being the one in use now; the old copy is put aside, then removed.
+// NICECRASH_TEST_SWAP_CUT=<1|2|3> (tools/tests/disc_try.py): the process ends right after that step of the swap, as a
+// crash or a power cut would.
+static void SwapCut(int step) {
+    const char* e = getenv("NICECRASH_TEST_SWAP_CUT");
+    if (e && atoi(e) == step) ExitProcess(9);
+}
+
+// DATA.try becomes DATA, its image being the one in use now; the old copy is put aside, then removed. swap.txt, written
+// first, holds the new stamp and the old one, so RecoverSwap can finish or undo a swap cut off between its steps.
 static bool PromoteTry(const std::string& dir, std::string& why) {
     const std::string data = dir + "\\DATA", old = dir + "\\DATA.old", tryDir = dir + kTryDir, stampFile = dir + "\\image.txt";
-    const std::string stamp = ReadStamp(dir + kTryStamp), oldStamp = ReadStamp(stampFile);
+    const std::string journal = dir + kSwapJournal, stamp = ReadStamp(dir + kTryStamp);
+    const std::string oldStamp = IsDir(data) ? ReadStamp(stampFile) : std::string();
     RemoveTree(old);
+    if (!WriteStamp(journal, stamp + "\n" + oldStamp)) {
+        DeleteFileA(journal.c_str());
+        why = kCantSwitch;
+        return false;
+    }
+    DeleteFileA(stampFile.c_str());  // no stamp names DATA while it changes
     if (IsDir(data) && !MoveDir(data, old)) {
+        if (!oldStamp.empty()) WriteStamp(stampFile, oldStamp);
+        DeleteFileA(journal.c_str());
         why = kCantSwitch;
         return false;
     }
-    DeleteFileA(stampFile.c_str());
+    SwapCut(1);
     if (!MoveDir(tryDir, data)) {
-        if (IsDir(old) && MoveDir(old, data) && !oldStamp.empty()) WriteStamp(stampFile, oldStamp);
+        if (!IsDir(old) || MoveDir(old, data)) {  // as it was (else swap.txt stays, for RecoverSwap)
+            if (!oldStamp.empty()) WriteStamp(stampFile, oldStamp);
+            DeleteFileA(journal.c_str());
+        }
         why = kCantSwitch;
         return false;
     }
+    SwapCut(2);
     WriteStamp(stampFile, stamp);
+    SwapCut(3);
     DeleteFileA((dir + kTryStamp).c_str());
     RemoveTree(old);
+    DeleteFileA(journal.c_str());
     LogLine("[launcher] disc cache: the copy of %s is the one in use now", stamp.substr(0, stamp.find('|')).c_str());
     return true;
+}
+
+// A swap cut off between its steps (a crash, a power cut), found at the next look: finished when its image is still
+// the one in use, else undone (the old copy back in DATA, the new one back in DATA.try). Left for the next look when a
+// folder can't be renamed now; swap.txt goes only once no stamp can name a copy it doesn't hold.
+static void RecoverSwap(const std::string& dir) {
+    const std::string journal = dir + kSwapJournal, j = ReadStamp(journal);
+    if (j.empty()) return;
+    const std::string data = dir + "\\DATA", old = dir + "\\DATA.old", tryDir = dir + kTryDir, stampFile = dir + "\\image.txt";
+    const size_t nl = j.find('\n');
+    const std::string stamp = j.substr(0, nl), oldStamp = nl == std::string::npos ? std::string() : j.substr(nl + 1);
+    const std::string img = stamp.substr(0, stamp.find('|'));
+    if (InUse(img)) {
+        if (IsDir(tryDir)) {  // DATA not replaced yet
+            if (IsDir(data) && !MoveDir(data, old)) return;
+            if (!MoveDir(tryDir, data)) return;
+        }
+        if (!WriteStamp(stampFile, stamp)) return;
+        DeleteFileA((dir + kTryStamp).c_str());
+        RemoveTree(old);
+        LogLine("[launcher] disc cache: an interrupted switch to %s was finished", img.c_str());
+    } else {
+        if (!IsDir(tryDir) && IsDir(data) && !MoveDir(data, tryDir)) return;
+        WriteStamp(dir + kTryStamp, stamp);
+        if (!IsDir(data) && IsDir(old) && !MoveDir(old, data)) return;
+        if (!oldStamp.empty() && IsDir(data)) {
+            if (!WriteStamp(stampFile, oldStamp)) return;
+        } else {
+            DeleteFileA(stampFile.c_str());
+        }
+        LogLine("[launcher] disc cache: an interrupted switch to %s was undone", img.c_str());
+    }
+    DeleteFileA(journal.c_str());
 }
 
 static bool PrepareImage(const std::string& img, std::string& folder, std::string& id, std::string& why) {
@@ -762,6 +819,7 @@ static bool PrepareImage(const std::string& img, std::string& folder, std::strin
     char st[128];
     snprintf(st, sizeof st, "|%lld|utc %llu", size, utc);
     std::string stamp = img + st;
+    RecoverSwap(dir);
     const bool inUse = InUse(img);
     bool gone, restamp;
     // Same image as the copy in use: already extracted.
