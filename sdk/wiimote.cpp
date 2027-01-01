@@ -572,6 +572,7 @@ void Run(int i) {
         // The keep-alive: a second with nothing written, the motor's state again (0x10). Windows and a DolphinBar say a
         // remote has gone only when a write to it fails (Dolphin does the same); reads just wait. A timeout in a
         // stall counts under the 3 s rule above, as any write's does.
+        now = GetTickCount();  // wroteAt is taken after its write, so it can be newer than the loop's first tick
         if (d.source == REAL && chan >= 0 && !proto.Pending() && now - wroteAt >= 1000 && now - rumbleRetryAt >= 1000) {
             proto.SendRumble();
             rumbleRetryAt = now;
