@@ -1,0 +1,280 @@
+"""Trying another disc image never costs the unpacked copy the game plays from.
+
+    python -I -X utf8 tools/tests/disc_try.py [case ...]
+
+Compiles tools/tests/disc_try_test.cpp (x86_64, the project's Zig) with host/src/launcher/tasks.cpp, and a stand-in disc
+reader (tools/tests/disc_try_dtk.c) that unpacks a made-up disc from a few lines of text, then runs each case in scratch
+folders under build/tests. No disc data anywhere. The launcher keeps the copy in use in <data>\\disc\\DATA (stamp
+image.txt) and a try in DATA.try (try.txt); each case checks which copy each folder holds afterwards (its tag.txt), the
+stamps, and how often the reader ran.
+
+  first            the image in use, unpacked for the first time, ends in DATA
+  try-fails        a picked image that fails partway leaves DATA as it was, also once the image in use is gone
+  try-back         a picked image that unpacks goes to DATA.try; going Back reads DATA again without unpacking
+  try-continue     Continue with it: DATA.try becomes DATA, with no second unpack
+  second-try       a second pick replaces the first try, not DATA
+  changed          the image in use changed on disk: unpacked again, into DATA
+  changed-fails    the same, failing partway: DATA is left as it was
+  swap-cut-N       the swap cut off after step N of 3 (a crash): the next look finishes or undoes it
+  stale-try        a try left by an earlier run is removed at the next run's first look
+  room-one         room for one copy only, the image in use still there: DATA makes way for the try
+  room-one-gone    the same, the image in use gone: the try is refused with what to free, DATA kept
+  room-none        no room even without DATA: the old message
+  full-drive       the drive fills during the unpack: said so, not "damaged"
+  report           Copy report never unpacks (with the copy missing, the report doesn't run the reader)
+Exit 0 when every case holds, 1 for a failed case, 2 for a setup or build error.
+"""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def compiler():
+    zig = os.getenv("ZIG") or shutil.which("zig.exe")
+    if zig:
+        return Path(zig).resolve(strict=True)
+    found = sorted((Path(os.environ["LOCALAPPDATA"]) / "Microsoft/WinGet/Packages").glob("zig.zig*/*/zig.exe"))
+    if not found:
+        raise RuntimeError("Set ZIG to the path of the project's zig.exe")
+    return found[0]
+
+
+def main():
+    zig = compiler()
+    tests = ROOT / "build/tests"
+    tests.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix="disctry_", dir=tests))
+    print("Test folder", work.relative_to(ROOT), flush=True)
+    env = dict(os.environ, ZIG_LOCAL_CACHE_DIR=str(work / "cache"))
+    exe, dtk = work / "disc_try_test.exe", work / "dtk.exe"
+    here = Path(__file__).resolve().parent
+    subprocess.run([zig, "cc", "-target", "x86_64-windows-gnu", "-O1", here / "disc_try_dtk.c", "-o", dtk], check=True, cwd=work, env=env)
+    subprocess.run([zig, "c++", "-target", "x86_64-windows-gnu", "-std=c++17", "-O1", "-g0", "-I", ROOT / "lib",
+                    here / "disc_try_test.cpp", ROOT / "lib/settings.cpp", ROOT / "lib/portconfig.cpp", ROOT / "lib/dumpcheck.cpp",
+                    "-lole32", "-lshell32", "-lbcrypt", "-luser32", "-luuid", "-lwinhttp", "-o", exe], check=True, cwd=work, env=env)
+    base_env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("NICECRASH", "RECOMPLAUNCHER", "DISC_TRY"))}
+    failures = []
+
+    class Case:
+        def __init__(self, tag):
+            self.root = work / tag
+            self.build = self.root / "build"
+            (self.build / "tools/dtk").mkdir(parents=True)
+            shutil.copy(exe, self.build / "t.exe")
+            shutil.copy(dtk, self.build / "tools/dtk/dtk.exe")
+            (self.root / "images").mkdir()
+            self.cache = self.root / "gamedata/disc"
+            self.calls = self.root / "calls.txt"
+            self.free = self.root / "free.txt"
+            self.a = self.image("a", "ok", "A")
+            self.settings(self.a)
+
+        def image(self, name, mode, tag):
+            p = self.root / "images" / (name + ".iso")
+            p.write_text("REXE01 %s %s\n" % (mode, tag))
+            return p
+
+        def settings(self, in_use):
+            (self.root / "settings.ini").write_text("[launcher]\ndata_dir = %s\ndump_path = %s\ncheck_updates = 0\n"
+                                                   % (self.root / "gamedata", in_use))
+
+        def run(self, *steps, **extra):
+            e = dict(base_env, DISC_TRY_TEST="1", NICECRASH_SETTINGS_FILE=str(self.root / "settings.ini"),
+                     RECOMPLAUNCHER_DATA=str(self.root / "data"), LOCALAPPDATA=str(self.root), APPDATA=str(self.root),
+                     USERPROFILE=str(self.root), TEMP=str(self.root), TMP=str(self.root), NICECRASH_PORTABLE="0",
+                     DISC_TRY_CALLS=str(self.calls), NICECRASH_TEST_FREE=str(self.free), **extra)
+            (self.root / "data").mkdir(exist_ok=True)
+            p = subprocess.run([str(self.build / "t.exe")] + [str(s) for s in steps], cwd=self.build, env=e, capture_output=True,
+                               timeout=120, creationflags=subprocess.CREATE_NO_WINDOW)
+            return p.returncode, p.stdout.decode("utf8", "replace").strip().splitlines()
+
+        def tag(self, folder):  # whose copy a folder holds, "-" for none, "?" for a part-filled one
+            d = self.cache / folder
+            if not d.is_dir():
+                return "-"
+            t = d / "files/tag.txt"
+            return t.read_text().strip() if t.is_file() and (d / "sys/main.dol").is_file() else "?"
+
+        def stamp(self, name):  # the image a stamp file names, by its file name
+            f = self.cache / name
+            return Path(f.read_text().split("|")[0]).stem if f.is_file() else "-"
+
+        def unpacks(self):  # how many copies of sys and files the reader made so far
+            return sum(1 for l in self.calls.read_text().splitlines() if l.split()[0] in ("sys", "files")) if self.calls.is_file() else 0
+
+        def state(self):
+            return "DATA=%s try=%s old=%s image.txt=%s try.txt=%s swap=%s" % (
+                self.tag("DATA"), self.tag("DATA.try"), self.tag("DATA.old"), self.stamp("image.txt"), self.stamp("try.txt"),
+                "yes" if (self.cache / "swap.txt").exists() else "no")
+
+    def check(tag, ok, detail):
+        print("%-16s %-4s %s" % (tag, "ok" if ok else "FAIL", detail), flush=True)
+        if not ok:
+            failures.append(tag)
+
+    def working(c):  # A unpacked as the copy in use
+        rc, out = c.run("refresh")
+        return rc == 0 and c.tag("DATA") == "A" and c.unpacks() == 2, out
+
+    cases = sys.argv[1:]
+
+    def wanted(name):
+        return not cases or name in cases or any(name.startswith(x.rstrip("*")) for x in cases if x.endswith("*"))
+
+    if wanted("first"):
+        c = Case("first")
+        ok, out = working(c)
+        check("first", ok and c.state() == "DATA=A try=- old=- image.txt=a try.txt=- swap=no" and out[0].endswith("DATA\\files why="),
+              c.state() + " | " + " ".join(out))
+
+    if wanted("try-fails"):
+        c = Case("try-fails")
+        ok, _ = working(c)
+        b = c.image("b", "failfiles", "B")
+        rc, out = c.run("look:%s" % b)
+        s1 = c.state()
+        c.a.unlink()  # the image in use is gone: its copy is all the game has
+        rc2, out2 = c.run("refresh")
+        check("try-fails", ok and rc == 0 and "found=0" in out[0] and s1 == "DATA=A try=- old=- image.txt=a try.txt=- swap=no"
+              and "found=1" in out2[0] and out2[0].endswith("DATA\\files why="), s1 + " | " + out[0] + " | " + out2[0])
+
+    if wanted("try-back"):
+        c = Case("try-back")
+        ok, _ = working(c)
+        b = c.image("b", "ok", "B")
+        rc, out = c.run("look:%s" % b, "refresh")
+        check("try-back", ok and c.state() == "DATA=A try=B old=- image.txt=a try.txt=b swap=no" and c.unpacks() == 4
+              and out[0].endswith("DATA.try\\files why=") and out[1].endswith("DATA\\files why="), c.state() + " | " + " | ".join(out))
+
+    if wanted("try-continue"):
+        c = Case("try-continue")
+        ok, _ = working(c)
+        b = c.image("b", "ok", "B")
+        rc, out = c.run("look:%s" % b, "use:%s" % b, "refresh")
+        check("try-continue", ok and c.state() == "DATA=B try=- old=- image.txt=b try.txt=- swap=no" and c.unpacks() == 4
+              and all(l.endswith("files why=") and "found=1" in l for l in out) and out[1].endswith("DATA\\files why="),
+              c.state() + " | unpacks %d | " % c.unpacks() + " | ".join(out))
+
+    if wanted("second-try"):
+        c = Case("second-try")
+        ok, _ = working(c)
+        b, d = c.image("b", "ok", "B"), c.image("d", "ok", "D")
+        rc, out = c.run("look:%s" % b, "look:%s" % d)
+        check("second-try", ok and c.state() == "DATA=A try=D old=- image.txt=a try.txt=d swap=no", c.state())
+
+    if wanted("changed"):
+        c = Case("changed")
+        ok, _ = working(c)
+        c.image("a", "ok", "A2")  # the same file, written again: a new stamp
+        os.utime(c.a, (1700000000, 1700000000))
+        rc, out = c.run("refresh")
+        check("changed", ok and c.state() == "DATA=A2 try=- old=- image.txt=a try.txt=- swap=no" and "found=1" in out[0], c.state())
+
+    if wanted("changed-fails"):
+        c = Case("changed-fails")
+        ok, _ = working(c)
+        c.image("a", "failfiles", "A2")
+        os.utime(c.a, (1700000000, 1700000000))
+        rc, out = c.run("refresh")
+        check("changed-fails", ok and "found=0" in out[0] and c.tag("DATA") == "A" and c.tag("DATA.try") == "-",
+              c.state() + " | " + out[0])
+
+    # The swap's three steps (tasks.cpp PromoteTry): 1 the copy in use put aside, 2 the try put in its place, 3 stamped.
+    # NICECRASH_TEST_SWAP_CUT=N ends the process right after step N, as a crash or a power cut would.
+    for n in (1, 2, 3):
+        name = "swap-cut-%d" % n
+        if not wanted(name):
+            continue
+        c = Case(name)
+        ok, _ = working(c)
+        b = c.image("b", "ok", "B")
+        c.run("look:%s" % b)
+        rc, _ = c.run("use:%s" % b, NICECRASH_TEST_SWAP_CUT=str(n))
+        cut = c.state()
+        c.settings(b)  # the choice saved before the cut (the settings file is written a moment after Continue)
+        rc2, out = c.run("refresh")  # the next start: b is the image in use, so the swap is finished
+        check(name, ok and rc == 9 and c.state() == "DATA=B try=- old=- image.txt=b try.txt=- swap=no" and "found=1" in out[0]
+              and out[0].endswith("DATA\\files why=") and c.unpacks() == 4, "cut: " + cut + " | then: " + c.state() + " | " + out[0])
+        # The same cut with the old image still in use at the next look (the choice not saved yet, or chosen again):
+        # the swap is undone, not finished.
+        if n < 3:
+            c = Case(name + "-back")
+            ok, _ = working(c)
+            b = c.image("b", "ok", "B")
+            c.run("look:%s" % b)
+            c.run("use:%s" % b, NICECRASH_TEST_SWAP_CUT=str(n))
+            c.settings(c.a)
+            rc2, out = c.run("refresh")
+            check(name + "-back", ok and c.tag("DATA") == "A" and c.stamp("image.txt") == "a" and "found=1" in out[0]
+                  and c.unpacks() == 4 and not (c.cache / "swap.txt").exists(), c.state() + " | " + out[0])
+
+    if wanted("room-one"):
+        c = Case("room-one")
+        ok, _ = working(c)
+        c.free.write_text("300")  # room for one copy, not two (the figure stays put: the case runs in one go)
+        b = c.image("b", "ok", "B")
+        rc, out = c.run("look:%s" % b, "refresh")  # then Back: the image in use is there, so it is unpacked again
+        check("room-one", ok and out[0].endswith("DATA.try\\files why=") and "found=1" in out[0] and c.tag("DATA") == "A"
+              and out[1].endswith("DATA\\files why=") and c.unpacks() == 6, c.state() + " | unpacks %d | " % c.unpacks() + " | ".join(out))
+
+    if wanted("stale-try"):
+        c = Case("stale-try")
+        ok, _ = working(c)
+        b = c.image("b", "ok", "B")
+        c.run("look:%s" % b)
+        s1 = c.state()
+        rc, out = c.run("refresh")  # the next run: the try of b is left over
+        check("stale-try", ok and s1 == "DATA=A try=B old=- image.txt=a try.txt=b swap=no"
+              and c.state() == "DATA=A try=- old=- image.txt=a try.txt=- swap=no" and "found=1" in out[0], s1 + " | then " + c.state())
+
+    if wanted("room-one-gone"):
+        c = Case("room-one-gone")
+        ok, _ = working(c)
+        c.a.unlink()
+        c.free.write_text("300")
+        b = c.image("b", "ok", "B")
+        rc, out = c.run("look:%s" % b)
+        want = "There isn't room to unpack this disc and keep the one you play from. Free about 0.4 GB, then try again."
+        check("room-one-gone", ok and out[0].endswith("why=" + want) and c.state() == "DATA=A try=- old=- image.txt=a try.txt=- swap=no",
+              c.state() + " | " + out[0])
+
+    if wanted("room-none"):
+        c = Case("room-none")
+        c.free.write_text("100")
+        rc, out = c.run("refresh")
+        check("room-none", "why=Not enough free space: unpacking the disc needs about 0.7 GB on" in out[0] and c.tag("DATA") == "-"
+              and c.unpacks() == 0, c.state() + " | " + out[0])
+
+    if wanted("full-drive"):
+        c = Case("full-drive")
+        ok, _ = working(c)
+        c.free.write_text("5000")
+        d = c.image("d", "fullfiles", "D")
+        rc, out = c.run("look:%s" % d)
+        check("full-drive", ok and "why=Not enough free space: unpacking the disc needs about 0.7 GB on" in out[0]
+              and c.state() == "DATA=A try=- old=- image.txt=a try.txt=- swap=no", c.state() + " | " + out[0])
+
+    if wanted("report"):
+        c = Case("report")
+        rc, out = c.run("report")
+        s1, n1 = c.state(), c.unpacks()
+        rc2, out2 = c.run("refresh")
+        check("report", rc == 0 and out[0].startswith("report bytes=") and "(not unpacked yet" in out[0] and n1 == 0
+              and s1.startswith("DATA=- try=-")
+              and c.tag("DATA") == "A" and c.unpacks() == 2, "report: %s, unpacks %d | then %s" % (s1, n1, c.state()))
+
+    print("%d failed" % len(failures))
+    return int(bool(failures))
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
+        print(error, file=sys.stderr)
+        sys.exit(2)
