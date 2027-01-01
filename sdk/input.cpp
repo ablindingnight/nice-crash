@@ -1767,7 +1767,9 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
         if (b & BTN_PLUS) {
             if (!plusDown[chan]) plusDown[chan] = GetTickCount() | 1;
             else if (wm.ageMs > 100) plusDown[chan] = GetTickCount() | 1;  // a stall: no fresh word that it is still held
-            else if (!plusOpened[chan] && GetTickCount() - plusDown[chan] >= 500 && !IsHomeButtonActive()) {
+            // Signed: plusDown is made odd (0 means not held), so it can be a tick ahead of the clock, which unsigned
+            // read as a 49-day hold and opened the menu at once (Codex 1).
+            else if (!plusOpened[chan] && (int32_t)(GetTickCount() - plusDown[chan]) >= 500 && !IsHomeButtonActive()) {
                 plusOpened[chan] = true;
                 g_menuRequest = true;
             }
