@@ -68,7 +68,11 @@ static unsigned Count(int k, int which) {
 }
 enum { OPENS, SETS, WRITES, KEEPALIVES, AFTERCLOSE };
 
+static DWORD g_t0;  // when the layer started (as the pretend devices' times count)
+
 static int Case(const char* name) {
+    g_t0 = GetTickCount();
+    sdk_wiimote_start();
     if (!strcmp(name, "bt")) {  // one Bluetooth remote: found as remote 1
         const int t = WaitConnected(0, true, 4000);
         Check(t >= 0, "a pretend Bluetooth remote becomes remote 1", F("%d ms", t));
@@ -79,6 +83,22 @@ static int Case(const char* name) {
         const int t = WaitConnected(0, true, 8000);
         Check(t >= 0, "a SET-only remote comes back after it went (second reader A)", F("%d ms after it went", t));
         Check(Said("takes no writes") == 0, "and the log never says it takes no writes", F("%d lines", Said("takes no writes")));
+    } else if (!strcmp(name, "twostalls")) {
+        // Writes time out at 2-2.6 s and 12-12.8 s (a battery request in each), the remote's reports going on between:
+        // each is a passing stall, not 3 s of timeouts (second reader B: the second counted from the first).
+        Check(WaitConnected(0, true, 3000) >= 0, "two stalls: remote 1 is there");
+        while (GetTickCount() - g_t0 < 2100) Sleep(10);
+        sdk_wiimote_ask_status(0);
+        while (GetTickCount() - g_t0 < 12300) Sleep(10);  // over 10 s after the first (one request every 10 s)
+        sdk_wiimote_ask_status(0);
+        while (GetTickCount() - g_t0 < 14000) Sleep(10);
+        Check(Connected(0) && sdk_wiimote_drops(0) == 0, "two stalls 10 s apart: still remote 1, never dropped", F("drops %u", sdk_wiimote_drops(0)));
+    } else if (!strcmp(name, "longstall")) {  // writes time out from 2 s for good: dropped after about 3 s of it
+        Check(WaitConnected(0, true, 3000) >= 0, "a long stall: remote 1 is there");
+        while (GetTickCount() - g_t0 < 2100) Sleep(10);
+        sdk_wiimote_rumble(0, true);  // a write every 100 ms from here (the motor's state is said again)
+        const int t = WaitConnected(0, false, 6000);
+        Check(t >= 2500 && t <= 4500, "writes timing out for good: dropped after about 3 s", F("%d ms after the first", t));
     } else {
         printf("unknown case %s\n", name);
         return 2;
@@ -126,6 +146,8 @@ int main(int argc, char** argv) {
     SetEnvironmentVariableA("NICECRASH_WIIMOTE_WRITE", "set");
     Run("setonly", "ways=s,gone=3000-3600,unlist=3000-3600");  // the same, with the way forced
     SetEnvironmentVariableA("NICECRASH_WIIMOTE_WRITE", nullptr);
+    Run("twostalls", "ways=eps,stall=2000-2600,stall2=12000-12800");
+    Run("longstall", "ways=eps,stall=2000-60000");
     printf("%s: %d ok, %d bad\n", g_bad ? "FAILED" : "PASSED", g_ok, g_bad);
     return g_bad ? 1 : 0;
 }

@@ -157,7 +157,7 @@ const char* NameOf(const Dev& d) {
 // name=<the parent's bus description>, remote=0 (an empty slot: writes fail with 31), ways=<e|p|s letters: the ways it
 // takes; the rest fail with 1784>, silent=1 (takes writes, never answers), gone=<ms>-<ms> (writes fail, 31 on USB and
 // 995 over Bluetooth; reads wait on USB and fail with 1167 over Bluetooth), unlist=<ms>-<ms> (not listed then),
-// stall=<ms>-<ms> (writes time out, as our own limit does), stuck=<ms> (from then HidD_SetOutputReport never
+// stall=<ms>-<ms> and stall2= (a Bluetooth stall: writes time out, as our own limit does, and nothing comes in), stuck=<ms> (from then HidD_SetOutputReport never
 // returns). Times are ms after the layer started.
 struct Span {
     DWORD a = 0, b = 0;
@@ -169,7 +169,7 @@ struct PDev {
     uint16_t vid = wiiproto::kVendor, pid = wiiproto::kRemote;
     bool usb = false, remote = true, silent = false;
     int ways = 7;  // bit w: way w is taken
-    Span gone, unlist, stall;
+    Span gone, unlist, stall, stall2;
     DWORD stuck = 0;
     wiiproto::FakeRemote fr;
     std::mutex mu;
@@ -213,6 +213,7 @@ void PdInit(const char* spec) {
             else if (k2 == "gone") p->gone = PdSpan(val);
             else if (k2 == "unlist") p->unlist = PdSpan(val);
             else if (k2 == "stall") p->stall = PdSpan(val);
+            else if (k2 == "stall2") p->stall2 = PdSpan(val);
             else if (k2 == "stuck") p->stuck = (DWORD)atoi(val);
         }
         wchar_t w[160];
@@ -247,7 +248,7 @@ bool PdWrite(PDev* p, const Report& r, int way, DWORD* err) {
     if (g_closing) p->afterClose++;
     if (way == wiihid::SET) p->setCalls++;
     if (way == wiihid::SET && p->stuck && t >= p->stuck) Sleep(INFINITE);  // a stack whose SetOutputReport hangs
-    if (p->stall.In(t)) {
+    if (p->stall.In(t) || p->stall2.In(t)) {
         Sleep(500);
         *err = ERROR_TIMEOUT;
         return false;
@@ -266,7 +267,7 @@ int PdRead(PDev* p, uint8_t* buf, int cap, int* n, DWORD waitMs) {
     do {
         const DWORD t = PdNow();
         if (p->gone.In(t) && !p->usb) return SetLastError(ERROR_DEVICE_NOT_CONNECTED), -1;
-        if (!p->gone.In(t) && p->remote && !p->silent) {
+        if (!p->gone.In(t) && !p->stall.In(t) && !p->stall2.In(t) && p->remote && !p->silent) {  // a stall: nothing either way
             std::lock_guard<std::mutex> l(p->mu);
             Report r;
             if (p->fr.Read(t, &r)) {
@@ -452,7 +453,7 @@ void Run(int i) {
     DWORD wayAt = d.startMs, statusAt = 0, rumbleRetryAt = 0, rateAt = d.startMs;
     unsigned rateFrom = 0, rate = 0;
     int sentRumble = 0, writeFails = 0, chan = -1;
-    DWORD timeoutSince = 0;  // writes timing out since then (a Bluetooth stall) with none through
+    DWORD timeoutSince = 0, timeoutLast = 0;  // writes timing out since then (a Bluetooth stall), and the latest
     bool calibSaid = false, calibSaidRemote = false;
     uint8_t buf[256];
     for (;;) {
@@ -471,6 +472,7 @@ void Run(int i) {
                 proto.Start(-1, now);
                 wayAt = now;
                 writeFails = 0;
+                timeoutSince = 0;  // a new rung starts its own count
             }
         }
         // Replies and requests the protocol wants sent (the rumble rides on all of them).
@@ -498,8 +500,11 @@ void Run(int i) {
                     // Our own 500 ms limit ran out: a Bluetooth stall (0.3-2 s, about once a minute on day one), which
                     // the remote comes back from. A crash's rumble in a stall must not pause the race: only 3 s of
                     // nothing but timeouts drops it (a remote really gone says so with an error within ~2 s).
+                    // The streak ends with a write that goes through, a report coming in, or a second with no
+                    // timeout (second reader B: a stall 10 s later counted from the first and dropped at once).
                     const DWORD t = GetTickCount();
-                    if (!timeoutSince) timeoutSince = t;
+                    if (!timeoutSince || t - timeoutLast > 1000) timeoutSince = t;
+                    timeoutLast = t;
                     if (t - timeoutSince >= 3000) return Drop(d, i, "writes time out for 3 s", err);
                 } else if (++writeFails >= 3) {
                     return Drop(d, i, "writes fail", err);
@@ -547,6 +552,7 @@ void Run(int i) {
         }
         now = GetTickCount();
         if (got > 0) {
+            timeoutSince = 0;  // the remote is talking: a timed-out write was a stall
             LogReport(i, "in", buf, n, wiihid::NowMs());
             proto.Feed(buf, n, now);
         } else if (d.source == REAL && now - proto.LastDataAt() > 6000) {
