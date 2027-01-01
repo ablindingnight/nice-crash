@@ -114,7 +114,7 @@ def jobs_list(groups, zig, scratch):
         for s in host_sources():
             rel = os.path.relpath(s, PORT)
             cmd = [zig, 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-fno-omit-frame-pointer', '-c',
-                   '-I', 'lib', '-I', 'sdk', '-fno-sanitize=all', *trial.PATH_MAPS, rel, '-o', 'x.o']  # as link.py
+                   '-I', 'lib', '-I', 'sdk', '-fno-sanitize=all', '-Werror=return-type', *trial.PATH_MAPS, rel, '-o', 'x.o']  # as link.py
             jobs.append(('host', rel.replace(os.sep, '_'), s, lambda c=cmd: subprocess.run(c, env=dict(os.environ))))
     return jobs
 

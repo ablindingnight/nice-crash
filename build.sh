@@ -14,7 +14,7 @@ Z=${ZIG:-$(command -v zig || find "$WG"/zig.zig* -name zig.exe 2>/dev/null | hea
 for v in ZIG_GLOBAL_CACHE_DIR ZIG_LOCAL_CACHE_DIR; do case "${!v}" in /?/*) export "$v=$(cygpath -m "${!v}")";; esac; done
 mkdir -p "$B"
 cxx() {
-  "$Z" c++ -target x86_64-windows-gnu -std=c++17 -O2 -g -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing \
+  "$Z" c++ -target x86_64-windows-gnu -std=c++17 -O2 -g -Wall -Wextra -Wno-unused-parameter -Werror=return-type -fno-strict-aliasing \
     -I "$L" "$@" "$L/crc.cpp" "$L/res.cpp" "$L/texture.cpp" "$L/dumpcheck.cpp" "$L/portconfig.cpp" "$L/settings.cpp" -lbcrypt
 }
 V=$(sed -n 's/^#define LAUNCHER_VERSION "\(.*\)".*/\1/p' "$L/project.h")

@@ -313,7 +313,7 @@ def main():
         o = os.path.join(B, 'rt_' + src.replace('/', '_') + '.o')
         # An undefined file-local function in the port would otherwise become an exit-99 game stub.
         r = zig('c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-fno-omit-frame-pointer', '-g', '-c',
-                '-I', 'lib', '-I', 'sdk', '-fno-sanitize=all', '-Werror=undefined-internal', *trial.PATH_MAPS, src, '-o', o)
+                '-I', 'lib', '-I', 'sdk', '-fno-sanitize=all', '-Werror=undefined-internal', '-Werror=return-type', *trial.PATH_MAPS, src, '-o', o)
         if r.returncode:
             print(r.stderr)
             sys.exit(1)
