@@ -185,10 +185,11 @@ void LiveFake() {
 
 // A real remote: the protocol's writes down the game's ladder (the way that answered the status look first), its
 // reports read with a short wait so the page sees them at once.
-void LiveReal(const std::wstring& path) {
+// False when it couldn't be opened (gone from the list).
+bool LiveReal(const std::wstring& path) {
     HANDLE h = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
                            FILE_FLAG_OVERLAPPED, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return;
+    if (h == INVALID_HANDLE_VALUE) return false;
     wiihid::Attributes a{};
     a.Size = sizeof a;
     wiihid::Hid().GetAttributes(h, &a);
@@ -277,6 +278,7 @@ void wiistatus_wanted() {
     std::call_once(started, [] {
         std::thread([] {
             ULONGLONG last = 0;
+            bool lookFirst = false;
             for (;;) {
                 const ULONGLONG t = GetTickCount64();
                 // A look every 3 s while the page was drawn in the last 5 s, and at once when it comes back.
@@ -288,11 +290,22 @@ void wiistatus_wanted() {
                 const char* fk = getenv("NICECRASH_WIIMOTE_FAKE");
                 // Only with a remote to read; with none, the looks go on (a page repainting often kept the first
                 // look for good).
-                if (LiveWanted() && g_looked && (fk ? !strstr(fk, "silent") : !path.empty())) {
+                // A look first after each live stretch: the list may have changed (a remote added or gone), and a path that
+                // no longer opens is let go rather than tried again before any look (Codex 1: Status stayed "connected").
+                if (LiveWanted() && g_looked && !lookFirst && (fk ? !strstr(fk, "silent") : !path.empty())) {
                     if (fk) LiveFake();
-                    else LiveReal(path);
-                    last = 0;  // look again at once after (battery, a remote that went)
+                    else if (!LiveReal(path)) {
+                        std::lock_guard<std::mutex> l(g_mu);
+                        g_livePath.clear();
+                    }
+                    lookFirst = true;
                     if (LiveWanted()) Sleep(1000);  // it went: don't reopen at once
+                    continue;
+                }
+                if (lookFirst) {
+                    lookFirst = false;
+                    Look();
+                    last = GetTickCount64();
                     continue;
                 }
                 if (t - g_wantedAt < 5000 && (!g_looked || t - last >= 3000)) {
