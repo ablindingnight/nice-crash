@@ -2,7 +2,8 @@
 //
 // The "disc image" it reads is a few lines of text: the game id (REXE01), what to do (ok; failsys or failfiles: stop
 // partway through that copy with exit 1; fullfiles: the same, after writing 5 into the file NICECRASH_TEST_FREE names,
-// so the launcher sees a full drive), and a tag that goes into the unpacked files (tag.txt), so a test can tell whose
+// so the launcher sees a full drive; lockstamp: ok, with a folder named try.txt left beside DATA.try, so the launcher
+// can't write the try's stamp), and a tag that goes into the unpacked files (tag.txt), so a test can tell whose
 // copy a folder holds. Every call is added to the file DISC_TRY_CALLS as "<what> <tag>".
 //
 // The launcher's calls (tasks.cpp PrepareImage): vfs cp --no-decompress -q "<image>:<sys/boot.bin|sys|files>" "<dest>"
@@ -73,6 +74,16 @@ int main(int argc, char** argv) {
     if (!strcmp(what, "files")) {
         put(dest, "tocres.res", tag);
         if (!strcmp(mode, "failfiles")) return 1;
+        if (!strcmp(mode, "lockstamp")) {
+            char p[1024];
+            snprintf(p, sizeof p, "%s", dest);
+            for (int k = 0; k < 2; k++) {  // <cache>\DATA.try\files -> <cache>
+                char* s = strrchr(p, '\\');
+                if (s) *s = 0;
+            }
+            strncat(p, "\\try.txt", sizeof p - strlen(p) - 1);
+            _mkdir(p);
+        }
         if (!strcmp(mode, "fullfiles")) {
             const char* t = getenv("NICECRASH_TEST_FREE");
             FILE* o = t ? fopen(t, "wb") : NULL;

@@ -912,8 +912,7 @@ static bool PrepareImage(const std::string& img, std::string& folder, std::strin
         const std::string t = StampedImage(tryStamp);
         if (IsDir(tryDir) && !InUse(t) && _stricmp(t.c_str(), img.c_str()) != 0) {
             LogLine("[launcher] disc cache: removed the unpacked try of %s, left by an earlier run", t.c_str());
-            DeleteFileA(tryStamp.c_str());
-            RemoveTree(tryDir);
+            if (DeleteFileA(tryStamp.c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND) RemoveTree(tryDir);
         }
         // The copy a switch put aside, its removal cut off (with no swap.txt, no switch can need it back).
         if (IsDir(dir + "\\DATA.old") && !IsFile(dir + kSwapJournal)) {
@@ -965,7 +964,12 @@ static bool PrepareImage(const std::string& img, std::string& folder, std::strin
     // in DATA only when there is no room beside it.
     auto makeRoom = [&]() {
         if (!RoomToUnpack(dir, dataCanGo, &dropData, why)) return false;
-        DeleteFileA(tryStamp.c_str());
+        // A stale name must never be attached to a different image's files.
+        if (!DeleteFileA(tryStamp.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND &&
+            GetLastError() != ERROR_PATH_NOT_FOUND) {
+            why = kCantSwitch;
+            return false;
+        }
         RemoveTree(tryDir);
         if (dropData) {
             LogLine("[launcher] disc cache: no room for two copies; the one of %s is removed first",
@@ -978,7 +982,14 @@ static bool PrepareImage(const std::string& img, std::string& folder, std::strin
     };
     // Unpacked: the try's stamp, and the image in use swapped in at once.
     auto unpacked = [&]() {
-        WriteStamp(tryStamp, stamp);
+        // The stamp read back before the switch reads it: a stale or unwritten one must never name these files.
+        if (!WriteStamp(tryStamp, stamp) || ReadStamp(tryStamp) != stamp) {
+            LogLine("[launcher] disc cache: couldn't write try.txt; the unpacked copy is removed");
+            DeleteFileA(tryStamp.c_str());
+            RemoveTree(tryDir);
+            why = kCantSwitch;
+            return false;
+        }
         if (inUse && !PromoteTry(dir, why)) return false;
         folder = inUse ? data : tryDir;
         return true;

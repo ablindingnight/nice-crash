@@ -23,6 +23,10 @@ stamps, and how often the reader ran.
   swap-cut-oldstamp the copy in use under an old-format stamp (before v0.4): a cut switch is undone back to it
   stamp-fails      the switch can't write DATA's stamp: not played from unstamped, finished at the next look
   stale-try        a try left by an earlier run is removed at the next run's first look
+  try-stamp-readonly  a try's stamp (try.txt) that can't be removed: another image isn't unpacked under its name (DATA
+                   kept), and the try it names is still the one it names
+  try-stamp-unwritable  the new try's stamp can't be written after the unpack: not switched in under whatever try.txt
+                   holds (DATA kept, the unpacked copy removed)
   room-one         room for one copy only, the image in use still there: DATA makes way for the try
   room-one-gone    the same, the image in use gone: the try is refused with what to free, DATA kept
   room-one-changed the same, the image in use changed since (and broken): unpacking it again, or a try, keeps DATA
@@ -135,6 +139,37 @@ def main():
 
     def wanted(name):
         return not cases or name in cases or any(name.startswith(x.rstrip("*")) for x in cases if x.endswith("*"))
+
+    if wanted("try-stamp-readonly"):
+        import stat
+        c = Case("try-stamp-readonly")
+        ok, _ = working(c)
+        b = c.image("b", "ok", "B")
+        d = c.image("d", "ok", "D")
+        rc, _ = c.run("look:%s" % b)
+        st = c.cache / "try.txt"
+        before = c.state()
+        st.chmod(stat.S_IREAD)
+        try:
+            rc1, first = c.run("use:%s" % d)
+            after = c.state()
+            wrong = c.tag("DATA") == "D" and c.stamp("image.txt") == "b"
+            rc2, second = c.run("use:%s" % b)
+            check("try-stamp-readonly", ok and rc == rc1 == rc2 == 0 and "try=B" in before and
+                  "found=0" in first[0] and "DATA=A " in after and not wrong and
+                  "found=1" in second[0] and c.tag("DATA") == "B",
+                  before + " | D " + first[0] + " " + after + " | B " + second[0] + " " + c.state())
+        finally:
+            if st.is_file():
+                st.chmod(stat.S_IWRITE)
+
+    if wanted("try-stamp-unwritable"):
+        c = Case("try-stamp-unwritable")
+        ok, _ = working(c)
+        e = c.image("e", "lockstamp", "E")
+        rc, out = c.run("use:%s" % e)
+        check("try-stamp-unwritable", ok and rc == 0 and "found=0" in out[0] and "couldn't switch" in out[0]
+              and c.state() == "DATA=A try=- old=- image.txt=a try.txt=- swap=no", c.state() + " | " + out[0][:60])
 
     if wanted("first"):
         c = Case("first")
