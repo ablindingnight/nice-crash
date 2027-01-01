@@ -881,29 +881,38 @@ const char* sdk_wiimote_name(int chan) {
 
 // The game is closing: each remote's motor off and its reports back to "only when a button changes" (one report,
 // mode 0x30 without the continuous bit and with the motor bit off), so it isn't left streaming 100 reports a second
-// to a PC that no longer reads them. The light stays on: the remote is still on (Power switches it off). The write
-// waits up to 700 ms for the remote's thread to finish a write of its own (each has a 500 ms limit), then writes
-// under the same lock (Drop closes the handle under it too). The remotes' threads write nothing after this.
+// to a PC that no longer reads them. The light stays on: the remote is still on (Power switches it off). The writes
+// are made on a thread of their own, each under the device's write lock (waiting up to 700 ms for the remote's own
+// write, which has a 500 ms limit; Drop closes the handle under it too), and the exit waits at most 1.5 s for them:
+// HidD_SetOutputReport has no time limit, and a stack where it never returns hung the quit (Codex 1).
 void sdk_wiimote_shutdown() {
     g_closing = true;
-    for (int i = 0; i < kDevs; i++) {
-        Dev& d = g_dev[i];
-        d.rumbleWant = 0;
-        if (!d.used || d.source != REAL) continue;
-        for (int t = 0; t < 70; t++) {
-            if (d.wmu.try_lock()) {
-                if (d.h != INVALID_HANDLE_VALUE) {
-                    const Report quiet = wiiproto::Out(wiiproto::OUT_MODE, false, {0x00, wiiproto::IN_BUTTONS});
-                    LogReport(i, "out", quiet.b, quiet.len, wiihid::NowMs());
-                    DWORD err = 0;
-                    RawWrite(d, quiet, &err);
+    HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    std::thread([done] {
+        for (int i = 0; i < kDevs; i++) {
+            Dev& d = g_dev[i];
+            d.rumbleWant = 0;
+            if (!d.used || d.source != REAL) continue;
+            for (int t = 0; t < 70; t++) {
+                if (d.wmu.try_lock()) {
+                    if (d.h != INVALID_HANDLE_VALUE) {
+                        const Report quiet = wiiproto::Out(wiiproto::OUT_MODE, false, {0x00, wiiproto::IN_BUTTONS});
+                        LogReport(i, "out", quiet.b, quiet.len, wiihid::NowMs());
+                        DWORD err = 0;
+                        RawWrite(d, quiet, &err);
+                    }
+                    d.wmu.unlock();
+                    d.rumbleSent = 0;
+                    break;
                 }
-                d.wmu.unlock();
-                d.rumbleSent = 0;
-                break;
+                Sleep(10);
             }
-            Sleep(10);
         }
+        if (done) SetEvent(done);
+    }).detach();
+    if (done) {
+        if (WaitForSingleObject(done, 1500) != WAIT_OBJECT_0) fprintf(stderr, "[wiimote] a remote's last write didn't return: left\n");
+        // The event is left open: the thread may still set it.
     }
     if (g_log) {
         LogEvent(-1, "the game is closing");

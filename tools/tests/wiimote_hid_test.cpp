@@ -99,6 +99,17 @@ static int Case(const char* name) {
         sdk_wiimote_rumble(0, true);  // a write every 100 ms from here (the motor's state is said again)
         const int t = WaitConnected(0, false, 6000);
         Check(t >= 2500 && t <= 4500, "writes timing out for good: dropped after about 3 s", F("%d ms after the first", t));
+    } else if (!strcmp(name, "stuckquit") || !strcmp(name, "stuckrun")) {
+        // A SET-only remote whose HidD_SetOutputReport never returns from 3 s. stuckrun: the remote's own thread is the
+        // one stuck (a rumble write); stuckquit: the exit's own write is (Codex 1: the quit could hang for good).
+        Check(WaitConnected(0, true, 3000) >= 0, "stuck SET: remote 1 is there");
+        while (GetTickCount() - g_t0 < 3100) Sleep(10);
+        if (!strcmp(name, "stuckrun")) sdk_wiimote_rumble(0, true);
+        Sleep(400);
+        const DWORD q0 = GetTickCount();
+        sdk_wiimote_shutdown();
+        const int q = (int)(GetTickCount() - q0);
+        Check(q <= 1600, F("%s: the exit returns within 1.6 s", name).c_str(), F("%d ms", q));
     } else {
         printf("unknown case %s\n", name);
         return 2;
@@ -148,6 +159,8 @@ int main(int argc, char** argv) {
     SetEnvironmentVariableA("NICECRASH_WIIMOTE_WRITE", nullptr);
     Run("twostalls", "ways=eps,stall=2000-2600,stall2=12000-12800");
     Run("longstall", "ways=eps,stall=2000-60000");
+    Run("stuckrun", "ways=s,stuck=3000", 15000);
+    Run("stuckquit", "ways=s,stuck=3000", 15000);
     printf("%s: %d ok, %d bad\n", g_bad ? "FAILED" : "PASSED", g_ok, g_bad);
     return g_bad ? 1 : 0;
 }
