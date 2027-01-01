@@ -3,11 +3,10 @@
 Nice Crash is a Windows program. The Steam Deck runs it through Proton, Steam's Windows compatibility layer, the same
 way Batocera runs it through Wine ([Nice Crash on Batocera](BATOCERA.md)).
 
-**Status: not tested on a real Steam Deck yet.** What has been checked: the launcher and the game at the Deck's screen
-size (1280x800), and Nice Crash under Wine/Proton on two Linux PCs with Batocera. The steps below follow what works there and what
-Deck owners report for similar games. If you try it, please
-[open an issue](https://github.com/ablindingnight/nice-crash/issues) and tell us how it went, good or bad, with your
-SteamOS and Proton versions.
+**Status: not tested on a Steam Deck itself yet.** Nice Crash 0.6.7 has been installed and played by following these
+steps exactly on SteamOS 3.9 with Proton Experimental, on a PC, in both Desktop Mode and Game Mode. If you try it on a
+Deck, please [open an issue](https://github.com/ablindingnight/nice-crash/issues) and tell us how it went, good or bad,
+with your SteamOS and Proton versions.
 
 ## What you need
 
