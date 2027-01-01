@@ -19,6 +19,7 @@ typedef unsigned int u32;
 u32 sdk_vi_retrace_count() { return g_retrace; }
 bool sdk_vi_no_real_input() { return true; }
 bool sdk_wiimote_fakehid_counts(int k, unsigned c[7]);
+unsigned sdk_wiimote_fakehid_led(int k);
 
 static int g_bad, g_ok;
 static void Check(bool ok, const char* what, const std::string& detail = "") {
@@ -109,6 +110,16 @@ static int Case(const char* name) {
         Check(GetTickCount() - q0 <= 1600, "the quit still returns within 1.6 s", F("%lu ms", GetTickCount() - q0));
         Check(!Count(1, MOTOR) && !Count(1, STREAMING), "the second remote is quiet though the first hangs",
               F("motor %u, streaming %u", Count(1, MOTOR), Count(1, STREAMING)));
+    } else if (!strcmp(name, "swap")) {
+        // Two players, both lose contact, and the second comes back first: it is player 1 now (light 1), the other
+        // player 2. This pins the rule as it is (numbers by who answers first), so a lone remote is always player 1;
+        // the known-issues line tells players to trade remotes. Both players must be back before the check.
+        Check(WaitConnected(0, true, 1500) >= 0 && WaitConnected(1, true, 3000) >= 0, "swap: two players before both go");
+        Check(WaitConnected(0, false, 4000) >= 0 && WaitConnected(1, false, 1500) >= 0, "both gone");
+        Check(WaitConnected(0, true, 9000) >= 0 && WaitConnected(1, true, 8000) >= 0, "both back, the second first");
+        Sleep(250);
+        Check(sdk_wiimote_fakehid_led(1) == 0x10 && sdk_wiimote_fakehid_led(0) == 0x20, "the one back first is player 1 (the rule as it is)",
+              F("lights %02X, %02X", sdk_wiimote_fakehid_led(0), sdk_wiimote_fakehid_led(1)));
     } else if (!strcmp(name, "twostalls")) {
         // Writes time out at 2-2.6 s and 12-12.8 s (a battery request in each), the remote's reports going on between:
         // each is a passing stall, not 3 s of timeouts (second reader B: the second counted from the first).
@@ -266,6 +277,7 @@ int main(int argc, char** argv) {
     Run("setonly", "ways=s,gone=3000-3600,unlist=3000-3600");  // the same, with the way forced
     SetEnvironmentVariableA("NICECRASH_WIIMOTE_WRITE", nullptr);
     Run("twoclose", "ways=s,stuck=1500;ways=e");
+    Run("swap", "ways=e,gone=3500-9500,unlist=3500-9500;pid=0330,ways=p,unlist=0-1200,gone=3500-5400");
     Run("setread", "ways=s,readfail=0-1500");
     Run("bt31", "ways=p,err=31");
     Run("twostalls", "ways=eps,stall=2000-2600,stall2=12000-12800");

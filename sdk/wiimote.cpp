@@ -997,6 +997,14 @@ bool sdk_wiimote_fakehid_counts(int k, unsigned c[7]) {
     return true;
 }
 
+// Tests: pretend device k's player lights (0x10 = light 1 ... 0x80 = light 4), which say its player number
+// whatever the order it was found in.
+unsigned sdk_wiimote_fakehid_led(int k) {
+    if (k < 0 || k >= (int)g_pd.size()) return 0;
+    std::lock_guard<std::mutex> l(g_pd[k]->mu);
+    return g_pd[k]->fr.leds;
+}
+
 unsigned sdk_wiimote_drops(int chan) {
     if (chan < 0 || chan > 3) return 0;
     std::lock_guard<std::mutex> l(g_mu);
