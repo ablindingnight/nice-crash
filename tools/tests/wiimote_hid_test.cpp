@@ -6,6 +6,7 @@
 #include <windows.h>
 
 #include <cstdarg>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -70,7 +71,7 @@ static unsigned Count(int k, int which) {
 enum { OPENS, SETS, WRITES, KEEPALIVES, AFTERCLOSE, MOTOR, STREAMING };
 // closerace: the motor on and off every 2 ms until *p (a WINAPI function, for the 32-bit build).
 static DWORD WINAPI Flicker(LPVOID p) {
-    for (int k = 0; !*(volatile bool*)p; k++) sdk_wiimote_rumble(0, k & 1), Sleep(2);
+    for (int k = 0; !static_cast<std::atomic<bool>*>(p)->load(); k++) sdk_wiimote_rumble(0, k & 1), Sleep(2);
     return 0;
 }
 
@@ -152,7 +153,7 @@ static int Case(const char* name) {
         // the quit's own write nothing more reaches the remote, whose motor is off and which no longer streams.
         Check(WaitConnected(0, true, 3000) >= 0, "quit race: remote 1 is there");
         Check(Count(0, STREAMING) == 1, "it streams while playing");
-        volatile bool stop = false;
+        std::atomic<bool> stop{false};
         HANDLE t = CreateThread(nullptr, 0, Flicker, (LPVOID)&stop, 0, nullptr);
         Sleep(500);
         sdk_wiimote_shutdown();
