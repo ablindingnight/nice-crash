@@ -1075,7 +1075,8 @@ void DrawValue(Row& r, float x, float y, float w, float h, bool sel) {
         Text(fRow, fit.c_str(), x + (w - tw) / 2, cy, kFg);
     } else if (r.kind == kInfo) {
         std::string n = sdk_pad_name(0);
-        if (n.empty() && sdk_wiimote_name(0)) n = sdk_wiimote_name(0);
+        if (n.empty())
+            if (const char* wm = sdk_wiimote_name(0)) n = wm;  // one call: a drop between two gave null (Codex 1)
         if (n.empty()) n = "Keyboard";
         if (n.find(" (") != std::string::npos) n = n.substr(0, n.find(" ("));  // "(USB)" etc. in the panel
         if (n.size() > 28) n = n.substr(0, 27) + "...";
