@@ -161,7 +161,8 @@ const char* NameOf(const Dev& d) {
 // takes; the rest fail with 1784>, silent=1 (takes writes, never answers), gone=<ms>-<ms> (writes fail, 31 on USB and
 // 995 over Bluetooth; reads wait on USB and fail with 1167 over Bluetooth), unlist=<ms>-<ms> (not listed then),
 // stall=<ms>-<ms> and stall2= (a Bluetooth stall: writes time out, as our own limit does, and nothing comes in),
-// stuck=<ms> (from then HidD_SetOutputReport never returns), readfail=<ms>-<ms> (reads fail with 1167, writes go).
+// stuck=<ms> (from then HidD_SetOutputReport never returns), readfail=<ms>-<ms> (reads fail with 1167, writes go),
+// err=<n> (the error a way it doesn't take gives; 1784 unless set).
 // Times are ms after the layer started.
 struct Span {
     DWORD a = 0, b = 0;
@@ -174,7 +175,7 @@ struct PDev {
     bool usb = false, remote = true, silent = false;
     int ways = 7;  // bit w: way w is taken
     Span gone, unlist, stall, stall2, readfail;
-    DWORD stuck = 0;
+    DWORD stuck = 0, wayErr = ERROR_INVALID_USER_BUFFER;
     wiiproto::FakeRemote fr;
     std::mutex mu;
     std::atomic<unsigned> opens{0}, setCalls{0}, writes{0}, keepAlives{0}, afterClose{0};
@@ -219,6 +220,7 @@ void PdInit(const char* spec) {
             else if (k2 == "stall") p->stall = PdSpan(val);
             else if (k2 == "stall2") p->stall2 = PdSpan(val);
             else if (k2 == "readfail") p->readfail = PdSpan(val);
+            else if (k2 == "err") p->wayErr = (DWORD)atoi(val);
             else if (k2 == "stuck") p->stuck = (DWORD)atoi(val);
         }
         wchar_t w[160];
@@ -260,7 +262,7 @@ bool PdWrite(PDev* p, const Report& r, int way, DWORD* err) {
     }
     if (p->gone.In(t)) return *err = p->usb ? ERROR_GEN_FAILURE : ERROR_OPERATION_ABORTED, false;
     if (!p->remote) return *err = ERROR_GEN_FAILURE, false;  // a DolphinBar slot with no remote
-    if (!(p->ways & (1 << way))) return *err = ERROR_INVALID_USER_BUFFER, false;
+    if (!(p->ways & (1 << way))) return *err = p->wayErr, false;
     if (r.b[0] == wiiproto::OUT_RUMBLE) p->keepAlives++;
     if (p->silent) return true;
     std::lock_guard<std::mutex> l(p->mu);
@@ -732,8 +734,10 @@ bool Scan() {
         d.h = h;
         d.path = path;
         d.quiet = quiet;
-        d.plus = a.ProductID == wiiproto::kRemotePlus;
         d.usb = !wiihid::IsBluetoothPath(low);
+        // plus: never HidD_SetOutputReport (it switches a Plus off). A Plus, and any remote behind a USB slot: a
+        // DolphinBar shows a Plus or -TR as 0306, and Dolphin writes to the bar by WriteFile only (Codex 2).
+        d.plus = a.ProductID == wiiproto::kRemotePlus || d.usb;
         d.dolphinBar = false;
         if (d.usb) {
             // Whose slot: the parent's description (a DolphinBar's is "Mayflash Wiimote PC Adapter"), said once per path.
@@ -768,12 +772,18 @@ bool Scan() {
             known = PathWay(path);
         }
         const int first = d.wayForced ? g_forcedWay : wiihid::WayAllowed(known, d.plus) ? known : 0;
+        DWORD lastErr = 0;
         for (int w = first; w < wiihid::kWays && !through; w++) {
             if (!wiihid::WayAllowed(w, d.plus)) continue;
+            // After a refused write, SET only for a size Windows refused (1784, 87), as Dolphin did before it dropped
+            // SET: another error isn't one SET solves (research 3).
+            if (w == wiihid::SET && !d.wayForced && lastErr && lastErr != ERROR_INVALID_USER_BUFFER && lastErr != ERROR_INVALID_PARAMETER)
+                continue;
             if (w == wiihid::SET && !SetOnce(path)) continue;
             const DWORD t0 = GetTickCount();
             d.way = w;
             through = WriteReal(d, probe, &d.wayErr[w]);
+            lastErr = through ? 0 : d.wayErr[w];
             if (w == wiihid::SET) setMs = GetTickCount() - t0;
             if (d.wayForced) break;
             // 31: a DolphinBar slot with no remote (every way gives it; Dolphin stops there too). 995 or 1167: it

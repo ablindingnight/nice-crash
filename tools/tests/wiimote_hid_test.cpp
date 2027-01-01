@@ -178,6 +178,9 @@ static int Case(const char* name) {
         Sleep(2500);
         Check(sdk_wiimote_bar_mode3() == (getenv("NICECRASH_TEST_BAR3") != nullptr), "mode 3: the hint only for a pad named as a DolphinBar");
         Check(Count(0, OPENS) == 0 && !Connected(0), "and neither is opened as a remote");
+    } else if (!strcmp(name, "noset")) {  // SET is never tried (device 0: a USB slot; with err=1, after another error)
+        Sleep(5000);
+        Check(Count(0, SETS) == 0, "no HidD_SetOutputReport", F("%u calls", Count(0, SETS)));
     } else {
         printf("unknown case %s\n", name);
         return 2;
@@ -232,6 +235,8 @@ int main(int argc, char** argv) {
     for (int k = 0; k < 3; k++) Run("closerace", "ways=eps");
     Run("readfail", "ways=eps,readfail=0-1500");
     Run("usbplain", "usb=1,ways=eps");
+    Run("noset", "usb=1,ways=s");           // behind a USB slot (a Plus shows as 0306 there)
+    Run("noset", "ways=s,err=1");           // after an error that isn't about size
     Run("mode3", "usb=1,vid=0079,pid=1803,name=USB Gamepad");
     SetEnvironmentVariableA("NICECRASH_TEST_BAR3", "1");
     Run("mode3", "usb=1,vid=0079,pid=1803,name=Mayflash DolphinBar");
