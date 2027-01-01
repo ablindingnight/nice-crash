@@ -47,8 +47,6 @@ DumpCheck FakeCheckDump(const std::string&, const std::string& dol) {
 update::Hold::Hold() : ok(true) {}
 update::Hold::~Hold() {}
 bool update::Managed() { return false; }
-// The Wii Remote page (host/src/launcher/wiistatus.cpp) is not part of this test: StartGame's call lets no remote go.
-void wiistatus_stop(int) {}
 
 static void Show(const char* step, const tasks::DumpInfo& d) {
     printf("%s found=%d files=%s why=%s\n", step, d.found ? 1 : 0, d.files.c_str(), d.why.c_str());
