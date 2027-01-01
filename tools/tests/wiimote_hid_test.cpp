@@ -67,6 +67,11 @@ static unsigned Count(int k, int which) {
     return c[which];
 }
 enum { OPENS, SETS, WRITES, KEEPALIVES, AFTERCLOSE, MOTOR, STREAMING };
+// closerace: the motor on and off every 2 ms until *p (a WINAPI function, for the 32-bit build).
+static DWORD WINAPI Flicker(LPVOID p) {
+    for (int k = 0; !*(volatile bool*)p; k++) sdk_wiimote_rumble(0, k & 1), Sleep(2);
+    return 0;
+}
 
 static DWORD g_t0;  // when the layer started (as the pretend devices' times count)
 
@@ -116,10 +121,7 @@ static int Case(const char* name) {
         Check(WaitConnected(0, true, 3000) >= 0, "quit race: remote 1 is there");
         Check(Count(0, STREAMING) == 1, "it streams while playing");
         volatile bool stop = false;
-        HANDLE t = CreateThread(nullptr, 0, [](LPVOID p) -> DWORD {
-            for (int k = 0; !*(volatile bool*)p; k++) sdk_wiimote_rumble(0, k & 1), Sleep(2);
-            return 0;
-        }, (LPVOID)&stop, 0, nullptr);
+        HANDLE t = CreateThread(nullptr, 0, Flicker, (LPVOID)&stop, 0, nullptr);
         Sleep(500);
         sdk_wiimote_shutdown();
         Sleep(800);
