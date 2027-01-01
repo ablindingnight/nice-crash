@@ -218,9 +218,11 @@ void Session(const Found& f, bool talk, bool poses, int secs, bool raw, const ch
     Io io{h, CreateEventW(nullptr, TRUE, FALSE, nullptr), CreateEventW(nullptr, TRUE, FALSE, nullptr), f.inLen ? f.inLen : (USHORT)22,
           f.outLen ? f.outLen : (USHORT)22};
     io.fake = fake;
-    io.plus = f.pid == wiiproto::kRemotePlus;  // a 0330 is always over Bluetooth: a DolphinBar shows every remote as 0306
+    // No HidD_SetOutputReport on a 0330 (it switches it off), nor on a USB slot, where a DolphinBar shows a Plus as
+    // 0306: the game's rule.
+    io.plus = f.pid == wiiproto::kRemotePlus || (!fake && !f.bt);
     io.forced = wiihid::WayAllowed(forced, io.plus);
-    if (forced >= 0 && !io.forced) printf("  --write set is never used on a 0330 (it switches it off); using the ladder\n");
+    if (forced >= 0 && !io.forced) printf("  --write set is never used on a 0330 or a USB slot (it switches a Plus off); using the ladder\n");
     io.way = io.forced ? forced : wiihid::EXACT;
     FILE* log = talk && logPath ? fopen(logPath, "w") : nullptr;
     if (log) fprintf(log, "# wiiprobe log: <ms> in0|out0 <bytes>\n");

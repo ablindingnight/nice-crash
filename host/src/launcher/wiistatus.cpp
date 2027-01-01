@@ -82,7 +82,11 @@ void Ask(const std::wstring& path, HANDLE h, USHORT outLen, USHORT inLen, bool p
             if (tried && g_goodWay != wiihid::SET) continue;
             if (!tried) g_setTried.push_back(path);
         }
-        if (wiihid::WriteWay(h, ev, q, outLen, w, plus, &err, 300) && WaitStatus(h, ev, inLen, r)) g_goodWay = w;
+        if (wiihid::WriteWay(h, ev, q, outLen, w, plus, &err, 300)) {
+            if (WaitStatus(h, ev, inLen, r)) g_goodWay = w;
+        } else if (wiihid::GoneError(err) || (err == ERROR_GEN_FAILURE && !wiihid::IsBluetoothPath(wiihid::Lower(path)))) {
+            break;  // gone, or an empty DolphinBar slot: no other way is tried (as in the game)
+        }
     }
     CloseHandle(ev);
 }
@@ -119,7 +123,9 @@ void Look() {
                                 false, -1, false};
                 USHORT inLen = 0, outLen = 0;
                 wiihid::ReportSizes(h, &inLen, &outLen);
-                Ask(path, h, outLen ? outLen : 22, inLen ? inLen : 22, a.ProductID == wiiproto::kRemotePlus, &r);
+                // Never HidD_SetOutputReport on a USB slot either: a DolphinBar shows a Plus as 0306 (the game's and
+                // Try it's rule; a reviewer found Look still could).
+                Ask(path, h, outLen ? outLen : 22, inLen ? inLen : 22, !bt || a.ProductID == wiiproto::kRemotePlus, &r);
                 // A DolphinBar lists its 4 slots with or without a remote: an empty slot (no answer) is not a remote.
                 if (bt || r.answers) seen.push_back(r);
                 if (r.answers && livePath.empty()) livePath = path;
