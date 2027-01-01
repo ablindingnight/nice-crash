@@ -1797,7 +1797,10 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
     // controls.steer_source = motion: the pad's own tilt (sdk/motion.cpp), as the remote's. A deflected stick or a
     // steering key still wins, so a player can always fall back to them.
     f32 ms, ml;
-    bool motion = !wii && sdk_motion_tilt(PadOf(chan), &ms, &ml);  // a real remote's tilt comes first
+    // A real remote's tilt comes first, but only when it steers: a buttons-only remote (Tilt to steer off, or no
+    // motion in its reports) leaves the pad's motion on (Codex 1).
+    const bool wiiTilts = wii && wm.haveAcc && host_cfg().wiimoteTilt;
+    bool motion = !wiiTilts && sdk_motion_tilt(PadOf(chan), &ms, &ml);
     if (motion && host_cfg().invertSteer) ms = -ms;  // controls.invert_steer: also for a pad read the other way round
     bool motionSteer = motion && ps == 0 && steer == 0;
     if (motionSteer) steer = ms;
