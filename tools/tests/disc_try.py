@@ -16,6 +16,7 @@ stamps, and how often the reader ran.
   changed          the image in use changed on disk: unpacked again, into DATA
   changed-fails    the same, failing partway: DATA is left as it was
   swap-cut-N       the swap cut off after step N of 3 (a crash): the next look finishes or undoes it
+  swap-journal-N   swap.txt not whole (zeros, cut short) before the switch moved anything: left alone, nothing undone
   stale-try        a try left by an earlier run is removed at the next run's first look
   room-one         room for one copy only, the image in use still there: DATA makes way for the try
   room-one-gone    the same, the image in use gone: the try is refused with what to free, DATA kept
@@ -225,6 +226,24 @@ def main():
         rc, out = c.run("look:%s" % b, "refresh")  # then Back: the image in use is there, so it is unpacked again
         check("room-one", ok and out[0].endswith("DATA.try\\files why=") and "found=1" in out[0] and c.tag("DATA") == "A"
               and out[1].endswith("DATA\\files why=") and c.unpacks() == 6, c.state() + " | unpacks %d | " % c.unpacks() + " | ".join(out))
+
+    # swap.txt written but not whole when the power went (before the flush, so before anything moved), and the image in
+    # use gone since: the copy in use must stay stamped, so the game can still play from it.
+    for name, text in (("swap-journal-zeros", b"\0" * 96), ("swap-journal-cut", None)):
+        if not wanted(name):
+            continue
+        c = Case(name)
+        ok, _ = working(c)
+        b = c.image("b", "ok", "B")
+        c.run("look:%s" % b)
+        journal = c.cache / "swap.txt"
+        text = text or (str(b) + "|12").encode()  # cut short: the size, no time
+        journal.write_bytes(text)
+        c.a.unlink()
+        rc, out = c.run("refresh")
+        check(name, ok and rc == 0 and out and out[0].endswith("DATA\\files why=") and c.unpacks() == 4
+              and c.state() == "DATA=A try=- old=- image.txt=a try.txt=- swap=yes" and journal.read_bytes() == text,
+              c.state() + " | unpacks %d | " % c.unpacks() + " | ".join(out))
 
     if wanted("stale-try"):
         c = Case("stale-try")

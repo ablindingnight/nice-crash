@@ -712,11 +712,14 @@ static std::string ReadStamp(const std::string& file) {
     }
     return r;
 }
+// On the disk when it returns (FlushFileBuffers): folders are renamed right after, and a power cut must not leave a
+// stamp, or swap.txt, that the renames outlived as zeros.
 static bool WriteStamp(const std::string& file, const std::string& stamp) {
-    FILE* f = fopen(file.c_str(), "wb");
-    if (!f) return false;
-    const bool ok = fwrite(stamp.data(), 1, stamp.size(), f) == stamp.size();
-    return fclose(f) == 0 && ok;
+    HANDLE h = CreateFileA(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD n = 0;
+    const bool ok = WriteFile(h, stamp.data(), (DWORD)stamp.size(), &n, nullptr) && n == stamp.size() && FlushFileBuffers(h);
+    return CloseHandle(h) && ok;
 }
 
 // Whether the copy in <folder> (stamp in <stampFile>) was unpacked from this image and is whole. *gone: it was, and the
@@ -830,6 +833,14 @@ static bool PromoteTry(const std::string& dir, std::string& why) {
 static void RecoverSwap(const std::string& dir) {
     const std::string journal = dir + kSwapJournal, j = ReadStamp(journal);
     if (j.empty()) return;
+    // Flushed before anything moves: one that isn't whole (zeros or cut short, the power gone as it was written) means
+    // nothing moved yet. Left alone, said once.
+    if (j.find('\0') != std::string::npos || j.substr(0, j.find('\n')).find("|utc ") == std::string::npos) {
+        static bool said = false;
+        if (!said) LogLine("[launcher] disc cache: swap.txt isn't whole (%u bytes): left alone, nothing undone", (unsigned)j.size());
+        said = true;
+        return;
+    }
     const std::string data = dir + "\\DATA", old = dir + "\\DATA.old", tryDir = dir + kTryDir, stampFile = dir + "\\image.txt";
     const size_t nl = j.find('\n');
     const std::string stamp = j.substr(0, nl), oldStamp = nl == std::string::npos ? std::string() : j.substr(nl + 1);
