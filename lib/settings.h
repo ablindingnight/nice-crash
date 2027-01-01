@@ -40,6 +40,7 @@ bool Settings_IsKnown(const char* key);
 // The name of the environment variable overriding this key right now, or nullptr.
 const char* Settings_OverriddenBy(const char* key);
 bool Settings_IsSetInFile(const char* key);
+bool Settings_GetInFile(const char* key, std::string* value);  // the file's own line (no default, no environment override)
 void Settings_Flush(void);                         // write now if a debounced write is pending
 void Settings_FlushWithRetry(void);                // allow about a second before exit or starting another process
 bool Settings_Unsaved(void);                       // changes are waiting because the last write failed (retried)

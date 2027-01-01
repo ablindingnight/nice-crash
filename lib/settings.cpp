@@ -734,6 +734,16 @@ const char* Settings_OverriddenBy(const char* key) {
     return OverrideOf(key, &v);
 }
 
+bool Settings_GetInFile(const char* key, std::string* value) {
+    EnsureLoaded();
+    std::string sec, name;
+    Split(key, sec, name);
+    Lock lk;
+    Line* l = FindLine(sec, name);
+    if (l && value) *value = l->value;
+    return l != nullptr;
+}
+
 bool Settings_IsSetInFile(const char* key) {
     EnsureLoaded();
     std::string sec, name;

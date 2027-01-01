@@ -3950,12 +3950,17 @@ void SettingsScreen() {
                 // a remote is used.
                 for (const char* k : kWiiKeys) Settings_Reset(k);
             } else {
-                // The Controls page leaves the Wii Remote page's keys as they are (the same section).
-                std::vector<std::string> wiiKept;
+                // The Controls page leaves the Wii Remote page's keys as they are (the same section): the ones the
+                // file holds are put back as they were; the rest stay defaults, not written (second reader E: a
+                // default or an environment override was saved into the file).
+                std::vector<std::pair<const char*, std::string>> wiiKept;
                 if (A.page == P_CONTROLS)
-                    for (const char* k : kWiiKeys) wiiKept.push_back(Settings_Get(k));
+                    for (const char* k : kWiiKeys) {
+                        std::string v;
+                        if (Settings_GetInFile(k, &v)) wiiKept.push_back({k, v});
+                    }
                 Settings_ResetSection(kPageSection[A.page]);
-                for (size_t k = 0; k < wiiKept.size(); k++) Settings_Set(kWiiKeys[k], wiiKept[k].c_str());
+                for (auto& kv : wiiKept) Settings_Set(kv.first, kv.second.c_str());
                 if (A.page == P_LANGUAGE) Settings_Reset("game.language");
                 if (A.page == P_DISPLAY) Settings_Reset("launcher.theme");  // the Launcher theme row is on this page too
             }
