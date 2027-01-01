@@ -2877,7 +2877,7 @@ float HeldLevel(const Pose& p) {
         set = false, level = 0, still = 0;
         return 0;
     }
-    if (p.stale) return set ? level : 0;  // a pose kept through a stall teaches nothing (Codex 1)
+    if (p.stale) return set ? level : 0;  // a pose kept through a stall teaches nothing (a reviewer's find)
     if (!set) {
         if (still == 0 || fabsf(p.lean - prev) > 5) still = 1, sum = p.lean, stillFrom = now;
         else still++, sum += p.lean;
@@ -2952,7 +2952,7 @@ void WiiTryRow() {
     Text(L"Lean", F_BODY_SEMI, 13, x + 210, cy + 136, col::fg, CENTER);
     // The results, as the game takes them.
     const float bx = x + 300, bw = 210;
-    // Tilt to steer off: the truck takes none of the tilt, so neither do the bars (Codex 1; the game's tab does the same).
+    // Tilt to steer off: the truck takes none of the tilt, so neither do the bars (a reviewer's find; the game's tab does the same).
     const bool tilt = Settings_GetInt("controls.wiimote_tilt") != 0;
     const float s = tilt ? Steer(p.turn) : 0, l = tilt ? Lean(p.lean - level) : 0;
     wchar_t t[96];
@@ -3013,7 +3013,7 @@ void WiiTryRow() {
     float bw2 = 0;
     // A short buzz on the remote (only a live one: a still pose for pictures has nothing to buzz).
     const bool live = !getenv("NICECRASH_WIIMOTE_POSE");
-    // Pictures: press it once the remote is live; a pretend remote only (Codex 1: a real one would buzz unasked).
+    // Pictures: press it once the remote is live; a pretend remote only (a reviewer found: a real one would buzz unasked).
     static bool shotBuzz = getenv("NICECRASH_UISHOT_RUMBLE") && getenv("NICECRASH_WIIMOTE_FAKE");
     if (shotBuzz && p.perSec > 0) shotBuzz = false, wiistatus_rumble();
     if (Button2(wiistatus_live().motor ? L"Buzzing" : L"Rumble", px + 18, cy + 158, &bw2, live) && live) wiistatus_rumble();

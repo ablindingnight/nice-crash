@@ -75,7 +75,7 @@ inline bool UnderWine() {
 }
 inline bool WineSkips() {
     const char* e = getenv("NICECRASH_WIIMOTE_WINE");
-    return UnderWine() && !(e && !strcmp(e, "1"));  // exactly 1 (Codex 1: "10" counted)
+    return UnderWine() && !(e && !strcmp(e, "1"));  // exactly 1 (a reviewer found: "10" counted)
 }
 
 inline const Api& Hid() {

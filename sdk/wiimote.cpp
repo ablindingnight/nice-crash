@@ -68,7 +68,7 @@ struct Dev {
     // What the game reads (g_mu).
     WiimoteState pub{};
     // What pub is worked out from when read: the game's clock, not the worker's, says how old it is (a worker held
-    // up in a slow write left buttons and tilt looking fresh: Codex 1).
+    // up in a slow write left buttons and tilt looking fresh, a reviewer found).
     DWORD pubDataAt = 0, pubAccAt = 0;
     bool pubDataReports = false, pubHaveAcc = false;
     uint16_t pubButtons = 0;
@@ -438,7 +438,7 @@ void Drop(Dev& d, int i, const char* why, DWORD err = 0) {
         if (chan >= 0) g_chanDev[chan] = -1, g_drops[chan]++;
         d.chan = -1;
         // Nothing of this remote's is left for the next one to use this slot: until its own first report it shows no
-        // buttons, no tilt and no status (Codex 1: a remote dropped holding gas, its slot reused, was read as still
+        // buttons, no tilt and no status (a reviewer found: a remote dropped holding gas, its slot reused, was read as still
         // holding it in between).
         d.pub = WiimoteState{};
         d.pubButtons = 0, d.pubDataAt = d.pubAccAt = 0, d.pubDataReports = d.pubHaveAcc = false;
@@ -512,7 +512,7 @@ void Run(int i) {
         }
         // Reports but no status reply in 6 s on this rung (a remote left streaming by another program, or a device
         // that isn't one): no player number without a status reply, so let it go rather than hold it open for good
-        // (Codex 1: the reports kept the 6 s silence test from ever firing).
+        // (a reviewer found: the reports kept the 6 s silence test from ever firing).
         if (d.source == REAL && chan < 0 && now - wayAt > 6000) return Drop(d, i, "no answer");
         // Replies and requests the protocol wants sent (the rumble rides on all of them).
         int want = d.rumbleWant;
@@ -776,7 +776,7 @@ bool Scan() {
         d.quiet = quiet;
         d.usb = !wiihid::IsBluetoothPath(low);
         // plus: never HidD_SetOutputReport (it switches a Plus off). A Plus, and any remote behind a USB slot: a
-        // DolphinBar shows a Plus or -TR as 0306, and Dolphin writes to the bar by WriteFile only (Codex 2).
+        // DolphinBar shows a Plus or -TR as 0306, and Dolphin writes to the bar by WriteFile only (a reviewer's find).
         d.plus = a.ProductID == wiiproto::kRemotePlus || d.usb;
         d.dolphinBar = false;
         if (d.usb) {
@@ -1011,7 +1011,7 @@ const char* sdk_wiimote_name(int chan) {
 // to a PC that no longer reads them. The light stays on: the remote is still on (Power switches it off). The writes
 // are made on a thread of their own, each under the device's write lock (waiting up to 700 ms for the remote's own
 // write, which has a 500 ms limit; Drop closes the handle under it too), and the exit waits at most 1.5 s for them:
-// HidD_SetOutputReport has no time limit, and a stack where it never returns hung the quit (Codex 1).
+// HidD_SetOutputReport has no time limit, and a stack where it never returns hung the quit (a reviewer's find).
 void sdk_wiimote_shutdown() {
     g_closing = true;
     HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);

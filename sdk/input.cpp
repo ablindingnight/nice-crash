@@ -1768,7 +1768,7 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
             if (!plusDown[chan]) plusDown[chan] = GetTickCount() | 1;
             else if (wm.ageMs > 100) plusDown[chan] = GetTickCount() | 1;  // a stall: no fresh word that it is still held
             // Signed: plusDown is made odd (0 means not held), so it can be a tick ahead of the clock, which unsigned
-            // read as a 49-day hold and opened the menu at once (Codex 1).
+            // read as a 49-day hold and opened the menu at once (a reviewer's find).
             else if (!plusOpened[chan] && (int32_t)(GetTickCount() - plusDown[chan]) >= 500 && !IsHomeButtonActive()) {
                 plusOpened[chan] = true;
                 g_menuRequest = true;
@@ -1800,7 +1800,7 @@ s32 KPADRead(s32 chan, void* buf, u32 n) {
     // steering key still wins, so a player can always fall back to them.
     f32 ms, ml;
     // A real remote's tilt comes first, but only when it steers: a buttons-only remote (Tilt to steer off, or no
-    // motion in its reports) leaves the pad's motion on (Codex 1).
+    // motion in its reports) leaves the pad's motion on (a reviewer's find).
     const bool wiiTilts = wii && wm.haveAcc && host_cfg().wiimoteTilt;
     bool motion = !wiiTilts && sdk_motion_tilt(PadOf(chan), &ms, &ml);
     if (motion && host_cfg().invertSteer) ms = -ms;  // controls.invert_steer: also for a pad read the other way round

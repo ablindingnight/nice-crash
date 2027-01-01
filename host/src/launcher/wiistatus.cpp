@@ -196,7 +196,7 @@ bool LiveReal(const std::wstring& path) {
     wiihid::Attributes a{};
     a.Size = sizeof a;
     // No HidD_SetOutputReport unless it is surely no Plus: not when the ids can't be read, and not on a USB slot (a
-    // DolphinBar shows a Plus as 0306). SET switches a Plus off (Codex 2).
+    // DolphinBar shows a Plus as 0306). SET switches a Plus off (a reviewer's find).
     const bool plus = !wiihid::Hid().GetAttributes(h, &a) || a.ProductID == wiiproto::kRemotePlus || !wiihid::IsBluetoothPath(wiihid::Lower(path));
     USHORT inLen = 0, outLen = 0;
     wiihid::ReportSizes(h, &inLen, &outLen);
@@ -253,7 +253,7 @@ bool LiveReal(const std::wstring& path) {
         }
         if (now - second >= 1000) perSec = count, count = 0, second = now;
         // Fresh by the clock after the reads: a read that finished later than `now` was timed after it, and the
-        // difference wrapped, so new tilt read as stale (Codex 1).
+        // difference wrapped, so new tilt read as stale (a reviewer's find).
         const uint32_t tNow = (uint32_t)(GetTickCount64() - t0), accAt = p.LastAccAt();
         Publish(p, perSec, p.Rumble() && fails == 0, accAt >= tNow || tNow - accAt <= 1000);
     }
@@ -305,7 +305,7 @@ void wiistatus_wanted() {
                 // Only with a remote to read; with none, the looks go on (a page repainting often kept the first
                 // look for good).
                 // A look first after each live stretch: the list may have changed (a remote added or gone), and a path that
-                // no longer opens is let go rather than tried again before any look (Codex 1: Status stayed "connected").
+                // no longer opens is let go rather than tried again before any look (a reviewer found: Status stayed "connected").
                 if (LiveWanted() && g_looked && !lookFirst && (fk ? !strstr(fk, "silent") : !path.empty())) {
                     if (fk) LiveFake();
                     else if (!LiveReal(path)) {

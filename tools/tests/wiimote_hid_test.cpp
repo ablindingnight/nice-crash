@@ -101,7 +101,7 @@ static int Case(const char* name) {
         Check(t >= 2500 && t <= 4500, "writes timing out for good: dropped after about 3 s", F("%d ms after the first", t));
     } else if (!strcmp(name, "stuckquit") || !strcmp(name, "stuckrun")) {
         // A SET-only remote whose HidD_SetOutputReport never returns from 3 s. stuckrun: the remote's own thread is the
-        // one stuck (a rumble write); stuckquit: the exit's own write is (Codex 1: the quit could hang for good).
+        // one stuck (a rumble write); stuckquit: the exit's own write is (a reviewer found: the quit could hang for good).
         Check(WaitConnected(0, true, 3000) >= 0, "stuck SET: remote 1 is there");
         while (GetTickCount() - g_t0 < 3100) Sleep(10);
         if (!strcmp(name, "stuckrun")) sdk_wiimote_rumble(0, true);
