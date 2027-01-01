@@ -482,6 +482,9 @@ def main():
     # No one's own user folder in what we publish (tools/tests/private_paths.py: the tracked files).
     if subprocess.run([sys.executable, '-I', os.path.join(PORT, 'tools', 'tests', 'private_paths.py')]).returncode:
         sys.exit('make_package: a tracked file names a user folder; fix it before sharing')
+    # Nor a person's or helper's name in a comment (tools/tests/private_names.py; the zip ships sdk/ and lib/).
+    if subprocess.run([sys.executable, '-I', os.path.join(PORT, 'tools', 'tests', 'private_names.py'), '--root', PORT]).returncode:
+        sys.exit('make_package: a tracked file names a person or helper; fix it before sharing')
     scan = [sys.executable, '-I', os.path.join(HERE, 'scan_package.py'), PKG]
     if a.dol:
         scan += ['--dol', a.dol]
